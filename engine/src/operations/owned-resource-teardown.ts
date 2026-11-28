@@ -1,5 +1,6 @@
 import { engineIdentityId, foreignEngineDiagnosis } from "@lando/container-runtime/engine-identity";
 import { orDieWithRole } from "@lando/sdk/command-result";
+import { destroyCommand } from "@lando/sdk/engine-placement";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   type AbsolutePath,
@@ -22,7 +23,6 @@ import {
 import { Effect, Option } from "effect";
 import { publishCommandWarnings, recordCommandWarning } from "../landofile/command-warnings.ts";
 import { runAllAndMergeFailures } from "../lifecycle/failure-compensation.ts";
-import { destroyCommand } from "../providers/app-placement.ts";
 import { EngineRecords, type ForgottenEngineRecords } from "../providers/engine-records.ts";
 
 /**

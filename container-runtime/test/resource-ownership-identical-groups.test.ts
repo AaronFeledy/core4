@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { engineEndpointDisplay } from "@lando/container-runtime/engine-identity";
+import { engineEndpointDisplay } from "@lando/sdk/engine-placement";
 import {
   AbsolutePath,
   AppId,

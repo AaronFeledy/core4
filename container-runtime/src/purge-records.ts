@@ -1,3 +1,4 @@
+import { engineEndpointDisplay } from "@lando/sdk/engine-placement";
 import type { ProviderUnavailableError } from "@lando/sdk/errors";
 import type {
   PluginStateStore,
@@ -7,7 +8,6 @@ import type {
 } from "@lando/sdk/plugins";
 import type { AbsolutePath, AppId, AppliedStateInventory, EngineIdentity } from "@lando/sdk/schema";
 import { Effect } from "effect";
-import { engineEndpointDisplay } from "./engine-identity.ts";
 import { makeResourceOwnershipStore } from "./resource-ownership.ts";
 import { listResourceOwnershipRecords } from "./resource-ownership-records.ts";
 
