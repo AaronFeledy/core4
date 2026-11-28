@@ -2,12 +2,13 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { UninstallResultSchema } from "@lando/engine/operations/uninstall";
+import { type UninstallResult, UninstallResultSchema } from "@lando/engine/operations/uninstall";
 import { HostMaintenanceRegistry } from "@lando/engine/runtime/host-maintenance";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Schema } from "effect";
 import { metaUninstallSpec } from "../../src/cli/command-specs/meta/uninstall.ts";
+import { formatUninstallResult } from "../../src/cli/commands/uninstall.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 
 test("uninstall machine output retains owned classification for manual contributions and blocked roots", async () => {
@@ -91,4 +92,24 @@ test("uninstall machine output retains owned classification for manual contribut
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("a record that names no engine is listed as unwaivable in text and machine output", () => {
+  const result = {
+    dryRun: true,
+    refused: false,
+    mode: "purge",
+    failed: false,
+    steps: [],
+    unattributableRecords: [
+      { providerId: "podman", kind: "applied-plan", appRoots: ["/apps/gone"], resources: 2 },
+    ],
+  } satisfies UninstallResult;
+  const text = formatUninstallResult(result);
+  expect(text).toContain("names no engine");
+  expect(text).toContain("`--forget-engine` cannot waive it");
+  expect(text).toContain("from /apps/gone run `lando destroy --provider=podman --yes`");
+  expect(text).toContain("`lando destroy --root /apps/gone --provider=podman --yes`");
+  const decoded = Schema.decodeUnknownSync(UninstallResultSchema)(JSON.parse(JSON.stringify(result)));
+  expect(decoded.unattributableRecords).toEqual(result.unattributableRecords);
 });

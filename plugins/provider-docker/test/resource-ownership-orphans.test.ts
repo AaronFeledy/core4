@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { EngineHttpRequest, EngineHttpResponse } from "@lando/container-runtime/engine-api";
+import { inventoryResources } from "@lando/container-runtime/provider-assembly";
 import { landoNetworkingPlan } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { makeRuntimeProvider } from "./provider-fixture.ts";
@@ -100,9 +101,9 @@ test.each([204, 403, 409])(
         calls.filter(({ method, path }) => method === "DELETE" && path.startsWith("/networks/")),
       ).toEqual([{ method: "DELETE", path: "/networks/id-lando-owned_extra" }]);
       const inventory = await Effect.runPromise(store.load(root));
-      expect(inventory?.resources.some((resource) => resource.nativeName === "lando-owned_extra")).toBe(
-        status !== 204,
-      );
+      expect(
+        inventoryResources(inventory).some((resource) => resource.nativeName === "lando-owned_extra"),
+      ).toBe(status !== 204);
     });
   },
 );

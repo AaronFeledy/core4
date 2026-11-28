@@ -9,6 +9,7 @@ import { withBuiltImageCleanupBatch } from "../services/build-image-cleanup.ts";
 import { UnreadableStartJournal, sweepCompletedAcceleratedStarts } from "./accelerated-start-inventory.ts";
 import { digest } from "./accelerated-start-record.ts";
 import { withAppMutationLock } from "./app-mutation-lock.ts";
+import { foreignRootReason } from "./apps-gc-foreign-reason.ts";
 import { destroyAppAtRoot } from "./destroy.ts";
 import { MissingAppRoot, MissingRootScan } from "./missing-app-root-schema.ts";
 import { scanMissingAppRoots } from "./missing-app-roots.ts";
@@ -140,6 +141,18 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
           };
         if (record === undefined)
           return { outcome: "unchanged" as const, reason: "The recorded leftovers are already absent." };
+        if (record.foreignEngines !== undefined && record.foreignEngines.length > 0)
+          return {
+            outcome: "retained" as const,
+            reason: foreignRootReason(record, record.foreignEngines),
+          };
+        // A provider that could not be observed or classified cannot prove this root is absent, and
+        // its records cannot be forgotten: forgetting needs an engine that answers.
+        if (!record.runtimeObserved)
+          return {
+            outcome: "retained" as const,
+            reason: `Records for this root on ${record.providers.join(", ")} could not be verified: the engine did not answer or its records could not be classified. Start or reconnect that engine and rerun \`lando apps:gc --prune\`.`,
+          };
         if (
           evidenceDigest(candidate) !== evidenceDigest(record) ||
           identities.get(candidate.root) !== current.identities.get(candidate.root)

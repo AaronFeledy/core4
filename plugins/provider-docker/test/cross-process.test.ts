@@ -277,18 +277,41 @@ describe("provider-docker cross-process state", () => {
       await Effect.runPromise(Effect.scoped(provider.apply(plan, { reconcile: false })));
       const purge = plugin.runtimeProviders?.get(providerId)?.purge;
       if (!purge) throw new Error("Missing Docker purge hook");
-      const attempt = purge({
-        platform: "linux",
-        dataRoot,
-        buildStore: "test",
-        env: { DOCKER_HOST: "tcp://127.0.0.1:2376", DOCKER_TLS_VERIFY: "1" },
-      });
-      const refused = await Effect.runPromise(Effect.flip(attempt));
-      expect(refused).toBeInstanceOf(ProviderUnavailableError);
-      expect(refused.message).toContain("unix:///var/run/docker.sock");
+      const attempt = () =>
+        purge({
+          platform: "linux",
+          dataRoot,
+          buildStore: "test",
+          env: { DOCKER_HOST: "tcp://127.0.0.1:2376", DOCKER_TLS_VERIFY: "1" },
+        });
+      const listed = await Effect.runPromise(attempt());
+      if (listed?.kind !== "skipped") throw new Error("Expected the unusable context to be skipped");
+      expect(listed.unverifiedClaims?.map((claim) => claim.endpoint)).toContain(
+        "unix:///var/run/docker.sock",
+      );
+      const blocked = await Effect.runPromise(listed.sweep?.() ?? Effect.die("no sweep"));
+      expect(blocked.retained.join(" ")).toContain("unix:///var/run/docker.sock");
+      expect(blocked.retained.join(" ")).toContain("--forget-engine");
       await Effect.runPromise(provider.bringDown({ app: plan.id }, { containers: "remove", volumes: false }));
       expect(await fileExists(appliedPlanPath(stateDir, plan.id))).toBe(false);
-      expect(await Effect.runPromise(Effect.flip(attempt))).toBeInstanceOf(ProviderUnavailableError);
+      // Forgetting the engine's records completes the same purge without contacting it.
+      const waiver = await Effect.runPromise(
+        purge({
+          platform: "linux",
+          dataRoot,
+          buildStore: "test",
+          env: { DOCKER_HOST: "tcp://127.0.0.1:2376", DOCKER_TLS_VERIFY: "1" },
+          forgetEngines: [(listed.unverifiedClaims ?? [])[0]?.id ?? ""],
+        }),
+      );
+      if (waiver === undefined) throw new Error("Expected the waiver to be accepted");
+      const forgotten = await Effect.runPromise(waiver.sweep?.() ?? Effect.die("no sweep"));
+      expect(forgotten.retained).toEqual([]);
+      expect(forgotten.forgotten?.map((entry) => entry.endpoint)).toEqual(["unix:///var/run/docker.sock"]);
+      expect(forgotten.forgotten?.[0]?.resources).toEqual([
+        "lando-crossprocessapp--web",
+        "lando-crossprocessapp",
+      ]);
     });
   });
 

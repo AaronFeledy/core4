@@ -20,6 +20,8 @@ import type {
   PluginManifest,
   ProviderCapabilities,
   ProviderId,
+  PurgeEngineClaim,
+  PurgeForgottenEngine,
   ResourceOwnership,
   ServiceConfig,
 } from "../schema/index.ts";
@@ -61,26 +63,60 @@ export type RuntimeProviderFactoryRequirements =
   | ContainerHelperAssets
   | AppPlanSanitizer;
 
+/** One engine a data root recorded resources on, as a purge hook sees it. */
+export type ProviderPurgeClaim = PurgeEngineClaim;
+/** An engine whose records purge dropped under an explicit `--forget-engine`. */
+export type ProviderPurgeForgottenEngine = PurgeForgottenEngine;
+
 export type ProviderPurgeResult = {
   readonly endpoint: string;
   readonly removed: readonly string[];
   readonly retained: readonly string[];
   readonly failed: readonly string[];
   readonly outsideScope: number;
+  readonly forgotten?: readonly ProviderPurgeForgottenEngine[];
+};
+
+/**
+ * A record that names no engine: an applied plan written without an identity, or an ownership group
+ * without one. No waiver can cover it, so a purge may not drop it.
+ */
+export type ProviderPurgeUnattributableRecord = {
+  readonly kind: "applied-plan" | "inventory";
+  readonly appRoots: readonly string[];
+  readonly resources: number;
 };
 
 export type ProviderPurgePreflight = {
   /** Unreadable slots do not prove ownership; sweep only independently identified resources. */
   readonly unreadableAppliedState?: readonly string[];
+  /**
+   * Engines this installation recorded that the connected engine cannot account for. Listed, never
+   * swept: their silence is not proof the resources are gone.
+   */
+  readonly unverifiedClaims?: readonly ProviderPurgeClaim[];
+  /** Records no engine can be attributed to; `--forget-engine` cannot waive them. */
+  readonly unattributableRecords?: readonly ProviderPurgeUnattributableRecord[];
 } & (
-  | { readonly kind: "skipped"; readonly endpoint: string; readonly reason: string }
+  | {
+      readonly kind: "skipped";
+      readonly endpoint: string;
+      readonly reason: string;
+      /**
+       * The endpoint answered an identity probe although it could not list its resources. The
+       * engine is reachable, so the reason names a retry rather than a fingerprint match.
+       */
+      readonly probeAnswered?: boolean;
+      /** Present when recorded engines can still be forgotten without reaching one. */
+      readonly sweep?: () => Effect.Effect<ProviderPurgeResult, ProviderUnavailableError>;
+    }
   | {
       readonly kind: "reachable";
       readonly endpoint: string;
       readonly counts: Readonly<Record<"container" | "network" | "volume" | "image", number>>;
       readonly apps: readonly { readonly appId: string; readonly appRoot: string }[];
       readonly syncPresent: boolean;
-      readonly sweep: () => Effect.Effect<ProviderPurgeResult>;
+      readonly sweep: () => Effect.Effect<ProviderPurgeResult, ProviderUnavailableError>;
     }
 );
 
@@ -89,6 +125,8 @@ export type ProviderPurgeHook = (input: {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly dataRoot: string;
   readonly buildStore: string;
+  /** Claim ids the user explicitly waived; purge forgets their records and removes nothing there. */
+  readonly forgetEngines?: readonly string[];
 }) => Effect.Effect<ProviderPurgePreflight | undefined, ProviderUnavailableError | ProviderInternalError>;
 
 export interface RuntimeProviderContribution {

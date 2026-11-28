@@ -48,10 +48,9 @@ const destroyVolumes = (input: {
       endpointNamespace: "test-daemon",
       store: {
         ...makeResourceOwnershipStore(providerId),
-        load: () =>
+        loadOwned: () =>
           Effect.succeed({
-            ...owner,
-            appIds: [appId],
+            adoptions: [],
             resources: [
               {
                 ...owner,

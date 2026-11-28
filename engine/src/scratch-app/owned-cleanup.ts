@@ -19,11 +19,26 @@ const scratchCleanupError = (cause: unknown): ScratchAppError =>
       });
 
 // Shared caches outlive the scratch, so only its inventory member goes.
-const cleanupInventory = Effect.fnUntraced(function* (ownership: ResourceOwnership, keepVolumes: boolean) {
-  const cleanup = yield* prepareOwnedResourceCleanupFrom([ownership], ownership.appRoot, {
-    volumes: !keepVolumes,
-    releaseCaches: true,
-  });
+const cleanupInventory = Effect.fnUntraced(function* (
+  ownership: ResourceOwnership,
+  ownerId: AppId,
+  keepVolumes: boolean,
+  explicit: boolean,
+) {
+  // Only an explicit scratch destroy decides another engine's records; a gc pass, a reap after a
+  // failed acquire, and poweroff all keep them, exactly as they keep a user app's.
+  const cleanup = yield* prepareOwnedResourceCleanupFrom(
+    [ownership],
+    ownership.appRoot,
+    {
+      volumes: !keepVolumes,
+      releaseCaches: true,
+    },
+    {
+      owner: { kind: "scratch", id: ownerId },
+      ...(explicit ? { forgetForeign: true } : {}),
+    },
+  );
   yield* cleanup;
 });
 
@@ -32,8 +47,10 @@ export const cleanupScratchOwnedState = Effect.fn("ScratchApp.cleanupOwnedState"
     readonly plan: AppPlan;
     readonly provider: RuntimeProviderShape;
     readonly keepVolumes: boolean;
+    /** A `scratch:destroy` the user asked for, which owns another engine's records for this id. */
+    readonly explicit: boolean;
   }) {
-    const { plan, provider, keepVolumes } = input;
+    const { plan, provider, keepVolumes, explicit } = input;
     const ownerRoot = plan.identity?.appRoot ?? plan.root;
     if (provider.cleanupOwnedResources !== undefined)
       yield* cleanupInventory(
@@ -43,7 +60,9 @@ export const cleanupScratchOwnedState = Effect.fn("ScratchApp.cleanupOwnedState"
           providerId: plan.provider,
           appIds: [plan.id],
         },
+        plan.id,
         keepVolumes,
+        explicit,
       );
     if (keepVolumes) return;
     const store = yield* Effect.serviceOption(StateStore);
@@ -75,10 +94,12 @@ export const cleanupScratchInventory = Effect.fn("ScratchApp.cleanupInventory")(
     readonly id: string;
     readonly ownership: ReadonlyArray<ResourceOwnership>;
     readonly keepVolumes: boolean;
+    readonly explicit: boolean;
   }) {
     const id = AppId.make(input.id);
     for (const hints of input.ownership)
-      if (hints.appIds.includes(id)) yield* cleanupInventory({ ...hints, appIds: [id] }, input.keepVolumes);
+      if (hints.appIds.includes(id))
+        yield* cleanupInventory({ ...hints, appIds: [id] }, id, input.keepVolumes, input.explicit);
   },
   (effect) => effect.pipe(mapFailures(scratchCleanupError)),
 );

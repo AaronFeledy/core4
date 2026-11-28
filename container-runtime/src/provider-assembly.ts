@@ -30,6 +30,12 @@ import { bringDownObservedContainer } from "./service-lifecycle.ts";
 
 export { makeOwnedResourcesCleanup } from "./resource-cleanup.ts";
 export { makeResourceOwnershipStore } from "./resource-ownership.ts";
+export type { ForeignRecordRelease } from "./resource-ownership-groups.ts";
+export {
+  type InventoryGroup,
+  inventoryAdoptions,
+  inventoryResources,
+} from "./resource-ownership-inventory.ts";
 export { hasResourceOwnershipRecords, listResourceOwnershipRecords } from "./resource-ownership-records.ts";
 export { PlanfulVolumeCoverage } from "./teardown-volumes.ts";
 export const hasExactVolumeTeardown = (provider: object): boolean =>
@@ -68,11 +74,15 @@ type ProviderPlanStateOptions = AppliedPlanCacheOptions &
   };
 
 const makeOwnership = (options: ProviderPlanStateOptions) => {
-  const store = makeResourceOwnershipStore(options.ctx.providerId, options.appliedPlanState);
+  const store = makeResourceOwnershipStore(
+    options.ctx.providerId,
+    options.appliedPlanState,
+    options.engineIdentity,
+  );
   const receiptsAt = (root: AppPlan["root"]) =>
     store
-      .load(root)
-      .pipe(Effect.map((inventory) => inventory?.adoptions?.flatMap((batch) => batch.receipts) ?? []));
+      .loadOwned(root)
+      .pipe(Effect.map((inventory) => inventory?.adoptions.flatMap((batch) => batch.receipts) ?? []));
   const receiptsFor = Effect.fnUntraced(function* (plan: AppPlan) {
     if (plan.identity?.dataRoot === undefined) return [];
     return yield* receiptsAt(planAppIdentity(plan).appRoot);
@@ -110,9 +120,9 @@ const makeOwnership = (options: ProviderPlanStateOptions) => {
         previous.root === plan.root &&
         previous.identity?.dataRoot === undefined
       ) {
-        const inventory = yield* store.load(owner.appRoot);
+        const inventory = yield* store.loadOwned(owner.appRoot);
         if (
-          !inventory?.adoptions?.some(
+          !inventory?.adoptions.some(
             (batch) => batch.dataRoot === owner.dataRoot && batch.previousAppId === previous.id,
           )
         ) {
@@ -215,43 +225,47 @@ export const makeProviderPlanState = (options: ProviderPlanStateOptions) => {
   };
 };
 
-const makeProviderResources = (options: ProviderPlanStateOptions) => ({
-  removeOrphanedNetworks: (plan: AppPlan, previous: AppPlan | undefined) =>
-    removeOrphanedNetworks(plan, previous, {
-      ctx: options.ctx,
-      ...(options.api === undefined ? {} : { api: options.api }),
-      store: makeResourceOwnershipStore(options.ctx.providerId, options.appliedPlanState),
-    }),
-  cleanupOwnedResources: makeOwnedResourcesCleanup({
-    userDataRoot: options.userDataRoot,
-    checkAppliedState: (app) =>
-      options.appliedPlanState === undefined
-        ? Effect.void
-        : options.load(options.appliedPlanState, app).pipe(Effect.asVoid),
-    store: makeResourceOwnershipStore(options.ctx.providerId, options.appliedPlanState),
-    ctx: options.ctx,
-    ...(options.endpointNamespace === undefined ? {} : { endpointNamespace: options.endpointNamespace }),
-    ...(options.api === undefined ? {} : { api: options.api }),
-  }),
-  ...(options.api === undefined
-    ? {}
-    : {
-        dataPlane: makeProviderDataPlane({
-          providerId: options.ctx.providerId,
-          api: options.api,
-          capabilities: options.capabilities,
-          redactor: options.redactor,
-          ...(options.ctx.redactorFor === undefined ? {} : { redactorFor: options.ctx.redactorFor }),
-          ...(options.pullHelperImage === undefined ? {} : { pullHelperImage: options.pullHelperImage }),
-          ...(options.volumeCreationLabels === undefined
-            ? {}
-            : { volumeCreationLabels: options.volumeCreationLabels }),
-          ...(options.endpointNamespace === undefined
-            ? {}
-            : { endpointNamespace: options.endpointNamespace }),
-        }),
+const makeProviderResources = (options: ProviderPlanStateOptions) => {
+  const store = () =>
+    makeResourceOwnershipStore(options.ctx.providerId, options.appliedPlanState, options.engineIdentity);
+  return {
+    removeOrphanedNetworks: (plan: AppPlan, previous: AppPlan | undefined) =>
+      removeOrphanedNetworks(plan, previous, {
+        ctx: options.ctx,
+        ...(options.api === undefined ? {} : { api: options.api }),
+        store: store(),
       }),
-});
+    cleanupOwnedResources: makeOwnedResourcesCleanup({
+      userDataRoot: options.userDataRoot,
+      checkAppliedState: (app) =>
+        options.appliedPlanState === undefined
+          ? Effect.void
+          : options.load(options.appliedPlanState, app).pipe(Effect.asVoid),
+      store: store(),
+      ctx: options.ctx,
+      ...(options.endpointNamespace === undefined ? {} : { endpointNamespace: options.endpointNamespace }),
+      ...(options.api === undefined ? {} : { api: options.api }),
+    }),
+    ...(options.api === undefined
+      ? {}
+      : {
+          dataPlane: makeProviderDataPlane({
+            providerId: options.ctx.providerId,
+            api: options.api,
+            capabilities: options.capabilities,
+            redactor: options.redactor,
+            ...(options.ctx.redactorFor === undefined ? {} : { redactorFor: options.ctx.redactorFor }),
+            ...(options.pullHelperImage === undefined ? {} : { pullHelperImage: options.pullHelperImage }),
+            ...(options.volumeCreationLabels === undefined
+              ? {}
+              : { volumeCreationLabels: options.volumeCreationLabels }),
+            ...(options.endpointNamespace === undefined
+              ? {}
+              : { endpointNamespace: options.endpointNamespace }),
+          }),
+        }),
+  };
+};
 
 export const bindResolvedProviderOps = (
   state: ReturnType<typeof makeProviderPlanState>,
