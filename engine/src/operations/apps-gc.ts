@@ -140,7 +140,6 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
           };
         if (record === undefined)
           return { outcome: "unchanged" as const, reason: "The recorded leftovers are already absent." };
-        // A root whose records name another engine is never cleaned up on this engine's silence.
         if (record.foreignEngines !== undefined && record.foreignEngines.length > 0) {
           const engines = record.foreignEngines
             .map(

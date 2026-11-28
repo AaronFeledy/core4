@@ -7,7 +7,7 @@ import type {
   ProviderPurgePreflight,
   ProviderPurgeResult,
 } from "@lando/sdk/plugins";
-import { AbsolutePath, AppId, type AppliedStateInventory, type EngineIdentity } from "@lando/sdk/schema";
+import type { AbsolutePath, AppId, AppliedStateInventory, EngineIdentity } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import type { AppliedPlanStoreError } from "./applied-state.ts";
 import { type DataRootPurgeOptions, preflightDataRootPurge } from "./data-root-purge.ts";
@@ -25,39 +25,33 @@ export type AppliedPlanRecords = {
   readonly remove: (state: PluginStateStore, appId: AppId) => Effect.Effect<void, AppliedPlanStoreError>;
 };
 
-/** One record purge found, with the internals it needs to forget it. */
-type RecordedClaim = Omit<ProviderPurgeClaim, "engine"> & {
+type UnidentifiedClaim = Omit<ProviderPurgeClaim, "id" | "engine" | "appRoots" | "kind"> & {
   readonly identity: EngineIdentity;
-  readonly appIds: readonly string[];
-  readonly planIds: readonly string[];
-};
+  readonly appRoot: AbsolutePath;
+} & ({ readonly kind: "inventory" } | { readonly kind: "applied-plan"; readonly planId: AppId });
 
-export const purgeClaimId = (identity: EngineIdentity): string => identity.fingerprint.slice(0, 12);
+type RecordedClaim = UnidentifiedClaim & { readonly id: string };
 
 /** Claims carry their engine, so an id never names two engines even after a truncation collision. */
-const withUniqueIds = (claims: ReadonlyArray<Omit<RecordedClaim, "id">>): RecordedClaim[] => {
-  const byFingerprint = new Map<string, Omit<RecordedClaim, "id">[]>();
-  for (const claim of claims) {
-    const entries = byFingerprint.get(claim.identity.fingerprint) ?? [];
-    entries.push(claim);
-    byFingerprint.set(claim.identity.fingerprint, entries);
-  }
+const withUniqueIds = (claims: readonly UnidentifiedClaim[]): RecordedClaim[] => {
+  const fingerprints = [...new Set(claims.map((claim) => claim.identity.fingerprint))];
   const ids = new Map<string, string>();
-  for (const fingerprint of byFingerprint.keys()) {
+  return claims.map((claim) => {
+    const { fingerprint } = claim.identity;
+    const cached = ids.get(fingerprint);
+    if (cached !== undefined) return { ...claim, id: cached };
     let length = 12;
     while (
       length < fingerprint.length &&
-      [...byFingerprint.keys()].some(
+      fingerprints.some(
         (other) => other !== fingerprint && other.slice(0, length) === fingerprint.slice(0, length),
       )
     )
       length += 4;
-    ids.set(fingerprint, fingerprint.slice(0, length));
-  }
-  return claims.map((claim) => ({
-    ...claim,
-    id: ids.get(claim.identity.fingerprint) ?? purgeClaimId(claim.identity),
-  }));
+    const id = fingerprint.slice(0, length);
+    ids.set(fingerprint, id);
+    return { ...claim, id };
+  });
 };
 
 const publicClaim = (claim: RecordedClaim): ProviderPurgeClaim => ({
@@ -65,22 +59,25 @@ const publicClaim = (claim: RecordedClaim): ProviderPurgeClaim => ({
   engine: claim.identity.fingerprint,
   endpoint: claim.endpoint,
   kind: claim.kind,
-  appRoots: claim.appRoots,
+  appRoots: [claim.appRoot],
   resources: claim.resources,
 });
 
 const claimList = (claims: ReadonlyArray<RecordedClaim>): string =>
-  claims
-    .map(
-      (claim) =>
-        `${claim.id} (${claim.endpoint}, ${claim.kind}${claim.appRoots.length === 0 ? "" : ` for ${claim.appRoots.join(", ")}`})`,
-    )
-    .join("; ");
+  claims.map((claim) => `${claim.id} (${claim.endpoint}, ${claim.kind} for ${claim.appRoot})`).join("; ");
 
-export const forgetCommand = (providerId: string, claims: ReadonlyArray<RecordedClaim>): string => {
+const forgetCommand = (claims: ReadonlyArray<RecordedClaim>): string => {
   const ids = [...new Set(claims.map((claim) => claim.id))];
   return `lando uninstall --purge --forget-engine ${ids.join(" --forget-engine ")}`;
 };
+
+// Applied plans also accept canonical endpoint matches; a replacement engine at the same
+// address cannot prove what happened to another engine's inventory.
+const verifiedAgainst = (claim: RecordedClaim, current: EngineIdentity | undefined): boolean =>
+  current !== undefined &&
+  (claim.kind === "applied-plan"
+    ? matchesEnginePlacement(claim.identity, current)
+    : claim.identity.fingerprint === current.fingerprint);
 
 const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* (
   providerId: string,
@@ -102,17 +99,16 @@ const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* 
   const waived = new Set(input.forgetEngines ?? []);
 
   const recorded = Effect.gen(function* () {
-    const claims: Omit<RecordedClaim, "id">[] = [];
+    const claims: UnidentifiedClaim[] = [];
     for (const plan of plans) {
       if (plan.engineIdentity === undefined) continue;
       claims.push({
         identity: plan.engineIdentity,
         endpoint: engineEndpointDisplay(plan.engineIdentity.endpoint),
         kind: "applied-plan",
-        appRoots: plan.identity?.appRoot === undefined ? [plan.root] : [plan.identity.appRoot],
+        appRoot: plan.identity?.appRoot ?? plan.root,
         resources: Object.keys(plan.services).length + plan.stores.length,
-        appIds: [String(plan.id)],
-        planIds: [String(plan.id)],
+        planId: plan.id,
       });
     }
     for (const summary of yield* listResourceOwnershipRecords(providerId, pluginRoot, state)) {
@@ -123,10 +119,8 @@ const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* 
           identity: group.engine,
           endpoint: engineEndpointDisplay(group.engine.endpoint),
           kind: "inventory",
-          appRoots: [summary.appRoot],
+          appRoot: summary.appRoot,
           resources: group.resources.length,
-          appIds: [...new Set(group.resources.map((resource) => String(resource.appId)))],
-          planIds: [],
         });
       }
     }
@@ -134,34 +128,32 @@ const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* 
   });
 
   const claims = yield* recorded;
-  // Applied plans follow #2843's placement rule; inventory groups match by fingerprint alone, because
-  // two engines can take turns behind one socket path.
-  const verified = (claim: RecordedClaim): boolean =>
-    selected !== undefined &&
-    (claim.kind === "applied-plan"
-      ? matchesEnginePlacement(claim.identity, selected)
-      : claim.identity.fingerprint === selected.fingerprint);
-  const unverified = claims.filter((claim) => !verified(claim));
+  const unverified = claims.filter((claim) => !verifiedAgainst(claim, selected)).map(publicClaim);
 
   const forget = Effect.fn("DataRootPurge.forgetEngines")(function* (targets: ReadonlyArray<RecordedClaim>) {
     const forgotten = new Map<string, ProviderPurgeForgottenEngine>();
     for (const claim of targets) {
-      const store = makeResourceOwnershipStore(providerId, state, claim.identity);
-      const resources =
-        claim.kind === "inventory"
-          ? yield* store.forgetEngine(AbsolutePath.make(claim.appRoots[0] ?? ""))
-          : yield* Effect.forEach(claim.planIds, (id) =>
-              inventory.remove(state, AppId.make(id)).pipe(
-                Effect.as([] as string[]),
-                mapFailures((cause) => failure(cause.message, cause.remediation)),
-              ),
-            ).pipe(Effect.map((removed) => removed.flat()));
+      let resources: readonly string[] = [];
+      switch (claim.kind) {
+        case "inventory":
+          resources = yield* makeResourceOwnershipStore(providerId, state, claim.identity).forgetEngine(
+            claim.appRoot,
+          );
+          break;
+        case "applied-plan":
+          yield* inventory
+            .remove(state, claim.planId)
+            .pipe(mapFailures((cause) => failure(cause.message, cause.remediation)));
+          break;
+        default:
+          claim satisfies never;
+      }
       const key = claim.identity.fingerprint;
       const existing = forgotten.get(key);
       forgotten.set(key, {
         engine: key,
         endpoint: claim.endpoint,
-        appRoots: [...new Set([...(existing?.appRoots ?? []), ...claim.appRoots])],
+        appRoots: [...new Set([...(existing?.appRoots ?? []), claim.appRoot])],
         resources: [...new Set([...(existing?.resources ?? []), ...resources])],
       });
     }
@@ -171,7 +163,7 @@ const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* 
   const blockedReason = (targets: ReadonlyArray<RecordedClaim>) =>
     `Purge cannot verify ${claims.length === 0 ? "the" : ""} recorded ${providerId} engines: ${claimList(targets)}.`;
   const blockedRemediation = (targets: ReadonlyArray<RecordedClaim>) =>
-    `Reconnect to ${[...new Set(targets.map((claim) => claim.endpoint))].join(", ")} and retry. If an engine is gone for good, run \`${forgetCommand(providerId, targets)}\` to forget its records; Lando then removes nothing from that engine.`;
+    `Reconnect to ${[...new Set(targets.map((claim) => claim.endpoint))].join(", ")} and retry. If an engine is gone for good, run \`${forgetCommand(targets)}\` to forget its records; Lando then removes nothing from that engine.`;
 
   /**
    * Prove again at execution: the connection may have moved since the plan was built, and an id the
@@ -199,12 +191,6 @@ const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* 
       ...(forgotten.length === 0 ? {} : { forgotten }),
     } satisfies ProviderPurgeResult;
   });
-  const verifiedAgainst = (claim: RecordedClaim, current: EngineIdentity | undefined): boolean =>
-    current !== undefined &&
-    (claim.kind === "applied-plan"
-      ? matchesEnginePlacement(claim.identity, current)
-      : claim.identity.fingerprint === current.fingerprint);
-
   if (observation.kind === "skipped") {
     if (claims.length === 0) {
       if ((yield* listResourceOwnershipRecords(providerId, pluginRoot, state)).length === 0)
@@ -216,7 +202,7 @@ const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* 
     }
     return {
       ...observation,
-      ...(unverified.length === 0 ? {} : { unverifiedClaims: unverified.map(publicClaim) }),
+      ...(unverified.length === 0 ? {} : { unverifiedClaims: unverified }),
       sweep: () =>
         recordSweep(() =>
           Effect.succeed({
@@ -231,7 +217,7 @@ const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* 
   }
   return {
     ...observation,
-    ...(unverified.length === 0 ? {} : { unverifiedClaims: unverified.map(publicClaim) }),
+    ...(unverified.length === 0 ? {} : { unverifiedClaims: unverified }),
     sweep: () => recordSweep(observation.sweep),
   };
 });
@@ -258,7 +244,3 @@ export const preflightRecordedPurge = Effect.fn("DataRootPurge.preflightRecorded
   );
   return yield* guardPurgePlacement(ctx.providerId, input, inventory, found, identity);
 });
-
-export type { RecordedClaim };
-export const recordedClaims = (claims: ReadonlyArray<RecordedClaim>): ReadonlyArray<ProviderPurgeClaim> =>
-  claims.map(publicClaim);

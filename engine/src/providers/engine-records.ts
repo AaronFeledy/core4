@@ -110,15 +110,13 @@ export const rootRecordEvidence = (input: {
       holdings.map((entry): [string, EngineIdentity] => [entry.engine.fingerprint, entry.engine]),
     ).values(),
   ];
-  const matchesPlan = (engine: EngineIdentity) =>
-    current !== undefined && matchesEnginePlacement(engine, current);
-  const matchesGroup = (engine: EngineIdentity) =>
-    current !== undefined && engine.fingerprint === current.fingerprint;
   if (!runtimeObserved) return { kind: "unavailable", reason: "runtime", recorded, foreign: [] };
   if (current === undefined)
     return recorded.length === 0
       ? { kind: "observed", foreign: [] }
       : { kind: "unavailable", reason: "identity", recorded, foreign: [] };
+  const matchesPlan = (engine: EngineIdentity) => matchesEnginePlacement(engine, current);
+  const matchesGroup = (engine: EngineIdentity) => engine.fingerprint === current.fingerprint;
   const foreign = holdings.filter((entry) =>
     entry.kind === "applied-plan" ? !matchesPlan(entry.engine) : !matchesGroup(entry.engine),
   );
@@ -133,10 +131,7 @@ export const rootRecordEvidence = (input: {
 
 /** The endpoints and record kinds a refusal or a report names for the engines that still hold a root. */
 export const recordedEngineSummary = (foreign: ReadonlyArray<RecordedEngineHolding>): string =>
-  foreign
-    .map((entry) => `${entry.engine.endpoint} (${entry.kind})`)
-    .filter((entry, index, all) => all.indexOf(entry) === index)
-    .join(", ");
+  [...new Set(foreign.map((entry) => `${entry.engine.endpoint} (${entry.kind})`))].join(", ");
 
 export const makeEngineRecords = (input: {
   readonly providers: Effect.Effect<

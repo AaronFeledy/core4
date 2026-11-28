@@ -12,12 +12,11 @@ import { makeStateStore } from "@lando/state-store/service";
 import { Effect } from "effect";
 import type { AdoptionReceipt, DataRootOwnershipContext } from "./data-root-ownership.ts";
 import {
-  inventoryAdoptions,
   makeResourceOwnershipStore,
   ownershipFailure,
   resourceOwnershipSummary,
 } from "./resource-ownership.ts";
-import { RESOURCE_OWNERSHIP_NAMESPACE } from "./resource-ownership-inventory.ts";
+import { RESOURCE_OWNERSHIP_NAMESPACE, inventoryAdoptions } from "./resource-ownership-inventory.ts";
 
 const inventoryDir = (pluginStateRoot: string) => join(pluginStateRoot, RESOURCE_OWNERSHIP_NAMESPACE);
 
@@ -93,7 +92,7 @@ export const readDataRootAdoptionReceipts = Effect.fn("ResourceOwnership.readDat
     const receipts: AdoptionReceipt[] = [];
     for (const record of records) {
       const inventory = yield* store.loadRecord(record);
-      for (const batch of inventory === undefined ? [] : inventoryAdoptions(inventory)) {
+      for (const batch of inventoryAdoptions(inventory)) {
         if (batch.dataRoot === dataRoot) receipts.push(...batch.receipts);
       }
     }

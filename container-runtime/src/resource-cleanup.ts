@@ -13,7 +13,6 @@ import { DateTime, Effect, Option, Schema } from "effect";
 import { removeRuntimeContainer } from "./container-removal.ts";
 import { dataRootRefusal, decideDataRootOwnership } from "./data-root-ownership.ts";
 import type { EngineHttpRequest, EngineHttpResponse, ProviderErrorContext } from "./engine-api.ts";
-import { foreignEngineDiagnosis } from "./engine-identity.ts";
 import { planInventoryVolumeDeletions } from "./inventory-volume-deletions.ts";
 import {
   Observations,
@@ -21,17 +20,10 @@ import {
   privateNetworkLabels,
   serviceContainerOwnershipProblem,
 } from "./native-ownership.ts";
-import {
-  type OwnedResource,
-  type makeResourceOwnershipStore,
-  ownershipFailure,
-} from "./resource-ownership.ts";
-import {
-  PlanfulVolumeCoverage,
-  type SkippedVolume,
-  deleteVolumeSnapshot,
-  protectedSkip,
-} from "./teardown-volumes.ts";
+import { checkCleanupPlacement } from "./resource-cleanup-placement.ts";
+import type { makeResourceOwnershipStore } from "./resource-ownership.ts";
+import { ownershipFailure } from "./resource-ownership-inventory.ts";
+import { PlanfulVolumeCoverage, deleteVolumeSnapshot, protectedSkip } from "./teardown-volumes.ts";
 
 export { privateNetworkLabels } from "./native-ownership.ts";
 
@@ -54,60 +46,16 @@ export const makeOwnedResourcesCleanup = (input: {
     const inventory = yield* input.store.loadOwned(root);
     const foreign = yield* input.store.loadForeign(root);
     const receipts = inventory?.adoptions.flatMap((batch) => batch.receipts) ?? [];
-    const requested = (resource: OwnedResource) =>
-      options.appIds === undefined || options.appIds.includes(resource.appId);
-    const selectedResources = (resources: ReadonlyArray<OwnedResource>) => resources.filter(requested);
-    const foreignHoldings = foreign.flatMap((group) =>
-      (group.engine === undefined ? [] : group.resources).filter(requested).map((resource) => ({
-        engine: group.engine as NonNullable<typeof group.engine>,
-        resource,
-      })),
-    );
-    // A group another engine holds is never inspected, deleted, or retired here. When it holds every
-    // selected member, this command cannot do its job at all and says so before its first request.
-    if (selectedResources(inventory?.resources ?? []).length === 0 && foreignHoldings.length > 0) {
-      const [first] = foreignHoldings;
-      const diagnosis = foreignEngineDiagnosis({
-        providerId: input.ctx.providerId,
-        recorded: first?.engine ?? { fingerprint: "unknown", endpoint: "unknown" },
-        current: input.store.identity,
-        forget: `Run \`lando destroy --provider=${input.ctx.providerId} --yes\` to forget Lando's records without removing anything from that engine.`,
-      });
-      return yield* new ProviderUnavailableError({
-        providerId: input.ctx.providerId,
-        operation: "resource-ownership",
-        message: diagnosis.message,
-        remediation: diagnosis.remediation,
-        details: {
-          reason: "foreign-engine",
-          root,
-          endpoint: first?.engine.endpoint ?? "unknown",
-          engine: first?.engine.fingerprint ?? "unknown",
-          ...(input.store.identity === undefined
-            ? {}
-            : {
-                currentEndpoint: input.store.identity.endpoint,
-                currentEngine: input.store.identity.fingerprint,
-              }),
-        },
-      });
-    }
+    const skipped = checkCleanupPlacement({
+      root,
+      providerId: input.ctx.providerId,
+      current: input.store.identity,
+      appIds: options.appIds,
+      owned: inventory?.resources ?? [],
+      foreign,
+    });
+    if (skipped instanceof ProviderUnavailableError) return yield* skipped;
     const servicesRemoved: ServiceName[] = [];
-    const skipped: SkippedVolume[] = [];
-    for (const { engine: recorded, resource } of foreignHoldings) {
-      const diagnosis = foreignEngineDiagnosis({
-        providerId: input.ctx.providerId,
-        recorded,
-        current: input.store.identity,
-        forget: `Run \`lando destroy --provider=${input.ctx.providerId} --yes\` to forget Lando's records for ${resource.nativeName} without removing it from that engine.`,
-      });
-      skipped.push({
-        appId: resource.appId,
-        resource: resource.nativeName,
-        reason: diagnosis.message,
-        remediation: diagnosis.remediation,
-      });
-    }
     const events = yield* Effect.serviceOption(EventService);
     let networksRemoved = 0;
     const coverage = yield* PlanfulVolumeCoverage;

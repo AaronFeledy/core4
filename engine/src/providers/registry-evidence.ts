@@ -19,15 +19,8 @@ export const makeAppliedStateProvider = Effect.fnUntraced(function* (
   const { contribution, context } = descriptor;
   const resourceOwnership = contribution.resourceOwnership;
   const runtime = yield* Effect.cached(services.makeProvider(descriptor));
-  // The store is the only inventory reader, so an engine never interprets a record twice.
   const store = makeResourceOwnershipStore(id, context.stateStore);
-  const engineIdentity = runtime.pipe(
-    Effect.flatMap((provider) =>
-      provider.engineIdentity === undefined
-        ? Effect.succeed(undefined)
-        : Effect.succeed(provider.engineIdentity),
-    ),
-  );
+  const engineIdentity = runtime.pipe(Effect.map((provider) => provider.engineIdentity));
   return {
     id,
     readEngineIdentity: engineIdentity,

@@ -173,7 +173,6 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
     [...groups.entries()].sort(([a], [b]) => a.localeCompare(b)),
     Effect.fnUntraced(function* ([root, group]) {
       if (yield* fs.exists(root).pipe(Effect.catch(() => Effect.succeed(true)))) return [];
-      // A record naming another engine, or one this engine cannot check, is never absence here.
       const foreignEngines: (typeof ForeignEngineHolding.Type)[] = [];
       let recordObserved = group.runtimeObserved;
       if (placement !== undefined) {

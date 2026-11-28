@@ -1338,7 +1338,6 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
       ),
     );
     const claims = built.resourceCleanup?.claims ?? [];
-    // A dry run lists the claims; only an execution refuses for them.
     if (!dryRun) yield* validateForgetEngines(claims, forgetEngines, mode);
     return {
       dryRun,

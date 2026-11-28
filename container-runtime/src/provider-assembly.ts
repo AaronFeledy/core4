@@ -29,9 +29,13 @@ import { makeResourceOwnershipStore } from "./resource-ownership.ts";
 import { bringDownObservedContainer } from "./service-lifecycle.ts";
 
 export { makeOwnedResourcesCleanup } from "./resource-cleanup.ts";
-export type { ForeignRecordRelease, InventoryGroup } from "./resource-ownership.ts";
-export { inventoryAdoptions, makeResourceOwnershipStore } from "./resource-ownership.ts";
-export { inventoryResources } from "./resource-ownership-inventory.ts";
+export { makeResourceOwnershipStore } from "./resource-ownership.ts";
+export type { ForeignRecordRelease } from "./resource-ownership-groups.ts";
+export {
+  type InventoryGroup,
+  inventoryAdoptions,
+  inventoryResources,
+} from "./resource-ownership-inventory.ts";
 export { hasResourceOwnershipRecords, listResourceOwnershipRecords } from "./resource-ownership-records.ts";
 export { PlanfulVolumeCoverage } from "./teardown-volumes.ts";
 export const hasExactVolumeTeardown = (provider: object): boolean =>

@@ -31,30 +31,26 @@ export interface OwnedCleanupDecision {
   readonly forgetForeign: true;
 }
 
-/** The resources another engine holds for the app ids this cleanup was asked about. */
-const foreignHoldings = Effect.fnUntraced(function* (input: {
+const foreignOnlyPlacement = Effect.fnUntraced(function* (input: {
   readonly providerId: ProviderId;
   readonly root: AbsolutePath;
   readonly appIds: ReadonlyArray<AppId>;
   readonly current: EngineIdentity | undefined;
 }) {
-  const records = yield* Effect.serviceOption(EngineRecords);
-  // Without a connected identity nothing can be proven foreign, so every guard fails open.
-  if (input.current === undefined || Option.isNone(records)) return undefined;
-  const groups = yield* records.value.groups(input.providerId, input.root);
+  const { current } = input;
+  const service = yield* Effect.serviceOption(EngineRecords);
+  if (current === undefined || Option.isNone(service)) return undefined;
+  const records = service.value;
+  const groups = yield* records.groups(input.providerId, input.root);
   if (groups === undefined) return undefined;
-  const selected = new Set(input.appIds.map(String));
-  const mine = (resource: { readonly appId: AppId }) => selected.has(String(resource.appId));
-  const owned = groups
-    .filter((group) => group.engine === undefined || group.engine.fingerprint === input.current?.fingerprint)
-    .flatMap((group) => group.resources)
-    .filter(mine);
-  const foreign = groups
-    .filter((group) => group.engine !== undefined && group.engine.fingerprint !== input.current?.fingerprint)
-    .map((group) => ({ engine: group.engine, resources: group.resources.filter(mine) }))
-    .filter((group) => group.resources.length > 0);
-  if (owned.length > 0 || foreign.length === 0) return undefined;
-  return foreign;
+  const selected = new Set(input.appIds);
+  let recorded: EngineIdentity | undefined;
+  for (const { engine, resources } of groups) {
+    if (!resources.some((resource) => selected.has(resource.appId))) continue;
+    if (engine === undefined || engine.fingerprint === current.fingerprint) return undefined;
+    recorded ??= engine;
+  }
+  return recorded === undefined ? undefined : { recorded, current, records };
 });
 
 const forgottenWarning = (input: {
@@ -94,23 +90,21 @@ export const prepareOwnedResourceCleanupFrom = Effect.fnUntraced(function* (
   decision?: OwnedCleanupDecision,
 ) {
   const registry = yield* RuntimeProviderRegistry;
-  const records = yield* Effect.serviceOption(EngineRecords);
   const providers = yield* Effect.forEach(ownership, (hints) =>
     Effect.gen(function* () {
       const provider = yield* registry.select(hints.providerId);
-      const foreign = yield* foreignHoldings({
+      const foreign = yield* foreignOnlyPlacement({
         providerId: hints.providerId,
         root,
         appIds: hints.appIds,
         current: provider.engineIdentity,
       });
       if (foreign !== undefined) {
-        const [first] = foreign;
-        const recorded = first?.engine ?? { fingerprint: "unknown", endpoint: "unknown" };
+        const { recorded, current, records } = foreign;
         const diagnosis = foreignEngineDiagnosis({
           providerId: String(hints.providerId),
           recorded,
-          current: provider.engineIdentity,
+          current,
           forget: `Run \`lando destroy --provider=${hints.providerId} --yes\` to forget Lando's records without removing anything from that engine.`,
         });
         if (decision?.forgetForeign !== true)
@@ -125,17 +119,12 @@ export const prepareOwnedResourceCleanupFrom = Effect.fnUntraced(function* (
                 root: String(root),
                 endpoint: recorded.endpoint,
                 engine: recorded.fingerprint,
-                ...(provider.engineIdentity === undefined
-                  ? {}
-                  : {
-                      currentEndpoint: provider.engineIdentity.endpoint,
-                      currentEngine: provider.engineIdentity.fingerprint,
-                    }),
+                currentEndpoint: current.endpoint,
+                currentEngine: current.fingerprint,
               },
             }),
           );
-        if (Option.isNone(records)) return undefined;
-        const forgotten = yield* records.value.forget({
+        const forgotten = yield* records.forget({
           providerId: hints.providerId,
           root,
           appIds: hints.appIds,

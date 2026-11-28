@@ -122,10 +122,8 @@ test("cleanup acts on the connected engine and reports another engine's holdings
   await Effect.runPromise(storeFor(engineB).prepare(plan("app")));
   const calls: EngineHttpRequest[] = [];
   const result = await Effect.runPromise(cleanupWith(storeFor(engineB), calls)(root, { volumes: true }));
-  // The connected engine's container was verified and removed; the other engine's was never touched.
   expect(result.servicesRemoved).toEqual([ServiceName.make("web")]);
   const skipped = result.skipped ?? [];
-  // Both of the other engine's records are listed, never inspected.
   expect(skipped.map((entry) => entry.resource).sort()).toEqual(["lando-app", "lando-app--web"]);
   for (const entry of skipped) {
     expect(entry.reason).toContain(engineEndpointDisplay(engineA.endpoint));
@@ -135,11 +133,11 @@ test("cleanup acts on the connected engine and reports another engine's holdings
   expect(calls.filter((call) => call.method === "DELETE")).toHaveLength(1);
 });
 
-test("an unattributed inventory keeps today's cleanup behavior", async () => {
+test("cleanup without engine identity removes unattributed resources", async () => {
   const { storeFor } = await fixture();
   const calls: EngineHttpRequest[] = [];
-  // A provider with no identity writes and acts on the unattributed group.
   await Effect.runPromise(storeFor(undefined).prepare(plan("app")));
   const result = await Effect.runPromise(cleanupWith(storeFor(undefined), calls)(root, { volumes: true }));
+  expect(result.servicesRemoved).toEqual([ServiceName.make("web")]);
   expect(result.skipped ?? []).toEqual([]);
 });

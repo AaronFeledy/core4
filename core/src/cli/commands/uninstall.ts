@@ -30,22 +30,6 @@ const uninstallSubtitle = (result: UninstallResult): string => {
   return `complete · ${result.mode}`;
 };
 
-const forgottenLines = (result: UninstallResult): ReadonlyArray<string> =>
-  (result.forgottenEngines ?? []).map((engine) => {
-    const roots = engine.appRoots.length === 0 ? "" : ` for ${engine.appRoots.join(", ")}`;
-    const left =
-      engine.resources.length === 0
-        ? "Lando removed nothing from that engine."
-        : `Lando removed nothing from that engine; these resources may remain: ${engine.resources.join(", ")}.`;
-    return `forgot Lando's records of ${engine.endpoint} (${engine.engine.slice(0, 12)})${roots}. ${left}`;
-  });
-
-const claimLines = (result: UninstallResult): ReadonlyArray<string> =>
-  (result.unverifiedEngines ?? []).map((claim) => {
-    const roots = claim.appRoots.length === 0 ? "" : ` for ${claim.appRoots.join(", ")}`;
-    return `engine ${claim.id} at ${claim.endpoint} (${claim.kind}${roots}): ${claim.resources} recorded resource${claim.resources === 1 ? "" : "s"} cannot be verified from here.`;
-  });
-
 const uninstallNextSteps = (result: UninstallResult): ReadonlyArray<string> => {
   if (result.refused) return ["Rerun `lando uninstall --yes` after reviewing this plan."];
   if (result.dryRun)
@@ -81,36 +65,20 @@ export const buildUninstallSummary = (result: UninstallResult): SummaryDocument 
         };
       }),
     },
-  ],
-  ...(result.unverifiedEngines === undefined || result.unverifiedEngines.length === 0
-    ? {}
-    : {
-        sections: [
-          {
-            title: "targets",
-            rows: result.steps.map((step) => {
-              const outcome = step.outcome === undefined ? "" : ` [${step.outcome}]`;
-              const detail = step.error === undefined ? step.detail : `${step.detail} Error: ${step.error}.`;
-              return {
-                label: step.label,
-                tone: uninstallStepTone(step),
-                value: `${statusLabel(step.status)}${outcome}`,
-                detail,
-                fields: [{ label: "target", value: step.target }],
-              };
-            }),
-          },
+    ...(result.unverifiedEngines === undefined || result.unverifiedEngines.length === 0
+      ? []
+      : [
           {
             title: "unverified engines",
-            rows: (result.unverifiedEngines ?? []).map((claim) => ({
+            rows: result.unverifiedEngines.map((claim) => ({
               label: claim.id,
               tone: "warn" as const,
               value: claim.endpoint,
               detail: `${claim.kind}${claim.appRoots.length === 0 ? "" : ` for ${claim.appRoots.join(", ")}`}: ${claim.resources} recorded resource${claim.resources === 1 ? "" : "s"} cannot be verified from here.`,
             })),
           },
-        ],
-      }),
+        ]),
+  ],
   nextSteps: [...uninstallNextSteps(result)],
   footer: `${result.steps.length} targets · mode ${result.mode}`,
 });

@@ -432,7 +432,6 @@ const collectEvidence = Effect.fn("RuntimeProviderRegistry.collectEvidence")(fun
     });
     const groups = candidates.filter((group) => !isProtected(group.providerId, group.appId));
     if (!teardown) {
-      // A provider whose records for this root name another engine is not evidence of absence.
       const placements = yield* Effect.forEach(observedProviders, (provider, index) =>
         providerRecordEvidence(provider, lookupRoot, evidence[index]?.runtimeObserved === true, plans),
       );

@@ -122,7 +122,6 @@ export const globalStatus = Effect.fn("GlobalApp.status")(function* (options: Gl
         );
   const online = availability?._tag === "Success" && availability.success === "running";
   const idle = availability?._tag === "Success" && availability.success === "idle";
-  // Records that name another engine make this engine's silence no evidence of absence.
   const records = yield* Effect.serviceOption(EngineRecords);
   const recorded =
     provider === undefined || Option.isNone(records)

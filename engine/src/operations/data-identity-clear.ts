@@ -49,14 +49,12 @@ const remainingDataVolumesForRoot = Effect.fnUntraced(function* (root: AbsoluteP
     const snapshots = yield* registry.observeRuntime;
     if (snapshots.length === 0) names.add("unobserved:providers");
     for (const snapshot of snapshots) {
-      // A record on another engine is not evidence this folder's data is gone, so the record stays.
-      const placement =
-        Option.isSome(records) && records.value.observe !== undefined
-          ? yield* records.value.observe.pipe(
-              Effect.flatMap((observed) => observed.placement(snapshot.providerId, root)),
-              Effect.catch(() => Effect.succeed(undefined)),
-            )
-          : undefined;
+      const placement = Option.isSome(records)
+        ? yield* records.value.observe.pipe(
+            Effect.flatMap((observed) => observed.placement(snapshot.providerId, root)),
+            Effect.catch(() => Effect.succeed(undefined)),
+          )
+        : undefined;
       if (placement !== undefined && (placement.kind !== "observed" || placement.foreign.length > 0))
         names.add(`unobserved:${snapshot.providerId}`);
       // Lando inventories every volume before creating it, so a provider whose runtime cannot be

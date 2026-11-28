@@ -103,62 +103,13 @@ export const ResourceOwnershipInventory = Schema.Struct({
 });
 export type ResourceInventory = typeof ResourceOwnershipInventory.Type;
 
-/** The version 1-3 envelope: one flat resource and adoption list with no engine attribution. */
-const LegacyResourceInventory = Schema.Struct({
-  appRoot: AbsolutePath,
-  ownerKey: Schema.String,
-  providerId: ProviderId,
-  appIds: Schema.Array(AppId),
-  resources: Schema.Array(OwnedResource),
-  adoptions: Schema.optionalKey(Schema.Array(AdoptionBatch)),
-});
-
 export const groupIsEmpty = (group: InventoryGroup): boolean =>
   group.resources.length === 0 && (group.adoptions?.length ?? 0) === 0;
 
-/** Flattens every group, so a reader that acts on the whole inventory sees each member once. */
 export const inventoryResources = (inventory: ResourceInventory | undefined): OwnedResource[] =>
   inventory?.groups.flatMap((group) => group.resources) ?? [];
 export const inventoryAdoptions = (inventory: ResourceInventory | undefined): AdoptionBatch[] =>
   inventory?.groups.flatMap((group) => group.adoptions ?? []) ?? [];
-
-/** One group is the engine that answered, or the unattributed one; every other group is foreign. */
-export const groupBelongsToEngine = (group: InventoryGroup, engine: EngineIdentity | undefined): boolean =>
-  group.engine === undefined || (engine !== undefined && group.engine.fingerprint === engine.fingerprint);
-
-/** The records a run may act on: the group it is connected to plus the unattributed group. */
-export const ownedGroups = (
-  inventory: ResourceInventory,
-  engine: EngineIdentity | undefined,
-): InventoryGroup[] => inventory.groups.filter((group) => groupBelongsToEngine(group, engine));
-
-/** The groups this run cannot attribute to its own engine. */
-export const foreignGroups = (
-  inventory: ResourceInventory,
-  engine: EngineIdentity | undefined,
-): InventoryGroup[] =>
-  engine === undefined
-    ? // With no connected identity nothing can be proven foreign.
-      []
-    : inventory.groups.filter(
-        (group) => group.engine !== undefined && group.engine.fingerprint !== engine.fingerprint,
-      );
-
-/** A v1-v3 file holds one flat list no engine authored, so it becomes one unattributed group. */
-export const migrateLegacyInventory = (raw: unknown): ResourceInventory => {
-  const legacy = Schema.decodeUnknownSync(LegacyResourceInventory)(raw);
-  const group: InventoryGroup = {
-    resources: legacy.resources,
-    ...(legacy.adoptions === undefined ? {} : { adoptions: legacy.adoptions }),
-  };
-  return {
-    appRoot: legacy.appRoot,
-    ownerKey: legacy.ownerKey,
-    providerId: legacy.providerId,
-    appIds: legacy.appIds,
-    groups: groupIsEmpty(group) ? [] : [group],
-  };
-};
 
 const OWNERSHIP_REMEDIATION = "Repair the provider plugin state and retry cleanup before starting this app.";
 
