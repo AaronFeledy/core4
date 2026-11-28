@@ -52,7 +52,7 @@ See [Pick a container provider](./provider-selection.mdx).
 
 ## Fix commands that fail with crun 1.31
 
-Rootless Podman before 6.2.1 cannot run commands inside containers when its OCI runtime is crun 1.31 or later and its service runs under your systemd user manager, as the usual `podman.socket` setup does ([containers/crun#2466](https://github.com/containers/crun/issues/2466)). `lando exec`, tooling commands, and build steps all fail, and Podman prints:
+Rootless Podman before 6.2.1 cannot run commands inside containers when its OCI runtime is crun 1.31 or later and its service inherits a raised `oom_score_adj`, as it does under your systemd user manager with the usual `podman.socket` setup ([containers/crun#2466](https://github.com/containers/crun/issues/2466)). `lando exec`, tooling commands, and build steps all fail, and Podman prints:
 
 ```text
 Error: crun: write to `/proc/self/oom_score_adj`: Permission denied: OCI permission denied

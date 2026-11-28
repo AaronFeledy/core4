@@ -729,7 +729,7 @@ const assembleRuntimeProvider = (
           });
           return {
             serverVersion,
-            advisory: crunExecAdvisory(info),
+            crunAdvisory: crunExecAdvisory(info),
             engineIdentity: podmanEngineIdentity(info, endpoint),
             capabilities: {
               ...capabilities,
@@ -764,7 +764,7 @@ const assembleRuntimeProvider = (
     yield* conflictCheck;
     const {
       serverVersion,
-      advisory,
+      crunAdvisory,
       capabilities: resolvedCapabilities,
       logSourceBinding,
       engineIdentity,
@@ -772,6 +772,7 @@ const assembleRuntimeProvider = (
     const execHelper = {
       resolveContainerHelper: options.resolveContainerHelper,
       helperTarget: resolvedCapabilities.hostProxy?.containerTargets[0],
+      ...(crunAdvisory === undefined ? {} : { crunExecDenied: true }),
     };
     const agentBridge = yield* resolvePodmanAgentBridge({ ...options, platform });
     const planState = makeProviderPlanState({
@@ -849,7 +850,7 @@ const assembleRuntimeProvider = (
       platform,
       runtimeIdentity: endpoint,
       ...(engineIdentity === undefined ? {} : { engineIdentity }),
-      ...(advisory === undefined ? {} : { advisories: [advisory] }),
+      ...(crunAdvisory === undefined ? {} : { advisories: [crunAdvisory] }),
       capabilities: {
         ...resolvedCapabilities,
         ...(agentBridge === undefined ? {} : { agentSocket: { delivery: "guest-bridge" } }),

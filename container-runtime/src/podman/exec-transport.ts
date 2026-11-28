@@ -86,6 +86,8 @@ export interface ExecOptions {
   readonly onExecStarted?: () => void;
   /** Private control-channel validation; validated bytes are consumed, never emitted as output. */
   readonly validateAttach?: { readonly feed: (bytes: Uint8Array) => void; readonly end: () => void };
+  /** The engine is known to fail execs with crun's oom_score_adj denial (`LANDO_CRUN_EXEC_DENIED`). */
+  readonly crunExecDenied?: boolean;
 }
 
 interface ExecSession {
@@ -538,8 +540,10 @@ export const execStream = (
         let responseHeadArrived = false;
         let recoveredExitCode: number | undefined;
         let pendingDiagnostic: { readonly kind: "stderr"; readonly chunk: Uint8Array } | undefined;
-        // When the runtime cannot start the command, its error is the first output Podman writes.
-        let firstOutputIsCrunDenial: boolean | undefined;
+        // When crun cannot start the command, its error is the first output Podman writes. Only an
+        // engine known to deny execs is checked, so command output elsewhere is never reinterpreted.
+        let firstOutputIsCrunDenial: boolean | undefined =
+          options.crunExecDenied === true ? undefined : false;
         let signalResponseStarted: () => void = () => undefined;
         const responseStarted = new Promise<void>((resolve) => {
           signalResponseStarted = resolve;

@@ -345,7 +345,7 @@ export const doctor = Effect.fn("Doctor.collect")(
       ...withSelfFindings(
         [
           diagnosis.check,
-          ...providerAdvisoryChecks(provider.advisories),
+          ...providerAdvisoryChecks(provider.advisories, redact),
           ...(artifactRefresh === undefined ? [] : [artifactRefresh]),
           ...pluginChecks,
           ...setupReadinessChecks,

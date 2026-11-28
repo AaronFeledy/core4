@@ -104,11 +104,17 @@ const execApi = (input: {
   return api;
 };
 
-const run = (api: EngineHttpApi, command: CommandSpec) =>
-  Effect.runPromise(exec(plan, target, command, { api, ctx }));
+// The provider sets this when its engine is the rootless Podman and crun pair that denies execs.
+const deniedEngine = { ctx, crunExecDenied: true } as const;
+
+const run = (
+  api: EngineHttpApi,
+  command: CommandSpec,
+  options: { readonly crunExecDenied?: boolean } = deniedEngine,
+) => Effect.runPromise(exec(plan, target, command, { api, ctx, ...options }));
 
 const runFailure = (api: EngineHttpApi, command: CommandSpec) =>
-  Effect.runPromise(exec(plan, target, command, { api, ctx }).pipe(Effect.flip));
+  Effect.runPromise(exec(plan, target, command, { api, ...deniedEngine }).pipe(Effect.flip));
 
 const expectCrunDenial = (error: unknown) => {
   expect(error).toBeInstanceOf(ServiceExecError);
@@ -137,10 +143,13 @@ describe("exec when crun cannot lower the exec process's oom_score_adj", () => {
     const stderr: string[] = [];
 
     const error = await Effect.runPromise(
-      Stream.runForEach(execStream(plan, target, { command: ["echo", "hi"] }, { api, ctx }), (chunk) =>
-        Effect.sync(() => {
-          if ("kind" in chunk && chunk.kind === "stderr") stderr.push(new TextDecoder().decode(chunk.chunk));
-        }),
+      Stream.runForEach(
+        execStream(plan, target, { command: ["echo", "hi"] }, { api, ...deniedEngine }),
+        (chunk) =>
+          Effect.sync(() => {
+            if ("kind" in chunk && chunk.kind === "stderr")
+              stderr.push(new TextDecoder().decode(chunk.chunk));
+          }),
       ).pipe(Effect.scoped, Effect.flip),
     );
 
@@ -195,6 +204,19 @@ describe("exec when crun cannot lower the exec process's oom_score_adj", () => {
       exitCode: 1,
       stdout: "",
       stderr: CRUN_DENIAL,
+    });
+  });
+
+  test("leaves the same output alone on an engine not known to deny execs", async () => {
+    const api = execApi({
+      output: [attachFrame(2, CRUN_DENIAL), attachFrame(2, ATTACH_RESET)],
+      exitCode: 126,
+    });
+
+    expect(await run(api, { command: ["sh", "-c", "replay-log"] }, {})).toEqual({
+      exitCode: 126,
+      stdout: "",
+      stderr: CRUN_DENIAL + ATTACH_RESET,
     });
   });
 });

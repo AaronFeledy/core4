@@ -183,12 +183,12 @@ describe("meta:doctor command", () => {
     expect(result.provider?.kind).toBe("user-installed");
   });
 
-  test("reports a provider advisory as a warning with its code, context, and remediation", async () => {
+  test("reports a provider advisory as a warning whose context cannot replace its message or code", async () => {
     const advisory = {
       code: "LANDO_TEST_ENGINE_ADVISORY",
       message: "This engine cannot run commands in containers.",
       remediation: "Upgrade the engine.",
-      context: { engineVersion: "1.0.0" },
+      context: { engineVersion: "1.0.0", message: "spoofed", code: "LANDO_SPOOFED" },
     };
     const provider = {
       ...TestRuntimeProvider,

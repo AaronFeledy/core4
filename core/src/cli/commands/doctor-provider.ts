@@ -87,16 +87,27 @@ export const providerUnavailableCheck = (input: {
 
 export const providerAdvisoryChecks = (
   advisories: ReadonlyArray<CommandWarning> | undefined,
+  redact: (value: string) => string,
 ): ReadonlyArray<DoctorFinding> =>
-  (advisories ?? []).map((advisory) => ({
+  (advisories ?? []).map(({ code, message, remediation, context = {} }) => ({
     name: "provider-advisory",
-    subject: advisory.code,
+    subject: redact(code),
     status: "warn",
     severity: "warn",
-    // The default text report shows context, not runtimeStatus.
-    context: { message: advisory.message, ...advisory.context, code: advisory.code },
+    // The default text report shows context, not runtimeStatus. `message` and `code` are reserved.
+    context: {
+      message: redactDoctorMessage(message, redact),
+      ...Object.fromEntries(
+        Object.entries(context)
+          .filter(([key]) => key !== "message" && key !== "code")
+          .map(([key, value]) => [key, redact(value)]),
+      ),
+      code: redact(code),
+    },
     solutions:
-      advisory.remediation === undefined ? [] : [{ kind: "manual", description: advisory.remediation }],
+      remediation === undefined
+        ? []
+        : [{ kind: "manual", description: redactDoctorMessage(remediation, redact) }],
   }));
 
 interface PrimaryProviderDiagnosis {

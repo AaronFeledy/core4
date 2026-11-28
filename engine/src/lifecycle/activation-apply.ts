@@ -6,7 +6,7 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
-import { publishCommandWarnings, recordCommandWarning } from "../landofile/command-warnings.ts";
+import { publishCommandWarnings, recordCommandWarningOnce } from "../landofile/command-warnings.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import { makeActivationCredentialWorker } from "./activation-credentials.ts";
 import { HostMountPoints, prepareHostMountPoints } from "./host-mount-points.ts";
@@ -45,13 +45,17 @@ export interface ActivationApply<E, R> {
   readonly credentialPlan?: AppPlan;
 }
 
-// A host with no event channel still records warnings for machine output.
+// A host with no event channel still records warnings for machine output. A warning that cannot
+// be printed never fails the activation it describes.
 const reportWarnings = Effect.fnUntraced(function* (warnings: ReadonlyArray<CommandWarning>) {
   if (warnings.length === 0) return;
   const events = yield* Effect.serviceOption(EventService);
   yield* Option.isSome(events)
-    ? publishCommandWarnings(warnings).pipe(Effect.provideService(EventService, events.value))
-    : Effect.forEach(warnings, recordCommandWarning);
+    ? publishCommandWarnings(warnings).pipe(
+        Effect.provideService(EventService, events.value),
+        Effect.catchTag("EventError", () => Effect.void),
+      )
+    : Effect.forEach(warnings, recordCommandWarningOnce);
 });
 
 export const applyActivation = Effect.fn("Activation.apply")(

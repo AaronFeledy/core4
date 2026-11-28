@@ -38,7 +38,7 @@ export const crunExecAdvisory = (info: unknown): CommandWarning | undefined => {
   }
   return {
     code: CRUN_EXEC_DENIED,
-    message: `Rootless Podman ${podmanVersion} with crun ${crunVersion} cannot run commands in containers when its service runs under the systemd user manager (${CRUN_EXEC_OOM_SCORE_ADJ_ISSUE}).`,
+    message: `Rootless Podman ${podmanVersion} with crun ${crunVersion} cannot run commands in containers when its service inherits a raised oom_score_adj, as it does under the systemd user manager (${CRUN_EXEC_OOM_SCORE_ADJ_ISSUE}).`,
     remediation: CRUN_EXEC_OOM_SCORE_ADJ_REMEDIATION,
     context: { podmanVersion, crunVersion, issue: CRUN_EXEC_OOM_SCORE_ADJ_ISSUE },
   };
