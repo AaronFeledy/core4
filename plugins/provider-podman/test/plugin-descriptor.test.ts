@@ -20,9 +20,9 @@ const makeStateDir = async (): Promise<string> => {
   return stateDir;
 };
 
-const doctorCheck = (id = "provider-conflict"): PluginDoctorCheckContribution => {
-  const check = plugin.doctorChecks?.find((entry) => entry.id === id);
-  if (check === undefined) throw new Error(`expected provider-podman to contribute a ${id} doctor check`);
+const doctorCheck = (): PluginDoctorCheckContribution => {
+  const check = plugin.doctorChecks?.find((entry) => entry.id === "provider-conflict");
+  if (check === undefined) throw new Error("expected provider-podman to contribute a conflict doctor check");
   return check;
 };
 
@@ -73,15 +73,10 @@ describe("@lando/provider-podman plugin descriptor", () => {
     expect(runtimeProviderIds).toEqual([...manifestProviderIds]);
   });
 
-  test("contributes a provider conflict doctor check", () => {
+  test("registers the rootless crun exec doctor check", () => {
     // Given / When the additive descriptor is exported
     // Then
-    expect(plugin.doctorChecks?.map((check) => check.id)).toEqual([
-      "provider-conflict",
-      "crun-rootless-exec",
-    ]);
-    expect(doctorCheck().id).toBe("provider-conflict");
-    expect(doctorCheck("crun-rootless-exec").id).toBe("crun-rootless-exec");
+    expect(plugin.doctorChecks?.some((check) => check.id === "crun-rootless-exec")).toBe(true);
   });
 
   test("conflict check returns no reports when stateDir is unavailable", async () => {

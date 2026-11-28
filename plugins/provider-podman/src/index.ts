@@ -41,6 +41,7 @@ import {
 } from "@lando/container-runtime/podman/bring-up";
 import { composeKnobsForDialect } from "@lando/container-runtime/podman/compose-knobs";
 import { getContainerDiedEvents as getRuntimeContainerDiedEvents } from "@lando/container-runtime/podman/container-events";
+import { crunExecIncompatibility } from "@lando/container-runtime/podman/crun-exec-oom-score-adj";
 import {
   discoverLabeledContainers,
   mergeDiscoveredContainers,
@@ -49,7 +50,6 @@ import { exec, execStream } from "@lando/container-runtime/podman/exec";
 import { inspect } from "@lando/container-runtime/podman/inspect";
 import { containerConsoleLogs, logs } from "@lando/container-runtime/podman/logs";
 import type { MachineSshBridgeHost } from "@lando/container-runtime/podman/machine-ssh-bridge";
-import { evaluateLibpodCrunExecCompatibility } from "@lando/container-runtime/podman/oci-runtime-floor";
 import {
   MINIMUM_PODMAN_VERSION,
   podmanVersionMeetsFloor,
@@ -108,7 +108,7 @@ import {
   persistAppliedPlan,
   removeAppliedPlan,
 } from "./applied-state.ts";
-import { makeCrunRootlessExecCheck, publishCrunExecCompatibilityWarning } from "./crun-exec-compatibility.ts";
+import { crunExecIncompatibilityWarning, makeCrunRootlessExecCheck } from "./crun-exec-compatibility.ts";
 import { resolvePodmanAgentBridge } from "./machine-bridge.ts";
 import { providerLandoSetupStatePath } from "./provider-lando-state.ts";
 
@@ -730,7 +730,7 @@ const assembleRuntimeProvider = (
           });
           return {
             serverVersion,
-            crunExecWarning: evaluateLibpodCrunExecCompatibility(info),
+            crunExec: crunExecIncompatibility(info),
             engineIdentity: podmanEngineIdentity(info, endpoint),
             capabilities: {
               ...capabilities,
@@ -765,11 +765,13 @@ const assembleRuntimeProvider = (
     yield* conflictCheck;
     const {
       serverVersion,
-      crunExecWarning,
+      crunExec,
       capabilities: resolvedCapabilities,
       logSourceBinding,
       engineIdentity,
     } = yield* gatedRuntime;
+    // One start can apply both the app and the global app; warn once.
+    const warnCrunExec = yield* Effect.cached(crunExecIncompatibilityWarning(crunExec, options.eventService));
     const execHelper = {
       resolveContainerHelper: options.resolveContainerHelper,
       helperTarget: resolvedCapabilities.hostProxy?.containerTargets[0],
@@ -899,7 +901,7 @@ const assembleRuntimeProvider = (
       }),
       healthyDependencyContinuation: true,
       apply: Effect.fn("RuntimeProvider.apply")(function* (plan, applyOptions) {
-        yield* publishCrunExecCompatibilityWarning(crunExecWarning, options.eventService);
+        yield* warnCrunExec;
         yield* validateHealthcheckExecution(plan, applyOptions.executeReadinessAttempt);
         const previous = yield* appliedPlans.resolveMutationPlan(plan.id);
         const adoptionReceipts = yield* planState.ownership.prepare(plan, previous);
@@ -1127,15 +1129,9 @@ export const plugin = definePlugin({
   ]),
   doctorChecks: [
     conflictCheck,
-    makeCrunRootlessExecCheck({
-      readInfo: (input) => {
-        try {
-          return makePodmanApiClient(resolvePodmanSocket({ platform: input.platform, env: input.env })).info;
-        } catch {
-          return Effect.succeed(undefined);
-        }
-      },
-    }),
+    makeCrunRootlessExecCheck(
+      (input) => makePodmanApiClient(resolvePodmanSocket({ platform: input.platform, env: input.env })).info,
+    ),
   ],
 });
 

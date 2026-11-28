@@ -35,6 +35,11 @@ import { httpResponseDetails, redactDetails, redactorFor } from "../redact.ts";
 import { makeAttachDecoder as makeRuntimeAttachDecoder } from "../streams.ts";
 import { ContainerTransportError } from "../transport.ts";
 import {
+  CRUN_EXEC_OOM_SCORE_ADJ_ISSUE,
+  CRUN_EXEC_OOM_SCORE_ADJ_REMEDIATION,
+  isCrunExecOomScoreAdjDenial,
+} from "./crun-exec-oom-score-adj.ts";
+import {
   EXEC_UMASK_PROBE_COMMAND,
   EXEC_UMASK_SHELL_PROBE_COMMAND,
   type ExecUmaskProbeResult,
@@ -51,15 +56,6 @@ import {
   shellProbeOutcome,
   wrapExecCommand,
 } from "./exec-umask.ts";
-import {
-  ATTACH_CONNECTION_RESET_SUBSTRING,
-  CRUN_OOM_SCORE_ADJ_ISSUE_URL,
-  CRUN_OOM_SCORE_ADJ_REMEDIATION,
-  CRUN_OOM_SCORE_ADJ_SUBSTRING,
-  failureMentionsAttachConnectionReset,
-  failureMentionsCrunOomScoreAdj,
-  isCrunOomScoreAdjErrorText,
-} from "./oci-runtime-floor.ts";
 
 const textDecoder = new TextDecoder();
 
@@ -101,11 +97,8 @@ interface ExecSession {
 
 const containerName = (plan: AppPlan, service: ServicePlan) => serviceContainerName(plan, service.name);
 
-const DEFAULT_EXEC_REMEDIATION =
-  "Confirm the target service is running and the exec command is valid inside that container, then retry.";
-
 const execFailure = (
-  session: Pick<ExecSession, "ctx" | "service">,
+  session: ExecSession,
   failure: {
     readonly message: string;
     readonly details: unknown;
@@ -120,19 +113,13 @@ const execFailure = (
     message: failure.message,
     details: redactDetails(failure.details, redactorFor(session.ctx)),
     ...(failure.cause === undefined ? {} : { cause: failure.cause }),
-    remediation: failure.remediation ?? DEFAULT_EXEC_REMEDIATION,
+    remediation:
+      failure.remediation ??
+      "Confirm the target service is running and the exec command is valid inside that container, then retry.",
   });
 
-export const crunOomScoreAdjExecFailure = (
-  session: Pick<ExecSession, "ctx" | "service">,
-  failure: { readonly details?: unknown; readonly cause?: unknown } = {},
-) =>
-  execFailure(session, {
-    message: `OCI runtime crun failed exec by writing /proc/self/${CRUN_OOM_SCORE_ADJ_SUBSTRING} (${CRUN_OOM_SCORE_ADJ_ISSUE_URL}).`,
-    details: failure.details ?? { reason: CRUN_OOM_SCORE_ADJ_SUBSTRING },
-    ...(failure.cause === undefined ? {} : { cause: failure.cause }),
-    remediation: CRUN_OOM_SCORE_ADJ_REMEDIATION,
-  });
+// Podman's exit status when the OCI runtime could not start the exec'd command.
+const PODMAN_EXEC_CANNOT_INVOKE = 126;
 
 const execStartHttpStatus = (error: ExecError): number | undefined => {
   if (!(error instanceof ProviderUnavailableError) && !(error instanceof ProviderInternalError)) {
@@ -147,9 +134,6 @@ const execStartHttpStatus = (error: ExecError): number | undefined => {
 };
 
 const execStartFailure = (session: ExecSession, target: ExecTarget, error: ExecError): ExecError => {
-  if (failureMentionsCrunOomScoreAdj(error)) {
-    return crunOomScoreAdjExecFailure(session, { cause: error, details: { stage: "exec-start" } });
-  }
   const status = execStartHttpStatus(error);
   if (status === undefined) return error;
   const requestedUser = target.user;
@@ -553,10 +537,8 @@ export const execStream = (
         let responseHeadArrived = false;
         let recoveredExitCode: number | undefined;
         let pendingDiagnostic: { readonly kind: "stderr"; readonly chunk: Uint8Array } | undefined;
-        let sawCrunOomScoreAdj = false;
-        const noteCrunOomScoreAdj = (text: string): void => {
-          if (isCrunOomScoreAdjErrorText(text)) sawCrunOomScoreAdj = true;
-        };
+        // When the runtime cannot start the command, its error is the first output Podman writes.
+        let firstOutputIsCrunDenial: boolean | undefined;
         let signalResponseStarted: () => void = () => undefined;
         const responseStarted = new Promise<void>((resolve) => {
           signalResponseStarted = resolve;
@@ -605,7 +587,7 @@ export const execStream = (
           mapStreamFailures((error) => execStartFailure(session, target, error)),
           command.tty === true
             ? Stream.map((chunk): ExecChunk => {
-                noteCrunOomScoreAdj(textDecoder.decode(chunk));
+                firstOutputIsCrunDenial ??= isCrunExecOomScoreAdjDenial(textDecoder.decode(chunk));
                 return { kind: "stdout", chunk };
               })
             : options.validateAttach !== undefined
@@ -617,13 +599,20 @@ export const execStream = (
                       pendingDiagnostic = undefined;
                       const output = { kind: frame.stream, chunk: frame.payload };
                       const text = textDecoder.decode(frame.payload);
-                      if (frame.stream === "stderr") noteCrunOomScoreAdj(text);
+                      firstOutputIsCrunDenial ??= isCrunExecOomScoreAdjDenial(text);
+                      // After that denial the command never ran; Podman's attach reset is only noise.
+                      if (
+                        firstOutputIsCrunDenial &&
+                        frame.stream === "stderr" &&
+                        PODMAN_ATTACH_STDIN_COPY_ERROR.test(text)
+                      ) {
+                        return previous === undefined ? [] : [previous];
+                      }
                       // Delay only the daemon's exact attach-copy frame until completion is proven.
                       if (
                         hasStdin &&
                         frame.stream === "stderr" &&
-                        PODMAN_ATTACH_STDIN_COPY_ERROR.test(text) &&
-                        !sawCrunOomScoreAdj
+                        PODMAN_ATTACH_STDIN_COPY_ERROR.test(text)
                       ) {
                         pendingDiagnostic = { kind: "stderr", chunk: frame.payload };
                         return previous === undefined ? [] : [previous];
@@ -642,26 +631,6 @@ export const execStream = (
           Stream.catch((error) =>
             Stream.unwrap(
               Effect.gen(function* () {
-                const pending = pendingDiagnostic;
-                const pendingText = pending === undefined ? "" : textDecoder.decode(pending.chunk);
-                const crunFailureDetails = {
-                  execId,
-                  reason: CRUN_OOM_SCORE_ADJ_SUBSTRING,
-                  ...(failureMentionsAttachConnectionReset(error, pendingText)
-                    ? { companion: ATTACH_CONNECTION_RESET_SUBSTRING }
-                    : {}),
-                };
-                const failCrun = () =>
-                  Stream.fail(
-                    crunOomScoreAdjExecFailure(session, {
-                      cause: error,
-                      details: crunFailureDetails,
-                    }),
-                  );
-                if (failureMentionsCrunOomScoreAdj(error, pendingText)) {
-                  pendingDiagnostic = undefined;
-                  return failCrun();
-                }
                 const cause = error.cause;
                 if (
                   hasStdin &&
@@ -677,11 +646,11 @@ export const execStream = (
                   );
                   if (recoveredExitCode !== undefined) {
                     pendingDiagnostic = undefined;
-                    return sawCrunOomScoreAdj && recoveredExitCode !== 0 ? failCrun() : Stream.empty;
+                    return Stream.empty;
                   }
                 }
+                const pending = pendingDiagnostic;
                 pendingDiagnostic = undefined;
-                if (sawCrunOomScoreAdj) return failCrun();
                 return pending === undefined
                   ? Stream.fail(error)
                   : Stream.make(pending).pipe(Stream.concat(Stream.fail(error)));
@@ -725,21 +694,13 @@ export const execStream = (
                     Stream.catch((error) =>
                       Stream.fromEffect(Ref.get(completedExitCode)).pipe(
                         Stream.flatMap((exitCode) =>
-                          failureMentionsCrunOomScoreAdj(error) ||
-                          (sawCrunOomScoreAdj && exitCode !== undefined && exitCode !== 0)
-                            ? Stream.fail(
-                                crunOomScoreAdjExecFailure(session, {
-                                  cause: error,
-                                  details: { execId, reason: CRUN_OOM_SCORE_ADJ_SUBSTRING },
-                                }),
-                              )
-                            : exitCode !== undefined &&
-                                completionAbort.signal.aborted &&
-                                error instanceof ProviderUnavailableError &&
-                                error.cause instanceof DOMException &&
-                                error.cause.name === "AbortError"
-                              ? Stream.empty
-                              : Stream.fail(error),
+                          exitCode !== undefined &&
+                          completionAbort.signal.aborted &&
+                          error instanceof ProviderUnavailableError &&
+                          error.cause instanceof DOMException &&
+                          error.cause.name === "AbortError"
+                            ? Stream.empty
+                            : Stream.fail(error),
                         ),
                       ),
                     ),
@@ -790,14 +751,12 @@ export const execStream = (
                           : inspectExec(session, execId),
                     ),
                     Effect.flatMap((exitCode) =>
-                      sawCrunOomScoreAdj && exitCode !== 0
+                      exitCode === PODMAN_EXEC_CANNOT_INVOKE && firstOutputIsCrunDenial === true
                         ? Effect.fail(
-                            crunOomScoreAdjExecFailure(session, {
-                              details: {
-                                execId,
-                                reason: CRUN_OOM_SCORE_ADJ_SUBSTRING,
-                                exitCode,
-                              },
+                            execFailure(session, {
+                              message: `crun could not start the command in service ${String(session.service.name)}: Podman asked it to lower the exec process's oom_score_adj (${CRUN_EXEC_OOM_SCORE_ADJ_ISSUE}).`,
+                              details: { execId, exitCode, reason: "crun-exec-oom-score-adj" },
+                              remediation: CRUN_EXEC_OOM_SCORE_ADJ_REMEDIATION,
                             }),
                           )
                         : Effect.succeed({ exitCode }),
@@ -840,20 +799,6 @@ export const exec = Effect.fn("RuntimeProvider.exec")(function* (
 
   // A signal-cut stream is cancellation, not a broken exec.
   if (exitCode === undefined && command.signal?.aborted === true) return yield* Effect.interrupt;
-  const service = plan.services[target.service];
-  if (
-    service !== undefined &&
-    exitCode !== undefined &&
-    exitCode !== 0 &&
-    (isCrunOomScoreAdjErrorText(stdout) || isCrunOomScoreAdjErrorText(stderr))
-  ) {
-    return yield* Effect.fail(
-      crunOomScoreAdjExecFailure(
-        { ctx: options.ctx, service },
-        { details: { reason: CRUN_OOM_SCORE_ADJ_SUBSTRING, exitCode } },
-      ),
-    );
-  }
   if (exitCode === undefined)
     return yield* Effect.fail(
       new ServiceExecError({

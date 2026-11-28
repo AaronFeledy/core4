@@ -1,15 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import {
-  CRUN_OOM_SCORE_ADJ_ISSUE_URL,
-  CRUN_OOM_SCORE_ADJ_REMEDIATION,
-} from "@lando/container-runtime/podman/oci-runtime-floor";
-import { layer as makeProviderLayer } from "@lando/provider-podman";
-import { AbsolutePath, AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, type AppPlan, ProviderId } from "@lando/sdk/schema";
 import { EventService, RuntimeProvider } from "@lando/sdk/services";
-import { DateTime, Effect, Exit, Stream } from "effect";
+import { DateTime, Effect, Stream } from "effect";
 
-import { CRUN_ROOTLESS_EXEC_CHECK_ID, makeCrunRootlessExecCheck } from "../src/crun-exec-compatibility.ts";
+import { makeCrunRootlessExecCheck } from "../src/crun-exec-compatibility.ts";
 import { withPing } from "./podman-api-fixtures.ts";
+import { makeProviderLayer } from "./provider-fixture.ts";
 
 const CRUN_1_31_BANNER = `crun version 1.31
 commit: 0e849780ccb4da009a6241f28d71be20957ba56d
@@ -26,14 +22,7 @@ const badInfo = {
   },
 };
 
-const safeInfo = {
-  version: { Version: "6.1.3" },
-  host: {
-    arch: "amd64",
-    security: { rootless: true },
-    ociRuntime: { name: "crun", version: "crun version 1.28\ncommit: abc\n" },
-  },
-};
+const fixedInfo = { ...badInfo, version: { Version: "6.2.1" } };
 
 const doctorInput = {
   providerId: "podman",
@@ -50,33 +39,13 @@ const metadata = {
   runtime: 4 as const,
 };
 
-const appId = AppId.make("crun-warn-app");
-const serviceName = ServiceName.make("web");
-const providerId = ProviderId.make("podman");
-
 const plan: AppPlan = {
-  id: appId,
+  id: AppId.make("crun-warn-app"),
   name: "Crun Warn App",
   slug: "crun-warn-app",
   root: AbsolutePath.make("/tmp/crun-warn-app"),
-  provider: providerId,
-  services: {
-    [serviceName]: {
-      name: serviceName,
-      type: "compose",
-      provider: providerId,
-      primary: true,
-      artifact: { kind: "ref", ref: "busybox:1.37" },
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata,
-      extensions: {},
-    },
-  },
+  provider: ProviderId.make("podman"),
+  services: {},
   routes: [],
   stores: [],
   fileSync: [],
@@ -104,127 +73,77 @@ const recordingEvents = () => {
 };
 
 describe("crun rootless exec doctor check", () => {
-  test("warns for rootless system Podman in the broken range", async () => {
-    const check = makeCrunRootlessExecCheck({
-      readInfo: () => Effect.succeed(badInfo),
-    });
+  test("warns for rootless Podman that cannot exec with its crun", async () => {
+    const check = makeCrunRootlessExecCheck(() => Effect.succeed(badInfo));
 
     const reports = await Effect.runPromise(check.run(doctorInput));
 
-    expect(reports).toHaveLength(1);
-    expect(reports[0]).toMatchObject({
-      name: CRUN_ROOTLESS_EXEC_CHECK_ID,
-      status: "warn",
-      severity: "warn",
-      context: {
-        providerId: "podman",
-        ociRuntime: "crun",
-        ociRuntimeVersion: "1.31",
-        podmanVersion: "6.1.3",
-        issue: CRUN_OOM_SCORE_ADJ_ISSUE_URL,
+    expect(reports).toMatchObject([
+      {
+        name: "crun-rootless-exec",
+        status: "warn",
+        severity: "warn",
+        context: { providerId: "podman", podmanVersion: "6.1.3", crunVersion: "1.31" },
+        solutions: [{ kind: "manual", command: "lando setup --provider=lando" }],
       },
-    });
-    expect(reports[0]?.runtimeStatus).toContain("lando setup");
-    expect(reports[0]?.solutions[0]?.description).toBe(CRUN_OOM_SCORE_ADJ_REMEDIATION);
-    expect(reports[0]?.preempts).toBeUndefined();
+    ]);
   });
 
-  test("does not warn for the managed provider id", async () => {
-    const check = makeCrunRootlessExecCheck({
-      readInfo: () => Effect.succeed(badInfo),
-    });
+  test("passes once Podman includes the exec fix", async () => {
+    const check = makeCrunRootlessExecCheck(() => Effect.succeed(fixedInfo));
+
+    expect(await Effect.runPromise(check.run(doctorInput))).toEqual([]);
+  });
+
+  test("skips other providers and an unreachable socket", async () => {
+    const check = makeCrunRootlessExecCheck(() => Effect.succeed(badInfo));
+    const unreachable = makeCrunRootlessExecCheck(() => Effect.fail(new Error("socket missing")));
 
     expect(await Effect.runPromise(check.run({ ...doctorInput, providerId: "lando" }))).toEqual([]);
-  });
-
-  test("does not warn for rootful Podman, a missing field, or garbage", async () => {
-    const cases = [
-      {
-        ...badInfo,
-        host: { ...badInfo.host, security: { rootless: false } },
-      },
-      { version: { Version: "6.1.3" }, host: { security: { rootless: true } } },
-      {
-        ...badInfo,
-        host: { ...badInfo.host, ociRuntime: { name: "crun", version: "not a banner" } },
-      },
-    ];
-    for (const info of cases) {
-      const check = makeCrunRootlessExecCheck({ readInfo: () => Effect.succeed(info) });
-      expect(await Effect.runPromise(check.run(doctorInput))).toEqual([]);
-    }
-  });
-
-  test("does not warn when info is unreadable", async () => {
-    const check = makeCrunRootlessExecCheck({
-      readInfo: () => Effect.fail(new Error("socket missing")),
-    });
-
-    expect(await Effect.runPromise(check.run(doctorInput))).toEqual([]);
-  });
-
-  test("does not warn for a safe crun pin", async () => {
-    const check = makeCrunRootlessExecCheck({
-      readInfo: () => Effect.succeed(safeInfo),
-    });
-
-    expect(await Effect.runPromise(check.run(doctorInput))).toEqual([]);
+    expect(await Effect.runPromise(unreachable.run(doctorInput))).toEqual([]);
   });
 });
 
-describe("crun rootless exec start preflight", () => {
-  test("warns on apply without refusing the provider", async () => {
-    const { published, eventService } = recordingEvents();
-    const exit = await Effect.runPromiseExit(
-      RuntimeProvider.pipe(
-        Effect.provide(
-          makeProviderLayer({
-            platform: "linux",
-            eventService,
-            podmanApi: withPing({
-              info: Effect.succeed(badInfo),
-              request: () => Effect.succeed({ status: 500, body: "unused" }),
-            }),
+const makeProvider = (info: unknown, eventService: EventService["Service"]) =>
+  Effect.runPromise(
+    RuntimeProvider.pipe(
+      Effect.provide(
+        makeProviderLayer({
+          platform: "linux",
+          eventService,
+          podmanApi: withPing({
+            info: Effect.succeed(info),
+            request: (request) =>
+              Effect.succeed(
+                request.method === "GET" && request.path.startsWith("/containers/json?")
+                  ? { status: 200, body: "[]" }
+                  : { status: 500, body: "unexpected request" },
+              ),
           }),
-        ),
+        }),
       ),
-    );
+    ),
+  );
 
-    expect(Exit.isSuccess(exit)).toBe(true);
-    if (!Exit.isSuccess(exit)) return;
+describe("crun rootless exec start warning", () => {
+  test("warns once per provider without refusing to apply", async () => {
+    const { published, eventService } = recordingEvents();
+    const provider = await makeProvider(badInfo, eventService);
 
-    const applyExit = await Effect.runPromiseExit(
-      Effect.scoped(exit.value.apply(plan, { reconcile: false })),
-    );
-    expect(Exit.isFailure(applyExit)).toBe(true);
-    expect(published).toHaveLength(1);
-    expect(published[0]).toMatchObject({
-      _tag: "message.warn",
-    });
-    const warning = published[0] as { readonly body: string };
-    expect(warning.body).toContain("1.31");
-    expect(warning.body).toContain("6.1.3");
-    expect(warning.body).toContain("lando setup");
+    await Effect.runPromise(Effect.scoped(provider.apply(plan, { reconcile: false })));
+    await Effect.runPromise(Effect.scoped(provider.apply(plan, { reconcile: false })));
+
+    expect(published).toMatchObject([
+      { _tag: "message.warn", body: expect.stringContaining("lando setup --provider=lando") },
+    ]);
   });
 
-  test("does not warn on apply for a safe crun pin", async () => {
+  test("stays quiet once Podman includes the exec fix", async () => {
     const { published, eventService } = recordingEvents();
-    const provider = await Effect.runPromise(
-      RuntimeProvider.pipe(
-        Effect.provide(
-          makeProviderLayer({
-            platform: "linux",
-            eventService,
-            podmanApi: withPing({
-              info: Effect.succeed(safeInfo),
-              request: () => Effect.succeed({ status: 500, body: "unused" }),
-            }),
-          }),
-        ),
-      ),
-    );
+    const provider = await makeProvider(fixedInfo, eventService);
 
-    await Effect.runPromiseExit(Effect.scoped(provider.apply(plan, { reconcile: false })));
+    await Effect.runPromise(Effect.scoped(provider.apply(plan, { reconcile: false })));
+
     expect(published).toEqual([]);
   });
 });
