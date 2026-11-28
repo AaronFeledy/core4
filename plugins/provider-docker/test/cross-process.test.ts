@@ -289,7 +289,7 @@ describe("provider-docker cross-process state", () => {
       expect(listed.unverifiedClaims?.map((claim) => claim.endpoint)).toContain(
         "unix:///var/run/docker.sock",
       );
-      const blocked = await Effect.runPromise(listed.sweep());
+      const blocked = await Effect.runPromise(listed.sweep?.() ?? Effect.die("no sweep"));
       expect(blocked.retained.join(" ")).toContain("unix:///var/run/docker.sock");
       expect(blocked.retained.join(" ")).toContain("--forget-engine");
       await Effect.runPromise(provider.bringDown({ app: plan.id }, { containers: "remove", volumes: false }));
@@ -304,7 +304,8 @@ describe("provider-docker cross-process state", () => {
           forgetEngines: [(listed.unverifiedClaims ?? [])[0]?.id ?? ""],
         }),
       );
-      const forgotten = await Effect.runPromise(waiver?.sweep() ?? Effect.die("no sweep"));
+      if (waiver === undefined) throw new Error("Expected the waiver to be accepted");
+      const forgotten = await Effect.runPromise(waiver.sweep?.() ?? Effect.die("no sweep"));
       expect(forgotten.retained).toEqual([]);
       expect(forgotten.forgotten?.map((entry) => entry.endpoint)).toEqual(["unix:///var/run/docker.sock"]);
       expect(forgotten.forgotten?.[0]?.resources).toEqual([

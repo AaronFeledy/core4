@@ -148,41 +148,38 @@ export const makeEngineRecords = (input: {
     AppResolveError | ProviderError | NoProviderInstalledError
   >;
 }) => {
-  const groups = (providerId: ProviderId, root: AbsolutePath) =>
-    Effect.gen(function* () {
-      const provider = (yield* input.providers).find((candidate) => candidate.id === providerId);
-      return yield* provider?.ownershipGroups?.(root) ?? Effect.succeed(undefined);
-    });
+  const groups = Effect.fn("EngineRecords.groups")(function* (providerId: ProviderId, root: AbsolutePath) {
+    const provider = (yield* input.providers).find((candidate) => candidate.id === providerId);
+    return yield* provider?.ownershipGroups?.(root) ?? Effect.succeed(undefined);
+  });
   const observe = input.observeProviders.pipe(
     Effect.map(
       (snapshots): EngineRecordsObservation => ({
         snapshots,
-        placement: (providerId, root) =>
-          Effect.gen(function* () {
-            const provider = (yield* input.providers).find((candidate) => candidate.id === providerId);
-            if (provider === undefined) return { kind: "observed", foreign: [] } as const;
-            const snapshot = snapshots.find((entry) => entry.providerId === providerId);
-            const current = yield* provider.readEngineIdentity ?? Effect.succeed(undefined);
-            return rootRecordEvidence({
-              root,
-              runtimeObserved: snapshot?.runtimeObserved === true,
-              current,
-              plans: (snapshot?.appliedPlans ?? []).filter(
-                (plan) => plan.identity?.appRoot === root && plan.provider === providerId,
-              ),
-              groups: (yield* provider.ownershipGroups?.(root) ?? Effect.succeed(undefined)) ?? [],
-            });
-          }),
+        placement: Effect.fnUntraced(function* (providerId: ProviderId, root: AbsolutePath) {
+          const provider = (yield* input.providers).find((candidate) => candidate.id === providerId);
+          if (provider === undefined) return { kind: "observed", foreign: [] } as const;
+          const snapshot = snapshots.find((entry) => entry.providerId === providerId);
+          const current = yield* provider.readEngineIdentity ?? Effect.succeed(undefined);
+          return rootRecordEvidence({
+            root,
+            runtimeObserved: snapshot?.runtimeObserved === true,
+            current,
+            plans: (snapshot?.appliedPlans ?? []).filter(
+              (plan) => plan.identity?.appRoot === root && plan.provider === providerId,
+            ),
+            groups: (yield* provider.ownershipGroups?.(root) ?? Effect.succeed(undefined)) ?? [],
+          });
+        }),
       }),
     ),
   );
-  const forget = (request: ForgetEngineRecordsInput) =>
-    Effect.gen(function* () {
-      const provider = (yield* input.providers).find((candidate) => candidate.id === request.providerId);
-      const current = yield* provider?.readEngineIdentity ?? Effect.succeed(undefined);
-      // Only an accountable engine can be reported as left behind; with no identity nothing is foreign.
-      if (current === undefined) return [];
-      return yield* provider?.forgetForeignRecords?.(request.root, request.appIds) ?? Effect.succeed([]);
-    });
+  const forget = Effect.fn("EngineRecords.forget")(function* (request: ForgetEngineRecordsInput) {
+    const provider = (yield* input.providers).find((candidate) => candidate.id === request.providerId);
+    const current = yield* provider?.readEngineIdentity ?? Effect.succeed(undefined);
+    // Only an accountable engine can be reported as left behind; with no identity nothing is foreign.
+    if (current === undefined) return [];
+    return yield* provider?.forgetForeignRecords?.(request.root, request.appIds) ?? Effect.succeed([]);
+  });
   return EngineRecords.of({ groups, forget, observe });
 };

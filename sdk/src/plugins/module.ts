@@ -86,7 +86,13 @@ export type ProviderPurgePreflight = {
    */
   readonly unverifiedClaims?: readonly ProviderPurgeClaim[];
 } & (
-  | { readonly kind: "skipped"; readonly endpoint: string; readonly reason: string }
+  | {
+      readonly kind: "skipped";
+      readonly endpoint: string;
+      readonly reason: string;
+      /** Present when recorded engines can still be forgotten without reaching one. */
+      readonly sweep?: () => Effect.Effect<ProviderPurgeResult, ProviderUnavailableError>;
+    }
   | {
       readonly kind: "reachable";
       readonly endpoint: string;
