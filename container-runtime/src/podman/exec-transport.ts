@@ -35,12 +35,6 @@ import { httpResponseDetails, redactDetails, redactorFor } from "../redact.ts";
 import { makeAttachDecoder as makeRuntimeAttachDecoder } from "../streams.ts";
 import { ContainerTransportError } from "../transport.ts";
 import {
-  CRUN_EXEC_DENIED,
-  CRUN_EXEC_OOM_SCORE_ADJ_ISSUE,
-  CRUN_EXEC_OOM_SCORE_ADJ_REMEDIATION,
-  isCrunExecOomScoreAdjDenial,
-} from "./crun-exec-oom-score-adj.ts";
-import {
   EXEC_UMASK_PROBE_COMMAND,
   EXEC_UMASK_SHELL_PROBE_COMMAND,
   type ExecUmaskProbeResult,
@@ -64,6 +58,8 @@ const textDecoder = new TextDecoder();
 const PODMAN_ATTACH_STDIN_COPY_ERROR =
   /^Error: (?:read|write) unixpacket [^\r\n]+\/attach: (?:read|write): (?:connection reset by peer|broken pipe)\n(?![\s\S])/u;
 
+export const isPodmanAttachCopyError = (text: string): boolean => PODMAN_ATTACH_STDIN_COPY_ERROR.test(text);
+
 type ExecError = ProviderUnavailableError | ProviderInternalError | ServiceExecError | ServiceNotFoundError;
 
 interface ExecCreateResponse {
@@ -86,8 +82,6 @@ export interface ExecOptions {
   readonly onExecStarted?: () => void;
   /** Private control-channel validation; validated bytes are consumed, never emitted as output. */
   readonly validateAttach?: { readonly feed: (bytes: Uint8Array) => void; readonly end: () => void };
-  /** The engine is known to fail execs with crun's oom_score_adj denial (`LANDO_CRUN_EXEC_DENIED`). */
-  readonly crunExecDenied?: boolean;
 }
 
 interface ExecSession {
@@ -102,12 +96,7 @@ const containerName = (plan: AppPlan, service: ServicePlan) => serviceContainerN
 
 const execFailure = (
   session: ExecSession,
-  failure: {
-    readonly message: string;
-    readonly details: unknown;
-    readonly cause?: unknown;
-    readonly remediation?: string;
-  },
+  failure: { readonly message: string; readonly details: unknown; readonly cause?: unknown },
 ) =>
   new ServiceExecError({
     providerId: session.ctx.providerId,
@@ -117,12 +106,8 @@ const execFailure = (
     details: redactDetails(failure.details, redactorFor(session.ctx)),
     ...(failure.cause === undefined ? {} : { cause: failure.cause }),
     remediation:
-      failure.remediation ??
       "Confirm the target service is running and the exec command is valid inside that container, then retry.",
   });
-
-// Podman's exit status when the OCI runtime could not start the exec'd command.
-const PODMAN_EXEC_CANNOT_INVOKE = 126;
 
 const execStartHttpStatus = (error: ExecError): number | undefined => {
   if (!(error instanceof ProviderUnavailableError) && !(error instanceof ProviderInternalError)) {
@@ -540,10 +525,6 @@ export const execStream = (
         let responseHeadArrived = false;
         let recoveredExitCode: number | undefined;
         let pendingDiagnostic: { readonly kind: "stderr"; readonly chunk: Uint8Array } | undefined;
-        // When crun cannot start the command, its error is the first output Podman writes. Only an
-        // engine known to deny execs is checked, so command output elsewhere is never reinterpreted.
-        let firstOutputIsCrunDenial: boolean | undefined =
-          options.crunExecDenied === true ? undefined : false;
         let signalResponseStarted: () => void = () => undefined;
         const responseStarted = new Promise<void>((resolve) => {
           signalResponseStarted = resolve;
@@ -591,10 +572,7 @@ export const execStream = (
           ),
           mapStreamFailures((error) => execStartFailure(session, target, error)),
           command.tty === true
-            ? Stream.map((chunk): ExecChunk => {
-                firstOutputIsCrunDenial ??= isCrunExecOomScoreAdjDenial(textDecoder.decode(chunk));
-                return { kind: "stdout", chunk };
-              })
+            ? Stream.map((chunk): ExecChunk => ({ kind: "stdout", chunk }))
             : options.validateAttach !== undefined
               ? Stream.drain
               : Stream.flatMap((chunk) =>
@@ -604,15 +582,6 @@ export const execStream = (
                       pendingDiagnostic = undefined;
                       const output = { kind: frame.stream, chunk: frame.payload };
                       const text = textDecoder.decode(frame.payload);
-                      firstOutputIsCrunDenial ??= isCrunExecOomScoreAdjDenial(text);
-                      // After that denial the command never ran; Podman's attach reset is only noise.
-                      if (
-                        firstOutputIsCrunDenial &&
-                        frame.stream === "stderr" &&
-                        PODMAN_ATTACH_STDIN_COPY_ERROR.test(text)
-                      ) {
-                        return previous === undefined ? [] : [previous];
-                      }
                       // Delay only the daemon's exact attach-copy frame until completion is proven.
                       if (
                         hasStdin &&
@@ -755,17 +724,7 @@ export const execStream = (
                             )
                           : inspectExec(session, execId),
                     ),
-                    Effect.flatMap((exitCode) =>
-                      exitCode === PODMAN_EXEC_CANNOT_INVOKE && firstOutputIsCrunDenial === true
-                        ? Effect.fail(
-                            execFailure(session, {
-                              message: `crun could not start the command in service ${String(session.service.name)}: Podman asked it to lower the exec process's oom_score_adj (${CRUN_EXEC_OOM_SCORE_ADJ_ISSUE}).`,
-                              details: { execId, exitCode, code: CRUN_EXEC_DENIED },
-                              remediation: CRUN_EXEC_OOM_SCORE_ADJ_REMEDIATION,
-                            }),
-                          )
-                        : Effect.succeed({ exitCode }),
-                    ),
+                    Effect.map((exitCode) => ({ exitCode })),
                   ),
                 ),
               ),

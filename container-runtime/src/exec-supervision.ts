@@ -16,7 +16,6 @@ import { runObservationFromInspectState } from "./run-observation.ts";
 export interface ExecSupervisionOptions {
   readonly api?: EngineHttpApi;
   readonly ctx: ProviderErrorContext;
-  readonly crunExecDenied?: boolean;
   readonly resolveContainerHelper?: ResolveContainerHelper | undefined;
   readonly helperTarget?: ContainerHelperTarget | undefined;
   readonly prepareCommand?: (
@@ -234,7 +233,6 @@ export const supervisedExecStream = (
             ctx: options.ctx,
             raw: true,
             containerId: container.Id,
-            ...(options.crunExecDenied === undefined ? {} : { crunExecDenied: options.crunExecDenied }),
             onExecCreated: (id) => {
               execId = id;
             },

@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { ProviderUnavailableError, ServiceExecError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
-import type { CommandSpec } from "@lando/sdk/services";
-import { DateTime, Effect, Stream } from "effect";
+import type { CommandSpec, ExecChunk } from "@lando/sdk/services";
+import { DateTime, Effect, Schema, Stream } from "effect";
 
 import type { EngineHttpApi, EngineHttpRequest } from "../src/engine-api.ts";
-import { exec, execStream } from "../src/podman/exec-transport.ts";
+import { exec, execStream } from "../src/podman/exec.ts";
+import { rememberContainerHasShell, rememberExecUmask } from "../src/podman/exec-umask.ts";
 import { ContainerTransportError } from "../src/transport.ts";
 import { installNonCompensatingExecUmask } from "./support/exec-umask.ts";
 
@@ -48,6 +49,12 @@ const plan: AppPlan = {
   extensions: {},
 };
 const target = { app, service };
+const helperTarget = { os: "linux", arch: "x64" } as const;
+const helper = {
+  path: AbsolutePath.make("/fixture/linux-x64/lando-container-helper"),
+  digest: "a".repeat(64),
+  target: helperTarget,
+};
 
 // What rootless Podman 6.0.1 with crun 1.31 writes when the user manager raised its oom_score_adj floor.
 const CRUN_DENIAL =
@@ -63,20 +70,37 @@ const attachFrame = (stream: 1 | 2, text: string): Uint8Array => {
   return frame;
 };
 
+const isSignalExec = Schema.is(
+  Schema.Struct({ Cmd: Schema.Tuple([Schema.String, Schema.Literal("exec-signal")]) }),
+);
+
+// An engine that answers one exec with `output` and `exitCode`. Mounting the helper lets ordinary
+// commands take the supervised path; `requests` records what Lando asked the engine.
 const execApi = (input: {
   readonly output: readonly Uint8Array[];
   readonly exitCode: number;
   readonly resetAfterOutput?: boolean;
-}): EngineHttpApi => {
+}) => {
+  const requests: EngineHttpRequest[] = [];
   const api: EngineHttpApi = {
-    request: (request: EngineHttpRequest) =>
-      Effect.succeed(
-        request.method === "POST"
+    request: (request) =>
+      Effect.sync(() => {
+        requests.push(request);
+        if (request.method === "GET" && request.path.startsWith("/containers/"))
+          return {
+            status: 200,
+            body: JSON.stringify({
+              Id: "container",
+              Mounts: [{ Source: "/fixture/linux-x64", Destination: "/run/lando/helper", RW: false }],
+            }),
+          };
+        return request.method === "POST"
           ? { status: 201, body: JSON.stringify({ Id: "exec-1" }) }
-          : { status: 200, body: JSON.stringify({ Running: false, ExitCode: input.exitCode }) },
-      ),
+          : { status: 200, body: JSON.stringify({ Running: false, ExitCode: input.exitCode }) };
+      }),
     stream: (request) =>
       Stream.suspend(() => {
+        requests.push(request);
         request.onResponseHead?.();
         return Stream.fromIterable(input.output).pipe(
           Stream.concat(
@@ -101,20 +125,25 @@ const execApi = (input: {
       }),
   };
   installNonCompensatingExecUmask(api);
-  return api;
+  rememberExecUmask(api, "container", { status: "ok", umask: "0022" });
+  rememberContainerHasShell(api, "container", true);
+  return { api, requests };
 };
 
 // The provider sets this when its engine is the rootless Podman and crun pair that denies execs.
-const deniedEngine = { ctx, crunExecDenied: true } as const;
+const deniedEngine = (api: EngineHttpApi) => ({
+  api,
+  ctx,
+  crunExecDenied: true,
+  helperTarget,
+  resolveContainerHelper: () => Effect.succeed(helper),
+});
 
-const run = (
-  api: EngineHttpApi,
-  command: CommandSpec,
-  options: { readonly crunExecDenied?: boolean } = deniedEngine,
-) => Effect.runPromise(exec(plan, target, command, { api, ctx, ...options }));
+const run = (api: EngineHttpApi, command: CommandSpec, options = deniedEngine(api)) =>
+  Effect.runPromise(exec(plan, target, command, options));
 
 const runFailure = (api: EngineHttpApi, command: CommandSpec) =>
-  Effect.runPromise(exec(plan, target, command, { api, ...deniedEngine }).pipe(Effect.flip));
+  Effect.runPromise(exec(plan, target, command, deniedEngine(api)).pipe(Effect.flip));
 
 const expectCrunDenial = (error: unknown) => {
   expect(error).toBeInstanceOf(ServiceExecError);
@@ -126,17 +155,18 @@ const expectCrunDenial = (error: unknown) => {
 };
 
 describe("exec when crun cannot lower the exec process's oom_score_adj", () => {
-  test("fails with the crun remediation instead of a bare exit 126", async () => {
-    const api = execApi({
+  test("fails a supervised command with the fix and does not try to cancel an exec that never ran", async () => {
+    const { api, requests } = execApi({
       output: [attachFrame(2, CRUN_DENIAL), attachFrame(2, ATTACH_RESET)],
       exitCode: 126,
     });
 
     expectCrunDenial(await runFailure(api, { command: ["echo", "hi"] }));
+    expect(requests.some((request) => isSignalExec(request.body))).toBe(false);
   });
 
   test("streams the denial without Podman's attach reset", async () => {
-    const api = execApi({
+    const { api } = execApi({
       output: [attachFrame(2, CRUN_DENIAL), attachFrame(2, ATTACH_RESET)],
       exitCode: 126,
     });
@@ -144,8 +174,8 @@ describe("exec when crun cannot lower the exec process's oom_score_adj", () => {
 
     const error = await Effect.runPromise(
       Stream.runForEach(
-        execStream(plan, target, { command: ["echo", "hi"] }, { api, ...deniedEngine }),
-        (chunk) =>
+        execStream(plan, target, { command: ["echo", "hi"], raw: true }, deniedEngine(api)),
+        (chunk: ExecChunk) =>
           Effect.sync(() => {
             if ("kind" in chunk && chunk.kind === "stderr")
               stderr.push(new TextDecoder().decode(chunk.chunk));
@@ -158,29 +188,29 @@ describe("exec when crun cannot lower the exec process's oom_score_adj", () => {
   });
 
   test("recognizes the denial on a TTY exec", async () => {
-    const api = execApi({ output: [new TextEncoder().encode(CRUN_DENIAL)], exitCode: 126 });
+    const { api } = execApi({ output: [new TextEncoder().encode(CRUN_DENIAL)], exitCode: 126 });
 
     expectCrunDenial(await runFailure(api, { command: ["sh"], tty: true }));
   });
 
   test("recognizes the denial when the attach socket resets under stdin", async () => {
-    const api = execApi({ output: [attachFrame(2, CRUN_DENIAL)], exitCode: 126, resetAfterOutput: true });
+    const { api } = execApi({ output: [attachFrame(2, CRUN_DENIAL)], exitCode: 126, resetAfterOutput: true });
     const stdinStream = {
       async *[Symbol.asyncIterator]() {
         yield new Uint8Array([0x61]);
       },
     };
 
-    expectCrunDenial(await runFailure(api, { command: ["cat"], stdinStream }));
+    expectCrunDenial(await runFailure(api, { command: ["cat"], stdinStream, raw: true }));
   });
 
   test("leaves a command that prints the same text after it started", async () => {
-    const api = execApi({
+    const { api } = execApi({
       output: [attachFrame(1, "starting\n"), attachFrame(2, CRUN_DENIAL)],
       exitCode: 126,
     });
 
-    expect(await run(api, { command: ["sh", "-c", "replay-log"] })).toEqual({
+    expect(await run(api, { command: ["sh", "-c", "replay-log"], raw: true })).toEqual({
       exitCode: 126,
       stdout: "starting\n",
       stderr: CRUN_DENIAL,
@@ -188,9 +218,12 @@ describe("exec when crun cannot lower the exec process's oom_score_adj", () => {
   });
 
   test("leaves other exit 126 failures as the command's own result", async () => {
-    const api = execApi({ output: [attachFrame(2, "sh: /app/run.sh: Permission denied\n")], exitCode: 126 });
+    const { api } = execApi({
+      output: [attachFrame(2, "sh: /app/run.sh: Permission denied\n")],
+      exitCode: 126,
+    });
 
-    expect(await run(api, { command: ["/app/run.sh"] })).toEqual({
+    expect(await run(api, { command: ["/app/run.sh"], raw: true })).toEqual({
       exitCode: 126,
       stdout: "",
       stderr: "sh: /app/run.sh: Permission denied\n",
@@ -198,9 +231,9 @@ describe("exec when crun cannot lower the exec process's oom_score_adj", () => {
   });
 
   test("preserves command output matching the denial when the exit code is not 126", async () => {
-    const api = execApi({ output: [attachFrame(2, CRUN_DENIAL)], exitCode: 1 });
+    const { api } = execApi({ output: [attachFrame(2, CRUN_DENIAL)], exitCode: 1 });
 
-    expect(await run(api, { command: ["sh", "-c", "replay-log"] })).toEqual({
+    expect(await run(api, { command: ["sh", "-c", "replay-log"], raw: true })).toEqual({
       exitCode: 1,
       stdout: "",
       stderr: CRUN_DENIAL,
@@ -208,12 +241,18 @@ describe("exec when crun cannot lower the exec process's oom_score_adj", () => {
   });
 
   test("leaves the same output alone on an engine not known to deny execs", async () => {
-    const api = execApi({
+    const { api } = execApi({
       output: [attachFrame(2, CRUN_DENIAL), attachFrame(2, ATTACH_RESET)],
       exitCode: 126,
     });
 
-    expect(await run(api, { command: ["sh", "-c", "replay-log"] }, {})).toEqual({
+    expect(
+      await run(
+        api,
+        { command: ["sh", "-c", "replay-log"], raw: true },
+        { ...deniedEngine(api), crunExecDenied: false },
+      ),
+    ).toEqual({
       exitCode: 126,
       stdout: "",
       stderr: CRUN_DENIAL + ATTACH_RESET,
