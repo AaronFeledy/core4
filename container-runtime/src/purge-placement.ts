@@ -63,13 +63,52 @@ const publicClaim = (claim: RecordedClaim): ProviderPurgeClaim => ({
   resources: claim.resources,
 });
 
-const claimList = (claims: ReadonlyArray<RecordedClaim>): string =>
-  claims.map((claim) => `${claim.id} (${claim.endpoint}, ${claim.kind} for ${claim.appRoot})`).join("; ");
+const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
-const forgetCommand = (claims: ReadonlyArray<RecordedClaim>): string => {
-  const ids = [...new Set(claims.map((claim) => claim.id))];
-  return `lando uninstall --purge --forget-engine ${ids.join(" --forget-engine ")}`;
+const kindLabel = (kind: ProviderPurgeClaim["kind"]): string =>
+  kind === "applied-plan" ? "applied plan" : "ownership inventory";
+
+const joined = (parts: ReadonlyArray<string>): string =>
+  parts.length <= 1
+    ? parts.join("")
+    : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1] ?? ""}`;
+
+/** One engine's claims, however many records of it this installation wrote. */
+export type EngineClaimGroup = {
+  readonly id: string;
+  readonly engine: string;
+  readonly endpoint: string;
+  readonly appRoots: readonly AbsolutePath[];
+  readonly resources: number;
+  readonly kinds: ReadonlyArray<ProviderPurgeClaim["kind"]>;
 };
+
+export const groupClaimsByEngine = (claims: ReadonlyArray<ProviderPurgeClaim>): EngineClaimGroup[] => {
+  const groups = new Map<string, EngineClaimGroup>();
+  for (const claim of claims) {
+    const existing = groups.get(claim.id);
+    groups.set(claim.id, {
+      id: claim.id,
+      engine: claim.engine,
+      endpoint: claim.endpoint,
+      appRoots: [...new Set([...(existing?.appRoots ?? []), ...claim.appRoots])],
+      resources: claim.resources,
+      kinds: [...new Set([...(existing?.kinds ?? []), claim.kind])],
+    });
+  }
+  return [...groups.values()];
+};
+
+/**
+ * One line per engine: what it holds, and the only two ways forward. Callers add their own prefix
+ * so a dry run, a refusal, and a failed step read the same.
+ */
+export const describeEngineClaim = (group: EngineClaimGroup): string =>
+  `engine ${group.id} at ${group.endpoint} (${plural(group.resources, "recorded resource")} for ${group.appRoots.join(", ")}: ${joined(group.kinds.map(kindLabel))}) cannot be verified from here`;
+
+/** A command that works: purge needs `--yes` to act on the waiver. */
+export const forgetCommand = (ids: ReadonlyArray<string>): string =>
+  `lando uninstall --purge --yes ${[...new Set(ids)].map((id) => `--forget-engine ${id}`).join(" ")}`;
 
 // Applied plans also accept canonical endpoint matches; a replacement engine at the same
 // address cannot prove what happened to another engine's inventory.
@@ -160,10 +199,18 @@ const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* 
     return [...forgotten.values()];
   });
 
-  const blockedReason = (targets: ReadonlyArray<RecordedClaim>) =>
-    `Purge cannot verify ${claims.length === 0 ? "the" : ""} recorded ${providerId} engines: ${claimList(targets)}.`;
-  const blockedRemediation = (targets: ReadonlyArray<RecordedClaim>) =>
-    `Reconnect to ${[...new Set(targets.map((claim) => claim.endpoint))].join(", ")} and retry. If an engine is gone for good, run \`${forgetCommand(targets)}\` to forget its records; Lando then removes nothing from that engine.`;
+  const blockedReason = (targets: ReadonlyArray<RecordedClaim>) => {
+    const groups = groupClaimsByEngine(targets.map(publicClaim));
+    // Blame the right side: an unreadable identity is not the recorded engine's failure.
+    if (selected === undefined)
+      return `Purge reached ${found.endpoint} but could not read its engine identity, so no recorded ${providerId} engine can be verified: ${groups.map(describeEngineClaim).join("; ")}.`;
+    return `Purge cannot verify ${plural(groups.length, `recorded ${providerId} engine`)}: ${groups.map(describeEngineClaim).join("; ")}.`;
+  };
+  const blockedRemediation = (targets: ReadonlyArray<RecordedClaim>) => {
+    const groups = groupClaimsByEngine(targets.map(publicClaim));
+    const endpoints = [...new Set(groups.map((group) => group.endpoint))].join(", ");
+    return `Reconnect to ${endpoints} and retry, or run \`${forgetCommand(groups.map((group) => group.id))}\` to forget those records; Lando then removes nothing from that engine.`;
+  };
 
   /**
    * Prove again at execution: the connection may have moved since the plan was built, and an id the

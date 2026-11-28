@@ -4,6 +4,11 @@
  * reconnect to it, or waive it explicitly with `--forget-engine`. A waiver drops Lando's records
  * and never claims the resources were removed, so every message names it as a separate decision.
  */
+import {
+  describeEngineClaim,
+  forgetCommand,
+  groupClaimsByEngine,
+} from "@lando/container-runtime/purge-placement";
 import type { PurgeEngineClaim } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 
@@ -47,16 +52,11 @@ export class UninstallUnverifiedEnginesError extends Schema.TaggedError<Uninstal
   },
 ) {}
 
-const listClaims = (claims: ReadonlyArray<PurgeEngineClaim>): string =>
-  claims
-    .map(
-      (claim) =>
-        `\`${claim.id}\` (${claim.endpoint}, ${claim.kind}${claim.appRoots.length === 0 ? "" : ` for ${claim.appRoots.join(", ")}`})`,
-    )
-    .join(", ");
-
 const forgetArguments = (ids: ReadonlyArray<string>): string =>
   ids.map((id) => `--forget-engine ${id}`).join(" ");
+
+const describeEngines = (claims: ReadonlyArray<PurgeEngineClaim>): string =>
+  groupClaimsByEngine(claims).map(describeEngineClaim).join("; ");
 
 /**
  * Fail before any work when `--forget-engine` comes without `--purge`, names an id this run cannot
@@ -96,8 +96,8 @@ export const validateForgetEngines = (
   if (claims.length === 0 || forgetEngines.length > 0) return Effect.void;
   return Effect.fail(
     new UninstallUnverifiedEnginesError({
-      message: `Purge cannot verify every engine this data root recorded: ${listClaims(claims)}. Their resources stay untouched.`,
-      remediation: `Reconnect to ${[...new Set(claims.map((claim) => claim.endpoint))].join(", ")} and retry \`lando uninstall --purge --yes\`. If an engine is gone for good, run \`lando uninstall --purge --yes ${forgetArguments([...new Set(claims.map((claim) => claim.id))])}\` to forget its records; Lando removes nothing from that engine.`,
+      message: `Purge cannot verify ${groupClaimsByEngine(claims).length} recorded engine${groupClaimsByEngine(claims).length === 1 ? "" : "s"} for this data root: ${describeEngines(claims)}. Lando leaves those records untouched.`,
+      remediation: `Reconnect to ${[...new Set(claims.map((claim) => claim.endpoint))].join(", ")} and retry \`lando uninstall --purge --yes\`, or run \`${forgetCommand([...new Set(claims.map((claim) => claim.id))])}\` to forget those records; Lando then removes nothing from that engine.`,
       claims: claims.map((claim) => ({
         id: claim.id,
         engine: claim.engine,

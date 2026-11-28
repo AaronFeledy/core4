@@ -268,8 +268,13 @@ test("purge needs the recorded daemon, including when a different socket aliases
     daemon = "B";
     const blocked = await Effect.runPromise(found.sweep());
     expect(blocked.retained).toHaveLength(1);
-    expect(blocked.retained[0]).toContain("unix:///recorded.sock");
-    expect(blocked.retained[0]).toContain("--forget-engine");
+    const refusal = blocked.retained[0] ?? "";
+    expect(refusal).toContain("unix:///recorded.sock");
+    // One sentence per engine, and a waiver command that can actually run.
+    expect(refusal).toContain("Purge cannot verify 1 recorded docker engine:");
+    expect(refusal).toContain("lando uninstall --purge --yes --forget-engine");
+    expect(refusal).not.toContain("..");
+    expect(refusal).not.toContain("  ");
     expect(actions).toEqual([]);
     expect((await Effect.runPromise(store.loadAppliedPlanStrict(state, plan.id)))?.engineIdentity).toEqual(
       recorded,
