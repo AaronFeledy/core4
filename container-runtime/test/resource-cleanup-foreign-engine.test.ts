@@ -110,6 +110,10 @@ test("cleanup refuses a root whose only records belong to another engine", async
   );
   expect(failure).toMatchObject({ operation: "resource-ownership" });
   // The named command works whatever kind owns the root, because no owner kind reaches this layer.
+  // No owner kind reaches this layer and `--root` refuses an existing folder, so both forms appear.
+  expect((failure as { readonly remediation: string }).remediation).toContain(
+    `\`lando destroy --provider=test --yes\` from ${root}`,
+  );
   expect((failure as { readonly remediation: string }).remediation).toContain(
     `\`lando destroy --root ${root} --provider=test --yes\``,
   );
@@ -132,6 +136,7 @@ test("cleanup acts on the connected engine and reports another engine's holdings
   for (const entry of skipped) {
     expect(entry.reason).toContain(engineEndpointDisplay(engineA.endpoint));
     expect(entry.reason).toContain(engineEndpointDisplay(engineB.endpoint));
+    expect(entry.remediation).toContain(`\`lando destroy --provider=test --yes\` from ${root}`);
     expect(entry.remediation).toContain(`\`lando destroy --root ${root} --provider=test --yes\``);
   }
   expect(calls.filter((call) => call.method === "DELETE")).toHaveLength(1);

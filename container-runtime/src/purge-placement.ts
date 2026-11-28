@@ -150,6 +150,26 @@ const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* 
   const selected = current === undefined ? undefined : yield* current;
   const waived = new Set(input.forgetEngines ?? []);
 
+  /**
+   * Records no engine can be attributed to: an applied plan without an identity, and an inventory
+   * group without one. No claim names them, so `--forget-engine` can never waive them.
+   */
+  const unattributable = Effect.gen(function* () {
+    const roots = new Set<AbsolutePath>();
+    for (const plan of plans) {
+      if (plan.engineIdentity !== undefined) continue;
+      roots.add(plan.identity?.appRoot ?? plan.root);
+    }
+    for (const summary of yield* listResourceOwnershipRecords(providerId, pluginRoot, state)) {
+      const inventory = yield* makeResourceOwnershipStore(providerId, state).load(summary.appRoot);
+      if (
+        inventory?.groups.some((group) => group.engine === undefined && group.resources.length > 0) === true
+      )
+        roots.add(summary.appRoot);
+    }
+    return [...roots].sort();
+  });
+
   const recorded = Effect.gen(function* () {
     const claims: UnidentifiedClaim[] = [];
     for (const plan of plans) {
@@ -282,11 +302,18 @@ const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* 
   });
   if (observation.kind === "skipped") {
     if (claims.length === 0) {
-      if ((yield* listResourceOwnershipRecords(providerId, pluginRoot, state)).length === 0)
-        return observation;
+      // A record naming no engine cannot be verified, and `--forget-engine` cannot waive it.
+      const orphaned = yield* unattributable;
+      if (orphaned.length === 0) return observation;
+      const destroy = orphaned
+        .map(
+          (root) =>
+            `\`lando destroy --provider=${providerId} --yes\` from ${root}, or \`lando destroy --root ${root} --provider=${providerId} --yes\` if that folder is gone`,
+        )
+        .join("; ");
       return yield* failure(
-        `Purge skipped ${found.endpoint}, but ${providerId} still has recorded resources this build cannot attribute to an engine.`,
-        `Reconnect the ${providerId} engine that holds those resources and retry \`lando uninstall --purge --dry-run\`. If that engine is gone for good, the records cannot be waived automatically: repair or remove them under the ${providerId} provider state in Lando's data root.`,
+        `Purge skipped ${found.endpoint}, but ${providerId} still records resources this build cannot attribute to an engine, for ${orphaned.join(", ")}.`,
+        `Reconnect the ${providerId} engine that holds those resources and retry \`lando uninstall --purge --dry-run\`, so purge can verify them. \`--forget-engine\` cannot waive a record that names no engine: to drop them, run ${destroy}, then retry the purge.`,
       );
     }
     return {

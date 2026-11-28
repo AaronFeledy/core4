@@ -580,3 +580,61 @@ test("a reset engine's plan and inventory are one claim that a waiver forgets to
   expect(await Effect.runPromise(plans.loadAppliedPlanStrict(state, AppId.make("app")))).toBeUndefined();
   expect(await Effect.runPromise(makeResourceOwnershipStore("podman", state).load(appRoot))).toBeUndefined();
 });
+
+/**
+ * Older state, and Docker after a failed `/info`, can persist an applied plan with no engine
+ * identity. A purge that cannot reach an engine must not delete that record: no claim names it, so
+ * no waiver can cover it.
+ */
+test("an identity-less applied plan blocks a purge of an unreachable engine", async () => {
+  const roots = makeUninstallRoots("lando-uninstall-engines-unattributed-");
+  const access = { enforce: async () => undefined, verify: async () => undefined };
+  const pluginId = "@lando/provider-podman";
+  const pluginRoot = makeLandoPaths({ userDataRoot: roots.userDataRoot }).pluginStateDir(pluginId);
+  const state = makePluginStateStore(
+    makeStateStore({ privateFileAccess: access }),
+    AbsolutePath.make(pluginRoot),
+    access,
+  );
+  const appRoot = AbsolutePath.make(`${roots.userDataRoot}/app`);
+  const plans = makeAppliedPlanStore({ providerId: "podman", layout: "record" });
+  // Deliberately no `engineIdentity`, which is what a failed identity probe persists.
+  await Effect.runPromise(
+    plans.persistAppliedPlan(state, {
+      id: AppId.make("app"),
+      name: "app",
+      slug: "app",
+      root: appRoot,
+      identity: { appRoot, ownerKey: appIdentityKey("owner", appRoot) },
+      provider: ProviderId.make("podman"),
+      services: {},
+      stores: [],
+      routes: [],
+      fileSync: [],
+      metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "test", runtime: 4 as const },
+      extensions: {},
+    }),
+  );
+  const hook = (input: Parameters<ProviderPurgeHook>[0]) =>
+    preflightRecordedPurge(
+      { providerId: "podman", remediation: "Start the engine and retry.", env: {} },
+      { ...input, pluginId },
+      { list: plans.listAppliedPlans, remove: plans.removeAppliedPlan },
+      { kind: "skipped", endpoint: "Podman socket", reason: "No engine answered" },
+    );
+  const prepare = makePrepareUninstallCleanup([{ providerId: "podman", purge: hook }], async () => {
+    throw new Error("no container runtime in this test");
+  });
+
+  const result = await Effect.runPromise(
+    uninstall(sandboxUninstallOptions(roots, { purge: true, yes: true, prepareResourceCleanup: prepare })),
+  );
+  expect(result.failed).toBe(true);
+  const step = result.steps.find((entry) => entry.id === "running-apps");
+  expect(step?.error).toContain("cannot attribute to an engine");
+  expect(step?.error).toContain(appRoot);
+  expect(step?.error).toContain("lando destroy --provider=podman --yes");
+  expect(step?.error).toContain(`lando destroy --root ${appRoot} --provider=podman --yes`);
+  // Nothing was deleted, and the record is still there to be destroyed.
+  expect(await Effect.runPromise(plans.loadAppliedPlanStrict(state, AppId.make("app")))).toBeDefined();
+});
