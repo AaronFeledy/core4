@@ -1,0 +1,188 @@
+import { matchesEnginePlacement } from "@lando/container-runtime/engine-identity";
+import type { InventoryGroup } from "@lando/container-runtime/provider-assembly";
+import type { AppResolveError, NoProviderInstalledError } from "@lando/sdk/errors";
+import type { AbsolutePath, AppId, AppPlan, EngineIdentity, ProviderId } from "@lando/sdk/schema";
+import type { ProviderError, ProviderRuntimeSnapshot } from "@lando/sdk/services";
+import { Context, Effect, type Layer } from "effect";
+import type { AppliedStateProvider } from "./applied-state-resolution.ts";
+
+/** One engine that recorded holdings for a root, as reported to a user. */
+export interface RecordedEngineHolding {
+  readonly engine: EngineIdentity;
+  /** `applied-plan` follows #2843's placement rule; `inventory` follows the fingerprint-only rule. */
+  readonly kind: "applied-plan" | "inventory";
+  readonly appRoots: ReadonlyArray<AbsolutePath>;
+}
+
+/**
+ * What one provider's records prove about a root. `observed` covers a root this engine holds or
+ * that has no attributed record; `foreign` means every attributed record names another engine, so
+ * this engine's silence is not absence; `unavailable` means the records could not be checked.
+ */
+export type RootRecordEvidence =
+  | { readonly kind: "observed"; readonly foreign: ReadonlyArray<RecordedEngineHolding> }
+  | {
+      readonly kind: "foreign";
+      readonly recorded: EngineIdentity;
+      readonly current: EngineIdentity;
+      readonly foreign: ReadonlyArray<RecordedEngineHolding>;
+    }
+  | {
+      readonly kind: "unavailable";
+      readonly reason: "runtime" | "identity";
+      readonly recorded: ReadonlyArray<EngineIdentity>;
+      readonly foreign: ReadonlyArray<RecordedEngineHolding>;
+    };
+
+export interface EngineRecordsObservation {
+  readonly snapshots: ReadonlyArray<ProviderRuntimeSnapshot>;
+  /** Classifies one provider's records for one root. Reads inventory files; never a runtime. */
+  readonly placement: (
+    providerId: ProviderId,
+    root: AbsolutePath,
+  ) => Effect.Effect<RootRecordEvidence, ProviderError | NoProviderInstalledError>;
+}
+
+/** A foreign group this run dropped, so its resources are no longer claimed as removed. */
+export interface ForgottenEngineRecords {
+  readonly engine: EngineIdentity;
+  readonly resources: ReadonlyArray<string>;
+}
+
+export interface ForgetEngineRecordsInput {
+  readonly providerId: ProviderId;
+  readonly root: AbsolutePath;
+  readonly appIds: ReadonlyArray<AppId>;
+}
+
+export interface EngineRecordsShape {
+  readonly groups: (
+    providerId: ProviderId,
+    root: AbsolutePath,
+  ) => Effect.Effect<ReadonlyArray<InventoryGroup> | undefined, ProviderError | NoProviderInstalledError>;
+  readonly forget: (
+    input: ForgetEngineRecordsInput,
+  ) => Effect.Effect<ReadonlyArray<ForgottenEngineRecords>, ProviderError | NoProviderInstalledError>;
+  readonly observe: Effect.Effect<
+    EngineRecordsObservation,
+    AppResolveError | ProviderError | NoProviderInstalledError
+  >;
+}
+
+export class EngineRecords extends Context.Service<EngineRecords, EngineRecordsShape>()(
+  "@lando/engine/EngineRecords",
+) {}
+
+/**
+ * Returns a bootstrap graph unchanged. It names the record classifier in the graph's declared
+ * type, so a consumer of the engine's registry layer keeps that name in its own declarations.
+ */
+export const suppliesEngineRecords = <A, E, R>(layer: Layer.Layer<A, E, R>): Layer.Layer<A, E, R> => layer;
+
+/**
+ * The one rule every sweep uses: an attributed record that names another engine makes this
+ * engine's silence no evidence of absence. Applied plans match by fingerprint or canonical
+ * endpoint; inventory groups match by fingerprint only, because two engines can take turns
+ * behind one socket path.
+ */
+export const rootRecordEvidence = (input: {
+  readonly root: AbsolutePath;
+  readonly runtimeObserved: boolean;
+  readonly current: EngineIdentity | undefined;
+  readonly plans: ReadonlyArray<{
+    readonly identity?: AppPlan["identity"];
+    readonly engineIdentity?: EngineIdentity;
+  }>;
+  readonly groups: ReadonlyArray<InventoryGroup>;
+}): RootRecordEvidence => {
+  const { root, runtimeObserved, current, plans, groups } = input;
+  const planHoldings = plans.flatMap((plan): RecordedEngineHolding[] =>
+    plan.engineIdentity === undefined
+      ? []
+      : [{ engine: plan.engineIdentity, kind: "applied-plan", appRoots: [root] }],
+  );
+  const groupHoldings = groups.flatMap((group): RecordedEngineHolding[] =>
+    group.engine === undefined ? [] : [{ engine: group.engine, kind: "inventory", appRoots: [root] }],
+  );
+  const holdings = [...planHoldings, ...groupHoldings];
+  const recorded = [
+    ...new Map(
+      holdings.map((entry): [string, EngineIdentity] => [entry.engine.fingerprint, entry.engine]),
+    ).values(),
+  ];
+  const matchesPlan = (engine: EngineIdentity) =>
+    current !== undefined && matchesEnginePlacement(engine, current);
+  const matchesGroup = (engine: EngineIdentity) =>
+    current !== undefined && engine.fingerprint === current.fingerprint;
+  if (!runtimeObserved) return { kind: "unavailable", reason: "runtime", recorded, foreign: [] };
+  if (current === undefined)
+    return recorded.length === 0
+      ? { kind: "observed", foreign: [] }
+      : { kind: "unavailable", reason: "identity", recorded, foreign: [] };
+  const foreign = holdings.filter((entry) =>
+    entry.kind === "applied-plan" ? !matchesPlan(entry.engine) : !matchesGroup(entry.engine),
+  );
+  const matchesConnected =
+    planHoldings.some((entry) => matchesPlan(entry.engine)) ||
+    groupHoldings.some((entry) => matchesGroup(entry.engine));
+  const [first] = foreign;
+  if (!matchesConnected && first !== undefined)
+    return { kind: "foreign", recorded: first.engine, current, foreign };
+  return { kind: "observed", foreign };
+};
+
+/** The endpoints and record kinds a refusal or a report names for the engines that still hold a root. */
+export const recordedEngineSummary = (foreign: ReadonlyArray<RecordedEngineHolding>): string =>
+  foreign
+    .map((entry) => `${entry.engine.endpoint} (${entry.kind})`)
+    .filter((entry, index, all) => all.indexOf(entry) === index)
+    .join(", ");
+
+export const makeEngineRecords = (input: {
+  readonly providers: Effect.Effect<
+    ReadonlyArray<AppliedStateProvider>,
+    ProviderError | NoProviderInstalledError
+  >;
+  readonly observeProviders: Effect.Effect<
+    ReadonlyArray<ProviderRuntimeSnapshot>,
+    AppResolveError | ProviderError | NoProviderInstalledError
+  >;
+}) => {
+  const groups = (providerId: ProviderId, root: AbsolutePath) =>
+    Effect.gen(function* () {
+      const provider = (yield* input.providers).find((candidate) => candidate.id === providerId);
+      return yield* provider?.ownershipGroups?.(root) ?? Effect.succeed(undefined);
+    });
+  const observe = input.observeProviders.pipe(
+    Effect.map(
+      (snapshots): EngineRecordsObservation => ({
+        snapshots,
+        placement: (providerId, root) =>
+          Effect.gen(function* () {
+            const provider = (yield* input.providers).find((candidate) => candidate.id === providerId);
+            if (provider === undefined) return { kind: "observed", foreign: [] } as const;
+            const snapshot = snapshots.find((entry) => entry.providerId === providerId);
+            const current = yield* provider.readEngineIdentity ?? Effect.succeed(undefined);
+            return rootRecordEvidence({
+              root,
+              runtimeObserved: snapshot?.runtimeObserved === true,
+              current,
+              plans: (snapshot?.appliedPlans ?? []).filter(
+                (plan) => plan.identity?.appRoot === root && plan.provider === providerId,
+              ),
+              groups: (yield* provider.ownershipGroups?.(root) ?? Effect.succeed(undefined)) ?? [],
+            });
+          }),
+      }),
+    ),
+  );
+  const forget = (request: ForgetEngineRecordsInput) =>
+    Effect.gen(function* () {
+      const provider = (yield* input.providers).find((candidate) => candidate.id === request.providerId);
+      const current = yield* provider?.readEngineIdentity ?? Effect.succeed(undefined);
+      // Only an accountable engine can be reported as left behind; with no identity nothing is foreign.
+      if (current === undefined) return [];
+      return yield* provider?.forgetForeignRecords?.(request.root, request.appIds) ?? Effect.succeed([]);
+    });
+  return EngineRecords.of({ groups, forget, observe });
+};

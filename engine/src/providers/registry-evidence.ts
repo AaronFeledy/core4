@@ -1,4 +1,5 @@
-import type { AbsolutePath, ProviderId } from "@lando/sdk/schema";
+import { makeResourceOwnershipStore } from "@lando/container-runtime/provider-assembly";
+import type { AbsolutePath, AppId, ProviderId } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import { type Context, Effect } from "effect";
 import type { AppliedStateProvider } from "./applied-state-resolution.ts";
@@ -18,8 +19,18 @@ export const makeAppliedStateProvider = Effect.fnUntraced(function* (
   const { contribution, context } = descriptor;
   const resourceOwnership = contribution.resourceOwnership;
   const runtime = yield* Effect.cached(services.makeProvider(descriptor));
+  // The store is the only inventory reader, so an engine never interprets a record twice.
+  const store = makeResourceOwnershipStore(id, context.stateStore);
+  const engineIdentity = runtime.pipe(
+    Effect.flatMap((provider) =>
+      provider.engineIdentity === undefined
+        ? Effect.succeed(undefined)
+        : Effect.succeed(provider.engineIdentity),
+    ),
+  );
   return {
     id,
+    readEngineIdentity: engineIdentity,
     // Inventory is required on RuntimeProviderContribution; registry load already validates that.
     appliedStateInventory: contribution
       .appliedStateInventory(context)
@@ -33,6 +44,14 @@ export const makeAppliedStateProvider = Effect.fnUntraced(function* (
       : {
           resourceOwnership: (root: AbsolutePath) => resourceOwnership(context, root),
         }),
+    ownershipGroups: (root: AbsolutePath) =>
+      store.load(root).pipe(Effect.map((inventory) => inventory?.groups)),
+    forgetForeignRecords: (root: AbsolutePath, appIds: ReadonlyArray<AppId>) =>
+      engineIdentity.pipe(
+        Effect.flatMap((engine) =>
+          makeResourceOwnershipStore(id, context.stateStore, engine).forgetForeign(root, appIds),
+        ),
+      ),
     canCleanupOwnedResources: runtime.pipe(
       Effect.map((provider) => provider.cleanupOwnedResources !== undefined),
     ),

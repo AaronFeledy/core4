@@ -140,6 +140,19 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
           };
         if (record === undefined)
           return { outcome: "unchanged" as const, reason: "The recorded leftovers are already absent." };
+        // A root whose records name another engine is never cleaned up on this engine's silence.
+        if (record.foreignEngines !== undefined && record.foreignEngines.length > 0) {
+          const engines = record.foreignEngines
+            .map(
+              (entry) =>
+                `${entry.providerId} at ${entry.recorded.endpoint}${entry.current === undefined ? "" : ` (connected: ${entry.current.endpoint})`}`,
+            )
+            .filter((entry, index, all) => all.indexOf(entry) === index);
+          return {
+            outcome: "retained" as const,
+            reason: `This root is recorded on ${engines.join(", ")}. Reconnect to that engine and retry \`lando apps:gc --prune\`, or run \`lando destroy --provider=<id> --yes\` there to drop the records.`,
+          };
+        }
         if (
           evidenceDigest(candidate) !== evidenceDigest(record) ||
           identities.get(candidate.root) !== current.identities.get(candidate.root)

@@ -13,11 +13,17 @@ import { acceleratedStartInventory } from "./accelerated-start-inventory.ts";
 import { type PendingStart, digest } from "./accelerated-start-record.ts";
 import { appRootIdentityKey } from "./app-root-identity.ts";
 import { currentDataRoot, localAppliedRecord, scopeRuntimeSnapshot } from "./data-root-scope.ts";
-import type { MissingRootScan } from "./missing-app-root-schema.ts";
+import type { ForeignEngineHolding, MissingRootScan } from "./missing-app-root-schema.ts";
+
+type PlacementLookup = (
+  providerId: ProviderId,
+  root: AbsolutePath,
+) => Effect.Effect<import("../providers/engine-records.ts").RootRecordEvidence | undefined, unknown>;
 
 /** Groups observed and recorded leftovers by the app root whose folder no longer exists. */
 export const collectMissingAppRoots = Effect.fnUntraced(function* (
   snapshots: readonly ProviderRuntimeSnapshot[],
+  placement?: PlacementLookup,
 ) {
   const fs = yield* FileSystem;
   const groups = new Map<
@@ -167,6 +173,21 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
     [...groups.entries()].sort(([a], [b]) => a.localeCompare(b)),
     Effect.fnUntraced(function* ([root, group]) {
       if (yield* fs.exists(root).pipe(Effect.catch(() => Effect.succeed(true)))) return [];
+      // A record naming another engine, or one this engine cannot check, is never absence here.
+      const foreignEngines: (typeof ForeignEngineHolding.Type)[] = [];
+      let recordObserved = group.runtimeObserved;
+      if (placement !== undefined) {
+        for (const providerId of group.providers) {
+          const evidence = yield* placement(providerId, root).pipe(
+            Effect.catch(() => Effect.succeed(undefined)),
+          );
+          if (evidence === undefined || evidence.kind === "observed") continue;
+          recordObserved = false;
+          if (evidence.kind === "foreign")
+            foreignEngines.push({ providerId, recorded: evidence.recorded, current: evidence.current });
+          else for (const engine of evidence.recorded) foreignEngines.push({ providerId, recorded: engine });
+        }
+      }
       const providers = yield* Effect.forEach(
         [
           ...new Set(
@@ -202,12 +223,13 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
           apps: [...group.apps].sort(),
           providers: [...group.providers].sort(),
           appliedState: group.appliedState,
-          runtimeObserved: group.runtimeObserved,
+          runtimeObserved: group.runtimeObserved && recordObserved,
           fileSyncCopiesRemovable: providers.every(Boolean),
           services: [...group.services].sort(),
           dataVolumes: [...group.dataVolumes].sort(),
           cacheVolumes: [...group.cacheVolumes].sort(),
           journals: group.journals,
+          ...(foreignEngines.length === 0 ? {} : { foreignEngines }),
         },
       ];
     }),

@@ -15,7 +15,7 @@ import {
 } from "@lando/sdk/schema";
 import type { ListFilter, RuntimeProviderShape } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
-import { Cause, DateTime, Effect, Exit } from "effect";
+import { Cause, DateTime, Effect, Exit, Result } from "effect";
 
 import {
   observeProviderRuntime,
@@ -1391,4 +1391,71 @@ test("ownership without members does not claim unlabeled orphans for a data root
   const evidence = await Effect.runPromise(resolveTeardownEvidence(root, [ownership], undefined, dataRoot));
   // Inventory without member rows is "owned" cleanup state, not historical unlabeled runtime proof.
   expect(evidence.kind).toBe("owned");
+});
+
+test.each([
+  { connected: "engine-b", observed: false },
+  { connected: "engine-a", observed: true },
+] as const)("a root recorded on another engine is not abs%s", async ({ connected, observed }) => {
+  const recorded = { fingerprint: "engine-a", endpoint: "unix:///a.sock" };
+  const current = { fingerprint: connected, endpoint: "unix:///a.sock" };
+  const container = {
+    kind: "container" as const,
+    nativeName: "lando-app--web",
+    appId: AppId.make("app"),
+  };
+  const ownership = (): Effect.Effect<{
+    readonly appRoot: AbsolutePath;
+    readonly ownerKey: string;
+    readonly providerId: ProviderId;
+    readonly appIds: readonly AppId[];
+    readonly members: readonly (typeof container)[];
+  }> =>
+    Effect.succeed({
+      appRoot: root,
+      ownerKey: appIdentityKey("owner", root),
+      providerId: ProviderId.make("docker"),
+      appIds: [AppId.make("app")],
+      members: [container],
+    });
+  const subject = {
+    ...provider("docker", { isAvailable: Effect.succeed(true), list: () => Effect.succeed([]) }),
+    resourceOwnership: ownership,
+    readEngineIdentity: Effect.succeed(current),
+    ownershipGroups: () =>
+      Effect.succeed([
+        {
+          engine: recorded,
+          resources: [
+            {
+              ...container,
+              service: ServiceName.make("web"),
+              appRoot: root,
+              ownerKey: appIdentityKey("owner", root),
+              providerId: ProviderId.make("docker"),
+              identityDigest: "digest",
+            },
+          ],
+        },
+      ]),
+  };
+  const evidence = await Effect.runPromise(resolveAppliedPlanEvidence(root, [subject]).pipe(Effect.result));
+  // The connected engine never checked the recorded containers, so absence is unproven.
+  expect(Result.isFailure(evidence)).toBe(!observed);
+  if (Result.isFailure(evidence))
+    expect(evidence.failure).toMatchObject({ reason: "mismatch", detail: "provider-resources" });
+  else expect(evidence.success).toBeUndefined();
+});
+
+test("observeRuntime reports exactly one snapshot per provider id", async () => {
+  const snapshots = await Effect.runPromise(
+    observeProviderRuntime([
+      provider("docker", { isAvailable: Effect.succeed(true) }),
+      provider("podman", { isAvailable: Effect.succeed(false) }),
+    ]),
+  );
+  expect(snapshots.map((snapshot) => snapshot.providerId)).toEqual([
+    ProviderId.make("docker"),
+    ProviderId.make("podman"),
+  ]);
 });

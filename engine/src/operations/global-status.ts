@@ -1,8 +1,8 @@
 import { causeRemediation } from "@lando/sdk/command-result";
 import { ToolingExecError } from "@lando/sdk/errors";
-import { AppId, ServiceConnection, ServiceState } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, ServiceConnection, ServiceState } from "@lando/sdk/schema";
 import { FileSystem, GlobalAppService, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { Effect, Result, Schema } from "effect";
+import { Effect, Option, Result, Schema } from "effect";
 
 import { resolveGlobalPlacement } from "../global-app/placement.ts";
 import {
@@ -11,6 +11,7 @@ import {
   readGlobalReconciliation,
 } from "../global-app/reconciliation.ts";
 import { GlobalContributionStateSchema, readGlobalResolution } from "../global-app/resolution.ts";
+import { EngineRecords } from "../providers/engine-records.ts";
 import { hostProviderId } from "../providers/host-provider.ts";
 import { observeRuntime } from "../providers/runtime-observation.ts";
 import { withReadOnlyLandofile } from "../services/landofile-live.ts";
@@ -121,8 +122,26 @@ export const globalStatus = Effect.fn("GlobalApp.status")(function* (options: Gl
         );
   const online = availability?._tag === "Success" && availability.success === "running";
   const idle = availability?._tag === "Success" && availability.success === "idle";
+  // Records that name another engine make this engine's silence no evidence of absence.
+  const records = yield* Effect.serviceOption(EngineRecords);
+  const recorded =
+    provider === undefined || Option.isNone(records)
+      ? undefined
+      : yield* records.value.observe.pipe(
+          Effect.flatMap((observed) => observed.placement(providerId, AbsolutePath.make(root))),
+          Effect.catch(() => Effect.succeed(undefined)),
+        );
+  const elsewhere = recorded !== undefined && recorded.kind !== "observed" ? recorded : undefined;
+  if (elsewhere?.kind === "foreign")
+    diagnostics.push(
+      `The global app's records belong to the engine at ${elsewhere.recorded.endpoint}; ${elsewhere.current.endpoint} is connected instead. Reconnect to ${elsewhere.recorded.endpoint} and retry.`,
+    );
+  if (elsewhere?.kind === "unavailable")
+    diagnostics.push(
+      "The global app's recorded engine could not be verified, so its resource state is unknown.",
+    );
   const observed =
-    provider === undefined || !online
+    provider === undefined || !online || elsewhere !== undefined
       ? undefined
       : yield* Effect.result(
           provider.list({ app: plan?.id ?? AppId.make("global"), includeUnplanned: true }),
@@ -150,7 +169,7 @@ export const globalStatus = Effect.fn("GlobalApp.status")(function* (options: Gl
     diagnostics.push(
       "Some global runtime observations have incomplete ownership metadata; their resource state is unknown.",
     );
-  if (!idle && observed?._tag !== "Success")
+  if (!idle && elsewhere === undefined && observed?._tag !== "Success")
     diagnostics.push(
       diagnostic(
         "The global runtime could not be observed; resource state is unknown.",
