@@ -11,7 +11,11 @@ import type {
 } from "@lando/sdk/plugins";
 import { Effect, Result } from "effect";
 import { canonicalMissingAppRoot } from "../operations/app-mutation-lock.ts";
-import type { DiscoveredApp, PreparedUninstallCleanup } from "../operations/uninstall.ts";
+import type {
+  DiscoveredApp,
+  PreparedUninstallCleanup,
+  UnattributableRecord,
+} from "../operations/uninstall.ts";
 import { artifactBuildStoreKey } from "../services/build-artifact-name.ts";
 import { UninstallResourceCleanupError, uninstallCleanupFailure } from "./uninstall-cleanup-error.ts";
 import { assertManagedStorageResolved } from "./uninstall-managed-storage.ts";
@@ -25,6 +29,15 @@ import {
 import { assertUninstallSyncSafe } from "./uninstall-sync-preflight.ts";
 
 export type UninstallProviderHook = { readonly providerId: string; readonly purge: ProviderPurgeHook };
+
+/** A recorded resource that names no engine, so no waiver can cover it. */
+const unattributableLine = (input: {
+  readonly providerId: string;
+  readonly kind: string;
+  readonly appRoots: ReadonlyArray<string>;
+  readonly resources: number;
+}): string =>
+  `${input.providerId}: a recorded ${input.kind.replace("-", " ")} for ${input.appRoots.join(", ")} (${plural(input.resources, "resource")}) names no engine, so purge cannot verify it and \`--forget-engine\` cannot waive it.`;
 
 export const providerPurgeHooks = (
   modules: readonly Pick<LandoPluginModule, "runtimeProviders">[],
@@ -74,6 +87,7 @@ export const makePrepareUninstallCleanup =
   ): Promise<PreparedUninstallCleanup> => {
     const claims: ProviderPurgeClaim[] = [];
     const forgotten: ProviderPurgeForgottenEngine[] = [];
+    const unattributable: UnattributableRecord[] = [];
     const env = seams.hostEnv ?? { ...process.env };
     const dataRoot = await Effect.runPromise(canonicalMissingAppRoot(userDataRoot));
     const buildStore = await Effect.runPromise(artifactBuildStoreKey(userCacheRoot));
@@ -103,6 +117,16 @@ export const makePrepareUninstallCleanup =
       if (!found) return [];
       claims.push(...(found.unverifiedClaims ?? []));
       details.push(...claimDetail(found.unverifiedClaims ?? [], providerId));
+      for (const record of found.unattributableRecords ?? []) {
+        const entry = {
+          providerId,
+          kind: record.kind,
+          appRoots: record.appRoots.map(String),
+          resources: record.resources,
+        };
+        unattributable.push(entry);
+        details.push(unattributableLine(entry));
+      }
       for (const path of found.unreadableAppliedState ?? [])
         details.push(
           `${providerId}: unreadable applied state at ${path}; resources without independent ownership evidence are retained.`,
@@ -141,6 +165,7 @@ export const makePrepareUninstallCleanup =
       apps,
       detail: [...details, scope].join(" "),
       ...(claims.length === 0 ? {} : { claims }),
+      ...(unattributable.length === 0 ? {} : { unattributable }),
       // Read lazily: the sweep fills this during cleanup, after the plan is built.
       forgotten: () => [...forgotten],
       cleanup: async () => {

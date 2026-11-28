@@ -77,6 +77,16 @@ export type ProviderPurgeResult = {
   readonly forgotten?: readonly ProviderPurgeForgottenEngine[];
 };
 
+/**
+ * A record that names no engine: an applied plan written without an identity, or an ownership group
+ * without one. No waiver can cover it, so a purge may not drop it.
+ */
+export type ProviderPurgeUnattributableRecord = {
+  readonly kind: "applied-plan" | "inventory";
+  readonly appRoots: readonly string[];
+  readonly resources: number;
+};
+
 export type ProviderPurgePreflight = {
   /** Unreadable slots do not prove ownership; sweep only independently identified resources. */
   readonly unreadableAppliedState?: readonly string[];
@@ -85,6 +95,8 @@ export type ProviderPurgePreflight = {
    * swept: their silence is not proof the resources are gone.
    */
   readonly unverifiedClaims?: readonly ProviderPurgeClaim[];
+  /** Records no engine can be attributed to; `--forget-engine` cannot waive them. */
+  readonly unattributableRecords?: readonly ProviderPurgeUnattributableRecord[];
 } & (
   | {
       readonly kind: "skipped";

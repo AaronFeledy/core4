@@ -449,3 +449,59 @@ test("--forget-engine forgets only the named engine's group, even with identical
     expect(mine?.groups.map((group) => group.engine?.fingerprint)).toEqual([engineB?.fingerprint]);
     expect(mine?.groups[0]?.resources.length).toBeGreaterThan(0);
   }));
+
+/**
+ * A record that names no engine is outside every waiver. It must block a skipped sweep even when a
+ * named claim is waived, and it must be listed so the dry run never looks complete without it.
+ */
+test("a waived claim cannot sweep past a record that names no engine", () =>
+  withInventory(async (opts, pluginRoot) => {
+    const access = { enforce: async () => undefined, verify: async () => undefined };
+    const state = makePluginStateStore(
+      makeStateStore({ privateFileAccess: access }),
+      AbsolutePath.make(pluginRoot),
+      access,
+    );
+    const store = makeAppliedPlanStore({ providerId: "docker", layout: "per-app" });
+    const recorded = dockerEngineIdentity({ ID: "A" }, "unix:///recorded.sock");
+    if (recorded === undefined) throw new Error("Expected a Docker identity");
+    const claimed = { ...plan, engineIdentity: recorded, provider: ProviderId.make("docker") };
+    await Effect.runPromise(store.persistAppliedPlan(state, claimed));
+    // An applied plan persisted without an identity, as a failed identity probe leaves it.
+    await Effect.runPromise(
+      store.persistAppliedPlan(state, {
+        ...plan,
+        id: AppId.make("orphan"),
+        provider: ProviderId.make("docker"),
+      }),
+    );
+    const skipped = { kind: "skipped" as const, endpoint: "Podman socket", reason: "No engine answered" };
+    const prepare = (forgetEngines?: readonly string[]) =>
+      preflightRecordedPurge(
+        ctx,
+        { ...opts, ...(forgetEngines === undefined ? {} : { forgetEngines }) },
+        { list: store.listAppliedPlans, remove: store.removeAppliedPlan },
+        skipped,
+      );
+
+    const found = await Effect.runPromise(prepare());
+    if (found === undefined || found.kind !== "skipped") throw new Error("Expected a skipped preflight");
+    const claims = found.unverifiedClaims ?? [];
+    expect(claims).toHaveLength(1);
+    expect(found.unattributableRecords).toEqual([
+      { kind: "applied-plan", appRoots: [plan.root], resources: 1 },
+    ]);
+
+    // The one named engine is waived, so only the unattributable record can block the sweep.
+    const waived = await Effect.runPromise(prepare([claims[0]?.id ?? ""]));
+    if (waived === undefined || waived.kind !== "skipped" || waived.sweep === undefined)
+      throw new Error("Expected a skipped preflight with a sweep");
+    const result = await Effect.runPromise(waived.sweep());
+    expect(result.removed).toEqual([]);
+    expect(result.retained).toHaveLength(1);
+    expect(result.retained[0]).toContain("names no engine");
+    expect(result.retained[0]).toContain(`from ${plan.root}`);
+    // Both records survive: nothing was dropped with the data root.
+    expect(await Effect.runPromise(store.loadAppliedPlanStrict(state, plan.id))).toBeDefined();
+    expect(await Effect.runPromise(store.loadAppliedPlanStrict(state, AppId.make("orphan")))).toBeDefined();
+  }));

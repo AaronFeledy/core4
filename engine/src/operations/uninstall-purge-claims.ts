@@ -12,7 +12,7 @@ import {
 import type { PurgeEngineClaim } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 
-import type { UninstallMode } from "./uninstall.ts";
+import type { UnattributableRecord, UninstallMode } from "./uninstall.ts";
 
 export class UninstallForgetEngineNeedsPurgeError extends Schema.TaggedError<UninstallForgetEngineNeedsPurgeError>()(
   "UninstallForgetEngineNeedsPurgeError",
@@ -30,6 +30,23 @@ export class UninstallForgetEngineUnknownError extends Schema.TaggedError<Uninst
     remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
     unknown: Schema.Array(Schema.String),
     known: Schema.Array(Schema.String),
+  },
+) {}
+
+/** The refusal for records that name no engine: a waiver cannot cover them. */
+export class UninstallUnattributableRecordsError extends Schema.TaggedError<UninstallUnattributableRecordsError>()(
+  "UninstallUnattributableRecordsError",
+  {
+    message: Schema.String,
+    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
+    records: Schema.Array(
+      Schema.Struct({
+        providerId: Schema.String,
+        kind: Schema.String,
+        appRoots: Schema.Array(Schema.String),
+        resources: Schema.Number,
+      }),
+    ),
   },
 ) {}
 
@@ -63,9 +80,13 @@ export const validateForgetEngines = (
   claims: ReadonlyArray<PurgeEngineClaim>,
   forgetEngines: ReadonlyArray<string>,
   mode: UninstallMode,
+  unattributable: ReadonlyArray<UnattributableRecord> = [],
 ): Effect.Effect<
   void,
-  UninstallForgetEngineNeedsPurgeError | UninstallForgetEngineUnknownError | UninstallUnverifiedEnginesError
+  | UninstallForgetEngineNeedsPurgeError
+  | UninstallForgetEngineUnknownError
+  | UninstallUnverifiedEnginesError
+  | UninstallUnattributableRecordsError
 > => {
   if (forgetEngines.length > 0 && mode !== "purge")
     return Effect.fail(
@@ -90,6 +111,35 @@ export const validateForgetEngines = (
         known,
       }),
     );
+  // A record that names no engine cannot be verified or waived, so no waiver makes it safe. Say
+  // what a waiver does cover before refusing for what it does not.
+  if (unattributable.length > 0) {
+    const roots = [...new Set(unattributable.flatMap((record) => record.appRoots))];
+    const providers = [...new Set(unattributable.map((record) => record.providerId))];
+    return Effect.fail(
+      new UninstallUnattributableRecordsError({
+        message: `Purge cannot verify ${unattributable.length === 1 ? "a record" : `${unattributable.length} records`} that names no engine: ${unattributable
+          .map((record) => `${record.providerId} ${record.kind} for ${record.appRoots.join(", ")}`)
+          .join(
+            "; ",
+          )}. ${forgetEngines.length === 0 ? "" : `\`--forget-engine\` covers only the engines it names, not ${unattributable.length === 1 ? "this record" : "these records"}. `}Their resources are untouched.`,
+        remediation: `Run ${providers
+          .flatMap((providerId) =>
+            roots.map(
+              (root) =>
+                `\`lando destroy --provider=${providerId} --yes\` from ${root}, or \`lando destroy --root ${root} --provider=${providerId} --yes\` if that folder is gone`,
+            ),
+          )
+          .join("; ")} to drop those records, then retry the purge.`,
+        records: unattributable.map((record) => ({
+          providerId: record.providerId,
+          kind: record.kind,
+          appRoots: [...record.appRoots],
+          resources: record.resources,
+        })),
+      }),
+    );
+  }
   if (claims.length === 0 || forgetEngines.length > 0) return Effect.void;
   return Effect.fail(
     new UninstallUnverifiedEnginesError({

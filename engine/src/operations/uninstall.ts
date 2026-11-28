@@ -69,6 +69,7 @@ import {
 import {
   type UninstallForgetEngineNeedsPurgeError,
   type UninstallForgetEngineUnknownError,
+  type UninstallUnattributableRecordsError,
   type UninstallUnverifiedEnginesError,
   validateForgetEngines,
 } from "./uninstall-purge-claims.ts";
@@ -113,9 +114,19 @@ export interface DiscoveredApp {
   readonly services: ReadonlyArray<string>;
 }
 
+/** A recorded resource that names no engine: no waiver can cover it. */
+export interface UnattributableRecord {
+  readonly providerId: string;
+  readonly kind: "applied-plan" | "inventory";
+  readonly appRoots: ReadonlyArray<string>;
+  readonly resources: number;
+}
+
 export interface PreparedUninstallCleanup {
   readonly apps: readonly DiscoveredApp[];
   readonly detail: string;
+  /** Records purge cannot attribute to an engine, so it may not drop them. */
+  readonly unattributable?: ReadonlyArray<UnattributableRecord>;
   /** Engines this data root recorded that the connected engine cannot account for. */
   readonly claims?: ReadonlyArray<PurgeEngineClaim>;
   /** Engines whose records the cleanup dropped under an explicit waiver. */
@@ -181,6 +192,18 @@ export const UninstallResultSchema = Schema.Struct({
   steps: Schema.Array(Schema.Union([UninstallPlanStepSchema, UninstallStepResult])),
   unverifiedEngines: Schema.optionalKey(Schema.Array(PurgeEngineClaimSchema)).annotate({
     description: "Engines this data root recorded that the connected engine cannot verify.",
+  }),
+  unattributableRecords: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        providerId: Schema.String,
+        kind: Schema.String,
+        appRoots: Schema.Array(Schema.String),
+        resources: Schema.Number,
+      }),
+    ),
+  ).annotate({
+    description: "Records that name no engine; `--forget-engine` cannot waive them.",
   }),
   forgottenEngines: Schema.optionalKey(Schema.Array(PurgeForgottenEngineSchema)).annotate({
     description: "Engines whose records an explicit `--forget-engine` dropped; nothing was removed there.",
@@ -1243,6 +1266,7 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
   | UninstallForgetEngineNeedsPurgeError
   | UninstallForgetEngineUnknownError
   | UninstallUnverifiedEnginesError
+  | UninstallUnattributableRecordsError
   | PrivilegeError
   | HostChangeFailedError,
   PrivateFileAccessService
@@ -1313,7 +1337,12 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
             throw cause;
           }),
         );
-        yield* validateForgetEngines(planBuild?.resourceCleanup?.claims ?? [], forgetEngines, mode);
+        yield* validateForgetEngines(
+          planBuild?.resourceCleanup?.claims ?? [],
+          forgetEngines,
+          mode,
+          planBuild?.resourceCleanup?.unattributable ?? [],
+        );
         // One administrator session for every privileged step, opened before the first one runs.
         let sessionElevate = elevateEffect;
         const purpose = planBuild === undefined ? undefined : privilegedPurpose(planBuild);
@@ -1344,7 +1373,8 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
       ),
     );
     const claims = built.resourceCleanup?.claims ?? [];
-    if (!dryRun) yield* validateForgetEngines(claims, forgetEngines, mode);
+    const unattributable = built.resourceCleanup?.unattributable ?? [];
+    if (!dryRun) yield* validateForgetEngines(claims, forgetEngines, mode, unattributable);
     return {
       dryRun,
       refused: !dryRun && !yes,
@@ -1352,6 +1382,7 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
       failed: false,
       steps: built.steps,
       ...(claims.length === 0 ? {} : { unverifiedEngines: [...claims] }),
+      ...(unattributable.length === 0 ? {} : { unattributableRecords: [...unattributable] }),
     };
   } catch (cause) {
     if (cause instanceof UninstallContributionConflictError) {

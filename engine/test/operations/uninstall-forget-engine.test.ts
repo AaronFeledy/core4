@@ -626,15 +626,107 @@ test("an identity-less applied plan blocks a purge of an unreachable engine", as
     throw new Error("no container runtime in this test");
   });
 
-  const result = await Effect.runPromise(
-    uninstall(sandboxUninstallOptions(roots, { purge: true, yes: true, prepareResourceCleanup: prepare })),
+  const exit = await Effect.runPromise(
+    Effect.exit(
+      uninstall(sandboxUninstallOptions(roots, { purge: true, yes: true, prepareResourceCleanup: prepare })),
+    ),
   );
-  expect(result.failed).toBe(true);
-  const step = result.steps.find((entry) => entry.id === "running-apps");
-  expect(step?.error).toContain("cannot attribute to an engine");
-  expect(step?.error).toContain(appRoot);
-  expect(step?.error).toContain("lando destroy --provider=podman --yes");
-  expect(step?.error).toContain(`lando destroy --root ${appRoot} --provider=podman --yes`);
+  expect(Exit.isFailure(exit)).toBe(true);
+  const found = Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : undefined;
+  const error = found !== undefined && found._tag === "Some" ? found.value : undefined;
+  expect(error).toMatchObject({ _tag: "UninstallUnattributableRecordsError" });
+  expect((error as { message: string }).message).toContain(appRoot);
+  expect((error as { remediation: string }).remediation).toContain(
+    `\`lando destroy --provider=podman --yes\` from ${appRoot}`,
+  );
+  expect((error as { remediation: string }).remediation).toContain(
+    `\`lando destroy --root ${appRoot} --provider=podman --yes\``,
+  );
   // Nothing was deleted, and the record is still there to be destroyed.
   expect(await Effect.runPromise(plans.loadAppliedPlanStrict(state, AppId.make("app")))).toBeDefined();
+});
+
+/**
+ * A waiver names engines. A record that names none is outside its reach, so a dry run has to list
+ * it and a purge has to refuse it even when every named engine was waived.
+ */
+test("a waiver cannot drop a record that names no engine", async () => {
+  const roots = makeUninstallRoots("lando-uninstall-engines-unattributed-claim-");
+  const access = { enforce: async () => undefined, verify: async () => undefined };
+  const pluginId = "@lando/provider-podman";
+  const pluginRoot = makeLandoPaths({ userDataRoot: roots.userDataRoot }).pluginStateDir(pluginId);
+  const state = makePluginStateStore(
+    makeStateStore({ privateFileAccess: access }),
+    AbsolutePath.make(pluginRoot),
+    access,
+  );
+  const recorded = podmanEngineIdentity(
+    { host: { hostname: "old" }, store: { graphRoot: "/g" } },
+    "unix:///old.sock",
+  );
+  if (recorded === undefined) throw new Error("expected a podman identity");
+  const claimedRoot = AbsolutePath.make(`${roots.userDataRoot}/claimed`);
+  const orphanRoot = AbsolutePath.make(`${roots.userDataRoot}/orphan`);
+  const plans = makeAppliedPlanStore({ providerId: "podman", layout: "record" });
+  const planFor = (id: string, root: AbsolutePath, withEngine: boolean): AppliedAppPlan => ({
+    id: AppId.make(id),
+    name: id,
+    slug: id,
+    root,
+    identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
+    provider: ProviderId.make("podman"),
+    services: {},
+    stores: [],
+    routes: [],
+    fileSync: [],
+    metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "test", runtime: 4 as const },
+    extensions: {},
+    ...(withEngine ? { engineIdentity: recorded } : {}),
+  });
+  await Effect.runPromise(plans.persistAppliedPlan(state, planFor("claimed", claimedRoot, true)));
+  await Effect.runPromise(plans.persistAppliedPlan(state, planFor("orphan", orphanRoot, false)));
+
+  const hook = (input: Parameters<ProviderPurgeHook>[0]) =>
+    preflightRecordedPurge(
+      { providerId: "podman", remediation: "Start the engine and retry.", env: {} },
+      { ...input, pluginId },
+      { list: plans.listAppliedPlans, remove: plans.removeAppliedPlan },
+      { kind: "skipped", endpoint: "Podman socket", reason: "No engine answered" },
+    );
+  const prepare = makePrepareUninstallCleanup([{ providerId: "podman", purge: hook }], async () => {
+    throw new Error("no container runtime in this test");
+  });
+  const options = (extra: UninstallOptions = {}) =>
+    sandboxUninstallOptions(roots, { purge: true, prepareResourceCleanup: prepare, ...extra });
+
+  const built = await prepare(roots.userDataRoot, roots.userCacheRoot);
+  expect(built.claims).toHaveLength(1);
+  expect(built.unattributable).toEqual([
+    { providerId: "podman", kind: "applied-plan", appRoots: [orphanRoot], resources: 0 },
+  ]);
+
+  const dry = await Effect.runPromise(uninstall(options({ dryRun: true })));
+  expect(dry.unverifiedEngines?.map((entry) => entry.id)).toEqual([built.claims?.[0]?.id ?? ""]);
+  expect(dry.unattributableRecords).toEqual([
+    { providerId: "podman", kind: "applied-plan", appRoots: [orphanRoot], resources: 0 },
+  ]);
+
+  const exit = await Effect.runPromise(
+    Effect.exit(uninstall(options({ yes: true, forgetEngines: [built.claims?.[0]?.id ?? ""] }))),
+  );
+  expect(Exit.isFailure(exit)).toBe(true);
+  const failure = Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : undefined;
+  const error = failure !== undefined && failure._tag === "Some" ? failure.value : undefined;
+  expect(error).toMatchObject({ _tag: "UninstallUnattributableRecordsError" });
+  expect((error as { message: string }).message).toContain(String(orphanRoot));
+  expect((error as { message: string }).message).toContain("--forget-engine");
+  expect((error as { remediation: string }).remediation).toContain(
+    `\`lando destroy --provider=podman --yes\` from ${orphanRoot}`,
+  );
+  expect((error as { remediation: string }).remediation).toContain(
+    `\`lando destroy --root ${orphanRoot} --provider=podman --yes\``,
+  );
+  // Nothing was removed: both records are still there to be destroyed.
+  expect(await Effect.runPromise(plans.loadAppliedPlanStrict(state, AppId.make("claimed")))).toBeDefined();
+  expect(await Effect.runPromise(plans.loadAppliedPlanStrict(state, AppId.make("orphan")))).toBeDefined();
 });

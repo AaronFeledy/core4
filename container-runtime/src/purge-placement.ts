@@ -6,6 +6,7 @@ import type {
   ProviderPurgeForgottenEngine,
   ProviderPurgePreflight,
   ProviderPurgeResult,
+  ProviderPurgeUnattributableRecord,
 } from "@lando/sdk/plugins";
 import type { AbsolutePath, AppId, AppliedStateInventory, EngineIdentity } from "@lando/sdk/schema";
 import { Effect } from "effect";
@@ -155,19 +156,27 @@ const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* 
    * group without one. No claim names them, so `--forget-engine` can never waive them.
    */
   const unattributable = Effect.gen(function* () {
-    const roots = new Set<AbsolutePath>();
+    const records: ProviderPurgeUnattributableRecord[] = [];
     for (const plan of plans) {
       if (plan.engineIdentity !== undefined) continue;
-      roots.add(plan.identity?.appRoot ?? plan.root);
+      records.push({
+        kind: "applied-plan",
+        appRoots: [plan.identity?.appRoot ?? plan.root],
+        resources: Object.keys(plan.services).length + plan.stores.length,
+      });
     }
     for (const summary of yield* listResourceOwnershipRecords(providerId, pluginRoot, state)) {
       const inventory = yield* makeResourceOwnershipStore(providerId, state).load(summary.appRoot);
-      if (
-        inventory?.groups.some((group) => group.engine === undefined && group.resources.length > 0) === true
-      )
-        roots.add(summary.appRoot);
+      for (const group of inventory?.groups ?? []) {
+        if (group.engine !== undefined || group.resources.length === 0) continue;
+        records.push({
+          kind: "inventory",
+          appRoots: [summary.appRoot],
+          resources: group.resources.length,
+        });
+      }
     }
-    return [...roots].sort();
+    return records;
   });
 
   const recorded = Effect.gen(function* () {
@@ -201,6 +210,9 @@ const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* 
 
   const claims = yield* recorded;
   const unverified = claims.filter((claim) => !verifiedAgainst(claim, selected)).map(publicClaim);
+  // Records no engine names are unverifiable whatever else the inventory holds, so they are
+  // reported and refused alongside any claims, never silently dropped with the data root.
+  const unattributableRecords = yield* unattributable;
 
   const forget = Effect.fn("DataRootPurge.forgetEngines")(function* (targets: ReadonlyArray<RecordedClaim>) {
     const forgotten = new Map<string, ProviderPurgeForgottenEngine>();
@@ -231,6 +243,18 @@ const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* 
     }
     return [...forgotten.values()];
   });
+
+  const unattributableReason = (records: ReadonlyArray<ProviderPurgeUnattributableRecord>) =>
+    `Purge cannot verify ${plural(records.length, "record")} that names no engine: ${records
+      .map((record) => `${record.kind} for ${record.appRoots.join(", ")}`)
+      .join("; ")}. \`--forget-engine\` cannot waive ${records.length === 1 ? "it" : "them"}; run ${[
+      ...new Set(records.flatMap((record) => record.appRoots)),
+    ]
+      .map(
+        (root) =>
+          `\`lando destroy --provider=${providerId} --yes\` from ${root}, or \`lando destroy --root ${root} --provider=${providerId} --yes\` if that folder is gone`,
+      )
+      .join("; ")}.`;
 
   const blockedReason = (targets: ReadonlyArray<RecordedClaim>) => {
     const groups = groupClaimsByEngine(targets.map(publicClaim));
@@ -285,11 +309,18 @@ const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* 
       } satisfies ProviderPurgeResult;
     const still = proven.filter((claim) => !verifiedAgainst(claim, now));
     const blocked = still.filter((claim) => !waived.has(claim.id));
-    if (blocked.length > 0)
+    if (blocked.length > 0 || unattributableRecords.length > 0)
       return {
         endpoint: found.endpoint,
         removed: [],
-        retained: [`${blockedReason(blocked)} ${blockedRemediation(blocked)}`],
+        retained: [
+          [
+            blocked.length === 0 ? "" : `${blockedReason(blocked)} ${blockedRemediation(blocked)}`,
+            unattributableRecords.length === 0 ? "" : unattributableReason(unattributableRecords),
+          ]
+            .filter((part) => part.length > 0)
+            .join(" "),
+        ],
         failed: [],
         outsideScope: 0,
       } satisfies ProviderPurgeResult;
@@ -302,23 +333,12 @@ const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* 
   });
   if (observation.kind === "skipped") {
     if (claims.length === 0) {
-      // A record naming no engine cannot be verified, and `--forget-engine` cannot waive it.
-      const orphaned = yield* unattributable;
-      if (orphaned.length === 0) return observation;
-      const destroy = orphaned
-        .map(
-          (root) =>
-            `\`lando destroy --provider=${providerId} --yes\` from ${root}, or \`lando destroy --root ${root} --provider=${providerId} --yes\` if that folder is gone`,
-        )
-        .join("; ");
-      return yield* failure(
-        `Purge skipped ${found.endpoint}, but ${providerId} still records resources this build cannot attribute to an engine, for ${orphaned.join(", ")}.`,
-        `Reconnect the ${providerId} engine that holds those resources and retry \`lando uninstall --purge --dry-run\`, so purge can verify them. \`--forget-engine\` cannot waive a record that names no engine: to drop them, run ${destroy}, then retry the purge.`,
-      );
+      if (unattributableRecords.length === 0) return observation;
     }
     return {
       ...observation,
       ...(unverified.length === 0 ? {} : { unverifiedClaims: unverified }),
+      ...(unattributableRecords.length === 0 ? {} : { unattributableRecords }),
       sweep: () =>
         recordSweep(() =>
           Effect.succeed({
@@ -334,6 +354,7 @@ const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* 
   return {
     ...observation,
     ...(unverified.length === 0 ? {} : { unverifiedClaims: unverified }),
+    ...(unattributableRecords.length === 0 ? {} : { unattributableRecords }),
     sweep: () => recordSweep(observation.sweep),
   };
 });

@@ -44,7 +44,7 @@ lando uninstall --purge --yes --forget-engine 9f1c0b7e2a41
 
 Lando then drops its own records for that engine and removes nothing from it. The result reports the engine under `forgottenEngines`, with the app roots and the resource names that may remain there. Treat a forgotten engine as unverified: its resources are no longer Lando's to find or delete.
 
-`--forget-engine` needs `--purge`, and each id is checked again when the purge runs. An id that matches no unverifiable claim, or one that verifies now because you reconnected, fails before anything changes. An unreadable record still fails purge, with or without a waiver.
+`--forget-engine` needs `--purge`, and each id is checked again when the purge runs. An id that matches no unverifiable claim, or one that verifies now because you reconnected, fails before anything changes. An unreadable record still fails purge, with or without a waiver. A record that names no engine, such as an app plan saved before Lando could identify the engine, cannot be waived either: the dry run lists it separately and the purge stays refused until you destroy that app.
 
 Lando inspects each container, network, or named volume labeled for this data root before removing it. It stops and removes owned containers first, including their unused anonymous volumes. It then removes private networks, this root's shared bridge if nothing remains attached, and named volumes whose identity still matches. Named volumes and images are never force-deleted. Lando leaves other installations' resources and older resources without a data-root label alone.
 
