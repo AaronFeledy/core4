@@ -147,9 +147,11 @@ export interface UninstallOptions {
     userDataRoot: string,
     userCacheRoot: string,
   ) => Promise<ReadonlyArray<DiscoveredApp>>;
+  /** Builds the purge plan. The waiver is passed at plan time because the hooks' sweeps are. */
   readonly prepareResourceCleanup?: (
     dataRoot: string,
     cacheRoot: string,
+    forgetEngines?: ReadonlyArray<string>,
   ) => Promise<PreparedUninstallCleanup>;
   readonly cleanupDiscoveredApps?: (
     apps: ReadonlyArray<DiscoveredApp>,
@@ -627,7 +629,11 @@ const buildUninstallPlanWithContributions = async (
     prepare === undefined
       ? options.listDiscoveredApps
       : async (data: string, cache: string) => {
-          resourceCleanup = await prepare(data, cache);
+          resourceCleanup = await prepare(
+            data,
+            cache,
+            options.forgetEngines === undefined ? undefined : [...options.forgetEngines],
+          );
           return resourceCleanup.apps;
         };
   const discoveredStep = await buildRunningAppsStep(

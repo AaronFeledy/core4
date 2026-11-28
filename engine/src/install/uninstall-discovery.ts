@@ -1,4 +1,6 @@
+import { describeEngineClaim, groupClaimsByEngine } from "@lando/container-runtime/purge-placement";
 import { normalizeHostPlatform } from "@lando/paths";
+import type { ProviderUnavailableError } from "@lando/sdk/errors";
 import { causeMessage } from "@lando/sdk/errors";
 import type {
   LandoPluginModule,
@@ -35,25 +37,27 @@ export const providerPurgeHooks = (
 
 const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
+const sentence = (parts: ReadonlyArray<string>): string =>
+  parts.map((part) => part.replace(/[.;\s]+$/u, "")).join("; ");
+
 const summary = (result: ProviderPurgeResult): string =>
   [
     `${result.endpoint}: removed ${plural(result.removed.length, "resource")}.`,
-    ...(result.retained.length === 0 ? [] : [`Kept: ${result.retained.join("; ")}.`]),
-    ...(result.failed.length === 0 ? [] : [`Failed: ${result.failed.join("; ")}.`]),
+    ...(result.retained.length === 0 ? [] : [`Kept: ${sentence(result.retained)}.`]),
+    ...(result.failed.length === 0 ? [] : [`Failed: ${sentence(result.failed)}.`]),
     ...(result.outsideScope === 0
       ? []
       : [`Left ${plural(result.outsideScope, "resource")} from other installations in place.`]),
     ...(result.forgotten === undefined || result.forgotten.length === 0
       ? []
       : [
-          `Forgot Lando's records for ${result.forgotten.map((entry) => `${entry.endpoint} (${entry.engine.slice(0, 12)})`).join(", ")}; nothing was removed there.`,
+          `Forgot Lando's records for ${result.forgotten.map((entry) => `${entry.endpoint} (${entry.engine.slice(0, 12)})`).join(", ")}; the waiver itself removed nothing there.`,
         ]),
   ].join(" ");
 
 const claimDetail = (claims: ReadonlyArray<ProviderPurgeClaim>, providerId: string): readonly string[] =>
-  claims.map(
-    (claim) =>
-      `${providerId}: recorded engine \`${claim.id}\` at ${claim.endpoint} (${claim.kind}${claim.appRoots.length === 0 ? "" : ` for ${claim.appRoots.join(", ")}`}) cannot be verified from here, so its ${plural(claim.resources, "resource")} stay untouched.`,
+  groupClaimsByEngine(claims).map(
+    (group) => `${providerId}: ${describeEngineClaim(group)}; Lando leaves those records untouched.`,
   );
 
 export const makePrepareUninstallCleanup =
@@ -63,7 +67,11 @@ export const makePrepareUninstallCleanup =
     platform: NodeJS.Platform = process.platform,
     seams: UninstallRuntimeSeams = {},
   ) =>
-  async (userDataRoot: string, userCacheRoot: string): Promise<PreparedUninstallCleanup> => {
+  async (
+    userDataRoot: string,
+    userCacheRoot: string,
+    forgetEngines?: readonly string[],
+  ): Promise<PreparedUninstallCleanup> => {
     const claims: ProviderPurgeClaim[] = [];
     const forgotten: ProviderPurgeForgottenEngine[] = [];
     const env = seams.hostEnv ?? { ...process.env };
@@ -74,6 +82,7 @@ export const makePrepareUninstallCleanup =
       env,
       dataRoot,
       buildStore,
+      ...(forgetEngines === undefined ? {} : { forgetEngines }),
     };
     const observed = await Effect.runPromise(
       Effect.forEach(hooks, ({ providerId, purge }) =>
@@ -82,6 +91,7 @@ export const makePrepareUninstallCleanup =
     );
     const apps: DiscoveredApp[] = [];
     const details: string[] = [];
+    const sweeps: Array<() => Effect.Effect<ProviderPurgeResult, ProviderUnavailableError>> = [];
     const observations = observed.flatMap(({ providerId, result }) => {
       if (Result.isFailure(result)) {
         throw uninstallCleanupFailure(
@@ -102,6 +112,8 @@ export const makePrepareUninstallCleanup =
           details.push(
             `${providerId}: no engine answered at ${found.endpoint}; cleanup was skipped (${found.reason.replace(/\.$/u, "")}).`,
           );
+          // A skipped engine can still be forgotten, so keep its sweep when it has one.
+          if (found.sweep !== undefined) sweeps.push(found.sweep);
           return [];
         case "reachable": {
           const { container, network, volume, image } = found.counts;
@@ -117,6 +129,7 @@ export const makePrepareUninstallCleanup =
               services: [],
             })),
           );
+          sweeps.push(found.sweep);
           return [found];
         }
         default:
@@ -128,7 +141,8 @@ export const makePrepareUninstallCleanup =
       apps,
       detail: [...details, scope].join(" "),
       ...(claims.length === 0 ? {} : { claims }),
-      ...(forgotten.length === 0 ? {} : { forgotten: () => [...forgotten] }),
+      // Read lazily: the sweep fills this during cleanup, after the plan is built.
+      forgotten: () => [...forgotten],
       cleanup: async () => {
         const runtimes = await availableUninstallRuntimes({ userDataRoot, platform, exec, seams });
         if (platform === "win32")
@@ -139,24 +153,22 @@ export const makePrepareUninstallCleanup =
             hostSyncPresent: observations.some(({ syncPresent }) => syncPresent),
             seams,
           });
-        const sweeps = await Effect.runPromise(
-          Effect.forEach(observations, (found) => Effect.result(found.sweep())),
-        );
-        const blocked = sweeps.find(Result.isFailure);
+        const results = await Effect.runPromise(Effect.forEach(sweeps, (sweep) => Effect.result(sweep())));
+        const blocked = results.find(Result.isFailure);
         if (blocked !== undefined && Result.isFailure(blocked))
           throw uninstallCleanupFailure(
             `Incomplete provider cleanup. ${causeMessage(blocked.failure)} ${blocked.failure.remediation.replace(/\.$/u, "")}`,
             blocked.failure,
           );
-        const results = sweeps.flatMap((sweep) => (Result.isSuccess(sweep) ? [sweep.success] : []));
-        forgotten.push(...results.flatMap((result) => result.forgotten ?? []));
-        const actual = [...details, ...results.map(summary)].join(" ");
-        const retained = results.flatMap((result) => result.retained);
-        const failed = results.flatMap((result) => result.failed);
+        const swept = results.flatMap((result) => (Result.isSuccess(result) ? [result.success] : []));
+        forgotten.push(...swept.flatMap((result) => result.forgotten ?? []));
+        const actual = [...details, ...swept.map(summary)].join(" ");
+        const retained = swept.flatMap((result) => result.retained);
+        const failed = swept.flatMap((result) => result.failed);
         if (retained.length > 0 || failed.length > 0)
           throw new UninstallResourceCleanupError({
             message: `Incomplete provider cleanup. ${actual}`,
-            removed: results.flatMap((result) => result.removed),
+            removed: swept.flatMap((result) => result.removed),
             retained,
             failed,
             remediation: "Inspect retained or failed resources and recover their data before retrying purge.",
