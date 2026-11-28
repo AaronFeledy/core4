@@ -185,6 +185,15 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
           if (evidence === undefined) continue;
           switch (evidence.kind) {
             case "observed":
+              // The connected engine holds some of this root; another engine holding the rest still
+              // means absence is unproven, so the same evidence is reported and the root is retained.
+              for (const holding of evidence.foreign) {
+                recordObserved = false;
+                foreignEngines.push({
+                  providerId,
+                  recorded: holding.engine,
+                });
+              }
               break;
             case "foreign":
               recordObserved = false;

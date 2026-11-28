@@ -476,3 +476,107 @@ test("a waiver whose engine answers at execution time refuses before touching it
   expect(requests.filter((request) => /^(DELETE|POST) /u.test(request))).toEqual([]);
   expect(await Effect.runPromise(makeResourceOwnershipStore("podman", state).load(appRoot))).toBeDefined();
 });
+
+/**
+ * A Docker Desktop reset keeps the socket and changes the engine id. The old plan and its inventory
+ * group are the same engine, so they must share one verdict: unverifiable, and forgettable together.
+ */
+test("a reset engine's plan and inventory are one claim that a waiver forgets together", async () => {
+  const roots = makeUninstallRoots("lando-uninstall-engines-reset-");
+  const access = { enforce: async () => undefined, verify: async () => undefined };
+  const pluginId = "@lando/provider-podman";
+  const pluginRoot = makeLandoPaths({ userDataRoot: roots.userDataRoot }).pluginStateDir(pluginId);
+  const state = makePluginStateStore(
+    makeStateStore({ privateFileAccess: access }),
+    AbsolutePath.make(pluginRoot),
+    access,
+  );
+  const endpoint = "unix:///same/engine.sock";
+  const before = podmanEngineIdentity(
+    { host: { hostname: "before-reset" }, store: { graphRoot: "/g" } },
+    endpoint,
+  );
+  const after = podmanEngineIdentity(
+    { host: { hostname: "after-reset" }, store: { graphRoot: "/g" } },
+    endpoint,
+  );
+  if (before === undefined || after === undefined) throw new Error("expected podman identities");
+  expect(before.endpoint).toBe(after.endpoint);
+  expect(before.fingerprint).not.toBe(after.fingerprint);
+
+  const appRoot = AbsolutePath.make(`${roots.userDataRoot}/app`);
+  const plan: AppliedAppPlan = {
+    id: AppId.make("app"),
+    name: "app",
+    slug: "app",
+    root: appRoot,
+    identity: { appRoot, ownerKey: appIdentityKey("owner", appRoot) },
+    provider: ProviderId.make("podman"),
+    services: {},
+    stores: [{ name: "data", kind: "data", scope: "app" }],
+    routes: [],
+    fileSync: [],
+    metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "test", runtime: 4 as const },
+    extensions: {},
+    engineIdentity: before,
+  };
+  await Effect.runPromise(makeResourceOwnershipStore("podman", state, before).prepare(plan));
+  const plans = makeAppliedPlanStore({ providerId: "podman", layout: "record" });
+  await Effect.runPromise(plans.persistAppliedPlan(state, plan));
+
+  const hook = (input: Parameters<ProviderPurgeHook>[0]) =>
+    preflightRecordedPurge(
+      { providerId: "podman", remediation: "Start the engine and retry.", env: {} },
+      { ...input, pluginId },
+      { list: plans.listAppliedPlans, remove: plans.removeAppliedPlan },
+      {
+        api: {
+          info: Effect.succeed({ host: { hostname: "after-reset" }, store: { graphRoot: "/g" } }),
+          request: ({ path }) =>
+            Effect.sync(() =>
+              path.endsWith("/_ping")
+                ? { status: 200, body: "" }
+                : path.includes("/volumes")
+                  ? { status: 200, body: JSON.stringify({ Volumes: null }) }
+                  : { status: 200, body: "[]" },
+            ),
+        },
+        endpoint,
+        identify: podmanEngineIdentity,
+      },
+    );
+  const prepare = makePrepareUninstallCleanup([{ providerId: "podman", purge: hook }], async () => {
+    throw new Error("no container runtime in this test");
+  });
+  const id = before.fingerprint.slice(0, 12);
+
+  const built = await prepare(roots.userDataRoot, roots.userCacheRoot);
+  // One engine, so one id covers the applied plan and the ownership inventory.
+  expect(built.claims?.map((claim) => claim.id)).toEqual([id, id]);
+  expect(built.claims?.map((claim) => claim.kind).sort()).toEqual(["applied-plan", "inventory"]);
+
+  // Without the waiver the purge refuses.
+  const refused = await Effect.runPromise(
+    Effect.flip(
+      uninstall(sandboxUninstallOptions(roots, { purge: true, yes: true, prepareResourceCleanup: prepare })),
+    ),
+  );
+  expect(refused).toMatchObject({ _tag: "UninstallUnverifiedEnginesError" });
+  expect((refused as { readonly remediation: string }).remediation).toContain(`--forget-engine ${id}`);
+
+  // With it, both records are forgotten and the purge completes.
+  const result = await Effect.runPromise(
+    uninstall(
+      sandboxUninstallOptions(roots, {
+        purge: true,
+        yes: true,
+        forgetEngines: [id],
+        prepareResourceCleanup: prepare,
+      }),
+    ),
+  );
+  expect(result.failed).toBe(false);
+  expect(result.forgottenEngines?.map((entry) => entry.engine)).toEqual([before.fingerprint]);
+  expect(await Effect.runPromise(plans.loadAppliedPlanStrict(state, AppId.make("app")))).toBeUndefined();
+  expect(await Effect.runPromise(makeResourceOwnershipStore("podman", state).load(appRoot))).toBeUndefined();
+});

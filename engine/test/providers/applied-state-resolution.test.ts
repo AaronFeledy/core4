@@ -22,6 +22,7 @@ import {
   resolveAppliedPlanEvidence,
   resolveTeardownEvidence,
 } from "../../src/providers/applied-state-resolution.ts";
+import { rootRecordEvidence } from "../../src/providers/engine-records.ts";
 
 const failureDetail = <A, E>(exit: Exit.Exit<A, E>): unknown => {
   if (Exit.isSuccess(exit)) return undefined;
@@ -1458,4 +1459,21 @@ test("observeRuntime reports exactly one snapshot per provider id", async () => 
     ProviderId.make("docker"),
     ProviderId.make("podman"),
   ]);
+});
+
+test("an engine replaced at the same address is foreign, never observed", () => {
+  const recorded = { fingerprint: "before-reset", endpoint: "unix:///same/engine.sock" };
+  const current = { fingerprint: "after-reset", endpoint: "unix:///same/engine.sock" };
+  expect(recorded.endpoint).toBe(current.endpoint);
+  const evidence = rootRecordEvidence({
+    root,
+    runtimeObserved: true,
+    current,
+    plans: [
+      { identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) }, engineIdentity: recorded },
+    ],
+    groups: [],
+  });
+  // Endpoint equality may let a per-app operation reconcile; it never proves absence.
+  expect(evidence.kind).toBe("foreign");
 });

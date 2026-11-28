@@ -292,7 +292,17 @@ test("purge needs the recorded daemon, including when a different socket aliases
       ),
     );
     if (replacement.kind !== "reachable") throw new Error("Expected reachable replacement");
-    expect((await Effect.runPromise(replacement.sweep())).retained).toEqual([]);
+    // A replacement at the recorded address is a different engine: its sweep retains, and offers
+    // the waiver instead of treating the recorded engine's data as gone.
+    expect(replacement.unverifiedClaims?.map((claim) => claim.id)).toEqual([
+      recorded.fingerprint.slice(0, 12),
+    ]);
+    const replaced = await Effect.runPromise(replacement.sweep());
+    expect(replaced.retained).toHaveLength(1);
+    expect(replaced.retained[0]).toContain("--forget-engine");
+    expect((await Effect.runPromise(store.loadAppliedPlanStrict(state, plan.id)))?.engineIdentity).toEqual(
+      recorded,
+    );
   }));
 
 test("purges exactly receipted legacy objects and leaves replacements and peer-labeled objects alone", () =>

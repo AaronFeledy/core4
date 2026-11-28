@@ -36,7 +36,11 @@ const at = (name: string): AppPlan => {
 };
 
 const fixture = (
-  options: { readonly classificationFails?: boolean; readonly identityUnknown?: boolean } = {},
+  options: {
+    readonly classificationFails?: boolean;
+    readonly identityUnknown?: boolean;
+    readonly mixedForeign?: boolean;
+  } = {},
 ) => {
   const harness = makeHarness();
   const paths = makeLandoPaths({ userDataRoot: harness.userDataRoot });
@@ -119,23 +123,28 @@ const fixture = (
         observe: Effect.sync(() => ({
           snapshots: snapshots(),
           placement: (id: ProviderId, root: AbsolutePath) =>
-            options.identityUnknown === true && root === elsewhere.root
+            options.mixedForeign === true && root === elsewhere.root
               ? Effect.succeed({
-                  kind: "unavailable" as const,
-                  reason: "identity" as const,
-                  recorded: [recorded],
-                  foreign: [],
+                  kind: "observed" as const,
+                  foreign: [{ engine: recorded, kind: "inventory" as const, appRoots: [elsewhere.root] }],
                 })
-              : options.classificationFails === true && root === elsewhere.root
-                ? Effect.fail(
-                    new ProviderUnavailableError({
-                      providerId,
-                      operation: "resource-ownership",
-                      message: "Ownership inventory could not be read.",
-                      remediation: "Repair the inventory and retry.",
-                    }),
-                  )
-                : Effect.sync(() => placement(id, root)),
+              : options.identityUnknown === true && root === elsewhere.root
+                ? Effect.succeed({
+                    kind: "unavailable" as const,
+                    reason: "identity" as const,
+                    recorded: [recorded],
+                    foreign: [],
+                  })
+                : options.classificationFails === true && root === elsewhere.root
+                  ? Effect.fail(
+                      new ProviderUnavailableError({
+                        providerId,
+                        operation: "resource-ownership",
+                        message: "Ownership inventory could not be read.",
+                        remediation: "Repair the inventory and retry.",
+                      }),
+                    )
+                  : Effect.sync(() => placement(id, root)),
         })),
       }),
     ),
@@ -204,6 +213,23 @@ test("an unattributed-identity engine is unknown, never a forget-only destroy", 
   expect(retained?.outcome).toBe("retained");
   expect(retained?.reason).toContain("Start or reconnect that engine and rerun `lando apps:gc --prune`");
   expect(retained?.reason).not.toContain("lando destroy");
+  expect(f.destroyed).toEqual([f.here.id]);
+});
+
+test("a root this engine partly holds and another engine also holds is retained", async () => {
+  const f = fixture({ mixedForeign: true });
+  const prepared = await Effect.runPromise(prepareAppsGc({}, {}).pipe(Effect.provide(f.layer)));
+  const mixed = prepared.report.candidates.find((candidate) => candidate.root === f.elsewhere.root);
+  // The other engine's holding is reported and the root is not called observed.
+  expect(mixed?.foreignEngines).toEqual([{ providerId, recorded: f.recorded }]);
+  expect(mixed?.runtimeObserved).toBe(false);
+
+  const pruned = await Effect.runPromise(prepared.prune.pipe(Effect.provide(f.layer)));
+  const retained = pruned.roots.find((root) => root.root === f.elsewhere.root);
+  expect(retained?.outcome).toBe("retained");
+  expect(retained?.reason).toContain(
+    `lando destroy --root ${f.elsewhere.root} --provider=${providerId} --yes`,
+  );
   expect(f.destroyed).toEqual([f.here.id]);
 });
 

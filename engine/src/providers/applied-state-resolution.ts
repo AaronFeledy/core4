@@ -433,7 +433,11 @@ const collectEvidence = Effect.fn("RuntimeProviderRegistry.collectEvidence")(fun
         ownership: ownershipHints,
         observed: new Set(
           observedProviders
-            .filter((_, index) => placements[index]?.kind === "observed")
+            // A provider that still names another engine for this root has not proven its silence.
+            .filter((_, index) => {
+              const placement = placements[index];
+              return placement?.kind === "observed" && placement.foreign.length === 0;
+            })
             .map((provider) => provider.id),
         ),
       });

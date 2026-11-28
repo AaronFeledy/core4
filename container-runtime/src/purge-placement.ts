@@ -12,7 +12,7 @@ import { Effect } from "effect";
 import type { AppliedPlanStoreError } from "./applied-state.ts";
 import { type DataRootPurgeOptions, preflightDataRootPurge } from "./data-root-purge.ts";
 import type { EngineApiClient, ProviderErrorContext } from "./engine-api.ts";
-import { engineEndpointDisplay, matchesEnginePlacement } from "./engine-identity.ts";
+import { engineEndpointDisplay } from "./engine-identity.ts";
 import { makeResourceOwnershipStore } from "./resource-ownership.ts";
 import { listResourceOwnershipRecords, openPurgeState } from "./resource-ownership-records.ts";
 
@@ -123,13 +123,13 @@ export const describeEngineClaim = (group: EngineClaimGroup): string =>
 export const forgetCommand = (ids: ReadonlyArray<string>): string =>
   `lando uninstall --purge --yes ${[...new Set(ids)].map((id) => `--forget-engine ${id}`).join(" ")}`;
 
-// Applied plans also accept canonical endpoint matches; a replacement engine at the same
-// address cannot prove what happened to another engine's inventory.
+/**
+ * A claim is verified only by the same engine fingerprint. Endpoint equality lets a per-app
+ * operation reconcile, but it never proves a replacement engine inherited the old engine's data,
+ * so an applied plan and an inventory group at one address share one verdict.
+ */
 const verifiedAgainst = (claim: RecordedClaim, current: EngineIdentity | undefined): boolean =>
-  current !== undefined &&
-  (claim.kind === "applied-plan"
-    ? matchesEnginePlacement(claim.identity, current)
-    : claim.identity.fingerprint === current.fingerprint);
+  current !== undefined && claim.identity.fingerprint === current.fingerprint;
 
 const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* (
   providerId: string,

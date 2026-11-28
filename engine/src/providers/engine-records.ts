@@ -1,4 +1,3 @@
-import { matchesEnginePlacement } from "@lando/container-runtime/engine-identity";
 import type { InventoryGroup } from "@lando/container-runtime/provider-assembly";
 import type { AppResolveError, NoProviderInstalledError } from "@lando/sdk/errors";
 import type { AbsolutePath, AppId, AppPlan, EngineIdentity, ProviderId } from "@lando/sdk/schema";
@@ -126,14 +125,11 @@ export const rootRecordEvidence = (input: {
     return recorded.length === 0
       ? { kind: "observed", foreign: [] }
       : { kind: "unavailable", reason: "identity", recorded, foreign: [] };
-  const matchesPlan = (engine: EngineIdentity) => matchesEnginePlacement(engine, current);
-  const matchesGroup = (engine: EngineIdentity) => engine.fingerprint === current.fingerprint;
-  const foreign = holdings.filter((entry) =>
-    entry.kind === "applied-plan" ? !matchesPlan(entry.engine) : !matchesGroup(entry.engine),
-  );
-  const matchesConnected =
-    planHoldings.some((entry) => matchesPlan(entry.engine)) ||
-    groupHoldings.some((entry) => matchesGroup(entry.engine));
+  // Absence is judged by fingerprint alone: a replacement engine at the same address is not proof
+  // that the recorded engine's data is gone. Placement may accept an endpoint match; this may not.
+  const matches = (engine: EngineIdentity) => engine.fingerprint === current.fingerprint;
+  const foreign = holdings.filter((entry) => !matches(entry.engine));
+  const matchesConnected = holdings.some((entry) => matches(entry.engine));
   const [first] = foreign;
   if (!matchesConnected && first !== undefined)
     return { kind: "foreign", recorded: first.engine, current, foreign };
