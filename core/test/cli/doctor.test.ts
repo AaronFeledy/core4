@@ -183,6 +183,40 @@ describe("meta:doctor command", () => {
     expect(result.provider?.kind).toBe("user-installed");
   });
 
+  test("reports each provider advisory as a warning with its code, context, and remediation", async () => {
+    const provider = {
+      ...TestRuntimeProvider,
+      id: "podman",
+      advisories: [
+        {
+          code: "LANDO_TEST_ENGINE_ADVISORY",
+          message: "This engine cannot run commands in containers.",
+          remediation: "Upgrade the engine.",
+          context: { engineVersion: "1.0.0" },
+        },
+      ],
+    };
+    const result = await Effect.runPromise(
+      doctorWithoutPluginChecks().pipe(Effect.provide(buildLayers(provider))),
+    );
+
+    expect(result.checks.filter((check) => check.name === "provider-advisory")).toEqual([
+      {
+        name: "provider-advisory",
+        subject: "LANDO_TEST_ENGINE_ADVISORY",
+        status: "warn",
+        severity: "warn",
+        context: {
+          message: "This engine cannot run commands in containers.",
+          engineVersion: "1.0.0",
+          code: "LANDO_TEST_ENGINE_ADVISORY",
+        },
+        solutions: [{ kind: "manual", description: "Upgrade the engine." }],
+      },
+    ]);
+    expect(renderDoctorReport(asReport(result))).toContain("This engine cannot run commands in containers.");
+  });
+
   test("renders providerKind: user-installed for provider-docker", async () => {
     const provider = { ...TestRuntimeProvider, id: "docker" };
     const result = await Effect.runPromise(

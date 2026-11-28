@@ -1,4 +1,5 @@
 import {
+  type CommandWarning,
   type HostPlatform,
   ProviderCapabilities,
   type ProviderCapabilities as ProviderCapabilitiesShape,
@@ -83,6 +84,20 @@ export const providerUnavailableCheck = (input: {
     solutions,
   };
 };
+
+/** One warning finding per advisory the selected provider read from its engine. */
+export const providerAdvisoryChecks = (
+  advisories: ReadonlyArray<CommandWarning> | undefined,
+): ReadonlyArray<DoctorFinding> =>
+  (advisories ?? []).map((advisory) => ({
+    name: "provider-advisory",
+    subject: advisory.code,
+    status: "warn",
+    severity: "warn",
+    context: { message: advisory.message, ...advisory.context, code: advisory.code },
+    solutions:
+      advisory.remediation === undefined ? [] : [{ kind: "manual", description: advisory.remediation }],
+  }));
 
 interface PrimaryProviderDiagnosis {
   readonly check: DoctorFinding;
