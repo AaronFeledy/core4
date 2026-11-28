@@ -29,6 +29,7 @@ export const removeGlobalResources = Effect.fn("GlobalApp.removeResources")(func
     resolved.evidence.kind === "absent" ? [] : (resolved.evidence.ownership ?? []),
     resolved.paths.root,
     options,
+    resolved.explicit ? { forgetForeign: true } : undefined,
   );
   const result: GlobalResourceReceipt = yield* Effect.gen(function* () {
     switch (resolved.evidence.kind) {

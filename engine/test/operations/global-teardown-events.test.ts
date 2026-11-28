@@ -175,6 +175,7 @@ test.each(["applied", "orphans", "owned", "absent"] as const)(
             provider,
             evidence,
             materialized: false,
+            explicit: false,
           },
           { intent: "destroy", volumes: false, removeState: true },
         ).pipe(Effect.provide(layer)),

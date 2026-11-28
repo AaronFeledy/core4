@@ -4,6 +4,7 @@ import { ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import {
   type AbsolutePath,
+  type AppId,
   type AppPlan,
   type EngineIdentity,
   ProviderId,
@@ -55,6 +56,12 @@ const inventoryKey = (root: AbsolutePath) => `${planAppIdentity({ root }).ownerK
 export type OwnedInventory = {
   readonly resources: OwnedResource[];
   readonly adoptions: AdoptionBatch[];
+};
+
+/** A foreign group this run dropped: the engine that still holds the resources, by native name. */
+export type ForeignRecordRelease = {
+  readonly engine: EngineIdentity;
+  readonly resources: string[];
 };
 
 export const makeResourceOwnershipStore = (
@@ -334,6 +341,101 @@ export const makeResourceOwnershipStore = (
       )
       .pipe(mapFailures((cause) => ownershipFailure(providerId, cause)));
   });
+  /**
+   * Drops records an explicit decision waived. Only groups attributed to another engine change:
+   * nothing is inspected, deleted, or retired, and the connected group is never touched.
+   */
+  const forgetForeign = Effect.fn("ResourceOwnership.forgetForeign")(function* (
+    root: AbsolutePath,
+    appIds: ReadonlyArray<AppId>,
+  ) {
+    if (engine === undefined) return [];
+    const bucket = yield* open(inventoryKey(root));
+    const released: ForeignRecordRelease[] = [];
+    yield* bucket
+      .mutate((current) =>
+        Effect.try({
+          try: () => {
+            if (current === null) return { _tag: "Keep" as const, result: undefined };
+            validate(current, root, providerId);
+            const waived = new Set(appIds.map(String));
+            const groups = current.groups
+              .map((group) => {
+                if (group.engine === undefined || group.engine.fingerprint === engine.fingerprint)
+                  return group;
+                const removed = group.resources.filter((item) => waived.has(String(item.appId)));
+                if (removed.length > 0)
+                  released.push({
+                    engine: group.engine,
+                    resources: [...new Set(removed.map((item) => item.nativeName))],
+                  });
+                return {
+                  ...group,
+                  resources: group.resources.filter((item) => !waived.has(String(item.appId))),
+                  ...(group.adoptions === undefined
+                    ? {}
+                    : {
+                        adoptions: group.adoptions.map((batch) => ({
+                          ...batch,
+                          receipts: batch.receipts.filter((receipt) => !waived.has(String(receipt.appId))),
+                        })),
+                      }),
+                };
+              })
+              .filter((group) => !groupIsEmpty(group));
+            if (groups.length === 0) return { _tag: "Remove" as const, result: undefined };
+            return {
+              _tag: "Set" as const,
+              value: {
+                ...current,
+                groups,
+                appIds: [...new Set(groups.flatMap((group) => group.resources).map((item) => item.appId))],
+              },
+              result: undefined,
+            };
+          },
+          catch: (cause) => ownershipFailure(providerId, cause),
+        }),
+      )
+      .pipe(mapFailures((cause) => ownershipFailure(providerId, cause)));
+    return released;
+  });
+  /**
+   * Drops every record the store's own engine holds. Used only by an explicit decision to forget an
+   * engine, never by cleanup: no resource is inspected, deleted, or claimed removed.
+   */
+  const forgetEngine = Effect.fn("ResourceOwnership.forgetEngine")(function* (root: AbsolutePath) {
+    if (engine === undefined) return [];
+    const bucket = yield* open(inventoryKey(root));
+    const released: string[] = [];
+    yield* bucket
+      .mutate((current) =>
+        Effect.try({
+          try: () => {
+            if (current === null) return { _tag: "Keep" as const, result: undefined };
+            validate(current, root, providerId);
+            const groups = current.groups.filter((group) => {
+              if (group.engine?.fingerprint !== engine.fingerprint) return true;
+              released.push(...group.resources.map((item) => item.nativeName));
+              return false;
+            });
+            if (groups.length === 0) return { _tag: "Remove" as const, result: undefined };
+            return {
+              _tag: "Set" as const,
+              value: {
+                ...current,
+                groups,
+                appIds: [...new Set(groups.flatMap((group) => group.resources).map((item) => item.appId))],
+              },
+              result: undefined,
+            };
+          },
+          catch: (cause) => ownershipFailure(providerId, cause),
+        }),
+      )
+      .pipe(mapFailures((cause) => ownershipFailure(providerId, cause)));
+    return [...new Set(released)];
+  });
   const recordAdoption = Effect.fn("ResourceOwnership.recordAdoption")(function* (
     root: AbsolutePath,
     batch: AdoptionBatch,
@@ -391,10 +493,14 @@ export const makeResourceOwnershipStore = (
       .pipe(mapFailures((cause) => ownershipFailure(providerId, cause)));
   });
   return {
+    /** The engine this store was opened for; absent when the provider has no identity. */
+    identity: engine,
     load,
     loadRecord,
     loadOwned,
     loadForeign,
+    forgetForeign,
+    forgetEngine,
     prepare,
     retire,
     recordAdoption,

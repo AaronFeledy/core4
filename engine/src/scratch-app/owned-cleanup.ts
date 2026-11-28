@@ -20,10 +20,16 @@ const scratchCleanupError = (cause: unknown): ScratchAppError =>
 
 // Shared caches outlive the scratch, so only its inventory member goes.
 const cleanupInventory = Effect.fnUntraced(function* (ownership: ResourceOwnership, keepVolumes: boolean) {
-  const cleanup = yield* prepareOwnedResourceCleanupFrom([ownership], ownership.appRoot, {
-    volumes: !keepVolumes,
-    releaseCaches: true,
-  });
+  // A scratch destroy names the scratch explicitly, so it decides these records rather than cleaning up.
+  const cleanup = yield* prepareOwnedResourceCleanupFrom(
+    [ownership],
+    ownership.appRoot,
+    {
+      volumes: !keepVolumes,
+      releaseCaches: true,
+    },
+    { forgetForeign: true },
+  );
   yield* cleanup;
 });
 

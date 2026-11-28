@@ -71,10 +71,16 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
   const registry = yield* RuntimeProviderRegistry;
   const target = plan.target;
   const provider = target === undefined ? undefined : yield* registry.select(target.plan);
-  const cleanup = yield* prepareOwnedResourceCleanupFrom(plan.inventory, plan.root, {
-    volumes: plan.options.volumes === true,
-    purgeCaches: plan.options.purgeCaches === true,
-  });
+  // An explicit provider turns "cleanup" into a decision about this engine's records only.
+  const cleanup = yield* prepareOwnedResourceCleanupFrom(
+    plan.inventory,
+    plan.root,
+    {
+      volumes: plan.options.volumes === true,
+      purgeCaches: plan.options.purgeCaches === true,
+    },
+    plan.options.providerId === undefined ? undefined : { forgetForeign: true },
+  );
   for (const group of plan.groups) yield* registry.select(group.providerId);
   const fileSync =
     target === undefined || provider === undefined || plan.missingStart !== undefined

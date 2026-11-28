@@ -1,0 +1,145 @@
+import { expect, test } from "bun:test";
+import { engineEndpointDisplay } from "@lando/container-runtime/engine-identity";
+import {
+  AbsolutePath,
+  AppId,
+  type AppPlan,
+  type EngineIdentity,
+  ProviderId,
+  ServiceName,
+  appIdentityKey,
+} from "@lando/sdk/schema";
+import { makePluginStateStore } from "@lando/state-store/plugin";
+import { makeTestStateStore } from "@lando/state-store/testing";
+import { DateTime, Effect } from "effect";
+import type { EngineHttpRequest } from "../src/engine-api.ts";
+import { makeOwnedResourcesCleanup } from "../src/resource-cleanup.ts";
+import { makeResourceOwnershipStore } from "../src/resource-ownership.ts";
+
+const root = AbsolutePath.make("/apps/foreign");
+const providerId = ProviderId.make("test");
+const metadata = {
+  resolvedAt: DateTime.makeUnsafe("1970-01-01T00:00:00.000Z"),
+  source: "test",
+  runtime: 4 as const,
+};
+const engineA: EngineIdentity = { fingerprint: "a".repeat(64), endpoint: "unix:///a.sock" };
+const engineB: EngineIdentity = { fingerprint: "b".repeat(64), endpoint: "unix:///b.sock" };
+
+const plan = (id: string): AppPlan => ({
+  id: AppId.make(id),
+  name: id,
+  slug: id,
+  root,
+  identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
+  provider: providerId,
+  services: {
+    [ServiceName.make("web")]: {
+      name: ServiceName.make("web"),
+      type: "compose",
+      provider: providerId,
+      primary: true,
+      artifact: { kind: "ref", ref: "alpine:3.20" },
+      environment: {},
+      mounts: [],
+      endpoints: [],
+      routes: [],
+      dependsOn: [],
+      hostAliases: [],
+      metadata,
+      extensions: {},
+    },
+  },
+  stores: [],
+  routes: [],
+  fileSync: [],
+  metadata,
+  extensions: {},
+});
+
+const fixture = async () => {
+  const state = makeTestStateStore();
+  const storeFor = (engine: EngineIdentity | undefined) =>
+    makeResourceOwnershipStore(
+      "test",
+      makePluginStateStore(state.service, AbsolutePath.make("/data"), {
+        enforce: async () => undefined,
+        verify: async () => undefined,
+      }),
+      engine,
+    );
+  await Effect.runPromise(storeFor(engineA).prepare(plan("app")));
+  return { state, storeFor };
+};
+
+const cleanupWith = (store: ReturnType<typeof makeResourceOwnershipStore>, calls: EngineHttpRequest[]) =>
+  makeOwnedResourcesCleanup({
+    ctx: { providerId: "test", remediation: "Retry cleanup.", env: {} },
+    store,
+    api: {
+      request: (request) =>
+        Effect.sync(() => {
+          calls.push(request);
+          // The plan's network is already gone; only the container is still there.
+          if (request.path.includes("/networks/")) return { status: 404, body: "" };
+          if (request.method === "GET")
+            return {
+              status: 200,
+              body: JSON.stringify({
+                Id: "container-id",
+                Name: "lando-app--web",
+                Config: {
+                  Labels: {
+                    "dev.lando.app": "app",
+                    "dev.lando.app-root": root,
+                    "dev.lando.service": "web",
+                  },
+                },
+              }),
+            };
+          return { status: 204, body: "" };
+        }),
+    },
+  });
+
+test("cleanup refuses a root whose only records belong to another engine", async () => {
+  const { storeFor } = await fixture();
+  const calls: EngineHttpRequest[] = [];
+  const failure = await Effect.runPromise(
+    Effect.flip(cleanupWith(storeFor(engineB), calls)(root, { volumes: true })),
+  );
+  expect(failure).toMatchObject({ operation: "resource-ownership" });
+  expect((failure as { readonly details?: unknown }).details).toMatchObject({
+    reason: "foreign-engine",
+    endpoint: engineEndpointDisplay(engineA.endpoint),
+    currentEndpoint: engineEndpointDisplay(engineB.endpoint),
+  });
+  expect(calls).toEqual([]);
+});
+
+test("cleanup acts on the connected engine and reports another engine's holdings as skipped", async () => {
+  const { storeFor } = await fixture();
+  await Effect.runPromise(storeFor(engineB).prepare(plan("app")));
+  const calls: EngineHttpRequest[] = [];
+  const result = await Effect.runPromise(cleanupWith(storeFor(engineB), calls)(root, { volumes: true }));
+  // The connected engine's container was verified and removed; the other engine's was never touched.
+  expect(result.servicesRemoved).toEqual([ServiceName.make("web")]);
+  const skipped = result.skipped ?? [];
+  // Both of the other engine's records are listed, never inspected.
+  expect(skipped.map((entry) => entry.resource).sort()).toEqual(["lando-app", "lando-app--web"]);
+  for (const entry of skipped) {
+    expect(entry.reason).toContain(engineEndpointDisplay(engineA.endpoint));
+    expect(entry.reason).toContain(engineEndpointDisplay(engineB.endpoint));
+    expect(entry.remediation).toContain("--provider=test");
+  }
+  expect(calls.filter((call) => call.method === "DELETE")).toHaveLength(1);
+});
+
+test("an unattributed inventory keeps today's cleanup behavior", async () => {
+  const { storeFor } = await fixture();
+  const calls: EngineHttpRequest[] = [];
+  // A provider with no identity writes and acts on the unattributed group.
+  await Effect.runPromise(storeFor(undefined).prepare(plan("app")));
+  const result = await Effect.runPromise(cleanupWith(storeFor(undefined), calls)(root, { volumes: true }));
+  expect(result.skipped ?? []).toEqual([]);
+});

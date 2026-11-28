@@ -76,7 +76,7 @@ export const resolveGlobalTeardown = Effect.fn("GlobalApp.resolveTeardown")(func
   if (evidence.kind === "applied") yield* missingRootAppliedTarget(evidence.plan, root);
   const fileSystem = yield* FileSystem;
   const materialized = yield* fileSystem.exists(paths.distLandofile);
-  return { paths: { ...paths, root }, provider, evidence, materialized };
+  return { paths: { ...paths, root }, provider, evidence, materialized, explicit: explicit !== undefined };
 });
 
 export type GlobalTeardown = Effect.Success<ReturnType<typeof resolveGlobalTeardown>>;
