@@ -1107,7 +1107,7 @@
     },
     {
       "fixture": "docs/guides/node-nuxt/fixtures/nuxt-demo",
-      "digest": "a6f0df4d3a9ec6729225ff9196fa91403f0a2d460a663a711e7dcb8b27d9eb2e"
+      "digest": "c88aa65a59f08647de8a28632b95f443541cab74c03061f7c320ddcd1bef4ee9"
     },
     {
       "fixture": "docs/guides/node-playwright/fixtures/playwright-demo",

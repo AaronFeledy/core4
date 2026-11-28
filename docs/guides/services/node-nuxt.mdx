@@ -7,7 +7,9 @@ tags: [docs, node, nuxt, vue, nitro, vitest, service]
 
 # Run a Nuxt app on Node
 
-Add a `node:22` service, scaffold Nuxt with its own CLI, and let its dev server answer your `lndo.site` URL. Nothing runs on your host except Lando.
+Add a `node:22` service, scaffold Nuxt with its own CLI, and let its dev server answer your `lndo.site` URL.
+
+You need Lando 4 with a ready provider (run [`lando setup`](../setup/provider-auto-setup.mdx) once) and network access to download packages. The default provider is `lando` (managed Podman). You don't need Node or npm installed on your host.
 
 Run every command on this page from the app directory on your host, and save each file in your editor. Use a new, empty directory. The scaffold overwrites matching files.
 
@@ -27,14 +29,19 @@ services:
     type: "node:22"
     primary: true
     port: 3000
+    environment:
+      __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS: "{{ service.hostname }}"
 ```
+
+Nuxt's dev server runs on Vite, which refuses requests for hostnames it doesn't know. `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS` adds one hostname to Vite's allow-list, and `{{ service.hostname }}` is the hostname Lando publishes for `web`. The value follows the app's routes, so nothing in your Nuxt project has to name it.
 
 ```sh
 lando start
 lando exec web -- node --version
+lando exec web -- printenv __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS
 ```
 
-The Node service adds `lando npm` and `lando npx`. Run from the app directory, they work in `/app` inside `web`, which is your app directory. `web` starts idle, so its URL serves nothing yet.
+The last command prints the hostname from the `web` URL that `lando start` shows, `web.nuxt-demo.lndo.site` by default. The Node service adds `lando npm` and `lando npx`. Run from the app directory, they work in `/app` inside `web`, which is your app directory. `web` starts idle, so its URL serves nothing yet.
 
 ## Scaffold Nuxt
 
@@ -52,16 +59,15 @@ lando npm ls --depth=0
 Replace `nuxt.config.ts` with:
 
 ```ts
+// https://nuxt.com/docs/api/configuration/nuxt-config
 export default defineNuxtConfig({
   compatibilityDate: '2025-07-15',
+  devtools: { enabled: true },
   devServer: { host: '0.0.0.0' },
-  vite: {
-    server: { allowedHosts: ['web.nuxt-demo.lndo.site'] },
-  },
 })
 ```
 
-`devServer.host` makes the dev server listen on every interface, so Lando's proxy can reach it from outside the container. Nuxt already defaults to port `3000`, which matches the Landofile. `allowedHosts` names the one hostname the proxy sends. Vite blocks any other `Host` header, so list the hostname from `lando info` without the scheme or port if you rename the app. Don't set `allowedHosts: true`.
+This keeps the scaffold's settings and adds `devServer.host`, which makes the dev server listen on every interface so Lando's proxy can reach it from outside the container. Nuxt reads the `PORT` variable Lando sets from `port: 3000`. You don't list the Lando hostname here, because the Landofile already gave it to Vite.
 
 Then add a server route, which Nitro serves under `/api`. Create `server/api/hello.get.ts`:
 
@@ -71,28 +77,63 @@ export default defineEventHandler(() => ({ message: 'Hello from Nitro' }))
 
 ## Serve it on `lando start`
 
-Make the dev server the service's command, and have `lando start` wait until the route answers:
+Make the dev server the service's command, and have `lando start` wait until `/api/hello` answers inside `web`:
 
 ```sh
-lando app:config:set services.web.command '["npm","run","dev"]' --type json
+lando app:config:set services.web.command '[":node-install-run","dev"]' --type json
 lando app:config:set services.web.readiness '{"kind":"http","url":"http://localhost:3000/api/hello","intervalSeconds":2,"retries":30}' --type json
 lando start
 lando info
 ```
 
-Open the `web` URL from `lando info`, and add `/api/hello` to see the JSON. If a fallback port such as `:8443` shows in the URL, keep it. The `readiness` probe is why `lando start` reports `web` as ready only after Nuxt has built and answered, not when the process begins.
+The two `app:config:set` commands add these lines under `services.web` in `.lando.yml`:
 
-Prefer a foreground server? Leave `command:` out and run `lando npm run dev`. Stop it with Ctrl-C. Use one method at a time, because both need port `3000`.
+```yaml
+command:
+  - :node-install-run
+  - dev
+readiness:
+  kind: http
+  url: http://localhost:3000/api/hello
+  intervalSeconds: 2
+  retries: 30
+```
+
+Open the `web` URL from `lando info`, and add `/api/hello` to see the JSON. If a fallback port such as `:8443` shows in the URL, keep it.
+
+`:node-install-run` runs `npm install` and then the `dev` script each time the container starts. Commit `.lando.yml` along with the package files, and a fresh clone of the project serves on its first `lando start`. When `lando stop` stops `web`, Lando sends the stop signal to the script's whole process group, so Nuxt gets it too. The `readiness` probe is why `lando start` reports `web` as ready only after Nuxt has built and answered, not when the process begins.
 
 ## Fix a "Blocked request" error
 
-If the browser or `curl` shows `Blocked request. This host ("...") is not allowed`, the hostname isn't in `allowedHosts`. This request sends one that isn't:
+If the browser or `curl` shows `Blocked request. This host ("...") is not allowed`, Vite didn't recognize the hostname in the request. This request sends one that isn't allowed:
 
 ```sh
 lando exec web -- curl -s -H 'Host: evil.example.test' http://localhost:3000/
 ```
 
-Add the hostname you opened to `vite.server.allowedHosts` in `nuxt.config.ts`, save, and reload.
+Compare the hostname in the message with the one `web` allows:
+
+```sh
+lando exec web -- printenv __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS
+```
+
+If you changed `web`'s routes since its last start, run `lando start` so the service gets the new hostname.
+
+`{{ service.hostname }}` covers only the hostname in `web`'s URL. To serve another one, such as a second route's hostname, list it in Vite's `server.allowedHosts`. Vite's message names `vite.config.js`, but Nuxt takes Vite options under its `vite` key in `nuxt.config.ts`. This example allows `second.example.test`; put your own hostname there:
+
+```ts
+// https://nuxt.com/docs/api/configuration/nuxt-config
+export default defineNuxtConfig({
+  compatibilityDate: '2025-07-15',
+  devtools: { enabled: true },
+  devServer: { host: '0.0.0.0' },
+  vite: {
+    server: { allowedHosts: ['second.example.test'] },
+  },
+})
+```
+
+Nuxt restarts its dev server when you save `nuxt.config.ts`. The hostname from the Landofile stays allowed next to the ones you list. Don't set `allowedHosts: true`, which lets any hostname reach the dev server.
 
 ## Test the route with Vitest
 
@@ -127,13 +168,13 @@ The run should report one passing test. It starts its own server, so it doesn't 
 
 ```sh
 lando npm run build
-lando exec web -- sh -c 'PORT=3100 node .output/server/index.mjs & sleep 3; curl -s http://localhost:3100/api/hello; kill $!'
+lando exec web -- sh -c 'PORT=3100 node .output/server/index.mjs & curl -s --retry 10 --retry-connrefused --retry-delay 1 http://localhost:3100/api/hello; kill $!'
 ```
 
-The build writes `.output`, and the second command runs that server on port `3100` for three seconds, because the dev server holds `3000`. You should see the same `Hello from Nitro` JSON. This checks the built server, not a deployment. Pick a [Nitro preset](https://nitro.build/deploy) for your host.
+The build writes `.output`. The second command starts that server on port `3100`, since the dev server holds `3000`. It asks the server for `/api/hello` once it's listening, then stops it. You should see the same `Hello from Nitro` JSON. This checks the built server, not a deployment. Pick a [Nitro preset](https://nitro.build/deploy) for your host.
 
 <Guide>
-  <Scenario id="reader-path" render={false} reason="Plan the starter Landofile without a provider">
+  <Scenario id="reader-path" render={false} reason="Plan the starter Landofile and the dev-server command without a provider">
     <Step name="scaffold">
       <UseFixture name="nuxt-demo" />
     </Step>
@@ -141,8 +182,16 @@ The build writes `.output`, and the second command runs that server on port `310
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"web\":\\s*\\{[^}]*\"type\":\\s*\"node:22\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"port\":\\s*3000" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"environment\":\\s*\\{\\s*\"__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS\":\\s*\"\\{\\{ service\\.hostname \\}\\}\"" } }} />
       <Verify command="lando help npm --format=json" expect={{ stdout: { regex: "\"source\":\"tooling\"[\\s\\S]*\"targets\":\\[\\{\"kind\":\"service\",\"name\":\"web\"\\}\\][\\s\\S]*\"program\":\"npm\"" } }} />
       <Verify command="lando help npx --format=json" expect={{ stdout: { regex: "\"source\":\"tooling\"[\\s\\S]*\"targets\":\\[\\{\"kind\":\"service\",\"name\":\"web\"\\}\\][\\s\\S]*\"program\":\"npx\"" } }} />
+    </Step>
+    <Step name="serve-config">
+      <Run command={`lando app:config:set services.web.command '[":node-install-run","dev"]' --type json`} />
+      <Run command={`lando app:config:set services.web.readiness '{"kind":"http","url":"http://localhost:3000/api/hello","intervalSeconds":2,"retries":30}' --type json`} />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"command\":\\s*\\[\\s*\":node-install-run\",\\s*\"dev\"\\s*\\]" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"readiness\":\\s*\\{[^}]*\"kind\":\\s*\"http\"[^}]*\"url\":\\s*\"http://localhost:3000/api/hello\"" } }} />
     </Step>
   </Scenario>
 
@@ -151,6 +200,7 @@ The build writes `.output`, and the second command runs that server on port `310
       <UseFixture name="nuxt-demo" />
       <Run command="lando start" />
       <Verify command="lando exec web -- node --version" expect={{ stdout: { regex: "^v22[.]" } }} />
+      <Verify command="lando exec web -- printenv __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS" expect={{ stdout: { regex: "^web[.]nuxt-demo[.][a-z0-9.-]+\\s*$" } }} />
       <Run command="lando npx --yes create-nuxt@4.0.3 . --force --template minimal --packageManager npm --no-gitInit" />
       <Verify command="lando npm ls --depth=0" expect={{ stdout: { regex: "^(?=[\\s\\S]*nuxt@)(?=[\\s\\S]*vue-router@)(?=[\\s\\S]*[+`]-- vue@)" } }} />
     </Step>
@@ -163,7 +213,7 @@ The build writes `.output`, and the second command runs that server on port `310
       </Step>
     </Hidden>
     <Step name="serve">
-      <Run command={`lando app:config:set services.web.command '["npm","run","dev"]' --type json`} />
+      <Run command={`lando app:config:set services.web.command '[":node-install-run","dev"]' --type json`} />
       <Run command={`lando app:config:set services.web.readiness '{"kind":"http","url":"http://localhost:3000/api/hello","intervalSeconds":2,"retries":30}' --type json`} />
       <Run command="lando start" />
     </Step>
@@ -178,6 +228,7 @@ The build writes `.output`, and the second command runs that server on port `310
     </Step>
     <Step name="blocked-host">
       <Verify command="lando exec web -- curl -s -H 'Host: evil.example.test' http://localhost:3000/" expect={{ stdout: { regex: "Blocked request[.] This host [(]\"evil[.]example[.]test\"[)] is not allowed" } }} />
+      <Verify command="lando exec web -- printenv __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS" expect={{ stdout: { regex: "^web[.]nuxt-demo[.][a-z0-9.-]+\\s*$" } }} />
     </Step>
     <Step name="vitest">
       <Run command="lando npm install -D vitest @nuxt/test-utils" />
@@ -185,8 +236,20 @@ The build writes `.output`, and the second command runs that server on port `310
     </Step>
     <Step name="production">
       <Run command="lando npm run build" />
-      <Verify command="lando exec web -- sh -c 'PORT=3100 node .output/server/index.mjs & sleep 3; curl -s http://localhost:3100/api/hello; kill $!'" expect={{ stdout: { regex: "Hello from Nitro" } }} />
+      <Verify command="lando exec web -- sh -c 'PORT=3100 node .output/server/index.mjs & curl -s --retry 10 --retry-connrefused --retry-delay 1 http://localhost:3100/api/hello; kill $!'" expect={{ stdout: { regex: "Hello from Nitro" } }} />
     </Step>
+    <Hidden reason="Prove a hostname listed in nuxt.config.ts joins the Landofile's hostname, and a fresh node_modules volume still serves">
+      <Step name="second-hostname">
+        <Run command="lando exec web -- cp /app/files/nuxt.config.second-host.ts.txt /app/nuxt.config.ts" />
+        <Verify command="lando exec web -- curl -fsS --retry 30 --retry-all-errors --retry-delay 1 -H 'Host: second.example.test' http://localhost:3000/" expect={{ stdout: { regex: "Welcome to Nuxt" } }} />
+        <Fetch url="{{route:web}}/" expect={{ status: 200, body: { regex: "Welcome to Nuxt" } }} />
+      </Step>
+      <Step name="fresh-clone">
+        <Run command="lando destroy -y --volumes" />
+        <Run command="lando start" />
+        <Fetch url="{{route:web}}/api/hello" expect={{ status: 200, body: { regex: "Hello from Nitro" } }} />
+      </Step>
+    </Hidden>
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y --volumes" />
@@ -196,7 +259,7 @@ The build writes `.output`, and the second command runs that server on port `310
 
 ## Tear down
 
-`lando destroy -y` removes the app's containers and networks, and keeps your source files and volumes. Add `--volumes` to delete the volumes too, including the `node_modules` volume.
+`lando destroy -y` removes the app's containers and networks, and keeps your source files and the app's named data volumes. Add `--volumes` to delete those volumes too, including `web`'s `node_modules` volume.
 
 ```sh
 lando destroy -y
@@ -206,5 +269,6 @@ lando destroy -y
 
 - [Run TypeScript on a Node service](./node-typescript.mdx) for typecheck and unit-test tooling
 - [Make start wait for your app](./wait-for-your-app.mdx) for more `readiness:` options
+- [Read a service's public URL](../landofile/expressions.mdx#read-a-services-public-url) for `{{ service.hostname }}` and the other route facts
 - [Run a TanStack Start app on Postgres](./node-tanstack-start.mdx) for a Node app with a database
-- [Add Node](./node.mdx) for versions and the `PORT` variable
+- [Add Node](./node.mdx) for versions, the `PORT` variable, and `:node-install-run`
