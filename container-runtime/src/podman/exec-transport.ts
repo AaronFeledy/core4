@@ -35,6 +35,7 @@ import { httpResponseDetails, redactDetails, redactorFor } from "../redact.ts";
 import { makeAttachDecoder as makeRuntimeAttachDecoder } from "../streams.ts";
 import { ContainerTransportError } from "../transport.ts";
 import {
+  CRUN_EXEC_DENIED,
   CRUN_EXEC_OOM_SCORE_ADJ_ISSUE,
   CRUN_EXEC_OOM_SCORE_ADJ_REMEDIATION,
   isCrunExecOomScoreAdjDenial,
@@ -755,7 +756,7 @@ export const execStream = (
                         ? Effect.fail(
                             execFailure(session, {
                               message: `crun could not start the command in service ${String(session.service.name)}: Podman asked it to lower the exec process's oom_score_adj (${CRUN_EXEC_OOM_SCORE_ADJ_ISSUE}).`,
-                              details: { execId, exitCode, reason: "crun-exec-oom-score-adj" },
+                              details: { execId, exitCode, code: CRUN_EXEC_DENIED },
                               remediation: CRUN_EXEC_OOM_SCORE_ADJ_REMEDIATION,
                             }),
                           )

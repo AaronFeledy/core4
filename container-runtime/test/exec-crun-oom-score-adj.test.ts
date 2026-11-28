@@ -114,7 +114,7 @@ const expectCrunDenial = (error: unknown) => {
   expect(error).toBeInstanceOf(ServiceExecError);
   expect(error).toMatchObject({
     service,
-    details: { exitCode: 126, reason: "crun-exec-oom-score-adj" },
+    details: { exitCode: 126, code: "LANDO_CRUN_EXEC_DENIED" },
     remediation: expect.stringContaining("lando setup --provider=lando"),
   });
 };

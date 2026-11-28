@@ -41,7 +41,7 @@ import {
 } from "@lando/container-runtime/podman/bring-up";
 import { composeKnobsForDialect } from "@lando/container-runtime/podman/compose-knobs";
 import { getContainerDiedEvents as getRuntimeContainerDiedEvents } from "@lando/container-runtime/podman/container-events";
-import { crunExecIncompatibility } from "@lando/container-runtime/podman/crun-exec-oom-score-adj";
+import { crunExecAdvisory } from "@lando/container-runtime/podman/crun-exec-oom-score-adj";
 import {
   discoverLabeledContainers,
   mergeDiscoveredContainers,
@@ -108,7 +108,6 @@ import {
   persistAppliedPlan,
   removeAppliedPlan,
 } from "./applied-state.ts";
-import { crunExecIncompatibilityWarning, makeCrunRootlessExecCheck } from "./crun-exec-compatibility.ts";
 import { resolvePodmanAgentBridge } from "./machine-bridge.ts";
 import { providerLandoSetupStatePath } from "./provider-lando-state.ts";
 
@@ -730,7 +729,7 @@ const assembleRuntimeProvider = (
           });
           return {
             serverVersion,
-            crunExec: crunExecIncompatibility(info),
+            advisory: crunExecAdvisory(info),
             engineIdentity: podmanEngineIdentity(info, endpoint),
             capabilities: {
               ...capabilities,
@@ -765,13 +764,11 @@ const assembleRuntimeProvider = (
     yield* conflictCheck;
     const {
       serverVersion,
-      crunExec,
+      advisory,
       capabilities: resolvedCapabilities,
       logSourceBinding,
       engineIdentity,
     } = yield* gatedRuntime;
-    // One start can apply both the app and the global app; warn once.
-    const warnCrunExec = yield* Effect.cached(crunExecIncompatibilityWarning(crunExec, options.eventService));
     const execHelper = {
       resolveContainerHelper: options.resolveContainerHelper,
       helperTarget: resolvedCapabilities.hostProxy?.containerTargets[0],
@@ -852,6 +849,7 @@ const assembleRuntimeProvider = (
       platform,
       runtimeIdentity: endpoint,
       ...(engineIdentity === undefined ? {} : { engineIdentity }),
+      ...(advisory === undefined ? {} : { advisories: [advisory] }),
       capabilities: {
         ...resolvedCapabilities,
         ...(agentBridge === undefined ? {} : { agentSocket: { delivery: "guest-bridge" } }),
@@ -901,7 +899,6 @@ const assembleRuntimeProvider = (
       }),
       healthyDependencyContinuation: true,
       apply: Effect.fn("RuntimeProvider.apply")(function* (plan, applyOptions) {
-        yield* warnCrunExec;
         yield* validateHealthcheckExecution(plan, applyOptions.executeReadinessAttempt);
         const previous = yield* appliedPlans.resolveMutationPlan(plan.id);
         const adoptionReceipts = yield* planState.ownership.prepare(plan, previous);
@@ -1127,12 +1124,7 @@ export const plugin = definePlugin({
       },
     ],
   ]),
-  doctorChecks: [
-    conflictCheck,
-    makeCrunRootlessExecCheck(
-      (input) => makePodmanApiClient(resolvePodmanSocket({ platform: input.platform, env: input.env })).info,
-    ),
-  ],
+  doctorChecks: [conflictCheck],
 });
 
 export type { PodmanApiClient } from "@lando/container-runtime/engine-api";

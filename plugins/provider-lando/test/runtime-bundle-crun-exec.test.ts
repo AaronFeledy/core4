@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { crunExecIncompatibility } from "@lando/container-runtime/podman/crun-exec-oom-score-adj";
+import { crunExecAdvisory } from "@lando/container-runtime/podman/crun-exec-oom-score-adj";
 
 describe("managed Linux runtime bundle", () => {
   test("pairs its crun with a Podman that can exec rootless", async () => {
@@ -24,7 +24,7 @@ describe("managed Linux runtime bundle", () => {
         version: { Version: podman },
         host: { security: { rootless: true }, ociRuntime: { name: "crun", version: `crun version ${crun}` } },
       };
-      expect(crunExecIncompatibility(info)).toBeUndefined();
+      expect(crunExecAdvisory(info)).toBeUndefined();
     }
   });
 });

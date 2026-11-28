@@ -1,10 +1,14 @@
+import type { CommandWarning } from "@lando/sdk/schema";
 import { Option, Schema } from "effect";
 import { podmanVersionMeetsFloor } from "./version-floor.ts";
 
-// crun 1.31 applies the exec process's oomScoreAdj. Podman before 6.2.1 asks for 0, which a
-// rootless service whose floor the systemd user manager raised cannot set, so every exec fails.
+// crun 1.31 applies the exec process's oomScoreAdj. Podman before 6.2.1 asks for the value the
+// compat create API stored (always 0), which a rootless service whose floor the systemd user
+// manager raised cannot set, so every exec fails. Remove this module and its callers once
+// MINIMUM_PODMAN_VERSION reaches 6.2.1: every supported Podman then clamps the exec value.
 export const CRUN_EXEC_OOM_SCORE_ADJ_ISSUE = "https://github.com/containers/crun/issues/2466";
 export const PODMAN_EXEC_OOM_SCORE_ADJ_FIX = "6.2.1";
+export const CRUN_EXEC_DENIED = "LANDO_CRUN_EXEC_DENIED";
 
 export const CRUN_EXEC_OOM_SCORE_ADJ_REMEDIATION = `Upgrade Podman to ${PODMAN_EXEC_OOM_SCORE_ADJ_FIX} or later, or switch to the Lando-managed runtime with \`lando setup --provider=lando\`.`;
 
@@ -19,13 +23,8 @@ const RootlessCrunInfo = Schema.Struct({
 // libpod reports the runtime's `--version` banner; its first line is `crun version 1.31`.
 const CRUN_BANNER_VERSION = /^crun version ((\d+)\.(\d+)(?:\.\d+)?)/u;
 
-export interface CrunExecIncompatibility {
-  readonly podmanVersion: string;
-  readonly crunVersion: string;
-  readonly message: string;
-}
-
-export const crunExecIncompatibility = (info: unknown): CrunExecIncompatibility | undefined => {
+/** Reads libpod `/info` for a rootless Podman and crun pair whose execs fail. */
+export const crunExecAdvisory = (info: unknown): CommandWarning | undefined => {
   const decoded = Schema.decodeUnknownOption(RootlessCrunInfo)(info);
   if (Option.isNone(decoded)) return undefined;
   const podmanVersion = decoded.value.version.Version;
@@ -39,9 +38,10 @@ export const crunExecIncompatibility = (info: unknown): CrunExecIncompatibility 
     return undefined;
   }
   return {
-    podmanVersion,
-    crunVersion,
+    code: CRUN_EXEC_DENIED,
     message: `Rootless Podman ${podmanVersion} with crun ${crunVersion} cannot run commands in containers when its service runs under the systemd user manager (${CRUN_EXEC_OOM_SCORE_ADJ_ISSUE}).`,
+    remediation: CRUN_EXEC_OOM_SCORE_ADJ_REMEDIATION,
+    context: { podmanVersion, crunVersion, issue: CRUN_EXEC_OOM_SCORE_ADJ_ISSUE },
   };
 };
 
