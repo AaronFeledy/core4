@@ -34,6 +34,17 @@ export type RootRecordEvidence =
       readonly foreign: ReadonlyArray<RecordedEngineHolding>;
     };
 
+/**
+ * A failed classification read is unknown, never observed: another engine may hold the root, so a
+ * sweep must not treat this provider's silence as absence.
+ */
+export const unclassifiedRecordEvidence: RootRecordEvidence = {
+  kind: "unavailable",
+  reason: "runtime",
+  recorded: [],
+  foreign: [],
+};
+
 export interface EngineRecordsObservation {
   readonly snapshots: ReadonlyArray<ProviderRuntimeSnapshot>;
   /** Classifies one provider's records for one root. Reads inventory files; never a runtime. */

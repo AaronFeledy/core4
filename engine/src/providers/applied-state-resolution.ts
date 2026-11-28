@@ -28,7 +28,7 @@ import type {
 import { Effect, Result } from "effect";
 import { localAppliedRecord, scopeRuntimeSnapshot } from "../operations/data-root-scope.ts";
 import { matchesAppPlanIdentity } from "./app-plan-identity.ts";
-import { rootRecordEvidence } from "./engine-records.ts";
+import { rootRecordEvidence, unclassifiedRecordEvidence } from "./engine-records.ts";
 import { refuseContradictoryOrphans } from "./orphan-ownership-refusal.ts";
 import { unrecordedWorkloadRefusal } from "./unrecorded-workloads.ts";
 
@@ -193,16 +193,7 @@ const providerRecordEvidence = (
       plans: plans.filter((plan) => plan.provider === provider.id && plan.identity?.appRoot === root),
       groups: groups ?? [],
     });
-  }).pipe(
-    Effect.catch(() =>
-      Effect.succeed({
-        kind: "unavailable" as const,
-        reason: "runtime" as const,
-        recorded: [],
-        foreign: [],
-      }),
-    ),
-  );
+  }).pipe(Effect.catch(() => Effect.succeed(unclassifiedRecordEvidence)));
 
 export const observeProviderRuntime = (
   providers: ReadonlyArray<AppliedStateProvider>,

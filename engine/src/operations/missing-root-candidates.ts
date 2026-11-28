@@ -9,6 +9,7 @@ import {
 } from "@lando/sdk/services";
 import { Effect, Option, Result } from "effect";
 import { TeardownProvider } from "../providers/app-placement.ts";
+import { unclassifiedRecordEvidence } from "../providers/engine-records.ts";
 import { acceleratedStartInventory } from "./accelerated-start-inventory.ts";
 import { type PendingStart, digest } from "./accelerated-start-record.ts";
 import { appRootIdentityKey } from "./app-root-identity.ts";
@@ -178,13 +179,24 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
       if (placement !== undefined) {
         for (const providerId of group.providers) {
           const evidence = yield* placement(providerId, root).pipe(
-            Effect.catch(() => Effect.succeed(undefined)),
+            Effect.catch(() => Effect.succeed(unclassifiedRecordEvidence)),
           );
-          if (evidence === undefined || evidence.kind === "observed") continue;
-          recordObserved = false;
-          if (evidence.kind === "foreign")
-            foreignEngines.push({ providerId, recorded: evidence.recorded, current: evidence.current });
-          else for (const engine of evidence.recorded) foreignEngines.push({ providerId, recorded: engine });
+          // A provider this host cannot classify behaves as it did before the classifier existed.
+          if (evidence === undefined) continue;
+          switch (evidence.kind) {
+            case "observed":
+              break;
+            case "foreign":
+              recordObserved = false;
+              foreignEngines.push({ providerId, recorded: evidence.recorded, current: evidence.current });
+              break;
+            case "unavailable":
+              recordObserved = false;
+              for (const engine of evidence.recorded) foreignEngines.push({ providerId, recorded: engine });
+              break;
+            default:
+              evidence satisfies never;
+          }
         }
       }
       const providers = yield* Effect.forEach(

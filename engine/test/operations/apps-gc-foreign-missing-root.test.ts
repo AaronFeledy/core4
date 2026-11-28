@@ -1,0 +1,134 @@
+import { expect, test } from "bun:test";
+import { makeResourceOwnershipStore } from "@lando/container-runtime/provider-assembly";
+import { makeLandoPaths } from "@lando/paths";
+import {
+  AbsolutePath,
+  AppId,
+  type AppliedAppPlan,
+  ProviderId,
+  ServiceName,
+  appIdentityKey,
+} from "@lando/sdk/schema";
+import { RuntimeProviderRegistry } from "@lando/sdk/services";
+import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makePluginStateStore } from "@lando/state-store/plugin";
+import { DateTime, Effect, Layer } from "effect";
+import { CommandWarnings, makeCommandWarnings } from "../../src/landofile/command-warnings.ts";
+import { destroyAppAtRoot } from "../../src/operations/destroy.ts";
+import { EngineRecords } from "../../src/providers/engine-records.ts";
+import { makeHarness as makeDestroyHarness } from "./destroy-progress-topology-support.ts";
+
+const providerId = ProviderId.make("podman");
+const root = AbsolutePath.make("/missing/eplive-gone");
+const engineA = { fingerprint: "a".repeat(64), endpoint: "unix:///old.sock" };
+const engineB = { fingerprint: "b".repeat(64), endpoint: "unix:///now.sock" };
+
+/**
+ * The folders are gone and only another engine holds their records, so `apps:gc --prune` refuses.
+ * The commands it names have to work while connected to a different engine.
+ */
+const fixture = async () => {
+  const harness = makeDestroyHarness();
+  const pluginRoot = makeLandoPaths({ userDataRoot: harness.userDataRoot }).pluginStateDir(
+    "@lando/provider-podman",
+  );
+  const access = { enforce: async () => undefined, verify: async () => undefined };
+  const state = makePluginStateStore(
+    (await import("@lando/state-store/service")).makeStateStore({ privateFileAccess: access }),
+    AbsolutePath.make(pluginRoot),
+    access,
+  );
+  const storeFor = (engine: typeof engineA) => makeResourceOwnershipStore("podman", state, engine);
+  const app: AppliedAppPlan = {
+    id: AppId.make("eplive"),
+    name: "eplive",
+    slug: "eplive",
+    root,
+    identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
+    provider: providerId,
+    services: {
+      [ServiceName.make("web")]: {
+        name: ServiceName.make("web"),
+        type: "compose",
+        provider: providerId,
+        primary: true,
+        artifact: { kind: "ref", ref: "nginx:1.26-alpine" },
+        environment: {},
+        mounts: [],
+        endpoints: [],
+        routes: [],
+        dependsOn: [],
+        hostAliases: [],
+        metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "test", runtime: 4 as const },
+        extensions: {},
+      },
+    },
+    stores: [{ name: "data", kind: "data", scope: "app" }],
+    routes: [],
+    fileSync: [],
+    metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "test", runtime: 4 as const },
+    extensions: {},
+    engineIdentity: engineA,
+  };
+  await Effect.runPromise(storeFor(engineA).prepare(app));
+  const ownership = {
+    appRoot: root,
+    ownerKey: appIdentityKey("owner", root),
+    providerId,
+    appIds: [app.id],
+  };
+  const provider = {
+    ...TestRuntimeProvider,
+    id: providerId,
+    engineIdentity: engineB,
+    isAvailable: Effect.succeed(true),
+    getStatus: Effect.succeed({ state: "running" as const }),
+    cleanupOwnedResources: () =>
+      Effect.succeed({ servicesRemoved: [], networksRemoved: 0, volumesRemoved: { data: 0, cache: 0 } }),
+  };
+  const warnings = makeCommandWarnings(false);
+  const layer = Layer.mergeAll(
+    harness.layer,
+    Layer.succeed(CommandWarnings, warnings),
+    Layer.succeed(
+      EngineRecords,
+      EngineRecords.of({
+        groups: () =>
+          storeFor(engineB)
+            .load(root)
+            .pipe(Effect.map((inventory) => inventory?.groups)),
+        forget: (input) => storeFor(engineB).forgetForeign(input.root, input.appIds),
+        observe: Effect.die("observe is not used here"),
+      }),
+    ),
+    Layer.succeed(
+      RuntimeProviderRegistry,
+      makeTestRuntimeProviderRegistry({
+        list: Effect.succeed([providerId]),
+        capabilities: Effect.succeed(provider.capabilities),
+        select: () => Effect.succeed(provider),
+        resolveAppliedPlan: () => Effect.succeed(undefined),
+        resolveTeardownEvidence: () => Effect.succeed({ kind: "owned" as const, ownership: [ownership] }),
+        appliedStateInventory: () => Effect.succeed({ plans: [], unreadable: [] }),
+      }),
+    ),
+  );
+  return { layer, storeFor, warnings };
+};
+
+test("destroy --root --provider forgets another engine's records for a missing root", async () => {
+  const f = await fixture();
+  expect((await Effect.runPromise(f.storeFor(engineA).load(root)))?.groups).toHaveLength(1);
+
+  const result = await Effect.runPromise(
+    destroyAppAtRoot(root, { providerId, yes: true }).pipe(Effect.provide(f.layer)),
+  );
+
+  // The named command works from the connected engine: the records are gone, nothing was claimed.
+  expect(await Effect.runPromise(f.storeFor(engineA).load(root))).toBeUndefined();
+  expect(result.outcome).toBe("unchanged");
+  expect(result.dataVolumesRemoved).toBe(false);
+  const recorded = await Effect.runPromise(f.warnings.list);
+  expect(recorded.map((warning) => warning.code)).toEqual(["LANDO_ENGINE_RECORDS_FORGOTTEN"]);
+  expect(recorded[0]?.context?.engine).toBe(engineA.fingerprint);
+});

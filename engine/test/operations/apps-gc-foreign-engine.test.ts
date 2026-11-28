@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { makeLandoPaths } from "@lando/paths";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
@@ -34,7 +35,7 @@ const at = (name: string): AppPlan => {
   };
 };
 
-const fixture = () => {
+const fixture = (options: { readonly classificationFails?: boolean } = {}) => {
   const harness = makeHarness();
   const paths = makeLandoPaths({ userDataRoot: harness.userDataRoot });
   const here = at("here");
@@ -115,7 +116,17 @@ const fixture = () => {
         forget: () => Effect.succeed([]),
         observe: Effect.sync(() => ({
           snapshots: snapshots(),
-          placement: (id: ProviderId, root: AbsolutePath) => Effect.sync(() => placement(id, root)),
+          placement: (id: ProviderId, root: AbsolutePath) =>
+            options.classificationFails === true && root === elsewhere.root
+              ? Effect.fail(
+                  new ProviderUnavailableError({
+                    providerId,
+                    operation: "resource-ownership",
+                    message: "Ownership inventory could not be read.",
+                    remediation: "Repair the inventory and retry.",
+                  }),
+                )
+              : Effect.sync(() => placement(id, root)),
         })),
       }),
     ),
@@ -142,9 +153,30 @@ test("a root recorded on another engine is reported with both endpoints and neve
   expect(elsewhere?.outcome).toBe("retained");
   expect(elsewhere?.reason).toContain(f.recorded.endpoint);
   expect(elsewhere?.reason).toContain(f.current.endpoint);
+  // The named command carries the real root and provider, so it can be run as printed.
+  expect(elsewhere?.reason).toContain(
+    `lando destroy --root ${f.elsewhere.root} --provider=${providerId} --yes`,
+  );
+  expect(elsewhere?.reason).not.toContain("<id>");
   // The root this engine does hold is handled normally.
   const here = pruned.roots.find((root) => root.root === f.here.root);
   expect(here?.outcome).toBe("destroyed");
+  expect(f.destroyed).toEqual([f.here.id]);
+});
+
+test("a failed classification retains the root instead of treating it as observed", async () => {
+  const f = fixture({ classificationFails: true });
+  const prepared = await Effect.runPromise(prepareAppsGc({}, {}).pipe(Effect.provide(f.layer)));
+  const unclassified = prepared.report.candidates.find((candidate) => candidate.root === f.elsewhere.root);
+  // A read that failed is unknown, never an observation of this engine.
+  expect(unclassified?.runtimeObserved).toBe(false);
+  expect(unclassified?.foreignEngines).toBeUndefined();
+
+  const pruned = await Effect.runPromise(prepared.prune.pipe(Effect.provide(f.layer)));
+  const retained = pruned.roots.find((root) => root.root === f.elsewhere.root);
+  expect(retained?.outcome).toBe("retained");
+  expect(retained?.reason).toContain("could not be observed or its records could not be classified");
+  // Nothing was dispatched for it; the root this engine holds is still pruned.
   expect(f.destroyed).toEqual([f.here.id]);
 });
 

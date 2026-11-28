@@ -147,11 +147,22 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
                 `${entry.providerId} at ${entry.recorded.endpoint}${entry.current === undefined ? "" : ` (connected: ${entry.current.endpoint})`}`,
             )
             .filter((entry, index, all) => all.indexOf(entry) === index);
+          const forget = record.foreignEngines
+            .map((entry) => String(entry.providerId))
+            .filter((id, index, all) => all.indexOf(id) === index)
+            .map((id) => `lando destroy --root ${candidate.root} --provider=${id} --yes`);
           return {
             outcome: "retained" as const,
-            reason: `This root is recorded on ${engines.join(", ")}. Reconnect to that engine and retry \`lando apps:gc --prune\`, or run \`lando destroy --provider=<id> --yes\` there to drop the records.`,
+            reason: `This root is recorded on ${engines.join(", ")}. Reconnect to that engine and retry \`lando apps:gc --prune\`, or run ${forget.map((command) => `\`${command}\``).join(" or ")} to forget those records from another engine; Lando then removes nothing there.`,
           };
         }
+        // A provider that could not be observed or classified cannot prove this root is absent.
+        if (!record.runtimeObserved)
+          return {
+            outcome: "retained" as const,
+            reason:
+              "A provider that holds this root could not be observed or its records could not be classified, so absence cannot be verified. Restore that runtime or reconnect to the recorded engine and rerun `lando apps:gc --prune`.",
+          };
         if (
           evidenceDigest(candidate) !== evidenceDigest(record) ||
           identities.get(candidate.root) !== current.identities.get(candidate.root)

@@ -11,7 +11,7 @@ import {
   readGlobalReconciliation,
 } from "../global-app/reconciliation.ts";
 import { GlobalContributionStateSchema, readGlobalResolution } from "../global-app/resolution.ts";
-import { EngineRecords } from "../providers/engine-records.ts";
+import { EngineRecords, unclassifiedRecordEvidence } from "../providers/engine-records.ts";
 import { hostProviderId } from "../providers/host-provider.ts";
 import { observeRuntime } from "../providers/runtime-observation.ts";
 import { withReadOnlyLandofile } from "../services/landofile-live.ts";
@@ -128,7 +128,7 @@ export const globalStatus = Effect.fn("GlobalApp.status")(function* (options: Gl
       ? undefined
       : yield* records.value.observe.pipe(
           Effect.flatMap((observed) => observed.placement(providerId, AbsolutePath.make(root))),
-          Effect.catch(() => Effect.succeed(undefined)),
+          Effect.catch(() => Effect.succeed(unclassifiedRecordEvidence)),
         );
   const elsewhere = recorded !== undefined && recorded.kind !== "observed" ? recorded : undefined;
   if (elsewhere?.kind === "foreign")

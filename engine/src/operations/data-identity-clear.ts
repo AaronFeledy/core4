@@ -5,7 +5,7 @@ import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
 import { clearAppDataIdentity } from "../planner/data-identity.ts";
 import { TeardownProvider } from "../providers/app-placement.ts";
-import { EngineRecords } from "../providers/engine-records.ts";
+import { EngineRecords, unclassifiedRecordEvidence } from "../providers/engine-records.ts";
 import { runtimeOnline } from "../providers/runtime-observation.ts";
 
 export type DataIdentityClearEvidence = {
@@ -52,7 +52,7 @@ const remainingDataVolumesForRoot = Effect.fnUntraced(function* (root: AbsoluteP
       const placement = Option.isSome(records)
         ? yield* records.value.observe.pipe(
             Effect.flatMap((observed) => observed.placement(snapshot.providerId, root)),
-            Effect.catch(() => Effect.succeed(undefined)),
+            Effect.catch(() => Effect.succeed(unclassifiedRecordEvidence)),
           )
         : undefined;
       if (placement !== undefined && (placement.kind !== "observed" || placement.foreign.length > 0))
