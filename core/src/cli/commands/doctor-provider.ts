@@ -85,7 +85,6 @@ export const providerUnavailableCheck = (input: {
   };
 };
 
-/** One warning finding per advisory the selected provider read from its engine. */
 export const providerAdvisoryChecks = (
   advisories: ReadonlyArray<CommandWarning> | undefined,
 ): ReadonlyArray<DoctorFinding> =>
@@ -94,6 +93,7 @@ export const providerAdvisoryChecks = (
     subject: advisory.code,
     status: "warn",
     severity: "warn",
+    // The default text report shows context, not runtimeStatus.
     context: { message: advisory.message, ...advisory.context, code: advisory.code },
     solutions:
       advisory.remediation === undefined ? [] : [{ kind: "manual", description: advisory.remediation }],

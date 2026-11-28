@@ -522,10 +522,7 @@ export class RuntimeProvider extends Context.Service<
     readonly runtimeIdentity?: string;
     /** Storage identity from the provider's existing engine observation, not an endpoint cache key. */
     readonly engineIdentity?: EngineIdentity;
-    /**
-     * Known problems with this host's engine, read from that same observation. Activation reports each
-     * one as a command warning and doctor as a finding; none of them refuses work.
-     */
+    /** Non-blocking engine warnings from the existing observation, without another request. */
     readonly advisories?: ReadonlyArray<CommandWarning>;
     readonly capabilities: ProviderCapabilities;
     /** Apply honors the healthy-dependency continuation contract. Omission means unsupported. */

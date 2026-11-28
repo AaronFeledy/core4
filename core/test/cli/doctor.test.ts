@@ -183,18 +183,17 @@ describe("meta:doctor command", () => {
     expect(result.provider?.kind).toBe("user-installed");
   });
 
-  test("reports each provider advisory as a warning with its code, context, and remediation", async () => {
+  test("reports a provider advisory as a warning with its code, context, and remediation", async () => {
+    const advisory = {
+      code: "LANDO_TEST_ENGINE_ADVISORY",
+      message: "This engine cannot run commands in containers.",
+      remediation: "Upgrade the engine.",
+      context: { engineVersion: "1.0.0" },
+    };
     const provider = {
       ...TestRuntimeProvider,
       id: "podman",
-      advisories: [
-        {
-          code: "LANDO_TEST_ENGINE_ADVISORY",
-          message: "This engine cannot run commands in containers.",
-          remediation: "Upgrade the engine.",
-          context: { engineVersion: "1.0.0" },
-        },
-      ],
+      advisories: [advisory],
     };
     const result = await Effect.runPromise(
       doctorWithoutPluginChecks().pipe(Effect.provide(buildLayers(provider))),
@@ -203,18 +202,18 @@ describe("meta:doctor command", () => {
     expect(result.checks.filter((check) => check.name === "provider-advisory")).toEqual([
       {
         name: "provider-advisory",
-        subject: "LANDO_TEST_ENGINE_ADVISORY",
+        subject: advisory.code,
         status: "warn",
         severity: "warn",
         context: {
-          message: "This engine cannot run commands in containers.",
+          message: advisory.message,
           engineVersion: "1.0.0",
-          code: "LANDO_TEST_ENGINE_ADVISORY",
+          code: advisory.code,
         },
-        solutions: [{ kind: "manual", description: "Upgrade the engine." }],
+        solutions: [{ kind: "manual", description: advisory.remediation }],
       },
     ]);
-    expect(renderDoctorReport(asReport(result))).toContain("This engine cannot run commands in containers.");
+    expect(renderDoctorReport(asReport(result))).toContain(advisory.message);
   });
 
   test("renders providerKind: user-installed for provider-docker", async () => {

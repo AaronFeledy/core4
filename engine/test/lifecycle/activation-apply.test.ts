@@ -8,11 +8,11 @@ import {
   type VolumeIdentity,
   landoServiceStoreName,
 } from "@lando/sdk/schema";
-import { EnvironmentValueResolver, EventService, StateStore } from "@lando/sdk/services";
+import { EnvironmentValueResolver, StateStore } from "@lando/sdk/services";
 import { TEST_CERTIFICATES, TestRuntimeProvider } from "@lando/sdk/test";
 import { volumeInitialization } from "@lando/state-store/volume-initialization";
 import { withPhysicalVolumeLock } from "@lando/state-store/volume-lock";
-import { Effect, Stream } from "effect";
+import { Effect } from "effect";
 import { CommandWarnings, makeCommandWarnings } from "../../src/landofile/command-warnings.ts";
 import { applyActivation } from "../../src/lifecycle/activation-apply.ts";
 import { HostMountPoints } from "../../src/lifecycle/host-mount-points.ts";
@@ -24,6 +24,7 @@ import {
   stampPreparedCertificates,
 } from "../../src/lifecycle/service-certificates.ts";
 import { prepareProvider } from "../../src/providers/prepared.ts";
+import { EventPublicationObserver, layer as eventLayer } from "../../src/services/event-service.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { web } from "../operations/start-progress-topology-support.ts";
 import { refusalCases, resolvingProvider, session, unusedResolver } from "./activation-apply-support.ts";
@@ -120,18 +121,10 @@ test("activation reports provider advisories once per command, before the provid
         Effect.provideService(EnvironmentValueResolver, unusedResolver),
         Effect.provideService(StateStore, makeTestStateStore().service),
         Effect.provideService(CommandWarnings, CommandWarnings.of(warnings)),
-        Effect.provideService(
-          EventService,
-          EventService.of({
-            publish: (event) => Effect.sync(() => void calls.push(event._tag)),
-            subscribe: () => Stream.die("unused subscription"),
-            subscribeQueue: Effect.die("unused queue"),
-            waitFor: () => Effect.never,
-            subscribeWithHistory: () => Effect.never,
-            waitForAny: () => Effect.never,
-            query: () => Effect.succeed([]),
-          }),
+        Effect.provideService(EventPublicationObserver, (event) =>
+          Effect.sync(() => void calls.push(event._tag)),
         ),
+        Effect.provide(eventLayer),
         Effect.provide(HostMountPoints.layer),
       ),
     );
