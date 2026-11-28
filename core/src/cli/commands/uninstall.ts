@@ -39,8 +39,26 @@ const forgetNextStep = (result: UninstallResult): string | undefined => {
   return `Reconnect to ${endpoints} and retry, or forget those records with \`lando uninstall --purge --yes ${ids}\`; Lando then removes nothing from that engine.`;
 };
 
+/** The command that executes this plan: its mode, and the waivers the plan was reviewed without. */
+const executeCommand = (result: UninstallResult): string => {
+  const mode = result.mode === "purge" ? "--purge" : "--keep-data";
+  const waivers =
+    result.mode === "purge"
+      ? (result.unverifiedEngines ?? [])
+          .map((claim) => claim.id)
+          .filter((id, index, all) => all.indexOf(id) === index)
+          .map((id) => ` --forget-engine ${id}`)
+          .join("")
+      : "";
+  return `lando uninstall ${mode} --yes${waivers}`;
+};
+
 const uninstallNextSteps = (result: UninstallResult): ReadonlyArray<string> => {
-  if (result.refused) return ["Rerun `lando uninstall --yes` after reviewing this plan."];
+  if (result.refused)
+    return [
+      `Rerun \`${executeCommand(result)}\` after reviewing this plan.`,
+      ...(forgetNextStep(result) === undefined ? [] : [forgetNextStep(result) as string]),
+    ];
   if (result.dryRun) {
     const forget = forgetNextStep(result);
     return forget === undefined ? ["No changes were made."] : ["No changes were made.", forget];

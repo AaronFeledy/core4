@@ -52,9 +52,6 @@ export class UninstallUnverifiedEnginesError extends Schema.TaggedError<Uninstal
   },
 ) {}
 
-const forgetArguments = (ids: ReadonlyArray<string>): string =>
-  ids.map((id) => `--forget-engine ${id}`).join(" ");
-
 const describeEngines = (claims: ReadonlyArray<PurgeEngineClaim>): string =>
   groupClaimsByEngine(claims).map(describeEngineClaim).join("; ");
 
@@ -75,7 +72,7 @@ export const validateForgetEngines = (
       new UninstallForgetEngineNeedsPurgeError({
         message:
           "`--forget-engine` drops Lando's records of an engine's resources, so it only works with `--purge`; `--keep-data` leaves every record in place.",
-        remediation: `Rerun with \`lando uninstall --purge ${forgetArguments(forgetEngines)}\` to forget those records, or without \`--forget-engine\` to keep them.`,
+        remediation: `Rerun with \`${forgetCommand(forgetEngines)}\` to forget those records, or without \`--forget-engine\` to keep them.`,
         engines: [...forgetEngines],
       }),
     );

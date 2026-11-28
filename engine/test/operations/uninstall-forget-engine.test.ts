@@ -109,6 +109,11 @@ test("a wrong id, a verifiable id, and --forget-engine without --purge each refu
     "UninstallForgetEngineNeedsPurgeError",
   );
   expect(f.state.cleaned).toBe(false);
+  // The remediation has to be the command that executes, not one that only plans.
+  const failure = await Effect.runPromise(Effect.flip(uninstall(f.options({ forgetEngines: [claim.id] }))));
+  expect((failure as { readonly remediation: string }).remediation).toContain(
+    `\`lando uninstall --purge --yes --forget-engine ${claim.id}\``,
+  );
 });
 
 test("an unreadable record still fails purge even with a waiver", async () => {

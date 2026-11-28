@@ -98,3 +98,13 @@ test("an engine's rendered total counts each root once when one root has both cl
     ["inventory", 2, [siteRoot]],
   ]);
 });
+
+test("a refused plan's next step keeps its mode, --yes, and the waivers it was reviewed with", () => {
+  const refused = formatUninstallResult(result({ refused: true, unverifiedEngines: claims, steps: [step] }));
+  expect(refused).toContain("lando uninstall --purge --yes --forget-engine 8b850293266d");
+  expect(refused).not.toMatch(/lando uninstall --yes\b/u);
+
+  const keeping = formatUninstallResult(result({ refused: true, mode: "keep-data", steps: [step] }));
+  expect(keeping).toContain("lando uninstall --keep-data --yes");
+  expect(keeping).not.toContain("--forget-engine");
+});
