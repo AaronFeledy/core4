@@ -12,6 +12,7 @@ import { makeStateStore } from "@lando/state-store/service";
 import { Effect } from "effect";
 import type { AdoptionReceipt, DataRootOwnershipContext } from "./data-root-ownership.ts";
 import {
+  inventoryAdoptions,
   makeResourceOwnershipStore,
   ownershipFailure,
   resourceOwnershipSummary,
@@ -92,7 +93,7 @@ export const readDataRootAdoptionReceipts = Effect.fn("ResourceOwnership.readDat
     const receipts: AdoptionReceipt[] = [];
     for (const record of records) {
       const inventory = yield* store.loadRecord(record);
-      for (const batch of inventory?.adoptions ?? []) {
+      for (const batch of inventory === undefined ? [] : inventoryAdoptions(inventory)) {
         if (batch.dataRoot === dataRoot) receipts.push(...batch.receipts);
       }
     }

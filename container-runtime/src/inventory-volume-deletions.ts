@@ -20,7 +20,7 @@ import { STORAGE_SCOPE_LABEL, volumeClassFromLabels } from "./volume-classes.ts"
 import { GLOBAL_CACHE_OWNER, ownedVolumeLockTier, volumeOwnershipLabels } from "./volume-ownership.ts";
 
 type Inventory = NonNullable<
-  Effect.Success<ReturnType<ReturnType<typeof makeResourceOwnershipStore>["load"]>>
+  Effect.Success<ReturnType<ReturnType<typeof makeResourceOwnershipStore>["loadOwned"]>>
 >;
 
 /**

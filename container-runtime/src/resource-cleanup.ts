@@ -46,8 +46,8 @@ export const makeOwnedResourcesCleanup = (input: {
     root: AbsolutePath,
     options: OwnedResourcesCleanupOptions,
   ) {
-    const inventory = yield* input.store.load(root);
-    const receipts = inventory?.adoptions?.flatMap((batch) => batch.receipts) ?? [];
+    const inventory = yield* input.store.loadOwned(root);
+    const receipts = inventory?.adoptions.flatMap((batch) => batch.receipts) ?? [];
     const servicesRemoved: ServiceName[] = [];
     const skipped: SkippedVolume[] = [];
     const events = yield* Effect.serviceOption(EventService);

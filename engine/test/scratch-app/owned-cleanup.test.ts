@@ -178,6 +178,8 @@ test("cleanupScratchOwnedState releases a pre-#2731 cwd scratch's shared cache m
   // Then only the source app's members remain, and the shared cache volume was never inspected.
   const remaining = await Effect.runPromise(store.load(sourceRoot));
   expect(remaining?.appIds).toEqual([source.id]);
-  expect(new Set(remaining?.resources.map((resource) => resource.appId))).toEqual(new Set([source.id]));
+  expect(
+    new Set(remaining?.groups.flatMap((group) => group.resources).map((resource) => resource.appId)),
+  ).toEqual(new Set([source.id]));
   expect(requests.some((request) => request.includes("lando-cache-composer"))).toBe(false);
 });

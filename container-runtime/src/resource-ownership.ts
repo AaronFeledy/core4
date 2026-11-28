@@ -5,6 +5,7 @@ import type { PluginStateStore } from "@lando/sdk/plugins";
 import {
   type AbsolutePath,
   type AppPlan,
+  type EngineIdentity,
   ProviderId,
   type ResourceOwnership,
   landoOwnedNetworkNames,
@@ -16,28 +17,51 @@ import { isSharedNetwork } from "./native-ownership.ts";
 import {
   type AdoptionBatch,
   ResourceOwnershipInventory as Inventory,
+  type InventoryGroup,
   type OwnedResource,
   RESOURCE_OWNERSHIP_NAMESPACE,
   RESOURCE_OWNERSHIP_VERSION,
   type ResourceInventory,
+  foreignGroups,
+  groupIsEmpty,
+  inventoryAdoptions,
+  inventoryResources,
   legacyResourceDigest,
+  migrateLegacyInventory,
+  ownedGroups,
   ownershipFailure,
   resourcesForPlan,
   validate,
 } from "./resource-ownership-inventory.ts";
 
 export {
+  type InventoryGroup,
   OwnedResource,
   RESOURCE_OWNERSHIP_VERSION,
   type ResourceInventory,
   ResourceOwnershipInventory,
+  foreignGroups,
+  groupBelongsToEngine,
+  inventoryAdoptions,
+  inventoryResources,
+  ownedGroups,
   ownershipFailure,
 } from "./resource-ownership-inventory.ts";
 
 const keyFor = (resource: OwnedResource) => resource.identityDigest;
 const inventoryKey = (root: AbsolutePath) => `${planAppIdentity({ root }).ownerKey}.json`;
 
-export const makeResourceOwnershipStore = (providerId: string, state?: PluginStateStore) => {
+/** The owned records a run may act on, flattened; an inventory with no owned member has none. */
+export type OwnedInventory = {
+  readonly resources: OwnedResource[];
+  readonly adoptions: AdoptionBatch[];
+};
+
+export const makeResourceOwnershipStore = (
+  providerId: string,
+  state?: PluginStateStore,
+  engine?: EngineIdentity,
+) => {
   const open = (key: string) =>
     state === undefined
       ? Effect.fail(ownershipFailure(providerId))
@@ -52,10 +76,7 @@ export const makeResourceOwnershipStore = (providerId: string, state?: PluginSta
             lock: "advisory",
             onCorrupt: "fail",
             onVersionMismatch: (raw, version): ResourceInventory => {
-              if (version === 1 || version === 2) {
-                const { adoptions: _adoptions, ...legacy } = Schema.decodeUnknownSync(Inventory)(raw);
-                return legacy;
-              }
+              if (version === 1 || version === 2 || version === 3) return migrateLegacyInventory(raw);
               throw new StateStoreError({
                 reason: "version",
                 operation: "resource-ownership",
@@ -79,6 +100,22 @@ export const makeResourceOwnershipStore = (providerId: string, state?: PluginSta
     });
   });
   const load = (root: AbsolutePath) => loadRecord(inventoryKey(root), root);
+  const ownedView = (owned: readonly InventoryGroup[]): OwnedInventory => ({
+    resources: owned.flatMap((group) => group.resources),
+    adoptions: owned.flatMap((group) => group.adoptions ?? []),
+  });
+  /** Records the connected engine and the unattributed group hold: what this run may delete. */
+  const loadOwned = (root: AbsolutePath) =>
+    load(root).pipe(
+      Effect.map((inventory) =>
+        inventory === undefined ? undefined : ownedView(ownedGroups(inventory, engine)),
+      ),
+    );
+  /** Records another engine holds: never inspected, deleted, or retired by this run. */
+  const loadForeign = (root: AbsolutePath) =>
+    load(root).pipe(
+      Effect.map((inventory) => (inventory === undefined ? [] : foreignGroups(inventory, engine))),
+    );
   const prepare = Effect.fn("ResourceOwnership.prepare")(function* (plan: AppPlan, previous?: AppPlan) {
     const owner = planAppIdentity(plan);
     const root = owner.appRoot;
@@ -104,7 +141,7 @@ export const makeResourceOwnershipStore = (providerId: string, state?: PluginSta
           message: `App name ${plan.name} is still assigned to the project at ${previous.root}. Stopping that project does not release its name.`,
           remediation:
             "Change `name:` in this project's .lando.yml and run `lando start` again. To release the runtime name instead, run `lando destroy` from the other project, only if you intend to tear it down.",
-          details: { root: previous.root, app: previous.id, name: plan.name, reason: "name-reserved" },
+          details: { root: previous.root, app: plan.id, name: plan.name, reason: "name-reserved" },
         }),
       );
     }
@@ -135,6 +172,10 @@ export const makeResourceOwnershipStore = (providerId: string, state?: PluginSta
                 role: item.role ?? null,
               })
             : undefined;
+        const slotKey = (item: OwnedResource) => {
+          const slot = networkSlot(item);
+          return slot === undefined ? `resource:${keyFor(item)}` : `network:${slot}`;
+        };
         const finalScratchId = scratchLabelsForPlan(plan)[SCRATCH_ID_LABEL];
         const finalNetworkNames = new Set(
           landoOwnedNetworkNames(plan).filter((name) => !isSharedNetwork(plan, name)),
@@ -155,8 +196,21 @@ export const makeResourceOwnershipStore = (providerId: string, state?: PluginSta
                 )
                 .map((item) => networkSlot(item)),
         );
+        const groups = current?.groups ?? [];
+        const connectedIndex =
+          engine === undefined
+            ? -1
+            : groups.findIndex((group) => group.engine?.fingerprint === engine.fingerprint);
+        const unattributedIndex = groups.findIndex((group) => group.engine === undefined);
+        // Without a connected identity the run writes the unattributed group and leaves every
+        // attributed group untouched; with one it writes its own group and may take same-key
+        // members out of the unattributed group only.
+        const targetIndex = engine === undefined ? unattributedIndex : connectedIndex;
+        const target = targetIndex < 0 ? undefined : groups[targetIndex];
+        const donorIndex = engine === undefined ? -1 : unattributedIndex;
+        const donor = donorIndex < 0 ? undefined : groups[donorIndex];
         const unionByKey = new Map<string, OwnedResource>();
-        for (const item of [...(current?.resources ?? []), ...resources]) {
+        for (const item of [...(target?.resources ?? []), ...resources]) {
           const slot = networkSlot(item);
           const key = slot === undefined ? `resource:${keyFor(item)}` : `network:${slot}`;
           const existing = unionByKey.get(key);
@@ -176,24 +230,52 @@ export const makeResourceOwnershipStore = (providerId: string, state?: PluginSta
           }
           unionByKey.set(key, item);
         }
+        // Old unattributed rows still prove this data root, so they also suppress an unscoped duplicate.
+        const pool = [...(target?.resources ?? []), ...(donor?.resources ?? []), ...resources];
         const scoped = new Set(
-          [...unionByKey.values()]
+          pool
             .filter((item) => item.dataRoot === owner.dataRoot && item.dataRoot !== undefined)
             .map(legacyResourceDigest),
         );
         const union = [...unionByKey.values()].filter(
           (item) => item.dataRoot !== undefined || !scoped.has(item.identityDigest),
         );
+        const attributedKeys = new Set(union.map(slotKey));
+        const nextGroups = groups.map((group, index) => {
+          if (index === targetIndex)
+            return {
+              ...(engine === undefined ? {} : { engine }),
+              resources: union,
+              ...(target?.adoptions === undefined ? {} : { adoptions: target.adoptions }),
+            } satisfies InventoryGroup;
+          if (index === donorIndex) {
+            const resources = group.resources.filter((item) => !attributedKeys.has(slotKey(item)));
+            return {
+              resources,
+              ...(group.adoptions === undefined ? {} : { adoptions: group.adoptions }),
+            } satisfies InventoryGroup;
+          }
+          return group;
+        });
+        // Group identity survives removal, so a same-key member never migrates between engines.
+        const defined = nextGroups.filter((group) => !groupIsEmpty(group));
+        if (targetIndex < 0) {
+          const created: InventoryGroup = {
+            ...(engine === undefined ? {} : { engine }),
+            resources: union,
+          };
+          if (!groupIsEmpty(created)) defined.push(created);
+        }
+        const all = defined.flatMap((group) => group.resources);
         return [
           undefined,
           {
             appRoot: root,
             ownerKey: owner.ownerKey,
             providerId: plan.provider,
-            appIds: [...new Set(union.map((item) => item.appId))],
-            resources: union,
-            ...(current?.adoptions === undefined ? {} : { adoptions: current.adoptions }),
-          },
+            appIds: [...new Set(all.map((item) => item.appId))],
+            groups: defined,
+          } satisfies ResourceInventory,
         ];
       })
       .pipe(
@@ -215,26 +297,34 @@ export const makeResourceOwnershipStore = (providerId: string, state?: PluginSta
             // Another cleanup may already have retired the last member and removed the file.
             if (current === null) return { _tag: "Keep" as const, result: undefined };
             validate(current, root, providerId);
-            const resources = current.resources.filter((item) => keyFor(item) !== keyFor(resource));
-            // An empty batch still records that a data root's legacy adoption was checked.
-            const adoptions = (current.adoptions ?? []).map((batch) => ({
-              ...batch,
-              receipts: batch.receipts.filter(
-                (receipt) =>
-                  receipt.kind !== resource.kind ||
-                  receipt.nativeName !== resource.nativeName ||
-                  receipt.appId !== resource.appId,
-              ),
-            }));
-            if (resources.length === 0 && adoptions.length === 0)
-              return { _tag: "Remove" as const, result: undefined };
+            const groups = current.groups
+              .map((group) => ({
+                ...group,
+                resources: group.resources.filter((item) => keyFor(item) !== keyFor(resource)),
+                // An empty batch still records that a data root's legacy adoption was checked.
+                ...(group.adoptions === undefined
+                  ? {}
+                  : {
+                      adoptions: group.adoptions.map((batch) => ({
+                        ...batch,
+                        receipts: batch.receipts.filter(
+                          (receipt) =>
+                            receipt.kind !== resource.kind ||
+                            receipt.nativeName !== resource.nativeName ||
+                            receipt.appId !== resource.appId,
+                        ),
+                      })),
+                    }),
+              }))
+              .filter((group) => !groupIsEmpty(group));
+            const resources = groups.flatMap((group) => group.resources);
+            if (groups.length === 0) return { _tag: "Remove" as const, result: undefined };
             return {
               _tag: "Set" as const,
               value: {
                 ...current,
-                resources,
+                groups,
                 appIds: [...new Set(resources.map((item) => item.appId))],
-                ...(adoptions.length === 0 ? {} : { adoptions }),
               },
               result: undefined,
             };
@@ -253,20 +343,36 @@ export const makeResourceOwnershipStore = (providerId: string, state?: PluginSta
     yield* bucket
       .modify((current) => {
         const existing = current === null ? undefined : validate(current, root, providerId);
-        const adoptions = existing?.adoptions ?? [];
+        const owned = existing === undefined ? [] : ownedGroups(existing, engine);
         if (
           existing !== undefined &&
-          adoptions.some(
-            (entry) => entry.dataRoot === batch.dataRoot && entry.previousAppId === batch.previousAppId,
+          owned.some((group) =>
+            group.adoptions?.some(
+              (entry) => entry.dataRoot === batch.dataRoot && entry.previousAppId === batch.previousAppId,
+            ),
           )
-        ) {
+        )
           return [undefined, existing];
-        }
+        const groups = existing?.groups ?? [];
+        const targetIndex =
+          engine === undefined
+            ? groups.findIndex((group) => group.engine === undefined)
+            : groups.findIndex((group) => group.engine?.fingerprint === engine.fingerprint);
+        const target = targetIndex < 0 ? undefined : groups[targetIndex];
         const resources = [
           ...new Map(
-            [...(existing?.resources ?? []), ...verifiedVolumes].map((item) => [keyFor(item), item]),
+            [...(target?.resources ?? []), ...verifiedVolumes].map((item) => [keyFor(item), item]),
           ).values(),
         ];
+        const next: InventoryGroup = {
+          ...(engine === undefined ? {} : { engine }),
+          resources,
+          adoptions: [...(target?.adoptions ?? []), batch],
+        };
+        const nextGroups =
+          targetIndex < 0
+            ? [...groups, next]
+            : groups.map((group, index) => (index === targetIndex ? next : group));
         return [
           undefined,
           validate(
@@ -274,10 +380,8 @@ export const makeResourceOwnershipStore = (providerId: string, state?: PluginSta
               appRoot: root,
               ownerKey: planAppIdentity({ root }).ownerKey,
               providerId: ProviderId.make(providerId),
-              ...existing,
-              appIds: [...new Set(resources.map((item) => item.appId))],
-              resources,
-              adoptions: [...adoptions, batch],
+              appIds: [...new Set(nextGroups.flatMap((group) => group.resources).map((item) => item.appId))],
+              groups: nextGroups,
             },
             root,
             providerId,
@@ -289,6 +393,8 @@ export const makeResourceOwnershipStore = (providerId: string, state?: PluginSta
   return {
     load,
     loadRecord,
+    loadOwned,
+    loadForeign,
     prepare,
     retire,
     recordAdoption,
@@ -299,9 +405,11 @@ export const makeResourceOwnershipStore = (providerId: string, state?: PluginSta
 /** The public summary of one inventory; an inventory with no members has none. */
 export const resourceOwnershipSummary = (
   inventory: ResourceInventory | undefined,
-): ResourceOwnership | undefined =>
-  inventory === undefined ||
-  (inventory.resources.length === 0 && !inventory.adoptions?.some((batch) => batch.receipts.length > 0))
+): ResourceOwnership | undefined => {
+  const resources = inventory === undefined ? [] : inventoryResources(inventory);
+  const adoptions = inventory === undefined ? [] : inventoryAdoptions(inventory);
+  return inventory === undefined ||
+    (resources.length === 0 && !adoptions.some((batch) => batch.receipts.length > 0))
     ? undefined
     : {
         appRoot: inventory.appRoot,
@@ -310,17 +418,17 @@ export const resourceOwnershipSummary = (
         appIds: [
           ...new Set([
             ...inventory.appIds,
-            ...(inventory.adoptions ?? []).flatMap((batch) => batch.receipts.map((receipt) => receipt.appId)),
+            ...adoptions.flatMap((batch) => batch.receipts.map((receipt) => receipt.appId)),
           ]),
         ],
         members: [
-          ...inventory.resources.map((resource) => ({
+          ...resources.map((resource) => ({
             kind: resource.kind,
             nativeName: resource.nativeName,
             appId: resource.appId,
             ...(resource.kind === "container" ? { service: resource.service } : {}),
           })),
-          ...(inventory.adoptions ?? []).flatMap((batch) =>
+          ...adoptions.flatMap((batch) =>
             batch.receipts.map((receipt) => ({
               kind: receipt.kind,
               nativeName: receipt.nativeName,
@@ -335,3 +443,4 @@ export const resourceOwnershipSummary = (
           ),
         ],
       };
+};

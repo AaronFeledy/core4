@@ -4,8 +4,8 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  EngineIdentity,
   ProviderId,
-  ResourceOwnership,
   ServiceName,
   landoOwnedNetworkNames,
   planAppIdentity,
@@ -80,13 +80,85 @@ export const AdoptionBatch = Schema.Struct({
 export type AdoptionBatch = typeof AdoptionBatch.Type;
 
 export const RESOURCE_OWNERSHIP_NAMESPACE = "resource-ownership";
-export const RESOURCE_OWNERSHIP_VERSION = 3;
-export const ResourceOwnershipInventory = Schema.Struct({
-  ...ResourceOwnership.fields,
+export const RESOURCE_OWNERSHIP_VERSION = 4;
+
+/**
+ * Records written against one engine. `engine` is absent on the single group a provider with no
+ * identity writes; that group holds records no run can attribute to an engine, so it never proves
+ * another engine's absence.
+ */
+export const InventoryGroup = Schema.Struct({
+  engine: Schema.optionalKey(EngineIdentity),
   resources: Schema.Array(OwnedResource),
   adoptions: Schema.optionalKey(Schema.Array(AdoptionBatch)),
 });
+export type InventoryGroup = typeof InventoryGroup.Type;
+
+export const ResourceOwnershipInventory = Schema.Struct({
+  appRoot: AbsolutePath,
+  ownerKey: Schema.String,
+  providerId: ProviderId,
+  appIds: Schema.Array(AppId),
+  groups: Schema.Array(InventoryGroup),
+});
 export type ResourceInventory = typeof ResourceOwnershipInventory.Type;
+
+/** The version 1-3 envelope: one flat resource and adoption list with no engine attribution. */
+const LegacyResourceInventory = Schema.Struct({
+  appRoot: AbsolutePath,
+  ownerKey: Schema.String,
+  providerId: ProviderId,
+  appIds: Schema.Array(AppId),
+  resources: Schema.Array(OwnedResource),
+  adoptions: Schema.optionalKey(Schema.Array(AdoptionBatch)),
+});
+
+export const groupIsEmpty = (group: InventoryGroup): boolean =>
+  group.resources.length === 0 && (group.adoptions?.length ?? 0) === 0;
+
+/** Flattens every group, so a reader that acts on the whole inventory sees each member once. */
+export const inventoryResources = (inventory: ResourceInventory | undefined): OwnedResource[] =>
+  inventory?.groups.flatMap((group) => group.resources) ?? [];
+export const inventoryAdoptions = (inventory: ResourceInventory | undefined): AdoptionBatch[] =>
+  inventory?.groups.flatMap((group) => group.adoptions ?? []) ?? [];
+
+/** One group is the engine that answered, or the unattributed one; every other group is foreign. */
+export const groupBelongsToEngine = (group: InventoryGroup, engine: EngineIdentity | undefined): boolean =>
+  group.engine === undefined || (engine !== undefined && group.engine.fingerprint === engine.fingerprint);
+
+/** The records a run may act on: the group it is connected to plus the unattributed group. */
+export const ownedGroups = (
+  inventory: ResourceInventory,
+  engine: EngineIdentity | undefined,
+): InventoryGroup[] => inventory.groups.filter((group) => groupBelongsToEngine(group, engine));
+
+/** The groups this run cannot attribute to its own engine. */
+export const foreignGroups = (
+  inventory: ResourceInventory,
+  engine: EngineIdentity | undefined,
+): InventoryGroup[] =>
+  engine === undefined
+    ? // With no connected identity nothing can be proven foreign.
+      []
+    : inventory.groups.filter(
+        (group) => group.engine !== undefined && group.engine.fingerprint !== engine.fingerprint,
+      );
+
+/** A v1-v3 file holds one flat list no engine authored, so it becomes one unattributed group. */
+export const migrateLegacyInventory = (raw: unknown): ResourceInventory => {
+  const legacy = Schema.decodeUnknownSync(LegacyResourceInventory)(raw);
+  const group: InventoryGroup = {
+    resources: legacy.resources,
+    ...(legacy.adoptions === undefined ? {} : { adoptions: legacy.adoptions }),
+  };
+  return {
+    appRoot: legacy.appRoot,
+    ownerKey: legacy.ownerKey,
+    providerId: legacy.providerId,
+    appIds: legacy.appIds,
+    groups: groupIsEmpty(group) ? [] : [group],
+  };
+};
 
 const OWNERSHIP_REMEDIATION = "Repair the provider plugin state and retry cleanup before starting this app.";
 
@@ -171,33 +243,45 @@ export const validate = (inventory: ResourceInventory, root: AbsolutePath, provi
     inventory.providerId !== providerId
   )
     throw ownershipFailure(providerId);
-  const appIds = new Set(inventory.resources.map((resource) => resource.appId));
+  const resources = inventoryResources(inventory);
+  const appIds = new Set(resources.map((resource) => resource.appId));
   if (inventory.appIds.length !== appIds.size || inventory.appIds.some((id) => !appIds.has(id)))
     throw ownershipFailure(providerId);
-  for (const resource of inventory.resources) {
-    const { identityDigest, ...identity } = resource;
-    if (
-      resource.appRoot !== root ||
-      resource.ownerKey !== owner.ownerKey ||
-      resource.providerId !== providerId ||
-      (resource.kind === "network" && isSharedNetwork({}, resource.nativeName)) ||
-      (resource.kind === "network" &&
-        resource.scratchId !== undefined &&
-        resource.scratchId !== resource.appId) ||
-      identityDigest !== digest(identity.kind === "volume" ? withoutVolumeInstance(identity) : identity) ||
-      !inventory.appIds.includes(resource.appId)
-    )
-      throw ownershipFailure(providerId);
-  }
-  for (const batch of inventory.adoptions ?? []) {
-    for (const receipt of batch.receipts) {
+  const fingerprints = new Set<string>();
+  let unattributed = 0;
+  for (const group of inventory.groups) {
+    if (groupIsEmpty(group)) throw ownershipFailure(providerId);
+    if (group.engine === undefined) {
+      if (++unattributed > 1) throw ownershipFailure(providerId);
+    } else {
+      if (fingerprints.has(group.engine.fingerprint)) throw ownershipFailure(providerId);
+      fingerprints.add(group.engine.fingerprint);
+    }
+    for (const resource of group.resources) {
+      const { identityDigest, ...identity } = resource;
       if (
-        receipt.appRoot !== root ||
-        receipt.providerId !== providerId ||
-        receipt.dataRoot !== batch.dataRoot ||
-        (receipt.kind === "network" && isSharedNetwork({}, receipt.nativeName))
+        resource.appRoot !== root ||
+        resource.ownerKey !== owner.ownerKey ||
+        resource.providerId !== providerId ||
+        (resource.kind === "network" && isSharedNetwork({}, resource.nativeName)) ||
+        (resource.kind === "network" &&
+          resource.scratchId !== undefined &&
+          resource.scratchId !== resource.appId) ||
+        identityDigest !== digest(identity.kind === "volume" ? withoutVolumeInstance(identity) : identity) ||
+        !inventory.appIds.includes(resource.appId)
       )
         throw ownershipFailure(providerId);
+    }
+    for (const batch of group.adoptions ?? []) {
+      for (const receipt of batch.receipts) {
+        if (
+          receipt.appRoot !== root ||
+          receipt.providerId !== providerId ||
+          receipt.dataRoot !== batch.dataRoot ||
+          (receipt.kind === "network" && isSharedNetwork({}, receipt.nativeName))
+        )
+          throw ownershipFailure(providerId);
+      }
     }
   }
   return inventory;
