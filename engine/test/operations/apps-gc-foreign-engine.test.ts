@@ -35,7 +35,9 @@ const at = (name: string): AppPlan => {
   };
 };
 
-const fixture = (options: { readonly classificationFails?: boolean } = {}) => {
+const fixture = (
+  options: { readonly classificationFails?: boolean; readonly identityUnknown?: boolean } = {},
+) => {
   const harness = makeHarness();
   const paths = makeLandoPaths({ userDataRoot: harness.userDataRoot });
   const here = at("here");
@@ -117,16 +119,23 @@ const fixture = (options: { readonly classificationFails?: boolean } = {}) => {
         observe: Effect.sync(() => ({
           snapshots: snapshots(),
           placement: (id: ProviderId, root: AbsolutePath) =>
-            options.classificationFails === true && root === elsewhere.root
-              ? Effect.fail(
-                  new ProviderUnavailableError({
-                    providerId,
-                    operation: "resource-ownership",
-                    message: "Ownership inventory could not be read.",
-                    remediation: "Repair the inventory and retry.",
-                  }),
-                )
-              : Effect.sync(() => placement(id, root)),
+            options.identityUnknown === true && root === elsewhere.root
+              ? Effect.succeed({
+                  kind: "unavailable" as const,
+                  reason: "identity" as const,
+                  recorded: [recorded],
+                  foreign: [],
+                })
+              : options.classificationFails === true && root === elsewhere.root
+                ? Effect.fail(
+                    new ProviderUnavailableError({
+                      providerId,
+                      operation: "resource-ownership",
+                      message: "Ownership inventory could not be read.",
+                      remediation: "Repair the inventory and retry.",
+                    }),
+                  )
+                : Effect.sync(() => placement(id, root)),
         })),
       }),
     ),
@@ -175,8 +184,26 @@ test("a failed classification retains the root instead of treating it as observe
   const pruned = await Effect.runPromise(prepared.prune.pipe(Effect.provide(f.layer)));
   const retained = pruned.roots.find((root) => root.root === f.elsewhere.root);
   expect(retained?.outcome).toBe("retained");
-  expect(retained?.reason).toContain("could not be observed or its records could not be classified");
+  // Unknown is not foreign: the reason asks for the engine, never for a forget-only destroy.
+  expect(retained?.reason).toContain("Start or reconnect that engine and rerun `lando apps:gc --prune`");
+  expect(retained?.reason).not.toContain("lando destroy");
   // Nothing was dispatched for it; the root this engine holds is still pruned.
+  expect(f.destroyed).toEqual([f.here.id]);
+});
+
+test("an unattributed-identity engine is unknown, never a forget-only destroy", async () => {
+  const f = fixture({ identityUnknown: true });
+  const prepared = await Effect.runPromise(prepareAppsGc({}, {}).pipe(Effect.provide(f.layer)));
+  const unverified = prepared.report.candidates.find((candidate) => candidate.root === f.elsewhere.root);
+  // The recorded engine is named in the classification, but nothing may claim it is foreign.
+  expect(unverified?.runtimeObserved).toBe(false);
+  expect(unverified?.foreignEngines).toBeUndefined();
+
+  const pruned = await Effect.runPromise(prepared.prune.pipe(Effect.provide(f.layer)));
+  const retained = pruned.roots.find((root) => root.root === f.elsewhere.root);
+  expect(retained?.outcome).toBe("retained");
+  expect(retained?.reason).toContain("Start or reconnect that engine and rerun `lando apps:gc --prune`");
+  expect(retained?.reason).not.toContain("lando destroy");
   expect(f.destroyed).toEqual([f.here.id]);
 });
 

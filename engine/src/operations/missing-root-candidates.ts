@@ -191,8 +191,9 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
               foreignEngines.push({ providerId, recorded: evidence.recorded, current: evidence.current });
               break;
             case "unavailable":
+              // Unknown, not foreign: nothing can be forgotten until an engine answers, and the
+              // forget command would be a destroy on whatever engine answers later.
               recordObserved = false;
-              for (const engine of evidence.recorded) foreignEngines.push({ providerId, recorded: engine });
               break;
             default:
               evidence satisfies never;

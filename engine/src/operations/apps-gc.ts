@@ -156,12 +156,12 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
             reason: `This root is recorded on ${engines.join(", ")}. Reconnect to that engine and retry \`lando apps:gc --prune\`, or run ${forget.map((command) => `\`${command}\``).join(" or ")} to forget those records from another engine; Lando then removes nothing there.`,
           };
         }
-        // A provider that could not be observed or classified cannot prove this root is absent.
+        // A provider that could not be observed or classified cannot prove this root is absent, and
+        // its records cannot be forgotten: forgetting needs an engine that answers.
         if (!record.runtimeObserved)
           return {
             outcome: "retained" as const,
-            reason:
-              "A provider that holds this root could not be observed or its records could not be classified, so absence cannot be verified. Restore that runtime or reconnect to the recorded engine and rerun `lando apps:gc --prune`.",
+            reason: `Records for this root on ${record.providers.join(", ")} could not be verified: the engine did not answer or its records could not be classified. Start or reconnect that engine and rerun \`lando apps:gc --prune\`.`,
           };
         if (
           evidenceDigest(candidate) !== evidenceDigest(record) ||
