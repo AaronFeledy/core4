@@ -2,7 +2,6 @@ import { PlanfulVolumeCoverage, hasExactVolumeTeardown } from "@lando/container-
 import type { DestroyAppError, DestroyAppResult } from "@lando/sdk/app";
 import { PreDestroyEvent } from "@lando/sdk/events";
 import {
-  AppId,
   type ServiceShutdownObservation,
   type VolumeRemovalCounts,
   addVolumeRemovalCounts,
@@ -80,13 +79,9 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
       volumes: plan.options.volumes === true,
       purgeCaches: plan.options.purgeCaches === true,
     },
-    {
-      owner: plan.refs.find((ref) => ref.kind === "user") ?? {
-        kind: "user",
-        id: AppId.make(plan.name),
-      },
-      ...(plan.options.providerId === undefined ? {} : { forgetForeign: true }),
-    },
+    // A user root has no single command: `destroy --root` reaches it whether or not the folder
+    // exists and never depends on the caller's cwd, so the refusal names that form.
+    plan.options.providerId === undefined ? undefined : { forgetForeign: true },
   );
   for (const group of plan.groups) yield* registry.select(group.providerId);
   const fileSync =

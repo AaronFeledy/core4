@@ -132,3 +132,19 @@ test("destroy --root --provider forgets another engine's records for a missing r
   expect(recorded.map((warning) => warning.code)).toEqual(["LANDO_ENGINE_RECORDS_FORGOTTEN"]);
   expect(recorded[0]?.context?.engine).toBe(engineA.fingerprint);
 });
+
+test("a missing root's refusal names destroy --root, not a cwd destroy", async () => {
+  const f = await fixture();
+  // No `--provider`: a plain destroy of this root must refuse and name a command that reaches it.
+  const failure = await Effect.runPromise(
+    Effect.flip(destroyAppAtRoot(root, { yes: true }).pipe(Effect.provide(f.layer))),
+  );
+  expect((failure as { readonly remediation: string }).remediation).toContain(
+    `\`lando destroy --root ${root} --provider=${providerId} --yes\``,
+  );
+  expect((failure as { readonly remediation: string }).remediation).not.toContain(
+    "`lando destroy --provider=",
+  );
+  // Nothing was forgotten by the refusal itself.
+  expect((await Effect.runPromise(f.storeFor(engineA).load(root)))?.groups).toHaveLength(1);
+});
