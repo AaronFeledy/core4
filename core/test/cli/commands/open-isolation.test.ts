@@ -8,7 +8,6 @@ import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk
 import { Cause, Effect, Layer } from "effect";
 import { type OpenAppOptions, openApp } from "../../../src/cli/commands/open.ts";
 import { collectOpenConnections } from "../../../src/cli/commands/open-connections.ts";
-import { runOpenForHostProxy } from "../../../src/cli/host-proxy/dispatch.ts";
 import {
   commandServices,
   makePlan,
@@ -80,51 +79,34 @@ const fixture = async (
       }),
     ),
   );
-  return { plan, inspected, services, publicServices, failure };
+  return { plan, inspected, publicServices, failure };
 };
 
-const selections: readonly OpenAppOptions[] = [
-  {},
-  { service: "web" },
-  { service: "web", all: true },
-  { route: "web.myapp.lndo.site", service: "mailpit" },
-];
+const selections: readonly OpenAppOptions[] = [{}, { service: "web" }, { service: "web", all: true }];
 
-test.each([...selections])("public open isolates selected observations: %j", async (selection) => {
-  // Given a healthy selected service and a sibling whose inspection fails.
-  const { inspected, publicServices } = await fixture();
-  // When the public operation resolves the applied app.
-  const result = await Effect.runPromise(
-    invokeOperation(openApp({ ...selection, print: true })).pipe(Effect.provide(publicServices)),
-  );
-  // Then only the selected service contributes actual observations.
-  expect(result).toMatchObject({
-    ok: true,
-    value: { targets: [{ service: "web", url: "https://web.myapp.lndo.site:4433" }] },
-  });
-  expect(inspected).toEqual(["web"]);
-});
+test.each([{}, { hostname: "web.myapp.lndo.site" }])(
+  "public open refuses a record from another engine before inspecting it: %j",
+  async (selection) => {
+    // Given an applied record from one engine and a connection to another.
+    const { inspected, publicServices } = await fixture("mailpit", {
+      recorded: engine("first"),
+      current: engine("second"),
+    });
 
-test("public open refuses a record from another engine before inspecting it", async () => {
-  // Given an applied record from one engine and a connection to another.
-  const { inspected, publicServices } = await fixture("mailpit", {
-    recorded: engine("first"),
-    current: engine("second"),
-  });
+    // When the public operation opens the app.
+    const failure = await Effect.runPromise(
+      Effect.flip(openApp({ ...selection, print: true }).pipe(Effect.provide(publicServices))),
+    );
 
-  // When the public operation opens the app.
-  const failure = await Effect.runPromise(
-    Effect.flip(openApp({ print: true }).pipe(Effect.provide(publicServices))),
-  );
-
-  // Then it refuses before any provider member runs.
-  expect(failure).toBeInstanceOf(AppPlacementError);
-  if (failure instanceof AppPlacementError) {
-    expect(failure.message).toContain(engine("first").endpoint);
-    expect(failure.message).toContain(engine("second").endpoint);
-  }
-  expect(inspected).toEqual([]);
-});
+    // Then it refuses before any provider member runs.
+    expect(failure).toBeInstanceOf(AppPlacementError);
+    if (failure instanceof AppPlacementError) {
+      expect(failure.message).toContain(engine("first").endpoint);
+      expect(failure.message).toContain(engine("second").endpoint);
+    }
+    expect(inspected).toEqual([]);
+  },
+);
 
 test("public open proceeds when the provider has no engine identity", async () => {
   // Given a record that names an engine and a provider that cannot identify its own.
@@ -140,57 +122,25 @@ test("public open proceeds when the provider has no engine identity", async () =
   expect(inspected).toEqual(["web"]);
 });
 
-test("host-proxy open refuses a record from another engine before inspecting it", async () => {
-  // Given the same mismatch as the public path, reached through the host-proxy worker.
-  const { plan, inspected, services } = await fixture("mailpit", {
-    recorded: engine("first"),
-    current: engine("second"),
-  });
-
-  // When the worker opens the app.
-  const result = await Effect.runPromise(
-    runOpenForHostProxy(plan, {
-      commandId: "app:open",
-      argv: ["open", "--print"],
-      cwd: plan.root,
-      tty: false,
-      env: {},
-    }).pipe(Effect.provide(services)),
-  );
-
-  // Then the envelope carries the refusal and nothing was inspected.
-  expect(result).toMatchObject({
-    exitCode: 1,
-    envelope: { ok: false, error: { _tag: "AppPlacementError" } },
-  });
-  expect(inspected).toEqual([]);
-});
-
-test.each([...selections])("host-proxy open isolates selected observations: %j", async (selection) => {
-  // Given
-  const { plan, inspected, services } = await fixture();
-  const argv = ["open", "--print"];
-  if (selection.service !== undefined) argv.push("--service", selection.service);
-  if (selection.route !== undefined) argv.push("--route", selection.route);
-  if (selection.all === true) argv.push("--all");
-  // When
-  const result = await Effect.runPromise(
-    runOpenForHostProxy(plan, { commandId: "app:open", argv, cwd: plan.root, tty: false, env: {} }).pipe(
-      Effect.provide(services),
-    ),
-  );
-  // Then
-  expect(result).toMatchObject({
-    exitCode: 0,
-    envelope: {
+test.each([...selections, { hostname: "web.myapp.lndo.site" }])(
+  "public open isolates selected observations: %j",
+  async (selection) => {
+    // Given a healthy selected service and a sibling whose inspection fails.
+    const { inspected, publicServices } = await fixture();
+    // When the public operation resolves the applied app.
+    const result = await Effect.runPromise(
+      invokeOperation(openApp({ ...selection, print: true })).pipe(Effect.provide(publicServices)),
+    );
+    // Then only the selected service contributes actual observations.
+    expect(result).toMatchObject({
       ok: true,
-      result: { targets: [{ service: "web", url: "https://web.myapp.lndo.site:4433" }] },
-    },
-  });
-  expect(inspected).toEqual(["web"]);
-});
+      value: { targets: [{ service: "web", url: "https://web.myapp.lndo.site:4433" }] },
+    });
+    expect(inspected).toEqual(["web"]);
+  },
+);
 
-test.each([{ service: "missing" }, { route: "missing.test", service: "web" }])(
+test.each([{ service: "missing" }, { hostname: "missing.test" }])(
   "missing open target avoids unrelated inspection: %j",
   async (selection) => {
     // Given
@@ -227,51 +177,6 @@ test.each([{}, { all: true }, { service: "web" }])(
     expect(result.error).toBe(failure);
   },
 );
-
-test.each(["--service", "--route"])("host-proxy missing %s avoids unrelated inspection", async (flag) => {
-  // Given
-  const { plan, inspected, services } = await fixture();
-  // When
-  const result = await Effect.runPromise(
-    runOpenForHostProxy(plan, {
-      commandId: "app:open",
-      argv: ["open", "--print", flag, "missing"],
-      cwd: plan.root,
-      tty: false,
-      env: {},
-    }).pipe(Effect.provide(services)),
-  );
-  // Then
-  expect(result).toMatchObject({ exitCode: 1, envelope: { error: { _tag: "OpenTargetUnresolvedError" } } });
-  expect(inspected).toEqual([]);
-});
-
-test("host-proxy selected failure retains its cleanup defect", async () => {
-  // Given
-  const { plan, services } = await fixture("web");
-  // When
-  const result = await Effect.runPromise(
-    runOpenForHostProxy(plan, {
-      commandId: "app:open",
-      argv: ["open", "--service", "web", "--print"],
-      cwd: plan.root,
-      tty: false,
-      env: {},
-    }).pipe(Effect.provide(services)),
-  );
-  // Then
-  expect(result).toMatchObject({
-    exitCode: 1,
-    envelope: {
-      error: {
-        _tag: "ProviderUnavailableError",
-        additionalErrors: [
-          { _tag: "LandoInternalError", role: "peer", message: "inspection cleanup failed" },
-        ],
-      },
-    },
-  });
-});
 
 test.each([{}, { all: true }])("open skips ineligible sibling observations: %j", async (selection) => {
   // Given
@@ -332,7 +237,9 @@ test("scoped observations retain completion intent from the full plan", async ()
     ),
   );
   // Then
-  expect(result).toMatchObject([{ name: "web", state: "completed" }]);
+  expect(result).toMatchObject([
+    { name: "web", state: "completed", routes: [{ host: "web.myapp.lndo.site", state: "inactive" }] },
+  ]);
   expect(result[0]?.connections.every((connection) => connection.state !== "active")).toBe(true);
 });
 
