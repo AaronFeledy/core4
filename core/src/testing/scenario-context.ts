@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { chmodTreeUserWritable } from "@lando/engine/operations/uninstall-runtime-dir";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import { createStandaloneRedactor } from "@lando/redaction/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
@@ -12,7 +13,12 @@ import {
   mapFailures,
   mergeFailure,
 } from "@lando/sdk/command-result";
-import { type FetchProps, Transcript, type TranscriptFrame } from "@lando/sdk/docs/components";
+import {
+  type FetchProps,
+  type ScenarioProps,
+  Transcript,
+  type TranscriptFrame,
+} from "@lando/sdk/docs/components";
 import {
   FileIoError,
   FileNotFoundError,
@@ -43,16 +49,25 @@ import { redactDetails } from "../cli/redact";
 import { type GuideCommandSyntaxError, guideCommandArgv } from "../docs/guide-compiler/command-argv.ts";
 import { withInteractionServiceOverride } from "../interaction/testing-override";
 import { makeTestInteractionService } from "./interaction";
+import { makeScenarioCapture } from "./scenario-capture.ts";
 import {
   ScenarioFetchError,
   readScenarioCa,
   requestScenarioRoute,
   resolveFetchUrl,
 } from "./scenario-fetch.ts";
+import {
+  ScenarioProcessError,
+  errorTagFromStderr,
+  scenarioChild,
+  startScenarioProcess,
+} from "./scenario-process";
 import { makeScenarioProvider } from "./scenario-provider.ts";
 import { type TestRuntime, makeTestRuntime } from "./test-runtime";
 
 const repoRoot = resolve(dirname(realpathSync(fileURLToPath(import.meta.url))), "../../..");
+
+export { ScenarioProcessError } from "./scenario-process";
 
 /**
  * Scenario runner layer used by generated guide tests.
@@ -88,7 +103,9 @@ export interface ScenarioRunResult {
   readonly stderr: string;
   /** Process exit code or in-process command status. */
   readonly exitCode: number;
-  /** Redacted events this invocation published; empty for the compiled e2e runner. */
+  /** Signal reported by the child process, when it was terminated by a signal. */
+  readonly signal?: NodeJS.Signals | number;
+  /** Redacted events this invocation published; empty for child runs. */
   readonly events: ReadonlyArray<LandoEvent>;
 }
 
@@ -99,6 +116,30 @@ export interface ScenarioRunResult {
 export interface ScenarioRunOptions {
   /** Prompt answers keyed by prompt name. */
   readonly answers?: Readonly<Record<string, string>>;
+  /** Hard timeout for a compiled CLI child. */
+  readonly timeoutMs?: number;
+  /** Environment overrides for this run only. */
+  readonly env?: Readonly<Record<string, string | undefined>>;
+}
+
+export interface ScenarioStartOptions {
+  /** Keep stdin open for writes. The default is EOF at spawn. */
+  readonly stdin?: "pipe";
+}
+
+export interface ScenarioCliProcess {
+  readonly command: readonly string[];
+  /** Write and flush bytes to the child's input. */
+  readonly write: (text: string) => Effect.Effect<void, ScenarioProcessError>;
+  /** Send EOF. Repeated calls are safe. */
+  readonly closeInput: Effect.Effect<void>;
+  /** Find the first matching stdout line since spawn, with a bounded wait. */
+  readonly stdoutLine: (
+    matches: (line: string) => boolean,
+    options?: { readonly timeoutMs?: number },
+  ) => Effect.Effect<string, ScenarioProcessError>;
+  /** Await exit and output, recording a run frame at most once. */
+  readonly result: Effect.Effect<ScenarioRunResult, ScenarioProcessError>;
 }
 
 /**
@@ -173,6 +214,8 @@ export interface ScenarioContext {
   readonly runtime: TestRuntime;
   /** Scenario variables keyed by variable name. */
   readonly vars: Map<string, ScenarioVariable>;
+  /** Scenario-local JSON captures used by generated hidden commands. */
+  readonly capture: ReturnType<typeof makeScenarioCapture>;
   /**
    * Runs a Lando CLI command in the current scenario working directory.
    * @param command Command string or pre-split argv. A leading `lando` is ignored.
@@ -183,6 +226,14 @@ export interface ScenarioContext {
     command: string | ReadonlyArray<string>,
     options?: ScenarioRunOptions,
   ) => Effect.Effect<ScenarioRunResult, unknown>;
+  /**
+   * Starts a real CLI child in the current scenario working directory. Default-layer
+   * dialogues must be host-only: roots isolate state, not access to host providers.
+   */
+  readonly startCli: (
+    command: string | ReadonlyArray<string>,
+    options?: ScenarioStartOptions,
+  ) => Effect.Effect<ScenarioCliProcess, ScenarioProcessError | GuideCommandSyntaxError, Scope.Scope>;
   /**
    * Rejects shell commands, which are not implemented for guide scenarios.
    * @param command Shell command from a guide `<Run shell="...">` block.
@@ -208,7 +259,7 @@ export interface ScenarioContext {
   ) => Effect.Effect<() => void, never, Scope.Scope | R>;
   /**
    * Redacted events published by every in-process CLI invocation in this scenario, in order.
-   * Compiled e2e invocations run in a child process and contribute none.
+   * Child invocations do not contribute events.
    */
   readonly events: ReadonlyArray<LandoEvent>;
   /** Transcript buffer for this scenario. */
@@ -235,10 +286,14 @@ export interface WithScenarioContextOptions {
   readonly scenarioId: string;
   /** Whether the scenario should be marked reader-visible in transcripts. Defaults to true. */
   readonly render?: boolean;
+  /** Faults to inject into this scenario's in-memory provider. */
+  readonly faults?: NonNullable<ScenarioProps["faults"]>;
   /** Variables available to scenario code. */
   readonly vars?: ReadonlyMap<string, ScenarioVariable>;
   /** Runtime services to expose through the context. Defaults to provider bootstrap test runtime. */
   readonly runtime?: TestRuntime;
+  /** Complete child environment for compiled CLI scenarios. Defaults to the inherited environment. */
+  readonly e2eEnv?: Readonly<Record<string, string | undefined>>;
   /**
    * Optional CLI runner override used instead of the built-in runners.
    * @param command Parsed command arguments after scenario command normalization.
@@ -261,11 +316,6 @@ const parseCommand = (
 
 const withoutLandoPrefix = (argv: ReadonlyArray<string>): ReadonlyArray<string> =>
   argv[0] === "lando" || argv[0] === "lando4" ? argv.slice(1) : argv;
-
-const errorTagFromStderr = (stderr: string): string | undefined => {
-  const match = /code:\s*([A-Za-z0-9_]+)/.exec(stderr) ?? /"code"\s*:\s*"([A-Za-z0-9_]+)"/.exec(stderr);
-  return match?.[1];
-};
 
 const shellNotImplemented = (command: string): NotImplementedError =>
   new NotImplementedError({
@@ -680,8 +730,9 @@ const createScenarioRunCli = (
   getWorkingDirectory: () => string,
   setWorkingDirectory: (path: string) => void,
   env: Readonly<Record<string, string | undefined>>,
+  faults: ScenarioProps["faults"],
 ): ArgvRunner => {
-  const provider = makeScenarioProvider();
+  const provider = makeScenarioProvider(faults);
   return (command, options) =>
     runInterruptibleCli((signal) => {
       const args = appendInitAnswers(command, options?.answers);
@@ -692,22 +743,32 @@ const createScenarioRunCli = (
         provider,
         getWorkingDirectory,
         setWorkingDirectory,
-        env,
+        options?.env === undefined ? env : { ...env, ...options.env },
         signal,
       );
     });
 };
 
-const compiledBinaryPath = (): string =>
-  process.env.LANDO_SCENARIO_E2E_BINARY ?? fileURLToPath(new URL("../../dist/lando", import.meta.url));
+const compiledBinaryPath = (env: Readonly<Record<string, string | undefined>>): string =>
+  resolve(env.LANDO_SCENARIO_E2E_BINARY ?? fileURLToPath(new URL("../../dist/lando", import.meta.url)));
+
+const compiledLauncher = async (env: Readonly<Record<string, string | undefined>>) => {
+  const binary = compiledBinaryPath(env);
+  return { binary, exists: await Bun.file(binary).exists() };
+};
 
 const createE2eRunCli =
-  (getWorkingDirectory: () => string, setWorkingDirectory: (path: string) => void): ArgvRunner =>
+  (
+    getWorkingDirectory: () => string,
+    setWorkingDirectory: (path: string) => void,
+    env: Readonly<Record<string, string | undefined>>,
+  ): ArgvRunner =>
   (command, options) =>
     runInterruptibleCli(async (signal) => {
       const args = appendInitAnswers(command, options?.answers);
-      const binary = compiledBinaryPath();
-      if (!(await Bun.file(binary).exists())) {
+      const runEnv = options?.env === undefined ? env : { ...env, ...options.env };
+      const { binary, exists } = await compiledLauncher(runEnv);
+      if (!exists) {
         return {
           command: args,
           stdout: "",
@@ -719,16 +780,9 @@ const createE2eRunCli =
 
       const cwd = getWorkingDirectory();
       const proc = Bun.spawn({
-        cmd: [binary, ...args],
-        cwd,
-        env: {
-          ...process.env,
-          BUN_BE_BUN: undefined,
-          LANDO_DISALLOW_BUN_BE_BUN_REENTRY: undefined,
-        },
-        stdout: "pipe",
-        stderr: "pipe",
+        ...scenarioChild([binary, ...args], { cwd, env: runEnv, mode: "compiled" }),
         signal,
+        ...(options?.timeoutMs === undefined ? {} : { timeout: options.timeoutMs, killSignal: "SIGKILL" }),
       });
       const [exitCode, stdout, stderr] = await Promise.all([
         proc.exited,
@@ -742,6 +796,7 @@ const createE2eRunCli =
         stdout,
         stderr,
         exitCode,
+        ...(proc.signalCode === null ? {} : { signal: proc.signalCode }),
         events: [],
       } satisfies Omit<ScenarioRunResult, "_tag">;
       const errorTag = errorTagFromStderr(stderr);
@@ -754,9 +809,10 @@ const selectRunner = (
   getWorkingDirectory: () => string,
   setWorkingDirectory: (path: string) => void,
   env: Readonly<Record<string, string | undefined>>,
+  faults: ScenarioProps["faults"],
 ): ArgvRunner => {
-  if (runnerKind === "e2e") return createE2eRunCli(getWorkingDirectory, setWorkingDirectory);
-  return createScenarioRunCli(events, getWorkingDirectory, setWorkingDirectory, env);
+  if (runnerKind === "e2e") return createE2eRunCli(getWorkingDirectory, setWorkingDirectory, env);
+  return createScenarioRunCli(events, getWorkingDirectory, setWorkingDirectory, env, faults);
 };
 
 const createRunCli = (
@@ -766,11 +822,12 @@ const createRunCli = (
   setWorkingDirectory: (path: string) => void,
   runnerKind: ScenarioRunnerKind,
   env: Readonly<Record<string, string | undefined>>,
-  override?: (command: ReadonlyArray<string>, options?: ScenarioRunOptions) => Promise<ScenarioRunResult>,
+  options: Pick<WithScenarioContextOptions, "runCli" | "faults">,
 ): ScenarioContext["runCli"] => {
+  const { runCli: override, faults } = options;
   const runner: ArgvRunner =
     override === undefined
-      ? selectRunner(runnerKind, events, getWorkingDirectory, setWorkingDirectory, env)
+      ? selectRunner(runnerKind, events, getWorkingDirectory, setWorkingDirectory, env, faults)
       : (args, options) => Effect.tryPromise(() => override(args, options));
 
   return Effect.fn("ScenarioContext.runCli")(function* (command, options) {
@@ -870,6 +927,16 @@ const makeScenarioContext = (
     };
   });
 
+  const env =
+    runnerKind === "e2e"
+      ? (options.e2eEnv ?? process.env)
+      : {
+          ...process.env,
+          LANDO_USER_DATA_ROOT: join(testDir, "host", "data"),
+          LANDO_USER_CACHE_ROOT: join(testDir, "host", "cache"),
+          LANDO_USER_CONF_ROOT: join(testDir, "host", "config"),
+          LANDO_SYSTEM_PLUGIN_ROOT: join(testDir, "host", "system-plugins"),
+        };
   const context = ScenarioContext.of({
     guideId: options.guideId,
     scenarioId: options.scenarioId,
@@ -879,21 +946,52 @@ const makeScenarioContext = (
     testDir,
     runtime,
     vars: new Map(options.vars ?? []),
+    capture: makeScenarioCapture(),
     runCli: createRunCli(
       events,
       appendFrame,
       getWorkingDirectory,
       setWorkingDirectory,
       runnerKind,
-      {
-        ...process.env,
-        LANDO_USER_DATA_ROOT: join(testDir, "host", "data"),
-        LANDO_USER_CACHE_ROOT: join(testDir, "host", "cache"),
-        LANDO_USER_CONF_ROOT: join(testDir, "host", "config"),
-        LANDO_SYSTEM_PLUGIN_ROOT: join(testDir, "host", "system-plugins"),
-      },
-      options.runCli,
+      env,
+      options,
     ),
+    startCli: Effect.fn("ScenarioContext.startCli")(function* (command, startOptions) {
+      const args = yield* parseCommand(command);
+      let launcher: readonly string[];
+      if (runnerKind === "e2e") {
+        const { binary, exists } = yield* Effect.promise(() => compiledLauncher(env));
+        if (!exists) {
+          return yield* new ScenarioProcessError({
+            reason: "missing-binary",
+            message: `Compiled Lando binary not found: ${binary}`,
+            remediation: "Build Lando or select a compiled binary in LANDO_SCENARIO_E2E_BINARY.",
+            stderr: "",
+          });
+        }
+        launcher = [binary];
+      } else {
+        launcher = [
+          process.execPath,
+          "--no-env-file",
+          fileURLToPath(new URL("../../bin/lando.ts", import.meta.url)),
+        ];
+      }
+      return yield* startScenarioProcess(
+        scenarioChild([...launcher, ...args], {
+          cwd: getWorkingDirectory(),
+          env,
+          mode: runnerKind === "e2e" ? "compiled" : "host-only",
+        }),
+        {
+          command: args,
+          ...startOptions,
+          ...(hiddenDepth === 0
+            ? { record: (frame: ScenarioTranscriptFrame) => transcriptFrames.push(frame) }
+            : {}),
+        },
+      );
+    }),
     shell: (command) => Effect.fail(shellNotImplemented(command)),
     inspect: createInspect(testDir, events, transcriptFrames, appendFrame),
     hidden,
@@ -937,11 +1035,18 @@ const makeScenarioContext = (
         ),
       );
       const url = yield* resolveFetchUrl(props.url, info);
-      const ca = url.protocol === "https:" ? yield* readScenarioCa(getWorkingDirectory()) : undefined;
+      const ca = url.protocol === "https:" ? yield* readScenarioCa(getWorkingDirectory(), env) : undefined;
       return yield* requestScenarioRoute(url, props, ca);
     }),
   } satisfies E2eScenarioContext;
 };
+
+// Drupal can leave sites/default read-only, blocking recursive removal.
+const removeScenarioDir = (dir: string) =>
+  rm(dir, { recursive: true, force: true }).catch(async () => {
+    await chmodTreeUserWritable(dir);
+    await rm(dir, { recursive: true, force: true });
+  });
 
 const withScenarioContextInternal = <A, E, R>(
   options: WithScenarioContextOptions,
@@ -955,7 +1060,7 @@ const withScenarioContextInternal = <A, E, R>(
       ),
       (testDir) => {
         if (process.env.KEEP_SCENARIO_DIRS !== "1") {
-          return Effect.promise(() => rm(testDir, { recursive: true, force: true }));
+          return Effect.promise(() => removeScenarioDir(testDir));
         }
         return process.env.LANDO_DOCS_SCENARIO_KEEP === "1"
           ? Console.log(`Scenario temp dir: ${testDir}`)

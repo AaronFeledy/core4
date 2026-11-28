@@ -1,6 +1,7 @@
 import { captureCommandOutput } from "@lando/container-runtime/command-output";
 import { classifyCredentialLiterals, planCredentialClassification } from "@lando/redaction/plan-values";
 import { RedactionService } from "@lando/redaction/service";
+import { withDeadline } from "@lando/sdk/command-result";
 import {
   type DatabaseClientCheckState,
   type DatabaseClientCreds,
@@ -14,16 +15,10 @@ import {
   ServiceName,
   type ServicePlan,
   type ServiceState,
-  isActiveRunStatus,
-  planAppIdentity,
 } from "@lando/sdk/schema";
-import type {
-  EnvironmentValueResolverSession,
-  ExecChunk,
-  RuntimeProviderShape,
-  ServiceRuntimeInfo,
-} from "@lando/sdk/services";
+import type { EnvironmentValueResolverSession, ExecChunk, RuntimeProviderShape } from "@lando/sdk/services";
 import { Duration, Effect, Option, Ref, Result, Stream } from "effect";
+import { settleOrdinaryFailure } from "../lifecycle/failure-compensation.ts";
 
 export type DatabaseLogin = "app" | "root";
 
@@ -84,51 +79,13 @@ export const changedCredentialMembers = (
 
 /** Creds or primary-port descriptors changed between two plans, compared without resolving either. */
 export const connectionChanged = (previous: ServicePlan | undefined, current: ServicePlan): boolean => {
-  if (previous?.connection === undefined || current.connection === undefined) return false;
+  if (current.connection === undefined) return false;
+  if (previous?.connection === undefined) return previous !== undefined;
   return (
     changedCredentialMembers(previous, current).length > 0 ||
+    previous.connection.family !== current.connection.family ||
     previous.connection.port !== current.connection.port
   );
-};
-
-export interface DatabaseCredentialScopeInput {
-  readonly plan: AppPlan;
-  /** The plan the provider had applied before this operation, when one exists. */
-  readonly previousPlan?: AppPlan;
-  /** Observations taken before the apply, from the one list call start already makes. */
-  readonly before: ReadonlyArray<ServiceRuntimeInfo>;
-  /** Runtime observations taken after the apply, keyed by service name. */
-  readonly after: ReadonlyMap<string, ServiceRuntimeInfo>;
-}
-
-/**
- * The database services whose observed answer this operation can change: ones it created,
- * recreated, or started, ones with no pre-apply applied plan entry, and ones whose connection
- * descriptors changed. A service that was already running unchanged is left to `lando doctor`.
- */
-export const databaseCredentialCheckScope = (input: DatabaseCredentialScopeInput): readonly string[] => {
-  const appRoot = planAppIdentity(input.plan).appRoot;
-  const before = new Map(
-    input.before
-      .filter(
-        (observation) =>
-          observation.containerId !== undefined &&
-          observation.app === input.plan.id &&
-          observation.appRoot === appRoot,
-      )
-      .map((observation) => [String(observation.service), observation]),
-  );
-  return Object.values(input.plan.services)
-    .filter((service) => {
-      if (service.connection === undefined) return false;
-      const previous = input.previousPlan?.services[service.name];
-      if (previous === undefined || connectionChanged(previous, service)) return true;
-      const prior = before.get(String(service.name));
-      if (prior === undefined || !isActiveRunStatus(prior.status)) return true;
-      const containerId = input.after.get(String(service.name))?.containerId;
-      return containerId === undefined || containerId !== prior.containerId;
-    })
-    .map((service) => String(service.name));
 };
 
 interface LoginCheck {
@@ -214,7 +171,9 @@ const registerCredentialRedaction = Effect.fnUntraced(function* (
   yield* redaction.value.registerValues(tiers.substring);
   yield* redaction.value.registerValues(tiers.wholeToken, { match: "whole-token" });
   if (typeof password === "string") return;
-  const resolved = yield* Effect.result(session.resolveEnvironment({ LANDO_DB_CREDENTIAL_CHECK: password }));
+  const resolved = yield* settleOrdinaryFailure(
+    session.resolveEnvironment({ LANDO_DB_CREDENTIAL_CHECK: password }),
+  );
   if (Result.isFailure(resolved)) return;
   const value = resolved.success.LANDO_DB_CREDENTIAL_CHECK;
   if (value === undefined || value.length === 0) return;
@@ -224,30 +183,34 @@ const registerCredentialRedaction = Effect.fnUntraced(function* (
 const checkLogin = Effect.fnUntraced(function* (input: DatabaseCredentialCheckInput, check: LoginCheck) {
   const { creds, ...identity } = check;
   const spec = databaseLocalCheck(check.family, creds);
-  const resolved = yield* Effect.result(input.session.resolveEnvironment(spec.environment));
+  const resolved = yield* settleOrdinaryFailure(input.session.resolveEnvironment(spec.environment));
   if (Result.isFailure(resolved))
     return { ...identity, state: "unverified" } satisfies DatabaseCredentialOutcome;
   yield* registerCredentialRedaction(input.plan, creds.password, input.session);
   // Classification needs the bytes the client wrote, but redaction has already rewritten the
   // diagnostic tail. This bounded copy exists only to classify: the verdict leaves, the text does not.
   const raw = rawDiagnosticTail();
-  const captured = yield* captureCommandOutput(
-    input.provider
-      .execStream(
-        { app: input.plan.id, service: ServiceName.make(check.service), plan: input.plan },
-        { command: spec.argv, env: resolved.success },
-      )
-      .pipe(Stream.tap((chunk) => Effect.sync(() => raw.observe(chunk)))),
-    { stdout: "discard", failure: (evidence) => evidence },
+  const work = settleOrdinaryFailure(
+    captureCommandOutput(
+      input.provider
+        .execStream(
+          { app: input.plan.id, service: ServiceName.make(check.service), plan: input.plan },
+          { command: spec.argv, env: resolved.success },
+        )
+        .pipe(Stream.tap((chunk) => Effect.sync(() => raw.observe(chunk)))),
+      { stdout: "discard", preserveDefects: true, failure: (evidence) => evidence },
+    ),
   ).pipe(
-    Effect.map((result): CapturedCheck => ({ exitCode: result.exitCode, stderr: "" })),
-    Effect.catch((evidence) =>
-      Effect.succeed<CapturedCheck>({ exitCode: evidence.exitCode, stderr: evidence.stderrTail ?? "" }),
+    Effect.map(
+      (result): CapturedCheck =>
+        Result.isSuccess(result)
+          ? { exitCode: result.success.exitCode, stderr: "" }
+          : { exitCode: result.failure.exitCode, stderr: result.failure.stderrTail ?? "" },
     ),
     Effect.scoped,
-    Effect.timeoutOption(Duration.millis(spec.timeoutMs + CAPTURE_GRACE_MS)),
   );
-  if (Option.isNone(captured))
+  const captured = yield* withDeadline(work, Duration.millis(spec.timeoutMs + CAPTURE_GRACE_MS));
+  if (captured._tag === "TimedOut")
     return { ...identity, state: "unverified", detail: "timed out" } satisfies DatabaseCredentialOutcome;
   const state =
     captured.value.exitCode === undefined
@@ -267,8 +230,7 @@ const checkLogin = Effect.fnUntraced(function* (input: DatabaseCredentialCheckIn
 /**
  * Run one authenticated local check per observed database service, plus the MySQL/MariaDB
  * administrator login when the connection carries one. Callers pass only the services whose
- * answer can have changed. A failed or unavailable check is reported as `unverified`; this
- * effect never fails app start.
+ * answer can have changed. Ordinary negative observations stay verdicts; exceptional causes propagate.
  */
 export const checkDatabaseCredentials = Effect.fn("DatabaseCredentials.check")(function* (
   input: DatabaseCredentialCheckInput,
@@ -283,14 +245,17 @@ export const checkDatabaseCredentials = Effect.fn("DatabaseCredentials.check")(f
   // Each finished check records its own verdict, so an expiring budget cannot discard a
   // rejection another check already proved. Unfinished checks stay explicitly unproven.
   const finished = yield* Ref.make<ReadonlyMap<number, DatabaseCredentialOutcome>>(new Map());
-  yield* Effect.forEach(
-    checks,
-    (check, index) =>
-      checkLogin(input, check).pipe(
-        Effect.tap((outcome) => Ref.update(finished, (current) => new Map(current).set(index, outcome))),
-      ),
-    { concurrency: CHECK_CONCURRENCY },
-  ).pipe(Effect.timeoutOption(Duration.millis(input.budgetMs ?? DEFAULT_BUDGET_MS)));
+  yield* withDeadline(
+    Effect.forEach(
+      checks,
+      (check, index) =>
+        checkLogin(input, check).pipe(
+          Effect.tap((outcome) => Ref.update(finished, (current) => new Map(current).set(index, outcome))),
+        ),
+      { concurrency: CHECK_CONCURRENCY, discard: true },
+    ),
+    Duration.millis(input.budgetMs ?? DEFAULT_BUDGET_MS),
+  );
   const recorded = yield* Ref.get(finished);
   return checks.map(
     (check, index): DatabaseCredentialOutcome =>
@@ -306,14 +271,13 @@ export const checkDatabaseCredentials = Effect.fn("DatabaseCredentials.check")(f
   );
 });
 
-const guideUrl = (family: DatabaseFamily): string =>
+export const databaseCredentialGuide = (family: DatabaseFamily): string =>
   `https://docs.lando.dev/guides/services/${family}#recover-when-credentials-dont-match`;
 
-/** One recovery sentence shared by start warnings, readiness remediation, and doctor. */
+/** Doctor observes an already applied app; activation advises retrying the current selection. */
 export const databaseCredentialRemediation = (
   family: DatabaseFamily,
   state: Exclude<DatabaseClientCheckState, "accepted" | "unverified">,
+  service = "<svc>",
 ): string =>
-  state === "rejected"
-    ? `Restore the previous creds values and run \`lando start\`, or change the user inside the database with an administrator account. Data is retained. See ${guideUrl(family)}.`
-    : `Create the database or grant the configured user access with an administrator account, then retry. Data is retained. See ${guideUrl(family)}.`;
+  `${state === "database-missing" ? "Check that creds.database names the database you intend to use. " : ""}If you edited creds, run \`lando start\`. If you rotated a referenced secret without changing the Landofile, or the running database drifted, run \`lando restart --service ${service}\`. To inspect a repair, run \`lando db:creds:apply --service ${service}\`, then add \`--yes\` to apply. See ${databaseCredentialGuide(family)}.`;

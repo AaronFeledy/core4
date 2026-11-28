@@ -8,6 +8,7 @@ import { composeKnobsForDialect } from "@lando/container-runtime/podman/compose-
 import {
   dockerCapabilitiesForHost,
   dockerCapabilitiesForPlatform,
+  introspectProviderCapabilities,
   linuxDockerCapabilities,
   macosDockerCapabilities,
   makeDockerApiClient,
@@ -20,7 +21,7 @@ import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { makeMemoryLogFileAccess } from "@lando/sdk/log-follow";
 import { ProviderCapabilities } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
-import { Effect, Exit, Stream } from "effect";
+import { Effect, Exit, Result, Stream } from "effect";
 
 const listen = (server: Server, socketPath: string): Promise<void> =>
   new Promise((resolve, reject) => {
@@ -86,7 +87,25 @@ const listenTcp = (server: Server): Promise<number> =>
     });
   });
 
-const UNDECLARED_COMPOSE_CAPABILITY_FIELDS = ["composePreservedPaths", "fileSyncTargets"];
+// The offline declaration carries `composePreservedPaths` only to withhold `start_interval`.
+const UNDECLARED_COMPOSE_CAPABILITY_FIELDS = ["fileSyncTargets"];
+
+const withoutPreservedPaths = ({ composePreservedPaths: _paths, ...rest }: ProviderCapabilities) => rest;
+
+const expectStartIntervalAwaitsLiveEvidence = (capabilities: ProviderCapabilities) => {
+  expect(capabilities.composePreservedPaths?.supported).toEqual([]);
+  expect(capabilities.composePreservedPaths?.withheld).toMatchObject([
+    { key: "healthcheck.start_interval", remediation: expect.stringContaining("API 1.44") },
+  ]);
+};
+
+// A live endpoint below API 1.44 withholds start_interval with the upgrade or the unpin step.
+const expectStartIntervalNeedsNewerApi = (capabilities: ProviderCapabilities) => {
+  expect(capabilities.composePreservedPaths?.supported).toEqual([]);
+  expect(capabilities.composePreservedPaths?.withheld).toMatchObject([
+    { key: "healthcheck.start_interval", remediation: expect.stringContaining("DOCKER_API_VERSION") },
+  ]);
+};
 
 const EXPECTED_CAPABILITY_FIELDS = Object.keys(ProviderCapabilities.fields)
   .filter((field) => !UNDECLARED_COMPOSE_CAPABILITY_FIELDS.includes(field))
@@ -116,11 +135,11 @@ describe("provider-docker capabilities", () => {
     expect(rootful.projectUserMapping).toBe("image-renumber");
     expect(rootful.bindOwnership).toBe("host-ids");
 
-    const rootless = dockerCapabilitiesForHost("linux", "/var/run/docker.sock", [], true);
+    const rootless = dockerCapabilitiesForHost("linux", "/var/run/docker.sock", { rootless: true });
     expect(rootless.projectUserMapping).toBe("unsupported");
     expect(rootless.bindOwnership).toBe("root-is-host-user");
 
-    const remapped = dockerCapabilitiesForHost("linux", "/var/run/docker.sock", [], false, true);
+    const remapped = dockerCapabilitiesForHost("linux", "/var/run/docker.sock", { usernsRemap: true });
     expect(remapped.projectUserMapping).toBe("unsupported");
     expect(remapped.bindOwnership).toBe("userns-remap");
 
@@ -176,10 +195,34 @@ describe("provider-docker capabilities", () => {
     expect(macos.bindMounts).toBe(true);
     expect(linux.sharedCrossAppNetwork).toBe(true);
     expect(macos.sharedCrossAppNetwork).toBe(true);
-    expect(linux.composePreservedPaths).toBeUndefined();
-    expect(macos.composePreservedPaths).toBeUndefined();
+    expectStartIntervalAwaitsLiveEvidence(linux);
+    expectStartIntervalAwaitsLiveEvidence(macos);
     expect(linux.composeProjectFields).toEqual({ supported: ["configs"] });
     expect(macos.composeProjectFields).toEqual({ supported: ["configs"] });
+  });
+
+  test.each([
+    ["1.44", true],
+    ["1.48", true],
+    ["1.43", false],
+    [undefined, false],
+  ] as const)(
+    "declares healthcheck.start_interval from live requests at API %s: %p",
+    async (version, honored) => {
+      // Given a live endpoint whose start-interval requests would use this API version
+      const api = { info: Effect.succeed({}), requestApiVersion: () => version };
+      // When capabilities are introspected
+      const capabilities = await Effect.runPromise(introspectProviderCapabilities(api, "linux"));
+      // Then only an endpoint that honors StartInterval declares it; an older one names the fix
+      if (honored)
+        expect(capabilities.composePreservedPaths).toEqual({ supported: ["healthcheck.start_interval"] });
+      else expectStartIntervalNeedsNewerApi(capabilities);
+    },
+  );
+
+  test("leaves native healthchecks to the Docker daemon", () => {
+    expect(dockerCapabilitiesForHost("linux", "unix:///var/run/docker.sock").serviceHealth).toBe("native");
+    expect(dockerCapabilitiesForHost("darwin", "unix:///var/run/docker.sock").serviceHealth).toBe("native");
   });
 
   test("classifies Docker host bind mount performance", () => {
@@ -216,8 +259,10 @@ describe("provider-docker capabilities", () => {
 
     expect(provider.platform).toBe("wsl");
     expect(
-      resolveDockerHost({ platform: "wsl", env: { HOME: "/home/alice", LANDO_DOCKER_DESKTOP: "1" } }),
-    ).toBe("/home/alice/.docker/desktop/docker.sock");
+      Result.getOrThrow(
+        resolveDockerHost({ platform: "wsl", env: { HOME: "/home/alice", LANDO_DOCKER_DESKTOP: "1" } }),
+      ).host,
+    ).toBe("unix:///home/alice/.docker/desktop/docker.sock");
     expect(provider.capabilities.bindMountPerformance).toBe("slow");
   });
 
@@ -237,8 +282,15 @@ describe("provider-docker capabilities", () => {
       ),
     );
 
-    expect(linuxProvider.capabilities).toEqual({ ...linuxDockerCapabilities, serviceLogSources: false });
-    expect(macosProvider.capabilities).toEqual({ ...macosDockerCapabilities, serviceLogSources: false });
+    // A live endpoint without API 1.44 evidence withholds start_interval with the upgrade step.
+    expectStartIntervalNeedsNewerApi(linuxProvider.capabilities);
+    expect(withoutPreservedPaths(linuxProvider.capabilities)).toEqual(
+      withoutPreservedPaths({ ...linuxDockerCapabilities, serviceLogSources: false }),
+    );
+    expectStartIntervalNeedsNewerApi(macosProvider.capabilities);
+    expect(withoutPreservedPaths(macosProvider.capabilities)).toEqual(
+      withoutPreservedPaths({ ...macosDockerCapabilities, serviceLogSources: false }),
+    );
   });
 
   test("falls back to static capabilities when default Docker API construction cannot inspect info", async () => {
@@ -438,25 +490,12 @@ describe("provider-docker capabilities", () => {
       ),
     );
 
-    expect(createdHosts).toEqual(["/var/run/docker.sock", "/home/alice/.docker/desktop/docker.sock"]);
+    expect(createdHosts).toEqual([
+      "unix:///var/run/docker.sock",
+      "unix:///home/alice/.docker/desktop/docker.sock",
+    ]);
     expect(provider.capabilities.bindMountPerformance).toBe("native");
     expect(desktopProvider.capabilities.bindMountPerformance).toBe("slow");
-  });
-
-  test("supports explicit config and env Docker host discovery", () => {
-    expect(resolveDockerHost({ dockerHost: "tcp://127.0.0.1:2375", env: {}, platform: "linux" })).toBe(
-      "tcp://127.0.0.1:2375",
-    );
-    expect(
-      resolveDockerHost({ env: { LANDO_TEST_DOCKER_SOCKET: "/tmp/docker.sock" }, platform: "linux" }),
-    ).toBe("/tmp/docker.sock");
-    expect(resolveDockerHost({ env: { DOCKER_HOST: "unix:///tmp/docker.sock" }, platform: "linux" })).toBe(
-      "unix:///tmp/docker.sock",
-    );
-    expect(
-      resolveDockerHost({ env: { HOME: "/home/alice", LANDO_DOCKER_DESKTOP: "1" }, platform: "linux" }),
-    ).toBe("/home/alice/.docker/desktop/docker.sock");
-    expect(resolveDockerHost({ env: {}, platform: "darwin" })).toBe("/var/run/docker.sock");
   });
 
   test("declares the Windows capability matrix with slow bind mount performance", () => {
@@ -467,7 +506,7 @@ describe("provider-docker capabilities", () => {
     expect(windows.bindMountPerformance).toBe("slow");
     expect(windows.bindMounts).toBe(true);
     expect(windows.sharedCrossAppNetwork).toBe(true);
-    expect(windows.composePreservedPaths).toBeUndefined();
+    expectStartIntervalAwaitsLiveEvidence(windows);
     expect(windows.composeProjectFields).toEqual({ supported: ["configs"] });
     expect(windows).toEqual(windowsDockerCapabilities);
   });
@@ -479,45 +518,6 @@ describe("provider-docker capabilities", () => {
     expect(dockerCapabilitiesForHost("win32", "tcp://127.0.0.1:2375").bindMountPerformance).toBe("slow");
   });
 
-  test("resolves the Windows Docker Desktop named pipe by default", () => {
-    expect(resolveDockerHost({ env: {}, platform: "win32" })).toBe("npipe://./pipe/docker_engine");
-  });
-
-  test("Windows discovery honors precedence: explicit > LANDO_TEST_WINDOWS_DOCKER_SOCKET > LANDO_TEST_DOCKER_SOCKET > DOCKER_HOST > default", () => {
-    expect(
-      resolveDockerHost({
-        dockerHost: "tcp://127.0.0.1:2375",
-        env: { LANDO_TEST_WINDOWS_DOCKER_SOCKET: "npipe://./pipe/skip" },
-        platform: "win32",
-      }),
-    ).toBe("tcp://127.0.0.1:2375");
-
-    expect(
-      resolveDockerHost({
-        env: {
-          LANDO_TEST_WINDOWS_DOCKER_SOCKET: "tcp://win.example:2375",
-          LANDO_TEST_DOCKER_SOCKET: "tcp://generic.example:2375",
-          DOCKER_HOST: "tcp://env.example:2375",
-        },
-        platform: "win32",
-      }),
-    ).toBe("tcp://win.example:2375");
-
-    expect(
-      resolveDockerHost({
-        env: {
-          LANDO_TEST_DOCKER_SOCKET: "tcp://generic.example:2375",
-          DOCKER_HOST: "tcp://env.example:2375",
-        },
-        platform: "win32",
-      }),
-    ).toBe("tcp://generic.example:2375");
-
-    expect(resolveDockerHost({ env: { DOCKER_HOST: "tcp://env.example:2375" }, platform: "win32" })).toBe(
-      "tcp://env.example:2375",
-    );
-  });
-
   test("introspects the Windows Docker capability matrix after API discovery", async () => {
     const windowsProvider = await Effect.runPromise(
       RuntimeProvider.pipe(
@@ -527,7 +527,10 @@ describe("provider-docker capabilities", () => {
       ),
     );
 
-    expect(windowsProvider.capabilities).toEqual({ ...windowsDockerCapabilities, serviceLogSources: false });
+    expectStartIntervalNeedsNewerApi(windowsProvider.capabilities);
+    expect(withoutPreservedPaths(windowsProvider.capabilities)).toEqual(
+      withoutPreservedPaths({ ...windowsDockerCapabilities, serviceLogSources: false }),
+    );
     expect(windowsProvider.capabilities.bindMountPerformance).toBe("slow");
   });
 

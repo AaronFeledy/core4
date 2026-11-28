@@ -83,7 +83,7 @@ for (const damage of ["corrupt", "version", "digest", "root", "provider"] as con
         damage === "corrupt"
           ? "{"
           : damage === "version"
-            ? raw.replace(/"version":\s*1/u, '"version":99')
+            ? raw.replace(/"version":\s*\d+/u, '"version":99')
             : damage === "digest"
               ? raw.replace(/"identityDigest":\s*"/u, '"identityDigest":"bad')
               : damage === "provider"
@@ -264,6 +264,14 @@ const failingWrites = (state: PluginStateStore): PluginStateStore => ({
               remediation: "Injected modify failure for resource-ownership fixture.",
             }),
           ),
+        mutate: () =>
+          Effect.fail(
+            new StateStoreError({
+              reason: "io",
+              operation: "mutate",
+              remediation: "Injected mutate failure for resource-ownership fixture.",
+            }),
+          ),
       })),
     ),
 });
@@ -297,6 +305,7 @@ test("mutating apply without a durable store fails before action", async () => {
     const provider = await Effect.runPromise(
       makeRuntimeProvider({
         platform: "linux",
+        env: {},
         dockerApi: {
           info: Effect.succeed({}),
           request: (request) =>
@@ -323,6 +332,7 @@ test("durable inventory write failure prevents any app resource mutation", async
     const provider = await Effect.runPromise(
       makeRuntimeProvider({
         platform: "linux",
+        env: {},
         appliedPlanState: failingWrites(state),
         dockerApi: {
           info: Effect.succeed({}),

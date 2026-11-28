@@ -17,7 +17,7 @@ export interface BootstrapLayerPluginDiscovery {
   readonly disable: ReadonlyArray<string>;
 }
 
-export interface BootstrapLayerInputs {
+export interface BootstrapLayerInputs<R = unknown> {
   readonly runtimeLayerFactory: Context.Service.Shape<typeof RuntimeLayerFactory>;
   readonly lifecycle: BootstrapLifecycleTracker;
   readonly loggerMode: LoggerMode;
@@ -28,7 +28,7 @@ export interface BootstrapLayerInputs {
   readonly rendererMode: LibraryRendererMode;
   readonly telemetryEnabled: boolean;
   readonly pluginDiscovery: BootstrapLayerPluginDiscovery;
-  readonly pluginLayers: ReadonlyArray<Layer.Layer<unknown, unknown, unknown>>;
+  readonly pluginLayers: ReadonlyArray<Layer.Layer<never, unknown, R>>;
   /** Replaces the bundled provider registry for every provider-level consumer (test hosts). */
   readonly runtimeProviderRegistry?: Layer.Layer<RuntimeProviderRegistry>;
   readonly pluginManifests: ReadonlyArray<ResolvedPluginInput>;
@@ -87,7 +87,7 @@ export const runtimeProviderService: Context.Service.Shape<typeof RuntimeProvide
   platform: "linux",
   capabilities: providerCapabilities,
   isAvailable: Effect.succeed(false),
-  planSetup: () => Effect.fail(unsupportedProviderOperation("planSetup")),
+  planHostChanges: () => Effect.fail(unsupportedProviderOperation("planHostChanges")),
   setup: () => Effect.fail(unsupportedProviderOperation("setup")),
   getStatus: Effect.fail(unsupportedProviderOperation("getStatus")),
   getVersions: Effect.fail(unsupportedProviderOperation("getVersions")),
@@ -96,12 +96,10 @@ export const runtimeProviderService: Context.Service.Shape<typeof RuntimeProvide
   removeArtifact: () => Effect.fail(unsupportedProviderOperation("removeArtifact")),
   listArtifacts: () => Effect.fail(unsupportedProviderOperation("listArtifacts")),
   apply: () => Effect.fail(unsupportedProviderOperation("apply")),
-  start: () => Effect.fail(unsupportedProviderOperation("start")),
-  stop: () => Effect.fail(unsupportedProviderOperation("stop")),
   restart: () => Effect.fail(unsupportedProviderOperation("restart")),
   waitForExit: () => Effect.fail(unsupportedProviderOperation("waitForExit")),
-  destroy: () => Effect.fail(unsupportedProviderOperation("destroy")),
-  removeObservedService: () => Effect.fail(unsupportedProviderOperation("removeObservedService")),
+  bringDown: () => Effect.fail(unsupportedProviderOperation("bringDown")),
+  bringDownObserved: () => Effect.fail(unsupportedProviderOperation("bringDownObserved")),
   readAppEnvironment: () => Effect.fail(unsupportedProviderOperation("readAppEnvironment")),
   exec: () => Effect.fail(unsupportedProviderOperation("exec")),
   execStream: () => Stream.fail(unsupportedProviderOperation("execStream")),

@@ -7,13 +7,7 @@ import {
   FileSyncStopError,
   type LandofileLoadExpressionError,
 } from "@lando/sdk/errors";
-import {
-  type AbsolutePath,
-  type AppPlan,
-  type AppRef,
-  type ProviderId,
-  noVolumesRemoved,
-} from "@lando/sdk/schema";
+import type { AbsolutePath, AppPlan, AppRef, ProviderId } from "@lando/sdk/schema";
 import {
   type AppPlanner,
   type EventService,
@@ -38,7 +32,7 @@ import {
   verifyActiveVolumeCoordination,
   withPlanVolumeCoordination,
 } from "../lifecycle/volume-coordination.ts";
-import { TeardownProvider, resolveAppPlacement } from "../providers/app-placement.ts";
+import { TeardownProvider, requireOwningEngine, resolveAppPlacement } from "../providers/app-placement.ts";
 import { shellArg } from "../services/shell-quote.ts";
 import { readDiscardableStart } from "./accelerated-start-disposal.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
@@ -51,17 +45,15 @@ import {
   validateResolvedAppTarget,
 } from "./applied-state-target.ts";
 import { landofilePresentAt } from "./landofile-events.ts";
-import {
-  ownedCleanupChanged,
-  prepareOwnedResourceCleanup,
-  tearDownOwnedResources,
-} from "./owned-resource-teardown.ts";
+import { validateRequested } from "./service-selection.ts";
 import { withShutdownObservations } from "./shutdown-observations.ts";
 import { stopIdleApp } from "./stop-idle.ts";
 import { preflightStopApp, stopAppWithPlanUnlocked } from "./stop-internal.ts";
-import { journalPending, stopMissingRootStart, stopOrphans } from "./stop-missing-root.ts";
+import { journalPending, stopMissingRootStart } from "./stop-missing-root.ts";
+import { type StoppedRealizations, stopOrphans, stopSupersededRealizations } from "./stop-realizations.ts";
+import { withContainerReceipts } from "./stop-receipts.ts";
 import { appRootExists, canonicalStopRoot } from "./stop-root.ts";
-import { type RetirementReceipt, retireSupersededRealizations } from "./superseded-realizations.ts";
+import { requestedStopServices, selectedStopRefusal, stopSelectedAppServices } from "./stop-selection.ts";
 
 export type StopAppError = SdkStopAppError | ComposeKeyRejectedError | LandofileLoadExpressionError;
 export type { StopAppOptions, StopAppResult } from "@lando/sdk/app";
@@ -77,14 +69,16 @@ type StopAppServices =
   | PrivateFileAccessService
   | RuntimeProviderRegistry
   | StateStore;
-type StopExecution = {
+type StopExecution<E = never> = {
   readonly reconcileApp?: AppRef;
   readonly revalidate: boolean;
   readonly requireAppliedEvidence: boolean;
   readonly runInitEvents?: boolean;
-  readonly cleanupOwnership?: boolean;
+  /** `applied` reads only this app's applied record; `teardown` also accepts orphan and inventory evidence. */
+  readonly evidence?: "applied" | "teardown";
   /** No project folder exists, so there is no retained writer to verify or drain. */
   readonly missingRoot?: boolean;
+  readonly beforeStop?: Effect.Effect<void, E, EventService>;
 };
 
 type StopScope = {
@@ -103,30 +97,37 @@ const unchangedResult = (app: string): StopAppResult => ({
   servicesStopped: [],
 });
 
-const withRetirement = (result: StopAppResult, retired: RetirementReceipt | undefined): StopAppResult =>
-  retired === undefined
+const withSuperseded = (result: StopAppResult, superseded: StoppedRealizations | undefined): StopAppResult =>
+  superseded === undefined
     ? result
     : withShutdownObservations(
-        {
-          ...result,
-          outcome: "stopped" as const,
-          servicesStopped: [...new Set([...retired.servicesRemoved, ...result.servicesStopped])],
-        },
-        retired.shutdownObservations,
+        withContainerReceipts(
+          {
+            ...result,
+            outcome:
+              result.outcome === "unchanged" && superseded.servicesStopped.length === 0
+                ? ("unchanged" as const)
+                : ("stopped" as const),
+            servicesStopped: [...new Set([...superseded.servicesStopped, ...result.servicesStopped])],
+          },
+          superseded.containers,
+          result.containers,
+        ),
+        superseded.shutdownObservations,
         result.shutdownObservations,
       );
 
 type StoppedRuntime = { readonly result: StopAppResult; readonly plan: AppPlan };
 
 /** Shared stop body; callers hold the app mutation lock and decide what happens to routes. */
-const stopResolvedRuntime = Effect.fnUntraced(function* (
+const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
   options: StopAppOptions | undefined,
   target: ResolvedAppTarget,
-  execution: StopExecution,
-): Effect.fn.Return<StoppedRuntime, SdkStopAppError, StopAppServices> {
+  execution: StopExecution<E>,
+): Effect.fn.Return<StoppedRuntime, SdkStopAppError | E, StopAppServices> {
   const registry = yield* RuntimeProviderRegistry;
   const stateStore = yield* StateStore;
-  let retired: RetirementReceipt | undefined;
+  let superseded: StoppedRealizations | undefined;
   let validatedTarget = execution.revalidate ? yield* validateResolvedAppTarget(target) : target;
   const placement = yield* resolveAppPlacement(
     execution.reconcileApp ?? validatedTarget.app,
@@ -151,35 +152,53 @@ const stopResolvedRuntime = Effect.fnUntraced(function* (
       root: placement.plan.root,
     };
   }
+  yield* registry.readAppliedPlanStrict(validatedTarget.plan);
   const owningProvider = yield* registry.select(validatedTarget.plan);
-  yield* registry.assertAppliedStateReadable?.(validatedTarget.plan) ?? Effect.void;
+  yield* requireOwningEngine(owningProvider, target.app.kind, [placement.plan, ...placement.superseded]);
+  const selected = requestedStopServices(options);
+  if (selected !== undefined) {
+    const services = yield* validateRequested(validatedTarget.plan, selected);
+    const refusal = selectedStopRefusal({
+      journal: pending !== null && pending.phase !== "completed" ? pending : undefined,
+      rootExists: execution.missingRoot !== true,
+      record: placement.plan === undefined ? "none" : "applied",
+    });
+    if (refusal !== undefined) return yield* Effect.fail(refusal);
+    return {
+      result: yield* stopSelectedAppServices(services, validatedTarget, placement.plan !== undefined),
+      plan: validatedTarget.plan,
+    };
+  }
   const runtimeState = (yield* owningProvider.getStatus).state;
   if (runtimeState === "running" && placement.superseded.length > 0) {
-    // Preserve cross-provider ambiguity and validate inventories before retirement.
+    // Preserve cross-provider ambiguity and validate inventories before stopping earlier names.
     yield* registry.resolveTeardownEvidence(validatedTarget.root, {
       ...validatedTarget.app,
       id: placement.plan?.id ?? placement.superseded[0]?.id ?? validatedTarget.app.id,
     });
     yield* preflightStopApp(validatedTarget, runtimeState, execution.missingRoot === true);
-    retired = yield* retireSupersededRealizations(validatedTarget, placement.superseded, {
-      provider: yield* registry.select(placement.plan ?? placement.superseded[0] ?? validatedTarget.plan),
-      narration: "teardown",
-    });
+    const previousProvider = yield* registry.select(
+      placement.plan ?? placement.superseded[0] ?? validatedTarget.plan,
+    );
+    yield* requireOwningEngine(previousProvider, target.app.kind, placement.superseded);
+    superseded = yield* stopSupersededRealizations(placement.superseded, previousProvider);
+    // The kept earlier names stay applied until the next start or destroy retires them, and
+    // without a realization under the current name nothing else runs at this root.
+    if (placement.plan === undefined)
+      return {
+        result: withSuperseded(
+          { app: validatedTarget.plan.name, outcome: "unchanged", servicesStopped: [], runtimeState },
+          superseded,
+        ),
+        plan: validatedTarget.plan,
+      };
   }
-  const cleanup =
-    execution.cleanupOwnership !== false
-      ? yield* prepareOwnedResourceCleanup(
-          validatedTarget.root,
-          {
-            volumes: false,
-            purgeCaches: false,
-          },
-          "stop",
-        )
-      : Effect.succeed({ servicesRemoved: [], networksRemoved: 0, volumesRemoved: { ...noVolumesRemoved } });
-  if ((pending === null || pending.phase === "completed") && (execution.requireAppliedEvidence || retired)) {
+  if (
+    (pending === null || pending.phase === "completed") &&
+    (execution.requireAppliedEvidence || superseded !== undefined)
+  ) {
     const evidence =
-      execution.cleanupOwnership === false
+      execution.evidence === "applied"
         ? yield* registry
             .resolveAppliedPlan(validatedTarget.plan.root, validatedTarget.app, "exact")
             .pipe(
@@ -193,45 +212,37 @@ const stopResolvedRuntime = Effect.fnUntraced(function* (
         break;
       case "orphans":
         return {
-          result: withRetirement(
-            yield* stopOrphans({
-              kind: "orphans",
-              root: validatedTarget.root,
-              groups: evidence.groups,
-              landofilePresent: true,
-            }),
-            retired,
+          result: withSuperseded(
+            yield* stopOrphans({ root: validatedTarget.root, groups: evidence.groups }),
+            superseded,
           ),
           plan: validatedTarget.plan,
         };
+      // An ownership inventory with no observed container has nothing left to stop.
       case "owned":
       case "absent": {
         if (runtimeState === "idle")
           yield* stopIdleApp(validatedTarget, yield* preflightStopApp(validatedTarget, runtimeState));
-        const removed = yield* cleanup;
         return {
-          result: withRetirement(
-            {
-              app: validatedTarget.plan.name,
-              outcome: retired || ownedCleanupChanged(removed) ? "stopped" : "unchanged",
-              servicesStopped: removed.servicesRemoved,
-              runtimeState,
-            },
-            retired,
+          result: withSuperseded(
+            { app: validatedTarget.plan.name, outcome: "unchanged", servicesStopped: [], runtimeState },
+            superseded,
           ),
           plan: validatedTarget.plan,
         };
       }
     }
   }
-  const provider = yield* registry.select(validatedTarget.plan);
+  const provider = owningProvider;
+  const stopOptions = {
+    runInitEvents: execution.runInitEvents !== false,
+    ...(execution.beforeStop === undefined ? {} : { beforeStop: execution.beforeStop }),
+  };
   const stopped = yield* runtimeState === "idle"
-    ? stopAppWithPlanUnlocked(
-        options ?? {},
-        validatedTarget,
-        execution.runInitEvents !== false,
-        yield* preflightStopApp(validatedTarget, runtimeState, execution.missingRoot === true),
-      )
+    ? stopAppWithPlanUnlocked(validatedTarget, {
+        ...stopOptions,
+        prepared: yield* preflightStopApp(validatedTarget, runtimeState, execution.missingRoot === true),
+      })
     : withPlanVolumeCoordination({
         plan: validatedTarget.plan,
         additionalPlans: placement.plan === undefined ? [] : [placement.plan],
@@ -244,29 +255,10 @@ const stopResolvedRuntime = Effect.fnUntraced(function* (
             runtimeState,
             execution.missingRoot === true,
           );
-          return yield* stopAppWithPlanUnlocked(
-            options ?? {},
-            validatedTarget,
-            execution.runInitEvents !== false,
-            preflight,
-          );
+          return yield* stopAppWithPlanUnlocked(validatedTarget, { ...stopOptions, prepared: preflight });
         }),
       });
-  const removed = yield* cleanup;
-  return {
-    ...stopped,
-    result: withRetirement(
-      {
-        ...stopped.result,
-        outcome:
-          stopped.result.outcome !== "unchanged" || ownedCleanupChanged(removed)
-            ? ("stopped" as const)
-            : ("unchanged" as const),
-        servicesStopped: [...new Set([...stopped.result.servicesStopped, ...removed.servicesRemoved])],
-      },
-      retired,
-    ),
-  };
+  return { ...stopped, result: withSuperseded(stopped.result, superseded) };
 });
 
 /** Public stop: halts the runtime, then withdraws the owner's published routes under the same lock. */
@@ -278,45 +270,51 @@ const stopAppWithResolvedPlan = (
   withAppMutationLock(
     appLockTarget(target.plan),
     stopResolvedRuntime(options, target, execution).pipe(
-      Effect.tap(({ plan }) => withdrawOwnerRoutes(routeOwnerFromPlan(plan))),
+      Effect.tap(({ plan }) =>
+        requestedStopServices(options) === undefined
+          ? withdrawOwnerRoutes(routeOwnerFromPlan(plan))
+          : Effect.void,
+      ),
     ),
   );
 
-const haltResolvedRuntime = (
-  options: StopAppOptions,
+const haltResolvedRuntime = <E>(
   target: ResolvedAppTarget,
-  execution: StopExecution,
-): Effect.Effect<StoppedRuntime, SdkStopAppError, StopAppServices> =>
-  withAppMutationLock(appLockTarget(target.plan), stopResolvedRuntime(options, target, execution));
+  execution: StopExecution<E>,
+): Effect.Effect<StoppedRuntime, SdkStopAppError | E, StopAppServices> =>
+  withAppMutationLock(appLockTarget(target.plan), stopResolvedRuntime({}, target, execution));
 
 /**
- * Halts the app runtime for restart and rebuild. Published routes are retained so hostnames keep
- * resolving across the cycle, and owned-resource cleanup is left to the start that follows.
+ * Halts the app runtime for restart and rebuild. Containers are stopped and kept, and published
+ * routes are retained so hostnames keep resolving across the cycle; the start that follows reuses
+ * or replaces each container and removes those of services the Landofile no longer defines.
  */
-export const haltAppRuntime = Effect.fn("AppOperation.haltRuntime")(function* (
-  options: StopAppOptions = {},
+export const haltAppRuntime = Effect.fn("AppOperation.haltRuntime")(function* <E = never>(
   target?: ResolvedAppTarget,
+  beforeStop?: Effect.Effect<void, E, EventService>,
 ): Effect.fn.Return<
   { readonly result: StopAppResult; readonly plan: AppPlan },
-  StopAppError,
+  StopAppError | E,
   StopAppServices
 > {
   return yield* target === undefined
     ? resolveDesiredAppTarget.pipe(
         Effect.flatMap((resolved) =>
-          haltResolvedRuntime(options, resolved, {
+          haltResolvedRuntime<E>(resolved, {
             revalidate: false,
             requireAppliedEvidence: true,
             runInitEvents: false,
-            cleanupOwnership: false,
+            evidence: "applied",
+            ...(beforeStop === undefined ? {} : { beforeStop }),
           }),
         ),
       )
-    : haltResolvedRuntime(options, target, {
+    : haltResolvedRuntime<E>(target, {
         revalidate: true,
         requireAppliedEvidence: target.landofile !== undefined,
         runInitEvents: false,
-        cleanupOwnership: false,
+        evidence: "applied",
+        ...(beforeStop === undefined ? {} : { beforeStop }),
       });
 });
 
@@ -368,15 +366,49 @@ const stopRetainedStart = Effect.fnUntraced(function* (
   })).result;
 });
 
+/** The app id a root's journal and route owner use, from the strongest evidence at that root. */
+const resolutionAppId = (root: AbsolutePath, resolution: TeardownResolution): string => {
+  switch (resolution.kind) {
+    case "applied":
+      return String(resolution.target.app.id);
+    case "orphans":
+      return String(resolution.groups[0]?.appId ?? root);
+    case "owned":
+      return String(resolution.ownership[0]?.appIds[0] ?? basename(root));
+    case "absent":
+      return basename(root);
+    default:
+      return resolution satisfies never;
+  }
+};
+
 const stopResolution = (
   scope: StopScope,
-  resolution: TeardownResolution,
+  evidence: TeardownResolution,
 ): Effect.Effect<StopAppResult, StopAppError, StopAppServices> => {
   const body = Effect.gen(function* () {
+    const app = resolutionAppId(scope.root, evidence);
+    const pending = yield* journalPending(scope.root, app);
+    const selected = requestedStopServices(scope.options) !== undefined;
+    // Without an applied plan only observed containers can still run, so a selected stop treats
+    // retained volumes and ownership records like an app that never started.
+    const unrecorded =
+      evidence.kind === "orphans" && evidence.groups.some((group) => group.services.length > 0);
+    if (selected) {
+      const refusal = selectedStopRefusal({
+        journal: pending,
+        rootExists: scope.rootExists,
+        record: evidence.kind === "applied" ? "applied" : unrecorded ? "unrecorded" : "none",
+      });
+      if (refusal !== undefined) return yield* Effect.fail(refusal);
+    }
+    const resolution: TeardownResolution =
+      selected && evidence.kind !== "applied"
+        ? { kind: "absent", root: evidence.root, landofilePresent: evidence.landofilePresent }
+        : evidence;
     switch (resolution.kind) {
       case "applied": {
         const target = resolution.target;
-        const pending = yield* journalPending(scope.root, String(target.app.id));
         if (pending !== undefined) return yield* stopRetainedStart(scope, pending, resolution);
         return (yield* stopAppWithResolvedPlan(scope.options, target, {
           revalidate: false,
@@ -386,34 +418,21 @@ const stopResolution = (
         })).result;
       }
       case "orphans": {
-        const app = resolution.groups[0]?.appId ?? scope.root;
-        const pending = yield* journalPending(scope.root, String(app));
         if (pending !== undefined) return yield* stopRetainedStart(scope, pending, resolution);
         const result = yield* stopOrphans(resolution);
         yield* withdrawOwnerRoutes(routeOwnerFromRoot(result.app, scope.root));
         return result;
       }
+      // An ownership inventory with no observed container has nothing left to stop.
       case "owned": {
-        const app = resolution.ownership[0]?.appIds[0] ?? basename(scope.root);
-        const pending = yield* journalPending(scope.root, String(app));
         if (pending !== undefined) return yield* stopRetainedStart(scope, pending, resolution);
-        const removed = yield* tearDownOwnedResources(
-          scope.root,
-          { volumes: false, purgeCaches: false },
-          "stop",
-        );
-        yield* withdrawOwnerRoutes(routeOwnerFromRoot(String(app), scope.root));
-        return {
-          app: String(app),
-          outcome: ownedCleanupChanged(removed) ? ("stopped" as const) : ("unchanged" as const),
-          servicesStopped: removed.servicesRemoved,
-        } satisfies StopAppResult;
+        yield* withdrawOwnerRoutes(routeOwnerFromRoot(app, scope.root));
+        return unchangedResult(app);
       }
       case "absent": {
-        const app = basename(scope.root);
-        const pending = yield* journalPending(scope.root, app);
         if (pending !== undefined) return yield* stopRetainedStart(scope, pending, resolution);
-        if (!scope.loadDesiredOnAbsent) return unchangedResult(app);
+        if (!scope.loadDesiredOnAbsent)
+          return selected ? { ...unchangedResult(app), servicesKeptRunning: [] } : unchangedResult(app);
         return yield* teardownDesiredOrUnchanged(
           resolution,
           (desired) =>

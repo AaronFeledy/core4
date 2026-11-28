@@ -12,6 +12,7 @@ export * from "./build-plan.ts";
 export * from "./certificate-authority-contribution.ts";
 export * from "./command-trace.ts";
 export * from "./compiled-landofile.ts";
+export * from "./compiled-tooling-task.ts";
 export {
   ComposeDevice,
   ComposeDevicesField,
@@ -110,11 +111,15 @@ export {
   PublishedEndpointInput,
 } from "./endpoint.ts";
 export * from "./endpoint-selection.ts";
+export * from "./engine-identity.ts";
+export { ToolingEnvironment } from "./environment-input.ts";
 export * from "./environment-value.ts";
+export * from "./event-plan.ts";
 export * from "./execution-site.ts";
 export * from "./file-sync.ts";
 export * from "./file-sync-engine.ts";
 export * from "./file-sync-policy.ts";
+export * from "./host-change.ts";
 export * from "./host-events.ts";
 export * from "./host-maintenance.ts";
 export * from "./host-proxy.ts";
@@ -129,7 +134,7 @@ export {
 } from "./hostname.ts";
 export * from "./image-reference.ts";
 export * from "./json-schema.ts";
-export * from "./json-schema-editor.ts";
+export { getEditorJsonSchema } from "./json-schema-editor.ts";
 export * from "./keymap.ts";
 export * from "./keymap-conflict.ts";
 export * from "./landofile.ts";
@@ -161,8 +166,8 @@ export * from "./plugin.ts";
 export * from "./plugin-doctor.ts";
 export * from "./plugin-trust.ts";
 export * from "./primitives.ts";
+export * from "./privilege.ts";
 export * from "./prompt.ts";
-export * from "./provider-setup.ts";
 export * from "./proxy.ts";
 export * from "./recipe.ts";
 export * from "./recipe-decompose.ts";
@@ -180,6 +185,8 @@ export * from "./resource-ownership.ts";
 export { RouteFilter, RouteFilterKind } from "./route-filter.ts";
 export * from "./schedule.ts";
 export * from "./service-connection.ts";
+export * from "./service-data-version.ts";
+export * from "./service-data-version-evidence.ts";
 export * from "./service-dependency.ts";
 export * from "./service-feature-validation.ts";
 export * from "./service-info.ts";
@@ -197,6 +204,7 @@ export * from "./template.ts";
 export * from "./tool-manifest.ts";
 export * from "./tooling-input.ts";
 export * from "./tooling-run-summary.ts";
+export * from "./trust-store.ts";
 export * from "./tunnel.ts";
 export * from "./update-manifest.ts";
 export * from "./validation-issue.ts";

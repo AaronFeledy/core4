@@ -2,7 +2,7 @@ import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { GlobalAppError } from "@lando/sdk/errors";
 import { type AppPlan, type ServiceConfig, ServicePlan, isActiveRunStatus } from "@lando/sdk/schema";
 import { GlobalAppService, RouterService, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { Effect, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
 
 import {
   activeGlobalPolicyChange,
@@ -13,7 +13,7 @@ import {
 import { commitGlobalPolicy, prepareGlobalPolicy } from "../global-app/enablement.ts";
 import { GlobalPolicyReconciliationError } from "../global-app/errors.ts";
 import { withGlobalMutation } from "../global-app/mutation.ts";
-import { globalCreateProviderId, resolveGlobalPlacement } from "../global-app/placement.ts";
+import { resolveGlobalPlacement, selectGlobalCreateProvider } from "../global-app/placement.ts";
 import { prepareGlobalConfiguration } from "../global-app/preparation.ts";
 import {
   GlobalReconciliationPending,
@@ -29,11 +29,13 @@ import {
   assertGlobalResolution,
   projectEffectiveGlobalResolution,
 } from "../global-app/resolution.ts";
+import { requireOwningEngine } from "../providers/app-placement.ts";
 import { runtimeOnline } from "../providers/runtime-observation.ts";
 import { withReadOnlyLandofile } from "../services/landofile-live.ts";
 import { unavailableRouterReason } from "../subsystems/proxy/api.ts";
 import { readGlobalConsumerReservations } from "./global-consumer-lease.ts";
 import {
+  GlobalConsumerImpactSchema,
   GlobalConsumerProtectionError,
   GlobalConsumerSchema,
   readGlobalConsumerImpact,
@@ -60,6 +62,7 @@ export const GlobalPolicyImpactSchema = Schema.Struct({
   routes: Schema.Array(Schema.Struct({ service: Schema.String, hostname: Schema.String })),
   volumes: Schema.Literal("retained"),
   uncertainties: Schema.Array(Schema.String),
+  appliedStateIssues: GlobalConsumerImpactSchema.fields.appliedStateIssues.pipe(Schema.optionalKey),
   validationErrors: Schema.Array(Schema.String),
 });
 
@@ -103,7 +106,7 @@ const dependencyBlockers = (
   for (const [id, service] of Object.entries(authored ?? {})) {
     if (selected.has(id) || enabled.get(id) === false) continue;
     if (
-      service.dependsOn?.some(
+      service.depends_on?.some(
         (dependency) => dependency.required !== false && selected.has(dependency.service),
       )
     )
@@ -157,13 +160,7 @@ const changePolicy = Effect.fn("GlobalPolicy.change")(function* (
   const previousReceiptResult = yield* Effect.result(readGlobalReconciliation());
   const previousReceipt =
     previousReceiptResult._tag === "Success" ? previousReceiptResult.success : { pending: [] };
-  const runtime = yield* Effect.result(
-    Effect.gen(function* () {
-      const registry = yield* RuntimeProviderRegistry;
-      const providerId = yield* globalCreateProviderId();
-      return { providerId, provider: yield* registry.select(providerId) };
-    }),
-  );
+  const runtime = yield* Effect.result(selectGlobalCreateProvider());
   const preparation = yield* prepareGlobalConfiguration(
     runtime._tag === "Success"
       ? {
@@ -298,31 +295,36 @@ const changePolicy = Effect.fn("GlobalPolicy.change")(function* (
           ];
     }),
   ];
-  const observedApplied =
-    operation !== "enable" && applied !== undefined
-      ? yield* Effect.result(
-          Effect.gen(function* () {
-            const registry = yield* RuntimeProviderRegistry;
-            const provider = yield* registry.select(applied.provider);
-            if (!(yield* runtimeOnline(provider))) return undefined;
-            const observations = yield* provider.list({ app: applied.id, includeUnplanned: true });
-            const active = new Set(
-              observations
-                .filter(
-                  (service) =>
-                    service.appRoot === applied.root &&
-                    service.providerId === applied.provider &&
-                    isActiveRunStatus(service.status),
-                )
-                .map((service) => String(service.service)),
-            );
-            return {
-              ...applied,
-              services: Object.fromEntries(Object.entries(applied.services).filter(([id]) => active.has(id))),
-            };
-          }),
-        )
-      : undefined;
+  const observedApplied = yield* Effect.gen(function* () {
+    if (operation === "enable" || applied === undefined) return undefined;
+    const selected = yield* Effect.result(
+      Effect.flatMap(RuntimeProviderRegistry, (registry) => registry.select(applied.provider)),
+    );
+    if (Result.isFailure(selected)) return selected;
+    const provider = selected.success;
+    // A placement refusal is fatal, unlike an unavailable observation.
+    yield* requireOwningEngine(provider, "global", [applied]);
+    return yield* Effect.result(
+      Effect.gen(function* () {
+        if (!(yield* runtimeOnline(provider))) return undefined;
+        const observations = yield* provider.list({ app: applied.id, includeUnplanned: true });
+        const active = new Set(
+          observations
+            .filter(
+              (service) =>
+                service.appRoot === applied.root &&
+                service.providerId === applied.provider &&
+                isActiveRunStatus(service.status),
+            )
+            .map((service) => String(service.service)),
+        );
+        return {
+          ...applied,
+          services: Object.fromEntries(Object.entries(applied.services).filter(([id]) => active.has(id))),
+        };
+      }),
+    );
+  });
   const blockers =
     operation === "enable"
       ? []
@@ -355,7 +357,7 @@ const changePolicy = Effect.fn("GlobalPolicy.change")(function* (
   const activationEpoch = yield* globalActivationEpoch;
   const consumerImpact =
     operation === "enable"
-      ? { consumers: [], uncertainties: [] }
+      ? { consumers: [], uncertainties: [], appliedStateIssues: [] }
       : yield* readGlobalConsumerImpact({
           selectedIds: ids,
           ...(placement._tag === "Success"
@@ -389,6 +391,9 @@ const changePolicy = Effect.fn("GlobalPolicy.change")(function* (
       .filter((route) => selected.has(String(route.service)))
       .map((route) => ({ service: String(route.service), hostname: route.hostname })),
     volumes: "retained",
+    ...(consumerImpact.appliedStateIssues.length === 0
+      ? {}
+      : { appliedStateIssues: consumerImpact.appliedStateIssues }),
     uncertainties: [
       ...supersessionUncertainties,
       ...reserved,
@@ -466,7 +471,11 @@ const changePolicy = Effect.fn("GlobalPolicy.change")(function* (
             : "Running application dependencies could not be verified; policy was left unchanged.",
         consumers: consumerImpact.consumers,
         uncertainties: consumerImpact.uncertainties,
+        ...(consumerImpact.appliedStateIssues.length === 0
+          ? {}
+          : { appliedStateIssues: consumerImpact.appliedStateIssues }),
         remediation:
+          consumerImpact.appliedStateIssues[0]?.remediation ??
           "Stop or reconfigure the named applications and restore any unreadable evidence, then retry. Use --allow-disruption only when you intend to continue despite these consumers or uncertainties; the acknowledgement applies to this invocation.",
       }),
     );

@@ -1,6 +1,6 @@
 import { routerEnabled } from "@lando/engine/config/router-config";
 import { resolveAppliedStateTarget } from "@lando/engine/operations/applied-state-target";
-import { observedAppPlan } from "@lando/engine/providers/app-placement";
+import { observedAppPlan, requireOwningEngine } from "@lando/engine/providers/app-placement";
 import { type HostProxyOpenerError, canOpenHost, openUrl } from "@lando/engine/services/host-opener";
 import { RedactionService } from "@lando/redaction/service";
 import type { InfoAppError } from "@lando/sdk/app";
@@ -26,6 +26,7 @@ import { CliInvocation } from "../../runtime/invocation-context";
 import { type ResolvedAppTarget, loadUserLandofile } from "../app-resolution";
 import { isEnvelopeResultFormat } from "../format-flags";
 import type { RenderContext } from "../renderer-boundary";
+import { commandResultFormat } from "../spec/input-coercion";
 import { appendTerminalQr } from "../terminal-qr";
 import { collectOpenConnections } from "./open-connections";
 import { OpenTargetSchema, resolveOpenTargets } from "./open-targets";
@@ -72,7 +73,6 @@ interface OpenFlags {
   readonly all?: boolean;
   readonly print?: boolean;
   readonly qr?: boolean;
-  readonly format?: string;
 }
 
 const flagsFromInput = (input: unknown): OpenFlags =>
@@ -86,7 +86,7 @@ export const openOptionsFromInput = (input: unknown): OpenAppOptions => {
     ...(flags.all === undefined ? {} : { all: flags.all }),
     ...(flags.print === undefined ? {} : { print: flags.print }),
     ...(flags.qr === true ? { qr: true } : {}),
-    json: isEnvelopeResultFormat(flags.format),
+    json: isEnvelopeResultFormat(commandResultFormat(input)),
   };
 };
 
@@ -228,7 +228,9 @@ export const openApp = Effect.fn("OpenApp.open")(function* (
       })),
   );
 
-  const connections = yield* collectOpenConnections(plan, options);
+  const provider = yield* registry.select(plan);
+  yield* requireOwningEngine(provider, "user", [plan]);
+  const connections = yield* collectOpenConnections(plan, options, provider);
   return yield* openForPlan(plan, options, connections);
 });
 

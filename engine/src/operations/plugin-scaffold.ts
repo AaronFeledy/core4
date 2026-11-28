@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { PluginManifest } from "@lando/sdk/schema";
 import { Schema } from "effect";
+import effectPackage from "effect/package.json";
 
 export const PLUGIN_NEW_TEMPLATE_IDS = [
   "service-type",
@@ -97,7 +98,7 @@ const renderPackageJson = (input: PluginScaffoldInput): string => {
       landoPlugin: manifest,
       dependencies: {
         "@lando/sdk": "^4.0.0",
-        effect: "4.1.4",
+        effect: effectPackage.version,
       },
       devDependencies: {
         "@types/bun": "^1.4.0",
@@ -155,7 +156,7 @@ const renderIndexTs = (input: PluginScaffoldInput): string => {
 };
 
 const renderConfigTs = (): string =>
-  `import { Effect, Schema } from "effect";\n\nexport const Config = Schema.Struct({\n  enabled: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.sync(() => true))),\n});\n\nexport type Config = typeof Config.Type;\n`;
+  `import { withDefaultKey } from "@lando/sdk/schema";\nimport { Schema } from "effect";\n\nexport const Config = Schema.Struct({\n  enabled: Schema.Boolean.pipe(withDefaultKey(true, { description: "Enable the plugin feature." })),\n});\n\nexport type Config = typeof Config.Type;\n`;
 
 const renderServiceTs = (name: string): string =>
   `import { Context, Effect, Layer } from "effect";

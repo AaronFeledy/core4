@@ -70,8 +70,10 @@ import type {
   SecretNotFoundError,
   SecretReferenceInvalidError,
   SecretStoreUnavailableError,
+  ServiceDataVersionError,
   ServiceNotFoundError,
   ServiceNotReadyError,
+  ServiceRestorePointError,
   ShellExecError,
   ShellScriptOutsideRootError,
   SshAgentTransportError,
@@ -129,6 +131,7 @@ export type {
   InfoAppAgentEnv,
   InfoAppHostProxy,
   InfoAppResult,
+  InfoAppliedStateIssue,
   LandofileEventsOutcome,
   RebuildAppResult,
   RestartAppResult,
@@ -176,7 +179,7 @@ import type {
 import type { UserLandofileError } from "../services/landofile.ts";
 import type { AppPlannerError, BuildAppError, BuildError } from "../services/planner.ts";
 import type { LogChunk, ProviderError, ProviderSelectionError } from "../services/provider.ts";
-import type { ScratchAcquireInput, ScratchHandle } from "../services/scratch.ts";
+import type { ScratchAcquireInput, ScratchAppService, ScratchHandle } from "../services/scratch.ts";
 
 /**
  * The union of every Effect service tag a fully-bootstrapped app-tier Lando
@@ -229,6 +232,8 @@ export type AppSelector =
   | { readonly cwd: AbsolutePath };
 
 export interface StartAppOptions {
+  /** Skip physical database restore points before in-place upgrades. */
+  readonly noSnapshot?: boolean;
   readonly reconcile?: boolean;
   readonly signal?: AbortSignal;
   /**
@@ -255,6 +260,8 @@ export type StartAppError =
   | CaError
   | FileSystemError
   | ServiceNotReadyError
+  | ServiceDataVersionError
+  | ServiceRestorePointError
   | UserLandofileError
   | AppPlannerError
   | ProviderSelectionError
@@ -290,10 +297,17 @@ export type StartAppError =
   | StateStoreError
   | VolumeOperationError;
 
-// biome-ignore lint/complexity/noBannedTypes: stop has no extra options beyond start today.
-export type StopAppOptions = {};
+export interface StopAppOptions {
+  /**
+   * Stop only these planned services. Unknown or empty names fail with `ServiceNotFoundError`;
+   * an omitted or empty list stops the whole app.
+   */
+  readonly services?: ReadonlyArray<ServiceName>;
+}
 
 export type StopAppError =
+  | AppPlacementError
+  | ProxyApplyError
   | ProxyError
   | Lando3LandofileDetected
   | LandofileDialectMixError
@@ -327,6 +341,8 @@ export type StopAppError =
   | VolumeOperationError;
 
 export interface RestartAppOptions {
+  /** Skip physical database restore points before in-place upgrades. */
+  readonly noSnapshot?: boolean;
   readonly reconcile?: boolean;
   readonly signal?: AbortSignal;
   /** Restart only these planned services. Unknown names fail with `ServiceNotFoundError`. */
@@ -336,6 +352,8 @@ export interface RestartAppOptions {
 export type RestartAppError = StartAppError | AppResolveError | ProviderError;
 
 export interface RebuildAppOptions {
+  /** Skip physical database restore points before in-place upgrades. */
+  readonly noSnapshot?: boolean;
   readonly services?: ReadonlyArray<ServiceName>;
   readonly signal?: AbortSignal;
 }
@@ -372,6 +390,7 @@ export type InfoLogSource = ServiceInfoLogSource;
 export type InfoAppService = ServiceInfo;
 
 export type InfoAppError =
+  | AppPlacementError
   | StateStoreError
   | AppResolveError
   | UserLandofileError
@@ -392,6 +411,7 @@ export interface ExecAppOptions {
 }
 
 export type ExecAppError =
+  | AppPlacementError
   | UserLandofileError
   | AppPlannerError
   | ProviderSelectionError
@@ -414,6 +434,7 @@ export interface ToolingOptions {
 }
 
 export type ToolingError =
+  | AppPlacementError
   | CommandAliasConflictError
   | UserLandofileError
   | AppPlannerError
@@ -441,6 +462,7 @@ export interface LogsAppOptions {
 }
 
 export type LogsAppError =
+  | AppPlacementError
   | StateStoreError
   | AppResolveError
   | Lando3LandofileDetected
@@ -641,5 +663,5 @@ export interface LandoRuntime {
   ) => Effect.Effect<ScratchHandle, ScratchAcquireError, Scope.Scope>;
   readonly run: <A, E, R>(
     program: Effect.Effect<A, E, R>,
-  ) => Effect.Effect<A, E, Exclude<R, LandoRuntimeServices>>;
+  ) => Effect.Effect<A, E, Exclude<R, LandoRuntimeServices | ScratchAppService>>;
 }

@@ -453,6 +453,8 @@ describe("SDK plan-carrying error channels", () => {
         | import("@lando/sdk/errors").CaError
         | import("@lando/sdk/services").FileSystemError
         | ServiceNotReadyError
+        | import("@lando/sdk/errors").ServiceDataVersionError
+        | import("@lando/sdk/errors").ServiceRestorePointError
         | DebuggerHostUnavailableError
         | import("@lando/sdk/errors").AppPlacementError
         | import("@lando/sdk/errors").AppResolveError
@@ -463,7 +465,15 @@ describe("SDK plan-carrying error channels", () => {
   });
 
   test("StopAppError retains its pre-refactor members", () => {
-    assertType<Equal<StopAppError, LegacyStopAppError | import("@lando/sdk/errors").ProxyError>>(true);
+    assertType<
+      Equal<
+        StopAppError,
+        | LegacyStopAppError
+        | import("@lando/sdk/errors").AppPlacementError
+        | import("@lando/sdk/errors").ProxyError
+        | import("@lando/sdk/errors").ProxyApplyError
+      >
+    >(true);
     expect(true).toBe(true);
   });
 
@@ -472,6 +482,7 @@ describe("SDK plan-carrying error channels", () => {
       Equal<
         InfoAppError,
         | LegacyInfoAppError
+        | import("@lando/sdk/errors").AppPlacementError
         | import("@lando/sdk/errors").AppResolveError
         | import("@lando/sdk/errors").StateStoreError
       >
@@ -480,12 +491,12 @@ describe("SDK plan-carrying error channels", () => {
   });
 
   test("ExecAppError retains its pre-refactor members", () => {
-    assertType<Equal<ExecAppError, LegacyExecAppError>>(true);
+    assertType<Equal<ExecAppError, LegacyExecAppError | import("@lando/sdk/errors").AppPlacementError>>(true);
     expect(true).toBe(true);
   });
 
   test("ToolingError retains its pre-refactor members", () => {
-    assertType<Equal<ToolingError, LegacyToolingError>>(true);
+    assertType<Equal<ToolingError, LegacyToolingError | import("@lando/sdk/errors").AppPlacementError>>(true);
     expect(true).toBe(true);
   });
 
@@ -494,6 +505,7 @@ describe("SDK plan-carrying error channels", () => {
       Equal<
         LogsAppError,
         | LegacyLogsAppError
+        | import("@lando/sdk/errors").AppPlacementError
         | import("@lando/sdk/errors").AppResolveError
         | import("@lando/sdk/errors").StateStoreError
       >

@@ -13,9 +13,8 @@ import type {
   EventStepPlan,
   LandofileEventName,
   LandofileEventsOutcome,
-  ServiceRunStatus,
 } from "@lando/sdk/schema";
-import { LANDO_HOST_EVENT_ENV, ServiceName, isIdleRunStatus } from "@lando/sdk/schema";
+import { LANDO_HOST_EVENT_ENV, ServiceName, isDownRunStatus } from "@lando/sdk/schema";
 // allow: SIZE_OK - the lifecycle bracket owns admission, execution, and failure compensation as one scoped coordinator.
 import {
   EnvironmentValueResolver,
@@ -23,21 +22,25 @@ import {
   type LandoEvent,
   ProcessRunner,
   RuntimeProviderRegistry,
+  type RuntimeProviderShape,
   ShellRunner,
 } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Option } from "effect";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
 import { invocationAuthorityForPlan, sitesUnder } from "../planner/invocation-authority.ts";
+import { admitRecordedApp, planAppKind } from "../providers/app-placement.ts";
 import { EventCommandExecutor } from "../services/event-command-executor.ts";
 import { registerPlanRedaction } from "../services/plan-redaction.ts";
 import { type EventRuntimeError, isEventRuntimeError } from "../tooling/event-errors.ts";
 import { EventStepCompileError, compileEventStepProgram } from "../tooling/step-compiler.ts";
 import type { ToolingCommandStepLeaf } from "../tooling/step-program.ts";
 import { runToolingStepProgram } from "../tooling/step-runner.ts";
-import { runCanonicalCommand, withinEventInvocation } from "./event-invocation.ts";
+import { EventInvocationSignal, runCanonicalCommand, withinEventInvocation } from "./event-invocation.ts";
+import { eventStepFailure } from "./event-step-failure.ts";
 import { eventStepFile, eventStepLabel } from "./event-step-identity.ts";
 import { type EventRedactionSources, makeEventStepRunners } from "./event-step-runtime.ts";
+import { resolveInvocationServiceUrls } from "./invocation-service-urls.ts";
 
 interface EventRedactor {
   readonly redactString: (value: string) => string;
@@ -66,20 +69,14 @@ const eventError = (
       ? { index: error.authoredIndex, kind: error.kind }
       : { index: sourceIndex, kind: authoredStepKind(step) };
   const failure = error instanceof EventStepCompileError ? error.cause : error;
-  const label = eventStepLabel(
-    event,
-    error instanceof EventStepCompileError ? error.source : source,
-    identity.index,
+  const stepSource = error instanceof EventStepCompileError ? error.source : source;
+  // Failures that reach this point happened outside a step's process: compiling the program or
+  // evaluating a predicate or selector. None of them has an exit code.
+  return eventStepFailure(
+    { event, label: eventStepLabel(event, stepSource, identity.index), ...identity },
+    failure,
+    redactor,
   );
-  return new LandofileEventStepFailedError({
-    message: `Event ${label} failed.`,
-    event,
-    index: identity.index,
-    kind: identity.kind,
-    exitCode: 1,
-    outputTail: redactor.redactString(failure instanceof Error ? failure.message : String(failure)),
-    remediation: `Fix ${label}, then rerun the lifecycle command.`,
-  });
 };
 
 const publishInfo = Effect.fnUntraced(function* (body: string) {
@@ -97,14 +94,11 @@ const hostStepService = (step: EventStep, primary: string | undefined): string |
   return primary;
 };
 
-/** A paused or departing container cannot run a step, so the step is skipped rather than failed. */
-const isStoppedStatus = (status: ServiceRunStatus | undefined): boolean =>
-  status !== undefined && (status === "paused" || status === "removing" || isIdleRunStatus(status));
-
-const inspectHostContainer = Effect.fnUntraced(function* (plan: AppPlan, service: string) {
-  const registry = yield* Effect.serviceOption(RuntimeProviderRegistry);
-  if (Option.isNone(registry)) return undefined;
-  const provider = yield* registry.value.select(plan);
+const inspectHostContainer = Effect.fnUntraced(function* (
+  plan: AppPlan,
+  service: string,
+  provider: RuntimeProviderShape,
+) {
   return yield* provider.inspect({ app: plan.id, service: ServiceName.make(service), plan }).pipe(
     Effect.map((info) => info.status),
     Effect.catch((error) =>
@@ -122,6 +116,16 @@ const resolveCompiledSteps = Effect.fnUntraced(function* (
 ) {
   const compiled = plan.events?.[event] ?? [];
   const primary = Object.entries(plan.services).find(([, service]) => service.primary === true)?.[0];
+  // A different engine's silence is not evidence that a service is down.
+  const provider = yield* Effect.cached(
+    Effect.gen(function* () {
+      const registry = yield* Effect.serviceOption(RuntimeProviderRegistry);
+      if (Option.isNone(registry)) return undefined;
+      const applied = yield* registry.value.readAppliedPlanStrict(plan);
+      const selected = yield* registry.value.select(plan);
+      return yield* admitRecordedApp(selected, planAppKind(plan), [applied]);
+    }),
+  );
   const resolved: EventStepPlan[] = [];
   for (const entry of compiled) {
     if (entry.status !== "active") {
@@ -138,12 +142,16 @@ const resolveCompiledSteps = Effect.fnUntraced(function* (
       resolved.push(entry);
       continue;
     }
-    const status = yield* inspectHostContainer(plan, service).pipe(
+    const status = yield* Effect.gen(function* () {
+      const selected = yield* provider;
+      return selected === undefined ? undefined : yield* inspectHostContainer(plan, service, selected);
+    }).pipe(
       mapFailures((error) =>
         eventError(error, event, entry.step, context.redactor, entry.source, entry.sourceIndex),
       ),
     );
-    if (isStoppedStatus(status)) {
+    // A down container cannot run a step, so the step is skipped rather than failed.
+    if (status !== undefined && isDownRunStatus(status)) {
       if (scopedGuard && entry.source !== "host") {
         yield* publishInfo(
           `Skipped events.${event}[${entry.sourceIndex}]: service ${service} is not running.`,
@@ -164,7 +172,9 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
   plan: AppPlan,
   event: LandofileEventName,
   payload?: ExpressionContext["event"],
+  requestSignal?: AbortSignal,
 ): Effect.fn.Return<void, EventRuntimeError> {
+  const signal = requestSignal ?? (yield* EventInvocationSignal);
   const redactionOption = yield* Effect.serviceOption(RedactionService);
   const planValues = yield* registerPlanRedaction(plan);
   const inspectRedactor = Option.isSome(redactionOption)
@@ -207,7 +217,6 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
             event,
             index: first.sourceIndex,
             kind: authoredStepKind(first.step),
-            exitCode: 1,
             outputTail: "",
             remediation: "Run the lifecycle command with the app bootstrap layer.",
           }),
@@ -300,6 +309,7 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
         makeEventStepRunners({
           plan,
           event,
+          ...(signal === undefined ? {} : { signal }),
           events: eventsOption.value,
           privateFileAccess: privateFileAccess.value,
           environmentResolver,
@@ -307,8 +317,16 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
           ...(Option.isSome(shellRunner) ? { hostRunner: shellRunner.value } : {}),
           redactor,
           redactorFor,
-          runCanonical: (leaf, redactionTokens) => runCanonicalCommand(plan, leaf, redactionTokens),
+          runCanonical: (leaf, redactionTokens) => runCanonicalCommand(plan, leaf, redactionTokens, signal),
         }),
+        // Event steps have no defaults expansion, so a site's authored path is its effective path.
+        (sites) =>
+          resolveInvocationServiceUrls({
+            plan,
+            tool: event,
+            sites,
+            effectivePath: (site) => site.source.path,
+          }),
       ).pipe(mapFailureErrors((error) => eventError(error, event, first.step, redactor, first.source)));
     }),
   );

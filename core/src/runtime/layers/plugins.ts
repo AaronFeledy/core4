@@ -8,10 +8,10 @@ import { Context, Layer } from "effect";
 import * as BuiltInCommandCatalogLayer from "../../cli/built-in-command-catalog-live.ts";
 import { type MinimalBootstrapLayerInputs, minimalBootstrapLayerFor } from "./minimal.ts";
 
-export const makePluginsBootstrapBaseLayer = (inputs: MinimalBootstrapLayerInputs) => {
+export const makePluginsBootstrapBaseLayer = <R>(inputs: MinimalBootstrapLayerInputs<R>) => {
   const minimalRuntimeGraph = minimalBootstrapLayerFor(inputs);
   const minimalRuntimeLayer = Layer.suspend(() => minimalRuntimeGraph);
-  const contributionGraphLayer = PluginContributionGraphLayer.PluginContributionGraph.layer(
+  const contributionGraphLayer = PluginContributionGraphLayer.PluginContributionGraph.layer<R>(
     {
       layers: inputs.pluginLayers,
       manifests: inputs.pluginManifests,

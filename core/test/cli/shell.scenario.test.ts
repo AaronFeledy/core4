@@ -32,8 +32,8 @@ import * as DeprecationServiceLayer from "@lando/engine/deprecation/service";
 import { outputRegisteredTestProvider } from "@lando/engine/testing/output-provider";
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { type Context, DateTime, Effect, Layer, Redacted, Stream } from "effect";
+import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { Cause, type Context, DateTime, Effect, Exit, Layer, Redacted, Stream } from "effect";
 import { resolveBuiltInCommand } from "../../src/cli/built-in-command-registry.ts";
 import { appShellSpec } from "../../src/cli/command-specs/app/shell.ts";
 import { DEFAULT_SERVICE_LOGIN_SHELL, SESSION_NO_HISTORY_ENV } from "../../src/cli/service-login-shell.ts";
@@ -136,8 +136,6 @@ const fakeProvider = (overrides: Partial<RuntimeProviderShape> = {}): RuntimePro
     removeArtifact: () => Effect.succeed({ kind: "absent" as const }),
     listArtifacts: () => Effect.succeed([]),
     apply: () => Effect.succeed({ changed: false }),
-    start: () => Effect.void,
-    stop: () => Effect.void,
     restart: () => Effect.void,
     waitForExit: () => Effect.succeed({ exitCode: 0 }),
     exec: () => Effect.die("not used"),
@@ -189,10 +187,7 @@ const layer = (
     Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(currentTestPlan(plan)) })),
     Layer.succeed(
       RuntimeProviderRegistry,
-      RuntimeProviderRegistry.of({
-        resolveAppliedPlan: () => Effect.succeed(undefined),
-        resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-        appliedPlansFor: () => Effect.succeed([]),
+      makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
         capabilities: Effect.succeed(capabilities),
         select: () => Effect.succeed(outputRegisteredTestProvider(provider, plan)),
@@ -223,10 +218,7 @@ const layerWithPlan = (appPlan: AppPlan, provider: RuntimeProviderShape) =>
     Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(currentTestPlan(appPlan)) })),
     Layer.succeed(
       RuntimeProviderRegistry,
-      RuntimeProviderRegistry.of({
-        resolveAppliedPlan: () => Effect.succeed(undefined),
-        resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-        appliedPlansFor: () => Effect.succeed([]),
+      makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
         capabilities: Effect.succeed(capabilities),
         select: () => Effect.succeed(outputRegisteredTestProvider(provider, appPlan)),
@@ -303,6 +295,64 @@ describe("shellApp — shell modes", () => {
     expect(calls).toEqual([
       { service: "web", command: DEFAULT_SERVICE_LOGIN_SHELL, tty: true, stdin: "inherit" },
     ]);
+  });
+
+  test("service mode refuses an app recorded on another engine before exec", async () => {
+    const observed: string[] = [];
+    const engine = (host: string) => ({ fingerprint: host, endpoint: `unix:///${host}/podman.sock` });
+    const provider = fakeProvider({
+      engineIdentity: engine("second"),
+      execStream: () => {
+        observed.push("execStream");
+        return Effect.die("A foreign engine must not run a shell.") as never;
+      },
+    });
+    const recorded = { ...currentTestPlan(plan), engineIdentity: engine("first") };
+    const registry = makeTestRuntimeProviderRegistry({
+      list: Effect.succeed([providerId]),
+      capabilities: Effect.succeed(capabilities),
+      readAppliedPlanStrict: () => Effect.succeed(recorded),
+      select: () => Effect.succeed(outputRegisteredTestProvider(provider, plan)),
+    });
+
+    const error = await Effect.runPromise(
+      Effect.flip(
+        shellApp({
+          service: "web",
+          io: { writeStdout: () => {}, writeStderr: () => {} },
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(PathsService, makeLandoPaths({ userDataRoot: "/tmp/shell-configured-data" })),
+              Layer.succeed(
+                LandofileService,
+                LandofileService.of({
+                  discover: Effect.succeed(literalLandofile({ name: "shell-scenario" }, plan.root)),
+                }),
+              ),
+              Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(currentTestPlan(plan)) })),
+              Layer.succeed(RuntimeProviderRegistry, registry),
+              shellRunnerLayer(),
+              Layer.succeed(
+                SecretStore,
+                SecretStore.of({
+                  id: "test",
+                  get: () => Effect.die("secret not expected"),
+                  has: () => Effect.succeed(false),
+                  list: Effect.succeed([]),
+                }),
+              ),
+              emptyConfigServiceLayer,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(error._tag).toBe("AppPlacementError");
+    expect(error.message).toContain("unix:///first/podman.sock");
+    expect(error.remediation).toContain("lando destroy --provider=lando --yes");
+    expect(observed).toEqual([]);
   });
 
   test("service mode respects an explicit shell override", async () => {
@@ -663,6 +713,62 @@ describe("shellApp — shell modes", () => {
 
     expect(raw).toBe(false);
   });
+
+  test.each([false, true])(
+    "service shell flushes held output before provider release on output-only EOF, aborted=%s",
+    async (aborted) => {
+      const controller = new AbortController();
+      const rawModes: boolean[] = [];
+      const stdout: number[] = [];
+      const payload = new TextEncoder().encode("held-prefix");
+      let outputAtRelease: readonly number[] | undefined;
+      const provider = fakeProvider({
+        readAppEnvironment: () => Effect.succeed([Redacted.make("held-prefix-of-secret")]),
+        execStream: () =>
+          Stream.fromEffect(
+            Effect.gen(function* () {
+              yield* Effect.addFinalizer(() =>
+                Effect.sync(() => {
+                  outputAtRelease = [...stdout];
+                }),
+              );
+              if (aborted) controller.abort();
+              return { kind: "stdout" as const, chunk: payload };
+            }),
+          ),
+      });
+
+      const exit = await Effect.runPromiseExit(
+        shellApp({
+          service: "web",
+          signal: controller.signal,
+          io: {
+            writeStdout: (chunk) =>
+              stdout.push(...(typeof chunk === "string" ? new TextEncoder().encode(chunk) : chunk)),
+            writeStderr: () => {},
+            stdin: (async function* () {})(),
+            stdinIsTTY: () => true,
+            setStdinRawMode: (raw) => {
+              rawModes.push(raw);
+            },
+          },
+        }).pipe(
+          Effect.provide(layer(undefined, provider)),
+          Effect.provideService(RedactionService, makeRedactionService()),
+        ),
+      );
+
+      if (Exit.isSuccess(exit)) throw new TypeError("service shell completed without an exit");
+      if (aborted) expect(Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+      else
+        expect(exit.cause.reasons.filter(Cause.isFailReason).map((reason) => reason.error)).toMatchObject([
+          { _tag: "ServiceExecError", service: "web" },
+        ]);
+      expect(rawModes).toEqual([true, false]);
+      expect(stdout).toEqual([...payload]);
+      expect(outputAtRelease).toEqual([...payload]);
+    },
+  );
 
   test("defaults to host mode (no --service) and routes through ShellRunner.interactive", async () => {
     const specs: ShellInteractiveSpec[] = [];

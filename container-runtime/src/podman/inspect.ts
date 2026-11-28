@@ -18,22 +18,18 @@ import { APP_ROOT_LABEL } from "../labels.ts";
 import { containerOwnershipLabels } from "../native-ownership.ts";
 import { serviceContainerName } from "../plan.ts";
 import { redactDetails, redactorFor, withApiReason } from "../redact.ts";
-import { runObservationFromInspectState } from "../run-observation.ts";
+import {
+  type EngineContainerState,
+  containerStartedAt,
+  runObservationFromInspectState,
+} from "../run-observation.ts";
 import { inspectContainerLabels } from "./bring-up-recreate.ts";
 import { mountObservationFromInspect } from "./inspect-mounts.ts";
 
 interface ContainerInspect {
   readonly Id?: string;
   readonly Image?: string;
-  readonly State?: {
-    readonly Health?: { readonly Status?: string };
-    readonly Running?: boolean;
-    readonly Paused?: boolean;
-    readonly Restarting?: boolean;
-    readonly Status?: string;
-    readonly StartedAt?: string;
-    readonly ExitCode?: number;
-  };
+  readonly State?: EngineContainerState;
   readonly NetworkSettings?: {
     readonly Ports?: Record<string, Array<{ readonly HostIp?: string; readonly HostPort?: string }> | null>;
   };
@@ -91,15 +87,6 @@ const request = (
   operation: string,
 ): Effect.Effect<EngineHttpResponse, ProviderError> =>
   deps.api.request === undefined ? Effect.fail(missingApi(deps.ctx, operation)) : deps.api.request(input);
-
-const lastStartedAt = (inspect: ContainerInspect): Date | undefined => {
-  const startedAt = inspect.State?.StartedAt;
-  if (startedAt === undefined || startedAt.length === 0 || startedAt.startsWith("0001-")) {
-    return undefined;
-  }
-  const parsed = DateTime.make(startedAt);
-  return Option.isNone(parsed) ? undefined : DateTime.toDate(parsed.value);
-};
 
 export const inspect = Effect.fn("RuntimeProvider.inspect")(function* (
   plan: AppPlan,
@@ -172,7 +159,7 @@ export const inspect = Effect.fn("RuntimeProvider.inspect")(function* (
     };
   }
   const run = runObservationFromInspectState(decoded.State);
-  const startedAt = lastStartedAt(decoded);
+  const startedAt = containerStartedAt(decoded.State);
   return {
     app: plan.id,
     appRoot: plan.root,
@@ -185,7 +172,7 @@ export const inspect = Effect.fn("RuntimeProvider.inspect")(function* (
       : {}),
     publications: publicationObservationFromInspect(decoded),
     mounts: mountObservationFromInspect(decoded),
-    ...(startedAt === undefined ? {} : { lastStartedAt: startedAt }),
+    ...(startedAt === undefined ? {} : { lastStartedAt: DateTime.toDate(startedAt) }),
     labels,
   };
 });

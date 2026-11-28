@@ -20,6 +20,7 @@ A plugin has a `package.json` with `name` and `version`, a manifest with `api: 4
 - Plugin entries SHOULD use ESM; Bun-loadable TypeScript and build outputs are accepted, and CommonJS is supported only through loader interop.
 - Plugins run with host permissions; there is no sandbox.
 - Plugins receive `LandoPluginContext`, never internal core objects.
+- App-scoped commands that load a user Landofile MUST use `UserAppResolver` from `@lando/sdk/services`, rather than raw `LandofileService.discover` (§7.1). They use the SDK planning and provider ports separately when they need them.
 - Contributions MAY return Effect Layers, plain values, or factories; the loader normalizes them to Layers.
 - Public contributions MUST be declared under `provides:`. Manifest validation, compatibility checks, and module containment occur before import.
 - Module top levels SHOULD remain cheap and side-effect-light. Lazy import limits execution timing but cannot detect arbitrary JavaScript side effects.
@@ -29,6 +30,8 @@ A plugin has a `package.json` with `name` and `version`, a manifest with `api: 4
 CLI discovery precedence, from earliest to latest, is bundled plugins, system plugins under the system plugin root, user plugins under the user data root, app-local `pluginDirs:`, explicit app-scoped `plugins:`, then experimental plugins when enabled. Later sources override earlier sources unless dependency constraints reject the result; `disablePlugins:` removes plugins before resolution.
 
 App-local plugins are trusted host code and do not receive a separate execution prompt. `pluginDirs:` are local-only. Explicit `plugins:` resolve during app materialization, install into an app-scoped store, and lock in `.lando.lock.yml` (§7.7.4). Routine startup MUST use the locked local copy and MUST NOT contact the source unless the lock changes, the cache is missing or corrupt, or the user explicitly updates it.
+
+An explicit source on a top-level native scratch fork selects the source app's local registry under the same policy as invoking a command inside that app (§21.4.1). The caller's app-local registry does not participate, even if the source is refused. This neither grants install trust nor authorizes retargeting a retained runtime.
 
 Library runtimes discover nothing by default and independently opt into bundled, system, user, and app sources (§16.4). Enabling all four produces CLI-equivalent discovery.
 
@@ -93,7 +96,7 @@ Command ids MUST be canonical and namespaced. Command descriptors carry no `name
 
 | Surface | Loaded by | Architectural rule |
 |---|---|---|
-| `providers` | Provider registry | Implements `RuntimeProvider` (§5). |
+| `providers` | Provider registry | Implements `RuntimeProvider` (§5). The contribution's required filesystem-only callbacks (`appliedPlans`, `appliedStateInventory`, `readAppliedPlanStrict`) are checked when the registry resolves it, not at plugin import (§5.3.1). |
 | `serviceTypes` | App planner | Resolves or declaratively defines service types (§6.11). |
 | `serviceFeatures` | Service planner | Mutates one service through published context. |
 | `appFeatures` | App planner | Mutates selected services through published context. |
@@ -170,6 +173,8 @@ Bundled stores:
 - Durable grant rotation MUST hold the per-reference lock across refresh and atomic grant/metadata replacement (§10.12.3). Files MUST be excluded from managed-file backups, journals, exports, and support bundles.
 - File-backed values are unencrypted. Doctor MUST state that owner-only storage protects against other local users and accidental disclosure, not the same user, root, or copied backups.
 
+The private database administrator seed at `<userDataRoot>/db-admin/key.v1` (§6.12.4, §12.4) is installation-private engine state for deriving managed catalog admin passwords. It is not a `SecretStore`, not addressable as `${secret:...}`, not part of `LandoPluginContext.secrets`, and MUST NOT be confused with the durable `lando` user-grant store or a future general writable/session secret store.
+
 ### 9.6 Plugin install and update
 
 `meta:plugin:add` (`lando plugin add`) accepts an npm registry spec only (`PluginSource` dispatch to Git, `file:`, and tarball sources is deferred, §9.1), acquires the npm package through the §12.8 source store (the registry MUST publish a usable `dist.integrity` or `dist.shasum`; a missing or mismatched value fails the `verify` operation before the package is staged, activated, or recorded, and the verified archive entry is copied into the plugin staging directory rather than extracted there), validates the manifest, checks dependencies and API compatibility, installs through the private Bun self-execution wrapper (`process.execPath` + `BUN_BE_BUN=1`, §2.1, §3.4, §8.2.4), and invalidates plugin and command caches. `meta:plugin:remove` (`lando plugin remove`) removes the selected user plugin and refreshes the same caches. A standalone host Bun installation MUST NOT be required. A failed `resolve`, `download`, `verify`, `extract`, trusted `postinstall`, or `remove` operation MUST surface as `PluginPackageOperationError` naming that operation, with `exitCode` present only when a package-manager child was observed to exit nonzero; acquisition downloads and extracts are not a `bun install`. A failed operation MUST stop before any later Lando activation, deletion, manifest, registry, cache, or trust mutation; it does not roll back side effects the Bun child already made, and explicit persistent trust grants are retained. Trusted postinstall streams through `Renderer` in human mode and collects in machine mode; `meta:plugin:remove` collects its child quietly in both modes. Neither inherits CLI stdin (§8.2.4).
@@ -200,7 +205,7 @@ App-declared plugins install only into their app-scoped store, use the same trus
 - App-scoped plugins load only from their lockfile-selected local copy.
 - One manifest-resolution pass per runtime, or per contribution generation in a retained MCP host (§10.14), selects plugins for discovery, the contribution graph, help, routing, MCP, and configuration validation, with ordinary discovery precedence, roots, app-local plugins, and disables. A later source replaces an earlier plugin with the same name. Across different plugins, the first command owner in precedence order keeps a command id and the shadowed declaration is reported as a diagnostic; a winner that later fails to load is never replaced by the shadowed command. A manifest that repeats a command id is invalid.
 - Plugin command identity, listing, routing, and MCP eligibility come from manifest command descriptors; CLI metadata listing and routing MUST NOT import plugin entry or command modules. MCP schema construction loads the implementations it exposes. There is no persisted plugin-command cache; bundled descriptors are also embedded at build time for level-`none` help (§12.1). Executable loaders stay lazy and keyed by canonical id; a declared command without a loader stays listed; declaration alone does not establish implementation availability, so the missing loader is reported when the command is used, its target help is requested, or MCP validates it.
-- Native top-level dispatch resolves a token that no built-in or tooling task owns (a plugin command id or one of its active aliases) through the graph, loads and validates its `ExecutableCommandSpec` (§8.3), and runs it under the declared `bootstrap` level. Event command steps MAY invoke the same lazy implementation. A command module that fails to load or validate fails only that command.
+- Native top-level dispatch resolves a token that no built-in or tooling task owns (a plugin command id or one of its active aliases) through the graph, loads and validates its `ExecutableCommandSpec` (§8.3), and runs it under the declared `bootstrap` level, routing its output through a live `StreamFrameSink` under §8.11.3 when the spec declares `streamingMode: "live"`. Event command steps MAY invoke the same lazy implementation and honor the same declaration. A command module that fails to load or validate fails only that command.
 - Each contribution module loads on first use. Config translators load only for explicit translation or the declared local-snapshot refresh phase (§7.4.2), never ordinary discovery/loading.
 - Layer results compose into the runtime; plain objects are wrapped as Layers.
 - A throwing module becomes `PluginLoadError`, marks that plugin unhealthy, and MUST NOT prevent unrelated plugins from loading. A command module that throws or fails validation fails only that command; the plugin's other commands stay available.
@@ -225,7 +230,7 @@ App-declared plugins install only into their app-scoped store, use the same trus
 
 ### 9.10 Plugin authoring toolkit
 
-Core provides `meta:plugin:test`, `meta:plugin:build`, `meta:plugin:link`, `meta:plugin:unlink`, and `meta:plugin:publish`. These are not contribution surfaces and have no default top-level aliases. New plugins start from the bundled `plugin` template (`lando create plugin`, §23), which replaces `meta:plugin:new`. Its variants cover service types, providers, tooling engines, template engines, route filters, config translators, recipes, and bare plugins, and MUST emit a buildable, testable, linkable plugin package.
+Core provides `meta:plugin:test`, `meta:plugin:build`, `meta:plugin:link`, `meta:plugin:unlink`, and `meta:plugin:publish`. These are not contribution surfaces and have no default top-level aliases. Until the bundled `plugin` template (`lando create plugin`, §23) ships, `meta:plugin:new` scaffolds standalone plugin packages. Their manifests MUST pin the exact Effect version Lando was built with, not `catalog:`. Plugin loading uses the host-owned Effect instance (§9.7). The bundled template will replace `meta:plugin:new`. Its variants cover service types, providers, tooling engines, template engines, route filters, config translators, recipes, and bare plugins, and MUST emit a buildable, testable, linkable plugin package.
 
 Authoring commands MUST route Bun work through the embedded Bun contract, MUST keep changes within the plugin store or selected source tree, MUST NOT mutate global config or app lifecycle, and MUST keep generated plugin top-level imports within cold-start policy. Link trust applies only to explicitly permitted authoring roots and MUST NOT trust registry extraction paths. Publishing MUST rebuild stale artifacts, test unless explicitly skipped, revalidate manifest and contained module paths, keep tokens out of argv, and support a non-publishing dry run.
 

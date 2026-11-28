@@ -6,6 +6,7 @@ import { collectObservedConnections, startedServices } from "@lando/engine/opera
 import { requireSelectableGlobalRouter } from "@lando/engine/operations/global-consumer-admission";
 import { installAndLoadGlobalPlan } from "@lando/engine/operations/global-install";
 import type { LoadGlobalPlanError } from "@lando/engine/operations/global-plan";
+import { withdrawGlobalRoutes } from "@lando/engine/operations/global-routes";
 import { applyGlobalServiceGroups } from "@lando/engine/operations/global-service-groups";
 import type {
   DebuggerHostUnavailableError,
@@ -25,7 +26,7 @@ import type {
   StateStoreError,
 } from "@lando/sdk/errors";
 import { PostGlobalRebuildEvent, PreGlobalRebuildEvent } from "@lando/sdk/events";
-import { StartedService } from "@lando/sdk/schema";
+import { StartAppResult, StartedService } from "@lando/sdk/schema";
 import {
   type AppPlanner,
   type BuildError,
@@ -39,6 +40,8 @@ import {
   type RuntimeProviderRegistry,
 } from "@lando/sdk/services";
 import { DateTime, Effect, Schema } from "effect";
+import { withGlobalRoutePublication } from "../global-app/activation-scope.ts";
+import { resolveGlobalPlacement } from "../global-app/placement.ts";
 import { selectPreparedProvider } from "../providers/prepared.ts";
 import { prepareDebuggerOverlay } from "../subsystems/start-overlay-registry.ts";
 import { globalAppRef, withGlobalLifecycleEvents } from "./global-common";
@@ -53,12 +56,17 @@ export const GlobalRebuildResultSchema = Schema.Struct({
   app: Schema.String,
   materialized: Schema.Boolean,
   servicesRebuilt: Schema.Array(StartedService),
+  credentialChanges: StartAppResult.fields.credentialChanges,
 });
 export type GlobalRebuildResult = typeof GlobalRebuildResultSchema.Type;
 
 export type GlobalRebuildError =
   | import("@lando/sdk/errors").RouteUrlBindingError
   | import("@lando/sdk/errors").CaError
+  | import("@lando/sdk/errors").AppResolveError
+  | import("@lando/sdk/errors").AppliedStateVersionError
+  | import("@lando/sdk/errors").NoProviderInstalledError
+  | import("@lando/sdk/errors").ProviderUnavailableError
   | import("@lando/sdk/services").FileSystemError
   | Effect.Error<ReturnType<typeof installAndLoadGlobalPlan>>
   | ServiceNotReadyError
@@ -101,7 +109,13 @@ export const globalRebuild = Effect.fn("GlobalRebuild.rebuild")(
 
     const services = Object.values(loaded.plan.services);
     if (services.length === 0) {
-      yield* revalidateAppliedGlobalRouterStartup(loaded.plan);
+      // No service can publish a route, so converge by withdrawing the definition, without router setup.
+      const verifyAdmission = yield* captureGlobalStartupAdmission();
+      const revalidateRouter = revalidateAppliedGlobalRouterStartup(loaded.plan);
+      yield* withGlobalRoutePublication(
+        Effect.andThen(verifyAdmission, withdrawGlobalRoutes(yield* RouterService, loaded.plan)),
+      ).pipe(Effect.tapError(() => Effect.asVoid(Effect.result(revalidateRouter))));
+      yield* revalidateRouter;
       return { app: loaded.plan.name, materialized: true, servicesRebuilt: [] };
     }
     yield* requireSelectableGlobalRouter(
@@ -110,12 +124,14 @@ export const globalRebuild = Effect.fn("GlobalRebuild.rebuild")(
     );
     const preparedOverlays = yield* prepareDebuggerOverlay(loaded.plan);
 
+    // Installation already checked the record's engine through `selectGlobalCreateProvider`.
+    const { plan: recordedGlobal } = yield* resolveGlobalPlacement();
     const provider = yield* selectPreparedProvider(loaded.plan);
     const events = yield* EventService;
     const builder = yield* BuildOrchestrator;
     const verifyAdmission = yield* captureGlobalStartupAdmission();
 
-    const { builtPlan, servicesRebuilt } = yield* withGlobalLifecycleEvents(
+    const { builtPlan, servicesRebuilt, credentialChanges } = yield* withGlobalLifecycleEvents(
       {
         pre: () =>
           events.publish(
@@ -139,9 +155,9 @@ export const globalRebuild = Effect.fn("GlobalRebuild.rebuild")(
       },
       Effect.gen(function* () {
         yield* verifyAdmission;
-        yield* provider.destroy(
+        yield* provider.bringDown(
           { app: loaded.plan.id, plan: loaded.plan },
-          { volumes: false, removeState: false },
+          { containers: "remove", volumes: false, removeState: false },
         );
 
         const applied = yield* applyGlobalServiceGroups(
@@ -149,6 +165,7 @@ export const globalRebuild = Effect.fn("GlobalRebuild.rebuild")(
           {
             provider,
             services,
+            ...(recordedGlobal === undefined ? {} : { volumeBaseline: recordedGlobal }),
             beforeApply: verifyAdmission,
             preparedOverlays,
             options: {
@@ -183,10 +200,15 @@ export const globalRebuild = Effect.fn("GlobalRebuild.rebuild")(
           applied.changes,
         );
 
-        return { builtPlan, servicesRebuilt };
+        return { builtPlan, servicesRebuilt, credentialChanges: applied.credentialChanges };
       }),
     );
-    return { app: builtPlan.name, materialized: true, servicesRebuilt };
+    return {
+      app: builtPlan.name,
+      materialized: true,
+      servicesRebuilt,
+      ...(credentialChanges === undefined ? {} : { credentialChanges }),
+    };
   },
   (effect, _options: GlobalRebuildOptions = {}) => withGlobalMutation(effect),
 );

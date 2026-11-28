@@ -11,6 +11,7 @@ export {
   type FailureOutcome,
   FailureRoleAnnotation,
   type ProjectedFailure,
+  annotateFailureContext,
   annotateFailureRole,
   commandFailureCause,
   failureDefectCause,
@@ -23,6 +24,7 @@ export {
   orDieWithRole,
   primaryFailureReason,
   raceJoined,
+  unscopedFailureReason,
   withDeadline,
 } from "./failure.ts";
 
@@ -31,7 +33,12 @@ import { CommandResultEnvelope } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
 import { internalErrorRemediation, taggedErrorJson } from "./diagnostic.ts";
 
-export { internalErrorRemediation, normalizeDefect, taggedErrorJson } from "./diagnostic.ts";
+export {
+  causeRemediation,
+  internalErrorRemediation,
+  normalizeDefect,
+  taggedErrorJson,
+} from "./diagnostic.ts";
 export {
   type ToolingDiagnostic,
   boundedDiagnosticSummary,
@@ -159,6 +166,9 @@ const encodeCommandEnvelope = Effect.fnUntraced(function* (
             : {}),
           error: {
             ...projectError(options.outcome.error),
+            ...(options.outcome.failureContext === undefined
+              ? {}
+              : { context: options.outcome.failureContext }),
             ...(options.outcome.additionalErrors.length
               ? {
                   additionalErrors: options.outcome.additionalErrors.map(({ role, error }) => ({

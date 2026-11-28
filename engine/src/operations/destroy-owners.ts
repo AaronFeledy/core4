@@ -2,7 +2,7 @@ import { AbsolutePath, AppId, ProviderId } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect } from "effect";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
-import { TeardownProvider } from "../providers/app-placement.ts";
+import { TeardownProvider, requireOwningEngine } from "../providers/app-placement.ts";
 import { matchesAppPlanIdentity } from "../providers/app-plan-identity.ts";
 import { prepareTeardownOwners } from "../providers/runtime-observation.ts";
 import { readDiscardableStart } from "./accelerated-start-disposal.ts";
@@ -14,6 +14,7 @@ import { ownedSnapshots } from "./destroy-snapshots.ts";
 export const prepareDestroyOwners = Effect.fn("AppOperation.prepareDestroyOwners")(function* (
   path: string,
   options: {
+    readonly providerId?: ProviderId;
     readonly purgeSnapshots?: boolean;
     readonly target?: ResolvedAppTarget;
     readonly roots?: readonly AbsolutePath[];
@@ -25,7 +26,10 @@ export const prepareDestroyOwners = Effect.fn("AppOperation.prepareDestroyOwners
   const roots = options.roots ?? [root];
   // An explicit provider reads only its own applied state; another provider's failure cannot block it.
   const plans = (yield* Effect.forEach(roots, (root) =>
-    registry.appliedPlansFor(root, selected === undefined ? undefined : ProviderId.make(selected)),
+    registry.appliedPlansFor(
+      root,
+      selected === undefined ? undefined : { providerId: ProviderId.make(selected) },
+    ),
   )).flat();
   const ownership =
     registry.resourceOwnership === undefined
@@ -43,10 +47,10 @@ export const prepareDestroyOwners = Effect.fn("AppOperation.prepareDestroyOwners
     ),
   );
   const snapshots = options.purgeSnapshots === true ? yield* ownedSnapshots(roots) : [];
+  const app = options.target?.app ?? { kind: "user" as const, id: "" };
+  const matching = plans.filter((plan) => matchesAppPlanIdentity(plan, app));
   const owners = new Set([
-    ...plans
-      .filter((plan) => matchesAppPlanIdentity(plan, options.target?.app ?? { kind: "user", id: "" }))
-      .map((plan) => plan.provider),
+    ...matching.map((plan) => plan.provider),
     // A target without a Landofile is the caller's applied evidence; a desired target proves nothing.
     ...(options.target === undefined || options.target.landofile !== undefined
       ? []
@@ -63,5 +67,7 @@ export const prepareDestroyOwners = Effect.fn("AppOperation.prepareDestroyOwners
     [...owners].filter((id) => selected === undefined || id === selected),
     (id) => registry.select(ProviderId.make(id)),
   );
+  for (const provider of providers)
+    if (provider.id !== options.providerId) yield* requireOwningEngine(provider, app.kind, matching);
   yield* prepareTeardownOwners(providers);
 });
