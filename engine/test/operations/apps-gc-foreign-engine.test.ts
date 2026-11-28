@@ -233,8 +233,9 @@ test("a root this engine partly holds and another engine also holds is retained"
     `lando destroy --root ${f.elsewhere.root} --provider=${providerId} --yes`,
   );
   expect(retained?.reason).toContain(
-    "to remove this engine's leftovers and forget the other engine's records",
+    "removes this engine's leftovers and forgets the other engine's records for lando",
   );
+  expect(retained?.reason).toContain("keeps being reported until every one has run");
   expect(retained?.reason).not.toContain("Reconnect to that engine and retry");
   expect(f.destroyed).toEqual([f.here.id]);
 });
