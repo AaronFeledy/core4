@@ -813,3 +813,119 @@ test("a skipped listing cannot verify a claim by the identity that answers an in
   expect(waived.steps.find((step) => step.id === "running-apps")?.detail).toContain("removed 0 resources");
   expect(await Effect.runPromise(plans.loadAppliedPlanStrict(state, AppId.make("app")))).toBeUndefined();
 });
+
+/**
+ * Two providers each hold a different unverifiable engine. Waiving one must not start the run: the
+ * waived provider's sweep would forget records before the other provider's claim failed it.
+ */
+test("a waiver must cover every unverifiable engine before any provider sweeps", async () => {
+  const roots = makeUninstallRoots("lando-uninstall-engines-partial-");
+  const access = { enforce: async () => undefined, verify: async () => undefined };
+  const sweeps: string[] = [];
+  const owner = async (providerId: "docker" | "podman", hostname: string) => {
+    const pluginId = `@lando/provider-${providerId}`;
+    const pluginRoot = makeLandoPaths({ userDataRoot: roots.userDataRoot }).pluginStateDir(pluginId);
+    const state = makePluginStateStore(
+      makeStateStore({ privateFileAccess: access }),
+      AbsolutePath.make(pluginRoot),
+      access,
+    );
+    const recorded = podmanEngineIdentity(
+      { host: { hostname }, store: { graphRoot: "/g" } },
+      `unix:///${providerId}.sock`,
+    );
+    if (recorded === undefined) throw new Error("expected a podman identity");
+    const appRoot = AbsolutePath.make(`${roots.userDataRoot}/${providerId}`);
+    const plans = makeAppliedPlanStore({ providerId, layout: "record" });
+    const applied: AppliedAppPlan = {
+      id: AppId.make(`${providerId}-app`),
+      name: `${providerId}-app`,
+      slug: `${providerId}-app`,
+      root: appRoot,
+      identity: { appRoot, ownerKey: appIdentityKey("owner", appRoot) },
+      provider: ProviderId.make(providerId),
+      services: {},
+      stores: [],
+      routes: [],
+      fileSync: [],
+      metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "test", runtime: 4 as const },
+      extensions: {},
+      engineIdentity: recorded,
+    };
+    await Effect.runPromise(plans.persistAppliedPlan(state, applied));
+    const hook = (input: Parameters<ProviderPurgeHook>[0]) =>
+      preflightRecordedPurge(
+        { providerId, remediation: "Start the engine and retry.", env: {} },
+        { ...input, pluginId },
+        { list: plans.listAppliedPlans, remove: plans.removeAppliedPlan },
+        { kind: "skipped", endpoint: `${providerId} socket`, reason: "No engine answered" },
+      );
+    // The provider's own sweep is the work the run must not start until every claim is waived.
+    const counted = (input: Parameters<ProviderPurgeHook>[0]) =>
+      hook(input).pipe(
+        Effect.map((found) => {
+          if (found === undefined || found.sweep === undefined) return found;
+          const sweep = found.sweep;
+          return {
+            ...found,
+            sweep: () => {
+              sweeps.push(providerId);
+              return sweep();
+            },
+          };
+        }),
+      );
+    return { providerId, recorded, plans, state, counted };
+  };
+  const docker = await owner("docker", "daemon-a");
+  const podman = await owner("podman", "daemon-b");
+  const prepare = makePrepareUninstallCleanup(
+    [
+      { providerId: "docker", purge: docker.counted },
+      { providerId: "podman", purge: podman.counted },
+    ],
+    async () => {
+      throw new Error("no container runtime in this test");
+    },
+  );
+  const options = (extra: UninstallOptions = {}) =>
+    sandboxUninstallOptions(roots, { purge: true, prepareResourceCleanup: prepare, ...extra });
+
+  const built = await prepare(roots.userDataRoot, roots.userCacheRoot);
+  const ids = built.claims?.map((claim) => claim.id) ?? [];
+  expect(new Set(ids).size).toBe(2);
+
+  // One waiver is not enough: the run refuses before any provider sweep, naming the rest and the
+  // complete command that would pass.
+  const partial = await Effect.runPromise(
+    Effect.flip(uninstall(options({ yes: true, forgetEngines: [ids[0] ?? ""] }))),
+  );
+  expect(partial).toMatchObject({ _tag: "UninstallUnverifiedEnginesError" });
+  expect(
+    (partial as { readonly claims: ReadonlyArray<{ id: string }> }).claims.map((entry) => entry.id),
+  ).toEqual([ids[1] ?? ""]);
+  expect((partial as { readonly message: string }).message).toContain(ids[1] ?? "");
+  expect((partial as { readonly remediation: string }).remediation).toContain(`--forget-engine ${ids[0]}`);
+  expect((partial as { readonly remediation: string }).remediation).toContain(`--forget-engine ${ids[1]}`);
+  expect(sweeps).toEqual([]);
+  expect(
+    await Effect.runPromise(docker.plans.loadAppliedPlanStrict(docker.state, AppId.make("docker-app"))),
+  ).toBeDefined();
+  expect(
+    await Effect.runPromise(podman.plans.loadAppliedPlanStrict(podman.state, AppId.make("podman-app"))),
+  ).toBeDefined();
+
+  // Both waived: the purge completes, forgetting both engines' records and removing nothing there.
+  const result = await Effect.runPromise(uninstall(options({ yes: true, forgetEngines: [...new Set(ids)] })));
+  expect(result.failed).toBe(false);
+  expect(new Set(result.forgottenEngines?.map((entry) => entry.engine))).toEqual(
+    new Set([docker.recorded.fingerprint, podman.recorded.fingerprint]),
+  );
+  expect(sweeps.sort()).toEqual(["docker", "podman"]);
+  expect(
+    await Effect.runPromise(docker.plans.loadAppliedPlanStrict(docker.state, AppId.make("docker-app"))),
+  ).toBeUndefined();
+  expect(
+    await Effect.runPromise(podman.plans.loadAppliedPlanStrict(podman.state, AppId.make("podman-app"))),
+  ).toBeUndefined();
+});
