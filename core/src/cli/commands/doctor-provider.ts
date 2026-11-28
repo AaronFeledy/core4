@@ -1,4 +1,5 @@
 import {
+  type CommandWarning,
   type HostPlatform,
   ProviderCapabilities,
   type ProviderCapabilities as ProviderCapabilitiesShape,
@@ -83,6 +84,31 @@ export const providerUnavailableCheck = (input: {
     solutions,
   };
 };
+
+export const providerAdvisoryChecks = (
+  advisories: ReadonlyArray<CommandWarning> | undefined,
+  redact: (value: string) => string,
+): ReadonlyArray<DoctorFinding> =>
+  (advisories ?? []).map(({ code, message, remediation, context = {} }) => ({
+    name: "provider-advisory",
+    subject: redact(code),
+    status: "warn",
+    severity: "warn",
+    // The default text report shows context, not runtimeStatus. `message` and `code` are reserved.
+    context: {
+      message: redactDoctorMessage(message, redact),
+      ...Object.fromEntries(
+        Object.entries(context)
+          .filter(([key]) => key !== "message" && key !== "code")
+          .map(([key, value]) => [key, redact(value)]),
+      ),
+      code: redact(code),
+    },
+    solutions:
+      remediation === undefined
+        ? []
+        : [{ kind: "manual", description: redactDoctorMessage(remediation, redact) }],
+  }));
 
 interface PrimaryProviderDiagnosis {
   readonly check: DoctorFinding;

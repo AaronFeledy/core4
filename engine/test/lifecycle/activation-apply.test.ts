@@ -13,6 +13,7 @@ import { TEST_CERTIFICATES, TestRuntimeProvider } from "@lando/sdk/test";
 import { volumeInitialization } from "@lando/state-store/volume-initialization";
 import { withPhysicalVolumeLock } from "@lando/state-store/volume-lock";
 import { Effect } from "effect";
+import { CommandWarnings, makeCommandWarnings } from "../../src/landofile/command-warnings.ts";
 import { applyActivation } from "../../src/lifecycle/activation-apply.ts";
 import { HostMountPoints } from "../../src/lifecycle/host-mount-points.ts";
 import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
@@ -23,6 +24,7 @@ import {
   stampPreparedCertificates,
 } from "../../src/lifecycle/service-certificates.ts";
 import { prepareProvider } from "../../src/providers/prepared.ts";
+import { EventPublicationObserver, layer as eventLayer } from "../../src/services/event-service.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { web } from "../operations/start-progress-topology-support.ts";
 import { refusalCases, resolvingProvider, session, unusedResolver } from "./activation-apply-support.ts";
@@ -80,6 +82,55 @@ test("activation stamps both prepared binds without changing recorded or complet
     expect(applied[0]?.services[ServiceName.make("custom")]).toBe(plan.services[ServiceName.make("custom")]);
     expect(forwarded[0]).toBe(recordedPlan);
     expect(forwarded[1]).toBe(completionPlan);
+  });
+});
+
+test("activation reports provider advisories once per command, before the provider applies", async () => {
+  await withHarness(async (harness) => {
+    const { plan } = planWithCertificate(harness.certsDir);
+    const { certificates } = await Effect.runPromise(harness.run(plan));
+    const advisory = {
+      code: "LANDO_TEST_ENGINE_ADVISORY",
+      message: "This engine cannot run commands in containers.",
+      remediation: "Upgrade the engine.",
+      context: { engineVersion: "1.0.0" },
+    };
+    const calls: string[] = [];
+    const provider = await Effect.runPromise(
+      prepareProvider({
+        ...TestRuntimeProvider,
+        advisories: [advisory],
+        apply: () =>
+          Effect.sync(() => {
+            calls.push("apply");
+            return { changed: true };
+          }),
+      }),
+    );
+    const warnings = makeCommandWarnings(false);
+    const activate = applyActivation({
+      provider,
+      plan,
+      certificates,
+      reconcile: false,
+      environment: session,
+    });
+
+    await Effect.runPromise(
+      Effect.andThen(activate, activate).pipe(
+        Effect.provideService(EnvironmentValueResolver, unusedResolver),
+        Effect.provideService(StateStore, makeTestStateStore().service),
+        Effect.provideService(CommandWarnings, CommandWarnings.of(warnings)),
+        Effect.provideService(EventPublicationObserver, (event) =>
+          Effect.sync(() => void calls.push(event._tag)),
+        ),
+        Effect.provide(eventLayer),
+        Effect.provide(HostMountPoints.layer),
+      ),
+    );
+
+    expect(await Effect.runPromise(warnings.list)).toEqual([advisory]);
+    expect(calls).toEqual(["message.warn", "apply", "apply"]);
   });
 });
 

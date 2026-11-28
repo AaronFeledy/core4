@@ -412,6 +412,7 @@
     ],
     "RuntimeProvider": [
       "adoptVolume?:(target:ServiceSelector,destination:PortablePath) => Effect.Effect<VolumeInfo,ProviderError>",
+      "advisories?:ReadonlyArray<CommandWarning>",
       "appliedPlans?:Effect.Effect<ReadonlyArray<AppPlan>,ProviderError>",
       "apply:(plan:AppPlan,options:ApplyOptions) => Effect.Effect<ApplyResult,ProviderError,Scope.Scope>",
       "bringDown:(target:AppSelector,options:BringDownOptions) => Effect.Effect<BringDownOutcome,ProviderError>",

@@ -1,4 +1,4 @@
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlan, CommandWarning } from "@lando/sdk/schema";
 import {
   EnvironmentValueResolver,
   type EnvironmentValueResolverSession,
@@ -6,7 +6,7 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
-import { publishCommandWarnings, recordCommandWarning } from "../landofile/command-warnings.ts";
+import { publishCommandWarnings, recordCommandWarningOnce } from "../landofile/command-warnings.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import { makeActivationCredentialWorker } from "./activation-credentials.ts";
 import { HostMountPoints, prepareHostMountPoints } from "./host-mount-points.ts";
@@ -45,12 +45,26 @@ export interface ActivationApply<E, R> {
   readonly credentialPlan?: AppPlan;
 }
 
+// A host with no event channel still records warnings for machine output. A warning that cannot
+// be printed never fails the activation it describes.
+const reportWarnings = Effect.fnUntraced(function* (warnings: ReadonlyArray<CommandWarning>) {
+  if (warnings.length === 0) return;
+  const events = yield* Effect.serviceOption(EventService);
+  yield* Option.isSome(events)
+    ? publishCommandWarnings(warnings).pipe(
+        Effect.provideService(EventService, events.value),
+        Effect.catchTag("EventError", () => Effect.void),
+      )
+    : Effect.forEach(warnings, recordCommandWarningOnce);
+});
+
 export const applyActivation = Effect.fn("Activation.apply")(
   <E = never, R = never>(request: ActivationApply<E, R>) =>
     Effect.scoped(
       Effect.gen(function* () {
         const stamped = yield* stampPreparedCertificates(request.plan, request.certificates);
         const plan = yield* Effect.fromResult(lowerRouteUrls(stamped, request.routeUrls));
+        yield* reportWarnings(request.provider.advisories ?? []);
         const record = request.recordedPlan ?? (plan === stamped ? undefined : stamped);
         const recordedPlan =
           record === undefined ? undefined : recordRouteUrlEvidence(record, stamped, request.routeUrls);
@@ -96,16 +110,9 @@ export const applyActivation = Effect.fn("Activation.apply")(
         const baseline = request.volumeBaseline ?? request.previousPlan;
         const facts = applied.createdVolumes ?? [];
         if (baseline !== undefined && facts.length > 0) {
-          const warnings = recreatedVolumeWarnings({
-            facts,
-            baseline,
-            engine: request.provider.engineIdentity,
-          });
-          // A host with no event channel still records the warning for machine output.
-          const events = yield* Effect.serviceOption(EventService);
-          yield* Option.isSome(events)
-            ? publishCommandWarnings(warnings).pipe(Effect.provideService(EventService, events.value))
-            : Effect.forEach(warnings, recordCommandWarning);
+          yield* reportWarnings(
+            recreatedVolumeWarnings({ facts, baseline, engine: request.provider.engineIdentity }),
+          );
         }
         const credentialChanges = yield* credentials?.finish(applied) ?? Effect.succeed([]);
         return { ...applied, ...(credentialChanges.length === 0 ? {} : { credentialChanges }) };
