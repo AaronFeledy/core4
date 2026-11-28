@@ -219,6 +219,19 @@ const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* 
       return `Purge reached ${found.endpoint} but could not read its engine identity, so no recorded ${providerId} engine can be verified: ${groups.map(describeEngineClaim).join("; ")}.`;
     return `Purge cannot verify ${plural(groups.length, `recorded ${providerId} engine`)}: ${groups.map(describeEngineClaim).join("; ")}.`;
   };
+  const staleWaiverReason = (
+    stale: ReadonlyArray<RecordedClaim>,
+    unverified: ReadonlyArray<RecordedClaim>,
+  ) => {
+    const ids = [...new Set(stale.map((claim) => claim.id))].join(", ");
+    const endpoints = [...new Set(stale.map((claim) => claim.endpoint))].join(", ");
+    const valid = [...new Set(unverified.map((claim) => claim.id))];
+    const next =
+      valid.length === 0
+        ? "No recorded engine needs a waiver now: rerun `lando uninstall --purge --dry-run` to confirm, then purge without `--forget-engine`."
+        : `If another engine still needs one, rerun with \`${forgetCommand(valid)}\`.`;
+    return `\`--forget-engine ${ids}\` no longer applies: ${endpoints} answers as the connected engine now, so its records are live and nothing was forgotten or removed for it. ${next}`;
+  };
   const blockedRemediation = (targets: ReadonlyArray<RecordedClaim>) => {
     const groups = groupClaimsByEngine(targets.map(publicClaim));
     const endpoints = [...new Set(groups.map((group) => group.endpoint))].join(", ");
@@ -234,6 +247,22 @@ const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* 
   ) {
     const proven = yield* recorded;
     const now = current === undefined ? undefined : yield* current;
+    // A waiver only drops records. If the engine it named answers now, sweeping it would delete
+    // resources whose records the user asked Lando to forget, so refuse before any request.
+    const stale = proven.filter((claim) => waived.has(claim.id) && verifiedAgainst(claim, now));
+    if (stale.length > 0)
+      return {
+        endpoint: found.endpoint,
+        removed: [],
+        retained: [
+          staleWaiverReason(
+            stale,
+            proven.filter((claim) => !verifiedAgainst(claim, now)),
+          ),
+        ],
+        failed: [],
+        outsideScope: 0,
+      } satisfies ProviderPurgeResult;
     const still = proven.filter((claim) => !verifiedAgainst(claim, now));
     const blocked = still.filter((claim) => !waived.has(claim.id));
     if (blocked.length > 0)

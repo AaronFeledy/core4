@@ -374,3 +374,100 @@ test("an unreadable identity refuses without blaming the recorded engine, and st
   const forgotten = await Effect.runPromise(waived?.sweep?.() ?? Effect.die("no sweep"));
   expect(forgotten.forgotten?.map((entry) => entry.engine)).toEqual([recorded.fingerprint]);
 });
+
+/**
+ * A waiver drops records; it never authorizes deleting live resources. When the engine behind a
+ * waived id answers at execution time, purge must refuse before its first request.
+ */
+test("a waiver whose engine answers at execution time refuses before touching it", async () => {
+  const roots = makeUninstallRoots("lando-uninstall-engines-stale-");
+  const access = { enforce: async () => undefined, verify: async () => undefined };
+  const pluginId = "@lando/provider-podman";
+  const pluginRoot = makeLandoPaths({ userDataRoot: roots.userDataRoot }).pluginStateDir(pluginId);
+  const state = makePluginStateStore(
+    makeStateStore({ privateFileAccess: access }),
+    AbsolutePath.make(pluginRoot),
+    access,
+  );
+  const info = { host: { hostname: "same-store" }, store: { graphRoot: "/g" } };
+  const recorded = podmanEngineIdentity(info, "unix:///live/engine.sock");
+  const connected = podmanEngineIdentity(info, "unix:///live/engine.sock");
+  if (recorded === undefined || connected === undefined) throw new Error("expected podman identities");
+  const appRoot = AbsolutePath.make(`${roots.userDataRoot}/app`);
+  const plan: AppliedAppPlan = {
+    id: AppId.make("app"),
+    name: "app",
+    slug: "app",
+    root: appRoot,
+    identity: { appRoot, ownerKey: appIdentityKey("owner", appRoot) },
+    provider: ProviderId.make("podman"),
+    services: {},
+    stores: [{ name: "data", kind: "data", scope: "app" }],
+    routes: [],
+    fileSync: [],
+    metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "test", runtime: 4 as const },
+    extensions: {},
+    engineIdentity: recorded,
+  };
+  await Effect.runPromise(makeResourceOwnershipStore("podman", state, recorded).prepare(plan));
+  const plans = makeAppliedPlanStore({ providerId: "podman", layout: "record" });
+
+  const requests: string[] = [];
+  let infoCalls = 0;
+  const hook = (input: Parameters<ProviderPurgeHook>[0]) =>
+    preflightRecordedPurge(
+      { providerId: "podman", remediation: "Start the engine and retry.", env: {} },
+      { ...input, pluginId },
+      { list: plans.listAppliedPlans, remove: plans.removeAppliedPlan },
+      {
+        api: {
+          // Unreadable while the plan is built, then readable at execution.
+          info: Effect.suspend(() =>
+            ++infoCalls === 1
+              ? Effect.fail(
+                  new ProviderUnavailableError({
+                    providerId: "podman",
+                    operation: "capabilities",
+                    message: "Podman API info request timed out.",
+                    remediation: "Start the engine and retry.",
+                  }),
+                )
+              : Effect.succeed(info),
+          ),
+          request: ({ method, path }) =>
+            Effect.sync(() => {
+              requests.push(`${method} ${path}`);
+              if (path.endsWith("/_ping")) return { status: 200, body: "" };
+              if (path.includes("/volumes")) return { status: 200, body: JSON.stringify({ Volumes: null }) };
+              if (path.includes("/images")) return { status: 200, body: "[]" };
+              return { status: 200, body: "[]" };
+            }),
+        },
+        endpoint: connected.endpoint,
+        identify: podmanEngineIdentity,
+      },
+    );
+  const prepare = makePrepareUninstallCleanup([{ providerId: "podman", purge: hook }], async () => {
+    throw new Error("no container runtime in this test");
+  });
+
+  // The plan's own preflight is the first identity read, and it fails there.
+  const result = await Effect.runPromise(
+    uninstall(
+      sandboxUninstallOptions(roots, {
+        purge: true,
+        yes: true,
+        forgetEngines: [recorded.fingerprint.slice(0, 12)],
+        prepareResourceCleanup: prepare,
+      }),
+    ),
+  );
+  expect(infoCalls).toBeGreaterThan(1);
+
+  expect(result.failed).toBe(true);
+  const step = result.steps.find((entry) => entry.id === "running-apps");
+  expect(step?.error).toContain("no longer applies");
+  // Nothing was forwarded to the engine, and the records are still there.
+  expect(requests.filter((request) => /^(DELETE|POST) /u.test(request))).toEqual([]);
+  expect(await Effect.runPromise(makeResourceOwnershipStore("podman", state).load(appRoot))).toBeDefined();
+});
