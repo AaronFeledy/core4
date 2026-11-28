@@ -379,3 +379,58 @@ test("reports an unreachable endpoint without listing or removing anything", asy
   expect(result).toEqual({ kind: "skipped", endpoint: options.endpoint, reason: "HTTP 503" });
   expect(actions).toEqual([]);
 });
+
+test("--forget-engine forgets only the named engine's group, even with identical records elsewhere", () =>
+  withInventory(async (opts, pluginRoot) => {
+    const access = { enforce: async () => undefined, verify: async () => undefined };
+    const state = makePluginStateStore(
+      makeStateStore({ privateFileAccess: access }),
+      AbsolutePath.make(pluginRoot),
+      access,
+    );
+    const engineA = dockerEngineIdentity({ ID: "A" }, "unix:///a.sock");
+    const engineB = dockerEngineIdentity({ ID: "B" }, "unix:///b.sock");
+    if (engineA === undefined || engineB === undefined) throw new Error("Expected Docker identities");
+    const applied = { ...plan, provider: ProviderId.make("docker") };
+    const storeFor = (engine: typeof engineA) => makeResourceOwnershipStore("docker", state, engine);
+    await Effect.runPromise(storeFor(engineA).prepare(applied));
+    await Effect.runPromise(storeFor(engineB).prepare(applied));
+
+    const { api, actions } = fixture();
+    const prepare = (forgetEngines?: readonly string[]) =>
+      preflightRecordedPurge(
+        ctx,
+        { ...opts, ...(forgetEngines === undefined ? {} : { forgetEngines }) },
+        {
+          list: makeAppliedPlanStore({ providerId: "docker", layout: "per-app" }).listAppliedPlans,
+          remove: makeAppliedPlanStore({ providerId: "docker", layout: "per-app" }).removeAppliedPlan,
+        },
+        {
+          api: { ...api, info: Effect.sync(() => ({ ID: "B" })) },
+          endpoint: engineB.endpoint,
+          identify: dockerEngineIdentity,
+        },
+      );
+
+    // Connected to B: A's identical records are a claim this run cannot verify.
+    const found = await Effect.runPromise(prepare());
+    if (found?.kind !== "reachable") throw new Error("Expected a reachable engine");
+    const claims = found.unverifiedClaims ?? [];
+    expect(claims.map((claim) => claim.endpoint)).toEqual([engineA.endpoint]);
+    expect(claims[0]?.kind).toBe("inventory");
+
+    // Without a waiver the sweep retains, and both groups are untouched.
+    const blocked = await Effect.runPromise(found.sweep());
+    expect(blocked.retained).toHaveLength(1);
+    expect(actions).toEqual([]);
+
+    // Waiving A drops only A's group; B's identical records stay.
+    const waiver = await Effect.runPromise(prepare([claims[0]?.id ?? ""]));
+    if (waiver?.kind !== "reachable") throw new Error("Expected a reachable engine");
+    const forgotten = await Effect.runPromise(waiver.sweep());
+    expect(forgotten.forgotten?.map((entry) => entry.endpoint)).toEqual([engineA.endpoint]);
+    expect(await storeFor(engineB).load(applied.identity?.appRoot ?? applied.root)).toBeDefined();
+    const mine = await Effect.runPromise(storeFor(engineA).load(applied.identity?.appRoot ?? applied.root));
+    expect(mine?.groups.map((group) => group.engine?.fingerprint)).toEqual([engineB?.fingerprint]);
+    expect(mine?.groups[0]?.resources.length).toBeGreaterThan(0);
+  }));

@@ -154,26 +154,38 @@ export const recordGroupAdoption = (input: {
     : groups.map((group, index) => (index === targetIndex ? next : group));
 };
 
-export const retireGroupResource = (groups: readonly InventoryGroup[], resource: OwnedResource) =>
+/**
+ * Retires one member from the groups this run may act on: the connected engine's and the
+ * unattributed one. Two engines can hold identical records for one app, so a member is addressed by
+ * the group that holds it, never by its identity digest across every group.
+ */
+export const retireGroupResource = (
+  groups: readonly InventoryGroup[],
+  resource: OwnedResource,
+  engine: EngineIdentity | undefined,
+) =>
   groups
-    .map((group) => ({
-      ...group,
-      resources: group.resources.filter((item) => item.identityDigest !== resource.identityDigest),
-      // An empty batch still records that a data root's legacy adoption was checked.
-      ...(group.adoptions === undefined
-        ? {}
-        : {
-            adoptions: group.adoptions.map((batch) => ({
-              ...batch,
-              receipts: batch.receipts.filter(
-                (receipt) =>
-                  receipt.kind !== resource.kind ||
-                  receipt.nativeName !== resource.nativeName ||
-                  receipt.appId !== resource.appId,
-              ),
-            })),
-          }),
-    }))
+    .map((group) => {
+      if (!groupBelongsToEngine(group, engine)) return group;
+      return {
+        ...group,
+        resources: group.resources.filter((item) => item.identityDigest !== resource.identityDigest),
+        // An empty batch still records that a data root's legacy adoption was checked.
+        ...(group.adoptions === undefined
+          ? {}
+          : {
+              adoptions: group.adoptions.map((batch) => ({
+                ...batch,
+                receipts: batch.receipts.filter(
+                  (receipt) =>
+                    receipt.kind !== resource.kind ||
+                    receipt.nativeName !== resource.nativeName ||
+                    receipt.appId !== resource.appId,
+                ),
+              })),
+            }),
+      };
+    })
     .filter((group) => !groupIsEmpty(group));
 
 export type ForeignRecordRelease = {

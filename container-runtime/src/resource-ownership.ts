@@ -216,7 +216,7 @@ export const makeResourceOwnershipStore = (
     resource: OwnedResource,
   ) {
     yield* mutateGroups(root, undefined, (groups) => ({
-      groups: retireGroupResource(groups, resource),
+      groups: retireGroupResource(groups, resource, engine),
       result: undefined,
     }));
   });

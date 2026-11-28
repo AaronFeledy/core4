@@ -1,9 +1,22 @@
 import { expect, test } from "bun:test";
-import { PlanfulVolumeCoverage } from "@lando/container-runtime/provider-assembly";
-import { AbsolutePath, AppId, type EngineIdentity, ProviderId, appIdentityKey } from "@lando/sdk/schema";
+import {
+  PlanfulVolumeCoverage,
+  makeResourceOwnershipStore,
+} from "@lando/container-runtime/provider-assembly";
+import {
+  AbsolutePath,
+  AppId,
+  type AppPlan,
+  type EngineIdentity,
+  ProviderId,
+  ServiceName,
+  appIdentityKey,
+} from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { Effect, Layer } from "effect";
+import { makePluginStateStore } from "@lando/state-store/plugin";
+import { makeTestStateStore } from "@lando/state-store/testing";
+import { DateTime, Effect, Layer } from "effect";
 import { CommandWarnings, makeCommandWarnings } from "../../src/landofile/command-warnings.ts";
 import { prepareOwnedResourceCleanupFrom } from "../../src/operations/owned-resource-teardown.ts";
 import {
@@ -134,4 +147,120 @@ test("an explicit decision forgets the records, warns, and reports nothing remov
   expect(recorded.map((warning) => warning.code)).toEqual(["LANDO_ENGINE_RECORDS_FORGOTTEN"]);
   expect(recorded[0]?.message).toContain(engineA.endpoint);
   expect(recorded[0]?.remediation).toContain("lando-app--web");
+});
+
+/**
+ * Both engines hold the same app's records, so every native name and identity digest is identical
+ * across the two groups. Only the group says which engine holds a member.
+ */
+const realStoreFixture = async () => {
+  const state = makeTestStateStore();
+  let cleanupCalls = 0;
+  const storeFor = (identity: EngineIdentity) =>
+    makeResourceOwnershipStore(
+      "test",
+      makePluginStateStore(state.service, AbsolutePath.make("/data"), {
+        enforce: async () => undefined,
+        verify: async () => undefined,
+      }),
+      identity,
+    );
+  const plan: AppPlan = {
+    id: appId,
+    name: "app",
+    slug: "app",
+    root,
+    identity: { appRoot: root, ownerKey: hints.ownerKey },
+    provider: providerId,
+    services: {
+      [ServiceName.make("web")]: {
+        name: ServiceName.make("web"),
+        type: "compose",
+        provider: providerId,
+        primary: true,
+        artifact: { kind: "ref", ref: "alpine:3.20" },
+        environment: {},
+        mounts: [],
+        endpoints: [],
+        routes: [],
+        dependsOn: [],
+        hostAliases: [],
+        metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "test", runtime: 4 as const },
+        extensions: {},
+      },
+    },
+    stores: [{ name: "data", kind: "data", scope: "app" }],
+    routes: [],
+    fileSync: [],
+    metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "test", runtime: 4 as const },
+    extensions: {},
+  };
+  await Effect.runPromise(storeFor(engineA).prepare(plan));
+  await Effect.runPromise(storeFor(engineC).prepare(plan));
+  const warnings = makeCommandWarnings(false);
+  const records = EngineRecords.of({
+    groups: (id) =>
+      storeFor(engineC)
+        .load(root)
+        .pipe(
+          Effect.map((inventory) => inventory?.groups.filter((group) => String(id) === String(providerId))),
+        ),
+    forget: (input) => storeFor(engineC).forgetForeign(input.root, input.appIds),
+    observe: Effect.die("observe is not used by teardown preparation"),
+  });
+  const provider = {
+    ...TestRuntimeProvider,
+    id: providerId,
+    engineIdentity: engineC,
+    isAvailable: Effect.succeed(true),
+    getStatus: Effect.succeed({ state: "running" as const }),
+    cleanupOwnedResources: () =>
+      Effect.sync(() => {
+        cleanupCalls += 1;
+        return { servicesRemoved: [], networksRemoved: 0, volumesRemoved: { data: 0, cache: 0 } };
+      }),
+  };
+  const layer = Layer.mergeAll(
+    Layer.succeed(CommandWarnings, warnings),
+    Layer.succeed(EngineRecords, records),
+    Layer.succeed(
+      RuntimeProviderRegistry,
+      makeTestRuntimeProviderRegistry({
+        list: Effect.succeed([providerId]),
+        capabilities: Effect.succeed(provider.capabilities),
+        select: () => Effect.succeed(provider),
+      }),
+    ),
+  );
+  return { layer, warnings, storeFor, cleanupCalls: () => cleanupCalls };
+};
+
+test("an explicit destroy on a mixed root keeps an identical foreign group byte-for-byte", async () => {
+  const f = await realStoreFixture();
+  const loaded = await Effect.runPromise(f.storeFor(engineC).load(root));
+  const foreignBefore = JSON.stringify(
+    loaded?.groups.find((group) => group.engine?.fingerprint === engineA.fingerprint),
+  );
+  expect(loaded?.groups).toHaveLength(2);
+
+  // Both engines hold the same app, so the connected engine's records are cleaned up and the other
+  // engine's identical records are reported, never forgotten.
+  const cleanup = await Effect.runPromise(
+    prepareOwnedResourceCleanupFrom(
+      [{ appRoot: root, ownerKey: hints.ownerKey, providerId, appIds: [appId] }],
+      root,
+      { volumes: true },
+      { forgetForeign: true },
+    ).pipe(Effect.provide(f.layer)),
+  );
+  await Effect.runPromise(
+    (cleanup as Effect.Effect<unknown>).pipe(Effect.provideService(PlanfulVolumeCoverage, undefined)),
+  );
+  // The connected engine's cleanup ran; the other engine's identical records were only reported.
+  expect(f.cleanupCalls()).toBe(1);
+  const after = await Effect.runPromise(f.storeFor(engineC).load(root));
+  expect(
+    JSON.stringify(after?.groups.find((group) => group.engine?.fingerprint === engineA.fingerprint)),
+  ).toBe(foreignBefore);
+  expect(await Effect.runPromise(f.warnings.list)).toEqual([]);
 });
