@@ -20,6 +20,8 @@ import type {
   PluginManifest,
   ProviderCapabilities,
   ProviderId,
+  PurgeEngineClaim,
+  PurgeForgottenEngine,
   ResourceOwnership,
   ServiceConfig,
 } from "../schema/index.ts";
@@ -61,17 +63,28 @@ export type RuntimeProviderFactoryRequirements =
   | ContainerHelperAssets
   | AppPlanSanitizer;
 
+/** One engine a data root recorded resources on, as a purge hook sees it. */
+export type ProviderPurgeClaim = PurgeEngineClaim;
+/** An engine whose records purge dropped under an explicit `--forget-engine`. */
+export type ProviderPurgeForgottenEngine = PurgeForgottenEngine;
+
 export type ProviderPurgeResult = {
   readonly endpoint: string;
   readonly removed: readonly string[];
   readonly retained: readonly string[];
   readonly failed: readonly string[];
   readonly outsideScope: number;
+  readonly forgotten?: readonly ProviderPurgeForgottenEngine[];
 };
 
 export type ProviderPurgePreflight = {
   /** Unreadable slots do not prove ownership; sweep only independently identified resources. */
   readonly unreadableAppliedState?: readonly string[];
+  /**
+   * Engines this installation recorded that the connected engine cannot account for. Listed, never
+   * swept: their silence is not proof the resources are gone.
+   */
+  readonly unverifiedClaims?: readonly ProviderPurgeClaim[];
 } & (
   | { readonly kind: "skipped"; readonly endpoint: string; readonly reason: string }
   | {
@@ -80,7 +93,7 @@ export type ProviderPurgePreflight = {
       readonly counts: Readonly<Record<"container" | "network" | "volume" | "image", number>>;
       readonly apps: readonly { readonly appId: string; readonly appRoot: string }[];
       readonly syncPresent: boolean;
-      readonly sweep: () => Effect.Effect<ProviderPurgeResult>;
+      readonly sweep: () => Effect.Effect<ProviderPurgeResult, ProviderUnavailableError>;
     }
 );
 
@@ -89,6 +102,8 @@ export type ProviderPurgeHook = (input: {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly dataRoot: string;
   readonly buildStore: string;
+  /** Claim ids the user explicitly waived; purge forgets their records and removes nothing there. */
+  readonly forgetEngines?: readonly string[];
 }) => Effect.Effect<ProviderPurgePreflight | undefined, ProviderUnavailableError | ProviderInternalError>;
 
 export interface RuntimeProviderContribution {

@@ -1793,6 +1793,8 @@
       "PublishedEndpoint",
       "PublishedEndpointInput",
       "PublishedGlobalConfigKey",
+      "PurgeEngineClaim",
+      "PurgeForgottenEngine",
       "RENDERER_ACTION_SURFACE",
       "RENDERER_CAPABILITIES_NONE",
       "RENDERER_CAPABILITIES_TTY",

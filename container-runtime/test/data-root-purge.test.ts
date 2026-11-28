@@ -235,39 +235,56 @@ test("purge needs the recorded daemon, including when a different socket aliases
     await Effect.runPromise(store.persistAppliedPlan(state, applied));
     const { api, actions } = fixture();
     let daemon = "B";
-    const prepare = preflightRecordedPurge(ctx, opts, store.listAppliedPlans, {
-      api: { ...api, info: Effect.sync(() => ({ ID: daemon })) },
-      endpoint: "tcp://proxy:2375",
-      identify: dockerEngineIdentity,
-    });
-    const wrong = await Effect.runPromise(Effect.flip(prepare));
-    expect(wrong.message).toContain("unix:///recorded.sock");
-    expect(wrong.message).toContain("tcp://proxy:2375");
+    const prepare = preflightRecordedPurge(
+      ctx,
+      opts,
+      { list: store.listAppliedPlans, remove: store.removeAppliedPlan },
+      {
+        api: { ...api, info: Effect.sync(() => ({ ID: daemon })) },
+        endpoint: "tcp://proxy:2375",
+        identify: dockerEngineIdentity,
+      },
+    );
+    // Another daemon answering at the same address leaves the recorded engine unverifiable.
+    const wrong = await Effect.runPromise(prepare);
+    if (wrong.kind !== "reachable") throw new Error("Expected a reachable proxy");
+    expect(wrong.unverifiedClaims?.map((claim) => claim.endpoint)).toEqual(["unix:///recorded.sock"]);
     const skipped = await Effect.runPromise(
-      Effect.flip(
-        preflightRecordedPurge(ctx, opts, store.listAppliedPlans, {
+      preflightRecordedPurge(
+        ctx,
+        opts,
+        { list: store.listAppliedPlans, remove: store.removeAppliedPlan },
+        {
           kind: "skipped",
           endpoint: "Docker context",
           reason: "Unsupported transport",
-        }),
+        },
       ),
     );
-    expect(skipped.message).toContain("unix:///recorded.sock");
+    expect(skipped.unverifiedClaims?.map((claim) => claim.endpoint)).toEqual(["unix:///recorded.sock"]);
     daemon = "A";
     const found = await Effect.runPromise(prepare);
     if (found.kind !== "reachable") throw new Error("Expected alias to reach the recorded daemon");
     daemon = "B";
-    expect((await Effect.runPromise(found.sweep())).retained).toHaveLength(1);
+    const blocked = await Effect.runPromise(found.sweep());
+    expect(blocked.retained).toHaveLength(1);
+    expect(blocked.retained[0]).toContain("unix:///recorded.sock");
+    expect(blocked.retained[0]).toContain("--forget-engine");
     expect(actions).toEqual([]);
     expect((await Effect.runPromise(store.loadAppliedPlanStrict(state, plan.id)))?.engineIdentity).toEqual(
       recorded,
     );
     const replacement = await Effect.runPromise(
-      preflightRecordedPurge(ctx, opts, store.listAppliedPlans, {
-        api: { ...api, info: Effect.succeed({ ID: "replacement" }) },
-        endpoint: recorded.endpoint,
-        identify: dockerEngineIdentity,
-      }),
+      preflightRecordedPurge(
+        ctx,
+        opts,
+        { list: store.listAppliedPlans, remove: store.removeAppliedPlan },
+        {
+          api: { ...api, info: Effect.succeed({ ID: "replacement" }) },
+          endpoint: recorded.endpoint,
+          identify: dockerEngineIdentity,
+        },
+      ),
     );
     if (replacement.kind !== "reachable") throw new Error("Expected reachable replacement");
     expect((await Effect.runPromise(replacement.sweep())).retained).toEqual([]);

@@ -893,18 +893,28 @@ export const plugin = definePlugin({
           const scope = { ...input, pluginId: PLUGIN_NAME };
           // Like an engine that does not answer: never substitute the default socket for it.
           if (Result.isFailure(resolved)) {
-            return yield* preflightRecordedPurge(ctx, scope, listAppliedPlans, {
-              kind: "skipped" as const,
-              endpoint: endpointLabel(resolved.failure),
-              reason: resolved.failure.message,
-            });
+            return yield* preflightRecordedPurge(
+              ctx,
+              scope,
+              { list: listAppliedPlans, remove: removeAppliedPlan },
+              {
+                kind: "skipped" as const,
+                endpoint: endpointLabel(resolved.failure),
+                reason: resolved.failure.message,
+              },
+            );
           }
           const endpoint = resolved.success.host;
-          return yield* preflightRecordedPurge(ctx, scope, listAppliedPlans, {
-            api: makeRuntimeDockerApiClient(endpoint, ctx, { env: input.env }),
-            endpoint,
-            identify: dockerEngineIdentity,
-          });
+          return yield* preflightRecordedPurge(
+            ctx,
+            scope,
+            { list: listAppliedPlans, remove: removeAppliedPlan },
+            {
+              api: makeRuntimeDockerApiClient(endpoint, ctx, { env: input.env }),
+              endpoint,
+              identify: dockerEngineIdentity,
+            },
+          );
         }),
         declaredCapabilities: dockerCapabilitiesForPlatform,
         resourceOwnership: (ctx, root) =>

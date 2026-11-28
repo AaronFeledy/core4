@@ -1087,16 +1087,26 @@ export const plugin = definePlugin({
           const ctx = podmanContextForEnv(input.env);
           const scope = { ...input, pluginId: PLUGIN_NAME };
           if (unsupported)
-            return yield* preflightRecordedPurge(ctx, scope, listAppliedPlans, {
-              kind: "skipped" as const,
-              endpoint: "Podman socket",
-              reason: "Unsupported socket transport",
-            });
-          return yield* preflightRecordedPurge(ctx, scope, listAppliedPlans, {
-            api: makeRuntimePodmanApiClient(endpoint, ctx),
-            endpoint,
-            identify: podmanEngineIdentity,
-          });
+            return yield* preflightRecordedPurge(
+              ctx,
+              scope,
+              { list: listAppliedPlans, remove: removeAppliedPlan },
+              {
+                kind: "skipped" as const,
+                endpoint: "Podman socket",
+                reason: "Unsupported socket transport",
+              },
+            );
+          return yield* preflightRecordedPurge(
+            ctx,
+            scope,
+            { list: listAppliedPlans, remove: removeAppliedPlan },
+            {
+              api: makeRuntimePodmanApiClient(endpoint, ctx),
+              endpoint,
+              identify: podmanEngineIdentity,
+            },
+          );
         }),
         declaredCapabilities: (platform, arch) =>
           podmanCapabilitiesForPlatform(platform, hostProxyContainerTargets(arch)),

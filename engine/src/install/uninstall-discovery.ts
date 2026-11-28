@@ -1,6 +1,12 @@
 import { normalizeHostPlatform } from "@lando/paths";
 import { causeMessage } from "@lando/sdk/errors";
-import type { LandoPluginModule, ProviderPurgeHook, ProviderPurgeResult } from "@lando/sdk/plugins";
+import type {
+  LandoPluginModule,
+  ProviderPurgeClaim,
+  ProviderPurgeForgottenEngine,
+  ProviderPurgeHook,
+  ProviderPurgeResult,
+} from "@lando/sdk/plugins";
 import { Effect, Result } from "effect";
 import { canonicalMissingAppRoot } from "../operations/app-mutation-lock.ts";
 import type { DiscoveredApp, PreparedUninstallCleanup } from "../operations/uninstall.ts";
@@ -37,7 +43,18 @@ const summary = (result: ProviderPurgeResult): string =>
     ...(result.outsideScope === 0
       ? []
       : [`Left ${plural(result.outsideScope, "resource")} from other installations in place.`]),
+    ...(result.forgotten === undefined || result.forgotten.length === 0
+      ? []
+      : [
+          `Forgot Lando's records for ${result.forgotten.map((entry) => `${entry.endpoint} (${entry.engine.slice(0, 12)})`).join(", ")}; nothing was removed there.`,
+        ]),
   ].join(" ");
+
+const claimDetail = (claims: ReadonlyArray<ProviderPurgeClaim>, providerId: string): readonly string[] =>
+  claims.map(
+    (claim) =>
+      `${providerId}: recorded engine \`${claim.id}\` at ${claim.endpoint} (${claim.kind}${claim.appRoots.length === 0 ? "" : ` for ${claim.appRoots.join(", ")}`}) cannot be verified from here, so its ${plural(claim.resources, "resource")} stay untouched.`,
+  );
 
 export const makePrepareUninstallCleanup =
   (
@@ -47,6 +64,8 @@ export const makePrepareUninstallCleanup =
     seams: UninstallRuntimeSeams = {},
   ) =>
   async (userDataRoot: string, userCacheRoot: string): Promise<PreparedUninstallCleanup> => {
+    const claims: ProviderPurgeClaim[] = [];
+    const forgotten: ProviderPurgeForgottenEngine[] = [];
     const env = seams.hostEnv ?? { ...process.env };
     const dataRoot = await Effect.runPromise(canonicalMissingAppRoot(userDataRoot));
     const buildStore = await Effect.runPromise(artifactBuildStoreKey(userCacheRoot));
@@ -72,6 +91,8 @@ export const makePrepareUninstallCleanup =
       }
       const found = result.success;
       if (!found) return [];
+      claims.push(...(found.unverifiedClaims ?? []));
+      details.push(...claimDetail(found.unverifiedClaims ?? [], providerId));
       for (const path of found.unreadableAppliedState ?? [])
         details.push(
           `${providerId}: unreadable applied state at ${path}; resources without independent ownership evidence are retained.`,
@@ -106,6 +127,8 @@ export const makePrepareUninstallCleanup =
     return {
       apps,
       detail: [...details, scope].join(" "),
+      ...(claims.length === 0 ? {} : { claims }),
+      ...(forgotten.length === 0 ? {} : { forgotten: () => [...forgotten] }),
       cleanup: async () => {
         const runtimes = await availableUninstallRuntimes({ userDataRoot, platform, exec, seams });
         if (platform === "win32")
@@ -116,7 +139,17 @@ export const makePrepareUninstallCleanup =
             hostSyncPresent: observations.some(({ syncPresent }) => syncPresent),
             seams,
           });
-        const results = await Effect.runPromise(Effect.forEach(observations, (found) => found.sweep()));
+        const sweeps = await Effect.runPromise(
+          Effect.forEach(observations, (found) => Effect.result(found.sweep())),
+        );
+        const blocked = sweeps.find(Result.isFailure);
+        if (blocked !== undefined && Result.isFailure(blocked))
+          throw uninstallCleanupFailure(
+            `Incomplete provider cleanup. ${causeMessage(blocked.failure)} ${blocked.failure.remediation.replace(/\.$/u, "")}`,
+            blocked.failure,
+          );
+        const results = sweeps.flatMap((sweep) => (Result.isSuccess(sweep) ? [sweep.success] : []));
+        forgotten.push(...results.flatMap((result) => result.forgotten ?? []));
         const actual = [...details, ...results.map(summary)].join(" ");
         const retained = results.flatMap((result) => result.retained);
         const failed = results.flatMap((result) => result.failed);
