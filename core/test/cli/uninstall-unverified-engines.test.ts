@@ -74,3 +74,27 @@ test("a failed purge names the same engine once, with a command that works", () 
   expect(text).toContain("--purge --yes --forget-engine");
   expect(text.split("\n").filter((line) => line.startsWith("- engine "))).toHaveLength(1);
 });
+
+/**
+ * One root can be recorded by both an applied plan and an inventory describing the same physical
+ * resources; another root adds its own. The rendered total is the largest claim per root, summed.
+ */
+test("an engine's rendered total counts each root once when one root has both claim kinds", () => {
+  const appRoot = AbsolutePath.make("/roots/eplive-app");
+  const engine = { id: "8b850293266d", engine: `8b850293266d${"f".repeat(52)}`, endpoint };
+  const twoRoots = [
+    { ...engine, kind: "applied-plan" as const, appRoots: [siteRoot], resources: 2 },
+    { ...engine, kind: "inventory" as const, appRoots: [appRoot], resources: 1 },
+    { ...engine, kind: "inventory" as const, appRoots: [siteRoot], resources: 2 },
+  ];
+
+  const text = formatUninstallResult(result({ dryRun: true, unverifiedEngines: twoRoots }));
+  expect(text).toContain(`(3 recorded resources for ${siteRoot}, ${appRoot}:`);
+  expect(text).not.toContain("4 recorded resources");
+  // JSON keeps one claim per record, so an agent can still see each kind's own count.
+  expect(twoRoots.map((claim) => [claim.kind, claim.resources, claim.appRoots])).toEqual([
+    ["applied-plan", 2, [siteRoot]],
+    ["inventory", 1, [appRoot]],
+    ["inventory", 2, [siteRoot]],
+  ]);
+});

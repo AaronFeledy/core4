@@ -84,19 +84,32 @@ export type EngineClaimGroup = {
 };
 
 export const groupClaimsByEngine = (claims: ReadonlyArray<ProviderPurgeClaim>): EngineClaimGroup[] => {
-  const groups = new Map<string, EngineClaimGroup>();
+  const groups = new Map<
+    string,
+    {
+      readonly claim: ProviderPurgeClaim;
+      readonly byRoot: Map<AbsolutePath, number>;
+      readonly kinds: Set<ProviderPurgeClaim["kind"]>;
+    }
+  >();
   for (const claim of claims) {
-    const existing = groups.get(claim.id);
-    groups.set(claim.id, {
-      id: claim.id,
-      engine: claim.engine,
-      endpoint: claim.endpoint,
-      appRoots: [...new Set([...(existing?.appRoots ?? []), ...claim.appRoots])],
-      resources: claim.resources,
-      kinds: [...new Set([...(existing?.kinds ?? []), claim.kind])],
-    });
+    const entry = groups.get(claim.id) ?? { claim, byRoot: new Map(), kinds: new Set() };
+    for (const root of claim.appRoots) {
+      // An applied plan and an inventory can describe the same physical resources, so a root
+      // contributes its largest claim, never their sum.
+      entry.byRoot.set(root, Math.max(entry.byRoot.get(root) ?? 0, claim.resources));
+    }
+    entry.kinds.add(claim.kind);
+    groups.set(claim.id, entry);
   }
-  return [...groups.values()];
+  return [...groups.values()].map(({ claim, byRoot, kinds }) => ({
+    id: claim.id,
+    engine: claim.engine,
+    endpoint: claim.endpoint,
+    appRoots: [...byRoot.keys()],
+    resources: [...byRoot.values()].reduce((total, count) => total + count, 0),
+    kinds: [...kinds],
+  }));
 };
 
 /**
