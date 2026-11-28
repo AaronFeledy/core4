@@ -730,3 +730,86 @@ test("a waiver cannot drop a record that names no engine", async () => {
   expect(await Effect.runPromise(plans.loadAppliedPlanStrict(state, AppId.make("claimed")))).toBeDefined();
   expect(await Effect.runPromise(plans.loadAppliedPlanStrict(state, AppId.make("orphan")))).toBeDefined();
 });
+
+/**
+ * A skipped listing inspected nothing, so the identity `/info` reports cannot verify a claim: a
+ * slow daemon may answer it after `/_ping` timed out, and its resources were never listed.
+ */
+test("a skipped listing cannot verify a claim by the identity that answers an info probe", async () => {
+  const roots = makeUninstallRoots("lando-uninstall-engines-skipped-identity-");
+  const access = { enforce: async () => undefined, verify: async () => undefined };
+  const pluginId = "@lando/provider-podman";
+  const pluginRoot = makeLandoPaths({ userDataRoot: roots.userDataRoot }).pluginStateDir(pluginId);
+  const state = makePluginStateStore(
+    makeStateStore({ privateFileAccess: access }),
+    AbsolutePath.make(pluginRoot),
+    access,
+  );
+  const info = { host: { hostname: "slow-daemon" }, store: { graphRoot: "/g" } };
+  const recorded = podmanEngineIdentity(info, "unix:///recorded.sock");
+  if (recorded === undefined) throw new Error("expected a podman identity");
+  const appRoot = AbsolutePath.make(`${roots.userDataRoot}/app`);
+  const plans = makeAppliedPlanStore({ providerId: "podman", layout: "record" });
+  const applied: AppliedAppPlan = {
+    id: AppId.make("app"),
+    name: "app",
+    slug: "app",
+    root: appRoot,
+    identity: { appRoot, ownerKey: appIdentityKey("owner", appRoot) },
+    provider: ProviderId.make("podman"),
+    services: {},
+    stores: [],
+    routes: [],
+    fileSync: [],
+    metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "test", runtime: 4 as const },
+    extensions: {},
+    engineIdentity: recorded,
+  };
+  await Effect.runPromise(plans.persistAppliedPlan(state, applied));
+  const hook = (input: Parameters<ProviderPurgeHook>[0]) =>
+    preflightRecordedPurge(
+      { providerId: "podman", remediation: "Start the engine and retry.", env: {} },
+      { ...input, pluginId },
+      { list: plans.listAppliedPlans, remove: plans.removeAppliedPlan },
+      {
+        api: {
+          info: Effect.succeed(info),
+          request: ({ path }) =>
+            Effect.succeed(path.endsWith("/_ping") ? { status: 503, body: "" } : { status: 404, body: "" }),
+        },
+        endpoint: recorded.endpoint,
+        identify: podmanEngineIdentity,
+      },
+    );
+  const prepare = makePrepareUninstallCleanup([{ providerId: "podman", purge: hook }], async () => {
+    throw new Error("no container runtime in this test");
+  });
+  const options = (extra: UninstallOptions = {}) =>
+    sandboxUninstallOptions(roots, { purge: true, prepareResourceCleanup: prepare, ...extra });
+
+  // The listing failed even though the identity answered, so the claim cannot be verified.
+  const built = await prepare(roots.userDataRoot, roots.userCacheRoot);
+  expect(built.claims).toHaveLength(1);
+  expect(built.detail).toContain("answered an identity probe but its resources could not be listed");
+  expect(built.detail).toContain("Reconnect and retry");
+
+  const dry = await Effect.runPromise(uninstall(options({ dryRun: true })));
+  expect(dry.unverifiedEngines?.map((entry) => entry.engine)).toEqual([recorded.fingerprint]);
+
+  // A plain purge refuses; the data root and the record survive.
+  const exit = await Effect.runPromise(Effect.exit(uninstall(options({ yes: true }))));
+  expect(Exit.isFailure(exit)).toBe(true);
+  const failure = Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : undefined;
+  const error = failure !== undefined && failure._tag === "Some" ? failure.value : undefined;
+  expect(error).toMatchObject({ _tag: "UninstallUnverifiedEnginesError" });
+  expect(await Effect.runPromise(plans.loadAppliedPlanStrict(state, AppId.make("app")))).toBeDefined();
+
+  // The waiver decides only the records: they are forgotten, and nothing is claimed removed.
+  const waived = await Effect.runPromise(
+    uninstall(options({ yes: true, forgetEngines: [built.claims?.[0]?.id ?? ""] })),
+  );
+  expect(waived.failed).toBe(false);
+  expect(waived.forgottenEngines?.map((entry) => entry.engine)).toEqual([recorded.fingerprint]);
+  expect(waived.steps.find((step) => step.id === "running-apps")?.detail).toContain("removed 0 resources");
+  expect(await Effect.runPromise(plans.loadAppliedPlanStrict(state, AppId.make("app")))).toBeUndefined();
+});

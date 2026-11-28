@@ -134,7 +134,9 @@ export const makePrepareUninstallCleanup =
       switch (found.kind) {
         case "skipped":
           details.push(
-            `${providerId}: no engine answered at ${found.endpoint}; cleanup was skipped (${found.reason.replace(/\.$/u, "")}).`,
+            found.probeAnswered === true
+              ? `${providerId}: ${found.endpoint} answered an identity probe but its resources could not be listed, so cleanup was skipped (${found.reason.replace(/\.$/u, "")}). Reconnect and retry \`lando uninstall --purge --dry-run\` when it is ready.`
+              : `${providerId}: no engine answered at ${found.endpoint}; cleanup was skipped (${found.reason.replace(/\.$/u, "")}).`,
           );
           // A skipped engine can still be forgotten, so keep its sweep when it has one.
           if (found.sweep !== undefined) sweeps.push(found.sweep);

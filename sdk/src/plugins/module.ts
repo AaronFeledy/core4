@@ -102,6 +102,11 @@ export type ProviderPurgePreflight = {
       readonly kind: "skipped";
       readonly endpoint: string;
       readonly reason: string;
+      /**
+       * The endpoint answered an identity probe although it could not list its resources. The
+       * engine is reachable, so the reason names a retry rather than a fingerprint match.
+       */
+      readonly probeAnswered?: boolean;
       /** Present when recorded engines can still be forgotten without reaching one. */
       readonly sweep?: () => Effect.Effect<ProviderPurgeResult, ProviderUnavailableError>;
     }

@@ -145,10 +145,19 @@ const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* 
   const { plans, unreadable } = yield* inventory
     .list(state, pluginRoot)
     .pipe(mapFailures((cause) => failure(cause.message, cause.remediation)));
-  const observation = unreadable.length
-    ? { ...found, unreadableAppliedState: unreadable.map(({ path }) => path) }
-    : found;
-  const selected = current === undefined ? undefined : yield* current;
+  const observed = current === undefined ? undefined : yield* current;
+  const skipped = found.kind === "skipped";
+  // An endpoint that answered an identity probe but listed nothing is reachable and busy; a
+  // preflight that listed nothing inspected nothing, so it must say so rather than imply a match.
+  const probed = skipped && observed !== undefined ? { probeAnswered: true as const } : {};
+  const observation = {
+    ...found,
+    ...(unreadable.length === 0 ? {} : { unreadableAppliedState: unreadable.map(({ path }) => path) }),
+    ...probed,
+  };
+  // A run that could not list the engine's resources can never verify a claim: a slow daemon may
+  // answer `/info` after `/_ping` timed out, and an unlisted engine may still hold every resource.
+  const selected = skipped ? undefined : observed;
   const waived = new Set(input.forgetEngines ?? []);
 
   /**
@@ -259,6 +268,8 @@ const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* 
   const blockedReason = (targets: ReadonlyArray<RecordedClaim>) => {
     const groups = groupClaimsByEngine(targets.map(publicClaim));
     // Blame the right side: an unreadable identity is not the recorded engine's failure.
+    if (skipped)
+      return `Purge skipped ${found.endpoint} without listing its resources, so no recorded ${providerId} engine can be verified: ${groups.map(describeEngineClaim).join("; ")}.`;
     if (selected === undefined)
       return `Purge reached ${found.endpoint} but could not read its engine identity, so no recorded ${providerId} engine can be verified: ${groups.map(describeEngineClaim).join("; ")}.`;
     return `Purge cannot verify ${plural(groups.length, `recorded ${providerId} engine`)}: ${groups.map(describeEngineClaim).join("; ")}.`;
@@ -290,7 +301,8 @@ const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* 
     sweep: () => Effect.Effect<ProviderPurgeResult, ProviderUnavailableError>,
   ) {
     const proven = yield* recorded;
-    const now = current === undefined ? undefined : yield* current;
+    // Same rule at execution: a skipped run proves nothing about what the engine holds.
+    const now = skipped || current === undefined ? undefined : yield* current;
     // A waiver only drops records. If the engine it named answers now, sweeping it would delete
     // resources whose records the user asked Lando to forget, so refuse before any request.
     const stale = proven.filter((claim) => waived.has(claim.id) && verifiedAgainst(claim, now));
