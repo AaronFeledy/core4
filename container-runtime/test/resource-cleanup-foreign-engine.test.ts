@@ -9,6 +9,7 @@ import {
   ServiceName,
   appIdentityKey,
 } from "@lando/sdk/schema";
+import { assertDestroyCommandsPairProviders } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { DateTime, Effect } from "effect";
@@ -26,18 +27,18 @@ const metadata = {
 const engineA: EngineIdentity = { fingerprint: "a".repeat(64), endpoint: "unix:///a.sock" };
 const engineB: EngineIdentity = { fingerprint: "b".repeat(64), endpoint: "unix:///b.sock" };
 
-const plan = (id: string): AppPlan => ({
+const plan = (id: string, appRoot: AbsolutePath = root, provider: ProviderId = providerId): AppPlan => ({
   id: AppId.make(id),
   name: id,
   slug: id,
-  root,
-  identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
-  provider: providerId,
+  root: appRoot,
+  identity: { appRoot, ownerKey: appIdentityKey("owner", appRoot) },
+  provider,
   services: {
     [ServiceName.make("web")]: {
       name: ServiceName.make("web"),
       type: "compose",
-      provider: providerId,
+      provider,
       primary: true,
       artifact: { kind: "ref", ref: "alpine:3.20" },
       environment: {},
@@ -149,4 +150,37 @@ test("cleanup without engine identity removes unattributed resources", async () 
   const result = await Effect.runPromise(cleanupWith(storeFor(undefined), calls)(root, { volumes: true }));
   expect(result.servicesRemoved).toEqual([ServiceName.make("web")]);
   expect(result.skipped ?? []).toEqual([]);
+});
+
+test("each provider's refusal names only a root its own records hold", async () => {
+  const ownership = [
+    { providerId: "docker", roots: ["/apps/docker-app"] },
+    { providerId: "podman", roots: ["/apps/podman-app"] },
+  ];
+  const remediations: string[] = [];
+  for (const entry of ownership) {
+    const appRoot = AbsolutePath.make(entry.roots[0] ?? "");
+    const provider = ProviderId.make(entry.providerId);
+    const access = { enforce: async () => undefined, verify: async () => undefined };
+    const state = makeTestStateStore();
+    const storeFor = (engine: EngineIdentity | undefined) =>
+      makeResourceOwnershipStore(
+        entry.providerId,
+        makePluginStateStore(state.service, AbsolutePath.make("/data"), access),
+        engine,
+      );
+    const store = storeFor(engineA);
+    await Effect.runPromise(store.prepare(plan("app", appRoot, provider)));
+    const failure = await Effect.runPromise(
+      Effect.flip(
+        makeOwnedResourcesCleanup({
+          ctx: { providerId: entry.providerId, remediation: "Retry cleanup.", env: {} },
+          store: storeFor(engineB),
+          api: { request: () => Effect.die("a foreign-only root is refused before any request") },
+        })(appRoot, { volumes: true }),
+      ),
+    );
+    remediations.push((failure as { readonly remediation: string }).remediation);
+  }
+  for (const text of remediations) assertDestroyCommandsPairProviders(text, ownership);
 });

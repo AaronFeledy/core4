@@ -13,6 +13,7 @@ import {
   appIdentityKey,
   landoSharedCrossAppNetworkName,
 } from "@lando/sdk/schema";
+import { assertDestroyCommandsPairProviders } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect } from "effect";
@@ -504,4 +505,54 @@ test("a waived claim cannot sweep past a record that names no engine", () =>
     // Both records survive: nothing was dropped with the data root.
     expect(await Effect.runPromise(store.loadAppliedPlanStrict(state, plan.id))).toBeDefined();
     expect(await Effect.runPromise(store.loadAppliedPlanStrict(state, AppId.make("orphan")))).toBeDefined();
+  }));
+
+/**
+ * Each purge refusal is built from one provider's records; a command for another provider's app
+ * folder would reach a live app the refusal never judged.
+ */
+test("every destroy command a purge refusal prints names a root its own provider records", () =>
+  withInventory(async (opts) => {
+    const ownership = [
+      { providerId: "docker" as const, roots: ["/apps/a"] },
+      { providerId: "podman" as const, roots: ["/apps/b"] },
+    ];
+    const reasons: string[] = [];
+    for (const entry of ownership) {
+      const appRoot = AbsolutePath.make(entry.roots[0] ?? "");
+      const provider = ProviderId.make(entry.providerId);
+      const pluginId = `@lando/provider-${entry.providerId}`;
+      const pluginRoot = makeLandoPaths({ userDataRoot: opts.dataRoot }).pluginStateDir(pluginId);
+      const access = { enforce: async () => undefined, verify: async () => undefined };
+      const state = makePluginStateStore(
+        makeStateStore({ privateFileAccess: access }),
+        AbsolutePath.make(pluginRoot),
+        access,
+      );
+      const store = makeAppliedPlanStore({ providerId: entry.providerId, layout: "per-app" });
+      // A plan persisted without an identity: purge cannot attribute it, so it refuses.
+      await Effect.runPromise(
+        store.persistAppliedPlan(state, {
+          ...plan,
+          id: AppId.make(`${entry.providerId}-app`),
+          root: appRoot,
+          identity: { appRoot, ownerKey: appIdentityKey("owner", appRoot) },
+          provider,
+        }),
+      );
+      const prepared = await Effect.runPromise(
+        preflightRecordedPurge(
+          { providerId: entry.providerId, remediation: "Start the engine and retry.", env: {} },
+          { ...opts, pluginId },
+          { list: store.listAppliedPlans, remove: store.removeAppliedPlan },
+          { kind: "skipped", endpoint: `${entry.providerId} socket`, reason: "No engine answered" },
+        ),
+      );
+      if (prepared === undefined || prepared.kind !== "skipped" || prepared.sweep === undefined)
+        throw new Error("Expected a skipped preflight with a sweep");
+      const result = await Effect.runPromise(prepared.sweep());
+      reasons.push(...result.retained);
+    }
+    expect(reasons).toHaveLength(2);
+    for (const text of reasons) assertDestroyCommandsPairProviders(text, ownership);
   }));
