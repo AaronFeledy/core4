@@ -111,18 +111,25 @@ export const makeResourceOwnershipStore = (
     resources: owned.flatMap((group) => group.resources),
     adoptions: owned.flatMap((group) => group.adoptions ?? []),
   });
-  /** Records the connected engine and the unattributed group hold: what this run may delete. */
+  /**
+   * Records the connected engine and the unattributed group hold: what this run may delete. A
+   * provider with no persistent state has no records to inspect.
+   */
   const loadOwned = (root: AbsolutePath) =>
-    load(root).pipe(
-      Effect.map((inventory) =>
-        inventory === undefined ? undefined : ownedView(ownedGroups(inventory, engine)),
-      ),
-    );
+    state === undefined
+      ? Effect.succeed<OwnedInventory | undefined>(undefined)
+      : load(root).pipe(
+          Effect.map((inventory) =>
+            inventory === undefined ? undefined : ownedView(ownedGroups(inventory, engine)),
+          ),
+        );
   /** Records another engine holds: never inspected, deleted, or retired by this run. */
   const loadForeign = (root: AbsolutePath) =>
-    load(root).pipe(
-      Effect.map((inventory) => (inventory === undefined ? [] : foreignGroups(inventory, engine))),
-    );
+    state === undefined
+      ? Effect.succeed<readonly InventoryGroup[]>([])
+      : load(root).pipe(
+          Effect.map((inventory) => (inventory === undefined ? [] : foreignGroups(inventory, engine))),
+        );
   const prepare = Effect.fn("ResourceOwnership.prepare")(function* (plan: AppPlan, previous?: AppPlan) {
     const owner = planAppIdentity(plan);
     const root = owner.appRoot;
