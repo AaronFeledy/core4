@@ -114,8 +114,14 @@ export const validateForgetEngines = (
   // A record that names no engine cannot be verified or waived, so no waiver makes it safe. Say
   // what a waiver does cover before refusing for what it does not.
   if (unattributable.length > 0) {
-    const roots = [...new Set(unattributable.flatMap((record) => record.appRoots))];
-    const providers = [...new Set(unattributable.map((record) => record.providerId))];
+    // Each provider owns its own roots: a `docker` destroy on a podman app's folder would reach a
+    // live app this refusal never judged.
+    const commands = unattributable.flatMap((record) =>
+      record.appRoots.map(
+        (root) =>
+          `\`lando destroy --provider=${record.providerId} --yes\` from ${root}, or \`lando destroy --root ${root} --provider=${record.providerId} --yes\` if that folder is gone`,
+      ),
+    );
     return Effect.fail(
       new UninstallUnattributableRecordsError({
         message: `Purge cannot verify ${unattributable.length === 1 ? "a record" : `${unattributable.length} records`} that names no engine: ${unattributable
@@ -123,14 +129,7 @@ export const validateForgetEngines = (
           .join(
             "; ",
           )}. ${forgetEngines.length === 0 ? "" : `\`--forget-engine\` covers only the engines it names, not ${unattributable.length === 1 ? "this record" : "these records"}. `}Their resources are untouched.`,
-        remediation: `Run ${providers
-          .flatMap((providerId) =>
-            roots.map(
-              (root) =>
-                `\`lando destroy --provider=${providerId} --yes\` from ${root}, or \`lando destroy --root ${root} --provider=${providerId} --yes\` if that folder is gone`,
-            ),
-          )
-          .join("; ")} to drop those records, then retry the purge.`,
+        remediation: `Run ${commands.join("; ")} to drop those records, then retry the purge.`,
         records: unattributable.map((record) => ({
           providerId: record.providerId,
           kind: record.kind,

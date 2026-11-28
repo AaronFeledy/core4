@@ -9,6 +9,7 @@ export * from "./ca-pem-fixture.ts";
 export * from "./certificate-authority-contract.ts";
 export * from "./certificate-fixtures.ts";
 export * from "./config-translator-route-filter.ts";
+export * from "./destroy-commands.ts";
 export * from "./doctor-tooling-plugin-source.ts";
 export * from "./downloader-contract.ts";
 export * from "./file-sync-contract.ts";
