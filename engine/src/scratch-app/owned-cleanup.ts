@@ -19,7 +19,11 @@ const scratchCleanupError = (cause: unknown): ScratchAppError =>
       });
 
 // Shared caches outlive the scratch, so only its inventory member goes.
-const cleanupInventory = Effect.fnUntraced(function* (ownership: ResourceOwnership, keepVolumes: boolean) {
+const cleanupInventory = Effect.fnUntraced(function* (
+  ownership: ResourceOwnership,
+  ownerId: AppId,
+  keepVolumes: boolean,
+) {
   // A scratch destroy names the scratch explicitly, so it decides these records rather than cleaning up.
   const cleanup = yield* prepareOwnedResourceCleanupFrom(
     [ownership],
@@ -28,7 +32,7 @@ const cleanupInventory = Effect.fnUntraced(function* (ownership: ResourceOwnersh
       volumes: !keepVolumes,
       releaseCaches: true,
     },
-    { forgetForeign: true },
+    { forgetForeign: true, owner: { kind: "scratch", id: ownerId } },
   );
   yield* cleanup;
 });
@@ -49,6 +53,7 @@ export const cleanupScratchOwnedState = Effect.fn("ScratchApp.cleanupOwnedState"
           providerId: plan.provider,
           appIds: [plan.id],
         },
+        plan.id,
         keepVolumes,
       );
     if (keepVolumes) return;
@@ -84,7 +89,8 @@ export const cleanupScratchInventory = Effect.fn("ScratchApp.cleanupInventory")(
   }) {
     const id = AppId.make(input.id);
     for (const hints of input.ownership)
-      if (hints.appIds.includes(id)) yield* cleanupInventory({ ...hints, appIds: [id] }, input.keepVolumes);
+      if (hints.appIds.includes(id))
+        yield* cleanupInventory({ ...hints, appIds: [id] }, id, input.keepVolumes);
   },
   (effect) => effect.pipe(mapFailures(scratchCleanupError)),
 );

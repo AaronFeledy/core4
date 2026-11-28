@@ -2,6 +2,7 @@ import { PlanfulVolumeCoverage, hasExactVolumeTeardown } from "@lando/container-
 import type { DestroyAppError, DestroyAppResult } from "@lando/sdk/app";
 import { PreDestroyEvent } from "@lando/sdk/events";
 import {
+  AppId,
   type ServiceShutdownObservation,
   type VolumeRemovalCounts,
   addVolumeRemovalCounts,
@@ -79,7 +80,13 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
       volumes: plan.options.volumes === true,
       purgeCaches: plan.options.purgeCaches === true,
     },
-    plan.options.providerId === undefined ? undefined : { forgetForeign: true },
+    {
+      owner: plan.refs.find((ref) => ref.kind === "user") ?? {
+        kind: "user",
+        id: AppId.make(plan.name),
+      },
+      ...(plan.options.providerId === undefined ? {} : { forgetForeign: true }),
+    },
   );
   for (const group of plan.groups) yield* registry.select(group.providerId);
   const fileSync =

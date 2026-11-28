@@ -4,6 +4,7 @@ import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   type AbsolutePath,
   type AppId,
+  type AppRef,
   type EngineIdentity,
   type OwnedResourcesCleanupResult,
   type ProviderId,
@@ -21,15 +22,32 @@ import {
 import { Effect, Option } from "effect";
 import { publishCommandWarnings, recordCommandWarning } from "../landofile/command-warnings.ts";
 import { runAllAndMergeFailures } from "../lifecycle/failure-compensation.ts";
+import { destroyCommand } from "../providers/app-placement.ts";
 import { EngineRecords, type ForgottenEngineRecords } from "../providers/engine-records.ts";
 
 /**
- * An explicit teardown decision. Without one, records another engine holds stop the cleanup:
- * this run cannot check that engine, so it cannot treat its silence as absence.
+ * What the caller knows about the teardown. Without `forgetForeign`, records another engine holds
+ * stop the cleanup: this run cannot check that engine, so it cannot treat its silence as absence.
  */
-export interface OwnedCleanupDecision {
-  readonly forgetForeign: true;
+export interface OwnedCleanupContext {
+  /** An explicit provider teardown decides those records instead of refusing. */
+  readonly forgetForeign?: boolean;
+  /** The owner being torn down, so a refusal names the command that reaches it. */
+  readonly owner?: Pick<AppRef, "kind" | "id">;
 }
+
+/**
+ * The command that reaches this owner's records. Without an owner the root form works for any app
+ * kind: it forgets the records for that root and removes nothing from the other engine.
+ */
+const forgetOwnedCommand = (input: {
+  readonly providerId: ProviderId;
+  readonly root: AbsolutePath;
+  readonly owner: Pick<AppRef, "kind" | "id"> | undefined;
+}): string =>
+  input.owner === undefined
+    ? `lando destroy --root ${input.root} --provider=${input.providerId} --yes`
+    : destroyCommand(input.owner, input.providerId);
 
 const foreignOnlyPlacement = Effect.fnUntraced(function* (input: {
   readonly providerId: ProviderId;
@@ -87,7 +105,7 @@ export const prepareOwnedResourceCleanupFrom = Effect.fnUntraced(function* (
   ownership: ReadonlyArray<ResourceOwnership>,
   root: AbsolutePath,
   options: OwnedResourcesCleanupOptions,
-  decision?: OwnedCleanupDecision,
+  context?: OwnedCleanupContext,
 ) {
   const registry = yield* RuntimeProviderRegistry;
   const providers = yield* Effect.forEach(ownership, (hints) =>
@@ -105,9 +123,9 @@ export const prepareOwnedResourceCleanupFrom = Effect.fnUntraced(function* (
           providerId: String(hints.providerId),
           recorded,
           current,
-          forget: `Run \`lando destroy --provider=${hints.providerId} --yes\` to forget Lando's records without removing anything from that engine.`,
+          forget: `Run \`${forgetOwnedCommand({ providerId: hints.providerId, root, owner: context?.owner })}\` to forget Lando's records without removing anything from that engine.`,
         });
-        if (decision?.forgetForeign !== true)
+        if (context?.forgetForeign !== true)
           return yield* Effect.fail(
             new ProviderUnavailableError({
               providerId: hints.providerId,

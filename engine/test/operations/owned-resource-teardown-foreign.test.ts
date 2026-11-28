@@ -3,6 +3,7 @@ import {
   PlanfulVolumeCoverage,
   makeResourceOwnershipStore,
 } from "@lando/container-runtime/provider-assembly";
+import { makeLandoPaths } from "@lando/paths";
 import {
   AbsolutePath,
   AppId,
@@ -12,12 +13,14 @@ import {
   ServiceName,
   appIdentityKey,
 } from "@lando/sdk/schema";
-import { RuntimeProviderRegistry } from "@lando/sdk/services";
+import { PathsService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { DateTime, Effect, Layer } from "effect";
 import { CommandWarnings, makeCommandWarnings } from "../../src/landofile/command-warnings.ts";
+import { removeGlobalResources } from "../../src/operations/global-teardown-resources.ts";
 import { prepareOwnedResourceCleanupFrom } from "../../src/operations/owned-resource-teardown.ts";
 import {
   EngineRecords,
@@ -97,6 +100,9 @@ const fixture = () => {
         select: () => Effect.succeed(provider),
       }),
     ),
+    // The teardown helpers this test drives ask for these even when they never reach a runtime.
+    Layer.succeed(PathsService, makeLandoPaths({ userDataRoot: "/tmp", env: {}, platform: "linux" })),
+    PrivateFileAccessService.layer,
   );
   return { layer, forgotten, cleanupCalls: () => cleanupCalls, warnings };
 };
@@ -263,4 +269,53 @@ test("an explicit destroy on a mixed root keeps an identical foreign group byte-
     JSON.stringify(after?.groups.find((group) => group.engine?.fingerprint === engineA.fingerprint)),
   ).toBe(foreignBefore);
   expect(await Effect.runPromise(f.warnings.list)).toEqual([]);
+});
+
+test.each([
+  { kind: "user" as const, command: "lando destroy --provider=test --yes" },
+  { kind: "global" as const, command: "lando global:destroy --provider=test --yes" },
+  { kind: "scratch" as const, command: "lando scratch:destroy scratch-one --keep-volumes --yes" },
+])("a $kind refusal names the command that reaches that owner", async ({ kind, command }) => {
+  const f = fixture();
+  const owner = { kind, id: kind === "scratch" ? "scratch-one" : "app" };
+  const failure = await Effect.runPromise(
+    Effect.flip(
+      prepareOwnedResourceCleanupFrom([hints], root, { volumes: true }, { owner }).pipe(
+        Effect.provide(f.layer),
+      ),
+    ),
+  );
+  expect((failure as { readonly remediation: string }).remediation).toContain(`\`${command}\``);
+});
+
+test("a refusal with no known owner names the root form, which works for any owner kind", async () => {
+  const f = fixture();
+  const failure = await Effect.runPromise(
+    Effect.flip(
+      prepareOwnedResourceCleanupFrom([hints], root, { volumes: true }).pipe(Effect.provide(f.layer)),
+    ),
+  );
+  expect((failure as { readonly remediation: string }).remediation).toContain(
+    `\`lando destroy --root ${root} --provider=test --yes\``,
+  );
+});
+
+test("global:destroy --provider forgets a foreign engine's records for the global owner", async () => {
+  const f = fixture();
+  const resolved = {
+    paths: { root, distLandofile: AbsolutePath.make("/unused"), userLandofile: AbsolutePath.make("/unused") },
+    provider: { ...TestRuntimeProvider, id: providerId, engineIdentity: engineC },
+    evidence: { kind: "owned" as const, ownership: [hints] },
+    materialized: false,
+    explicit: true,
+  };
+  const receipt = await Effect.runPromise(
+    removeGlobalResources(resolved, { volumes: true, removeState: true }).pipe(Effect.provide(f.layer)),
+  );
+  expect(f.forgotten).toEqual([{ providerId, root, appIds: [appId] }]);
+  expect(f.cleanupCalls()).toBe(0);
+  expect(receipt).toMatchObject({ changed: false, services: [], volumesRemoved: { data: 0, cache: 0 } });
+  expect((await Effect.runPromise(f.warnings.list)).map((warning) => warning.code)).toEqual([
+    "LANDO_ENGINE_RECORDS_FORGOTTEN",
+  ]);
 });
