@@ -23,8 +23,10 @@ const cleanupInventory = Effect.fnUntraced(function* (
   ownership: ResourceOwnership,
   ownerId: AppId,
   keepVolumes: boolean,
+  explicit: boolean,
 ) {
-  // A scratch destroy names the scratch explicitly, so it decides these records rather than cleaning up.
+  // Only an explicit scratch destroy decides another engine's records; a gc pass, a reap after a
+  // failed acquire, and poweroff all keep them, exactly as they keep a user app's.
   const cleanup = yield* prepareOwnedResourceCleanupFrom(
     [ownership],
     ownership.appRoot,
@@ -32,7 +34,10 @@ const cleanupInventory = Effect.fnUntraced(function* (
       volumes: !keepVolumes,
       releaseCaches: true,
     },
-    { forgetForeign: true, owner: { kind: "scratch", id: ownerId } },
+    {
+      owner: { kind: "scratch", id: ownerId },
+      ...(explicit ? { forgetForeign: true } : {}),
+    },
   );
   yield* cleanup;
 });
@@ -42,8 +47,10 @@ export const cleanupScratchOwnedState = Effect.fn("ScratchApp.cleanupOwnedState"
     readonly plan: AppPlan;
     readonly provider: RuntimeProviderShape;
     readonly keepVolumes: boolean;
+    /** A `scratch:destroy` the user asked for, which owns another engine's records for this id. */
+    readonly explicit: boolean;
   }) {
-    const { plan, provider, keepVolumes } = input;
+    const { plan, provider, keepVolumes, explicit } = input;
     const ownerRoot = plan.identity?.appRoot ?? plan.root;
     if (provider.cleanupOwnedResources !== undefined)
       yield* cleanupInventory(
@@ -55,6 +62,7 @@ export const cleanupScratchOwnedState = Effect.fn("ScratchApp.cleanupOwnedState"
         },
         plan.id,
         keepVolumes,
+        explicit,
       );
     if (keepVolumes) return;
     const store = yield* Effect.serviceOption(StateStore);
@@ -86,11 +94,12 @@ export const cleanupScratchInventory = Effect.fn("ScratchApp.cleanupInventory")(
     readonly id: string;
     readonly ownership: ReadonlyArray<ResourceOwnership>;
     readonly keepVolumes: boolean;
+    readonly explicit: boolean;
   }) {
     const id = AppId.make(input.id);
     for (const hints of input.ownership)
       if (hints.appIds.includes(id))
-        yield* cleanupInventory({ ...hints, appIds: [id] }, id, input.keepVolumes);
+        yield* cleanupInventory({ ...hints, appIds: [id] }, id, input.keepVolumes, input.explicit);
   },
   (effect) => effect.pipe(mapFailures(scratchCleanupError)),
 );
