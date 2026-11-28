@@ -150,10 +150,15 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
           const forget = record.foreignEngines
             .map((entry) => String(entry.providerId))
             .filter((id, index, all) => all.indexOf(id) === index)
-            .map((id) => `lando destroy --root ${candidate.root} --provider=${id} --yes`);
+            .map((id) => `\`lando destroy --root ${candidate.root} --provider=${id} --yes\``);
+          const destroy = forget.join(" or ");
           return {
             outcome: "retained" as const,
-            reason: `This root is recorded on ${engines.join(", ")}. Reconnect to that engine and retry \`lando apps:gc --prune\`, or run ${forget.map((command) => `\`${command}\``).join(" or ")} to forget those records from another engine; Lando then removes nothing there.`,
+            // These roots are missing folders, so the `--root` form is the one that runs.
+            reason:
+              record.foreignOnly === true
+                ? `This root is recorded only on ${engines.join(", ")}. Reconnect to that engine and retry \`lando apps:gc --prune\`, or run ${destroy} to forget those records from another engine; Lando then removes nothing there.`
+                : `This root is recorded on ${engines.join(", ")}, and this engine still holds leftovers for it. Reconnecting cannot converge: the other engine then sees this engine's records. Run ${destroy} to remove this engine's leftovers and forget the other engine's records, which removes nothing on that engine.`,
           };
         }
         // A provider that could not be observed or classified cannot prove this root is absent, and

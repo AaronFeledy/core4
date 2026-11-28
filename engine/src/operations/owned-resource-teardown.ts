@@ -30,26 +30,44 @@ import { EngineRecords, type ForgottenEngineRecords } from "../providers/engine-
  * stop the cleanup: this run cannot check that engine, so it cannot treat its silence as absence.
  */
 export interface OwnedCleanupContext {
-  /** An explicit provider teardown decides those records instead of refusing. */
+  /**
+   * An explicit provider teardown cleans what the connected engine holds and forgets every other
+   * engine's group for this owner. Plain teardown only refuses or reports instead.
+   */
   readonly forgetForeign?: boolean;
   /** The owner being torn down, so a refusal names the command that reaches it. */
   readonly owner?: Pick<AppRef, "kind" | "id">;
+  /** Whether the app folder exists: `--root` is only for a folder that is gone. */
+  readonly rootExists?: boolean;
 }
 
+const existsCommand = (
+  root: AbsolutePath,
+  providerId: ProviderId,
+  folderExists: boolean | undefined,
+): string => {
+  const fromFolder = `From ${root}, run \`lando destroy --provider=${providerId} --yes\``;
+  const fromRoot = `run \`lando destroy --root ${root} --provider=${providerId} --yes\``;
+  if (folderExists === true) return fromFolder;
+  if (folderExists === false) return `If that folder is gone, ${fromRoot}`;
+  return `${fromFolder}, or ${fromRoot} if that folder is gone`;
+};
+
 /**
- * The command that reaches this owner's records. Without an owner the root form works for any app
- * kind: it forgets the records for that root and removes nothing from the other engine.
+ * The command that reaches this owner's records. A global or scratch owner has exactly one, and a
+ * user root depends on whether its folder still exists, because `--root` refuses when it does.
  */
 const forgetOwnedCommand = (input: {
   readonly providerId: ProviderId;
   readonly root: AbsolutePath;
   readonly owner: Pick<AppRef, "kind" | "id"> | undefined;
+  readonly rootExists: boolean | undefined;
 }): string =>
-  input.owner === undefined
-    ? `lando destroy --root ${input.root} --provider=${input.providerId} --yes`
-    : destroyCommand(input.owner, input.providerId);
+  input.owner === undefined || input.owner.kind === "user"
+    ? existsCommand(input.root, input.providerId, input.rootExists)
+    : `Run \`${destroyCommand(input.owner, input.providerId)}\``;
 
-const foreignOnlyPlacement = Effect.fnUntraced(function* (input: {
+const foreignPlacement = Effect.fnUntraced(function* (input: {
   readonly providerId: ProviderId;
   readonly root: AbsolutePath;
   readonly appIds: ReadonlyArray<AppId>;
@@ -63,12 +81,18 @@ const foreignOnlyPlacement = Effect.fnUntraced(function* (input: {
   if (groups === undefined) return undefined;
   const selected = new Set(input.appIds);
   let recorded: EngineIdentity | undefined;
+  let holdsOwn = false;
+  let holdsOther = false;
   for (const { engine, resources } of groups) {
     if (!resources.some((resource) => selected.has(resource.appId))) continue;
-    if (engine === undefined || engine.fingerprint === current.fingerprint) return undefined;
+    if (engine === undefined || engine.fingerprint === current.fingerprint) {
+      holdsOwn = true;
+      continue;
+    }
+    holdsOther = true;
     recorded ??= engine;
   }
-  return recorded === undefined ? undefined : { recorded, current, records };
+  return recorded === undefined ? undefined : { recorded, current, records, holdsOwn, holdsOther };
 });
 
 const forgottenWarning = (input: {
@@ -111,21 +135,26 @@ export const prepareOwnedResourceCleanupFrom = Effect.fnUntraced(function* (
   const providers = yield* Effect.forEach(ownership, (hints) =>
     Effect.gen(function* () {
       const provider = yield* registry.select(hints.providerId);
-      const foreign = yield* foreignOnlyPlacement({
+      const foreign = yield* foreignPlacement({
         providerId: hints.providerId,
         root,
         appIds: hints.appIds,
         current: provider.engineIdentity,
       });
       if (foreign !== undefined) {
-        const { recorded, current, records } = foreign;
-        const diagnosis = foreignEngineDiagnosis({
-          providerId: String(hints.providerId),
-          recorded,
-          current,
-          forget: `Run \`${forgetOwnedCommand({ providerId: hints.providerId, root, owner: context?.owner })}\` to forget Lando's records without removing anything from that engine.`,
-        });
-        if (context?.forgetForeign !== true)
+        const { recorded, current, records, holdsOwn } = foreign;
+        if (context?.forgetForeign !== true && !holdsOwn) {
+          const diagnosis = foreignEngineDiagnosis({
+            providerId: String(hints.providerId),
+            recorded,
+            current,
+            forget: `${forgetOwnedCommand({
+              providerId: hints.providerId,
+              root,
+              owner: context?.owner,
+              rootExists: context?.rootExists,
+            })} to forget Lando's records without removing anything from that engine.`,
+          });
           return yield* Effect.fail(
             new ProviderUnavailableError({
               providerId: hints.providerId,
@@ -142,25 +171,31 @@ export const prepareOwnedResourceCleanupFrom = Effect.fnUntraced(function* (
               },
             }),
           );
-        const forgotten = yield* records.forget({
-          providerId: hints.providerId,
-          root,
-          appIds: hints.appIds,
-        });
-        if (forgotten.length > 0) {
-          const warnings = forgotten.map((entry) =>
-            forgottenWarning({ providerId: hints.providerId, root, entry }),
-          );
-          // A setup or sweep caller may have no event stream; the warning is still recorded.
-          const events = yield* Effect.serviceOption(EventService);
-          yield* Option.isSome(events)
-            ? publishCommandWarnings(warnings).pipe(
-                Effect.provideService(EventService, events.value),
-                orDieWithRole("cleanup"),
-              )
-            : Effect.forEach(warnings, recordCommandWarning, { discard: true });
         }
-        return undefined;
+        // An explicit teardown forgets every other engine's group for this owner before the
+        // connected engine's cleanup, so its report never claims those records are untouched.
+        if (context?.forgetForeign === true) {
+          const forgotten = yield* records.forget({
+            providerId: hints.providerId,
+            root,
+            appIds: hints.appIds,
+          });
+          if (forgotten.length > 0) {
+            const warnings = forgotten.map((entry) =>
+              forgottenWarning({ providerId: hints.providerId, root, entry }),
+            );
+            // A setup or sweep caller may have no event stream; the warning is still recorded.
+            const events = yield* Effect.serviceOption(EventService);
+            yield* Option.isSome(events)
+              ? publishCommandWarnings(warnings).pipe(
+                  Effect.provideService(EventService, events.value),
+                  orDieWithRole("cleanup"),
+                )
+              : Effect.forEach(warnings, recordCommandWarning, { discard: true });
+          }
+        }
+        // Nothing of this owner lives on the connected engine, so there is nothing to clean.
+        if (!holdsOwn) return undefined;
       }
       const cleanup = provider.cleanupOwnedResources;
       if (cleanup === undefined || !(yield* provider.isAvailable))

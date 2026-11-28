@@ -241,16 +241,11 @@ const realStoreFixture = async () => {
   return { layer, warnings, storeFor, cleanupCalls: () => cleanupCalls };
 };
 
-test("an explicit destroy on a mixed root keeps an identical foreign group byte-for-byte", async () => {
+test("an explicit destroy on a mixed root cleans here and forgets the identical foreign group", async () => {
   const f = await realStoreFixture();
   const loaded = await Effect.runPromise(f.storeFor(engineC).load(root));
-  const foreignBefore = JSON.stringify(
-    loaded?.groups.find((group) => group.engine?.fingerprint === engineA.fingerprint),
-  );
   expect(loaded?.groups).toHaveLength(2);
 
-  // Both engines hold the same app, so the connected engine's records are cleaned up and the other
-  // engine's identical records are reported, never forgotten.
   const cleanup = await Effect.runPromise(
     prepareOwnedResourceCleanupFrom(
       [{ appRoot: root, ownerKey: hints.ownerKey, providerId, appIds: [appId] }],
@@ -262,7 +257,33 @@ test("an explicit destroy on a mixed root keeps an identical foreign group byte-
   await Effect.runPromise(
     (cleanup as Effect.Effect<unknown>).pipe(Effect.provideService(PlanfulVolumeCoverage, undefined)),
   );
-  // The connected engine's cleanup ran; the other engine's identical records were only reported.
+  // The connected engine's cleanup ran and the other engine's group was forgotten, with a warning.
+  expect(f.cleanupCalls()).toBe(1);
+  const after = await Effect.runPromise(f.storeFor(engineC).load(root));
+  expect(after?.groups.some((group) => group.engine?.fingerprint === engineA.fingerprint)).toBe(false);
+  expect(after?.groups.some((group) => group.engine?.fingerprint === engineC.fingerprint)).toBe(true);
+  const recorded = await Effect.runPromise(f.warnings.list);
+  expect(recorded.map((warning) => warning.code)).toEqual(["LANDO_ENGINE_RECORDS_FORGOTTEN"]);
+  expect(recorded[0]?.context?.engine).toBe(engineA.fingerprint);
+});
+
+test("a plain destroy on a mixed root cleans here and keeps the foreign group", async () => {
+  const f = await realStoreFixture();
+  const foreignBefore = JSON.stringify(
+    (await Effect.runPromise(f.storeFor(engineC).load(root)))?.groups.find(
+      (group) => group.engine?.fingerprint === engineA.fingerprint,
+    ),
+  );
+  const cleanup = await Effect.runPromise(
+    prepareOwnedResourceCleanupFrom(
+      [{ appRoot: root, ownerKey: hints.ownerKey, providerId, appIds: [appId] }],
+      root,
+      { volumes: true },
+    ).pipe(Effect.provide(f.layer)),
+  );
+  await Effect.runPromise(
+    (cleanup as Effect.Effect<unknown>).pipe(Effect.provideService(PlanfulVolumeCoverage, undefined)),
+  );
   expect(f.cleanupCalls()).toBe(1);
   const after = await Effect.runPromise(f.storeFor(engineC).load(root));
   expect(

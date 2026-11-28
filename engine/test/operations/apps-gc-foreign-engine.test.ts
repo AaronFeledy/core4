@@ -227,9 +227,15 @@ test("a root this engine partly holds and another engine also holds is retained"
   const pruned = await Effect.runPromise(prepared.prune.pipe(Effect.provide(f.layer)));
   const retained = pruned.roots.find((root) => root.root === f.elsewhere.root);
   expect(retained?.outcome).toBe("retained");
+  // Mixed: the destroy removes this engine's leftovers and forgets the other engine's records, and
+  // no reconnect suggestion appears because reconnecting cannot converge.
   expect(retained?.reason).toContain(
     `lando destroy --root ${f.elsewhere.root} --provider=${providerId} --yes`,
   );
+  expect(retained?.reason).toContain(
+    "to remove this engine's leftovers and forget the other engine's records",
+  );
+  expect(retained?.reason).not.toContain("Reconnect to that engine and retry");
   expect(f.destroyed).toEqual([f.here.id]);
 });
 

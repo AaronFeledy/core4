@@ -10,7 +10,7 @@ import {
   planDataId,
   volumesRemovedAny,
 } from "@lando/sdk/schema";
-import { EventService, RouterService, RuntimeProviderRegistry } from "@lando/sdk/services";
+import { EventService, FileSystem, RouterService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { DateTime, Effect } from "effect";
 import { runAllAndMergeFailures } from "../lifecycle/failure-compensation.ts";
 import { routeOwnerFromPlan } from "../lifecycle/route-owner.ts";
@@ -71,7 +71,14 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
   const registry = yield* RuntimeProviderRegistry;
   const target = plan.target;
   const provider = target === undefined ? undefined : yield* registry.select(target.plan);
-  // An explicit provider turns "cleanup" into a decision about this engine's records only.
+  // `--root` refuses when the folder exists, so a refusal for a user root names whichever form
+  // reaches this root now.
+  const fileSystem = yield* Effect.serviceOption(FileSystem);
+  const rootExists =
+    fileSystem._tag === "Some"
+      ? yield* fileSystem.value.exists(plan.root).pipe(Effect.catch(() => Effect.succeed(true)))
+      : undefined;
+  // An explicit provider turns "cleanup" into a decision about every engine's records for this app.
   const cleanup = yield* prepareOwnedResourceCleanupFrom(
     plan.inventory,
     plan.root,
@@ -79,9 +86,10 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
       volumes: plan.options.volumes === true,
       purgeCaches: plan.options.purgeCaches === true,
     },
-    // A user root has no single command: `destroy --root` reaches it whether or not the folder
-    // exists and never depends on the caller's cwd, so the refusal names that form.
-    plan.options.providerId === undefined ? undefined : { forgetForeign: true },
+    {
+      ...(rootExists === undefined ? {} : { rootExists }),
+      ...(plan.options.providerId === undefined ? {} : { forgetForeign: true }),
+    },
   );
   for (const group of plan.groups) yield* registry.select(group.providerId);
   const fileSync =

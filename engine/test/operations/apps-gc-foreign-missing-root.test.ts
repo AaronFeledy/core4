@@ -27,7 +27,7 @@ const engineB = { fingerprint: "b".repeat(64), endpoint: "unix:///now.sock" };
  * The folders are gone and only another engine holds their records, so `apps:gc --prune` refuses.
  * The commands it names have to work while connected to a different engine.
  */
-const fixture = async () => {
+const fixture = async (options: { readonly mixed?: boolean } = {}) => {
   const harness = makeDestroyHarness();
   const pluginRoot = makeLandoPaths({ userDataRoot: harness.userDataRoot }).pluginStateDir(
     "@lando/provider-podman",
@@ -71,6 +71,7 @@ const fixture = async () => {
     engineIdentity: engineA,
   };
   await Effect.runPromise(storeFor(engineA).prepare(app));
+  if (options.mixed === true) await Effect.runPromise(storeFor(engineB).prepare(app));
   const ownership = {
     appRoot: root,
     ownerKey: appIdentityKey("owner", root),
@@ -84,7 +85,11 @@ const fixture = async () => {
     isAvailable: Effect.succeed(true),
     getStatus: Effect.succeed({ state: "running" as const }),
     cleanupOwnedResources: () =>
-      Effect.succeed({ servicesRemoved: [], networksRemoved: 0, volumesRemoved: { data: 0, cache: 0 } }),
+      Effect.succeed({
+        servicesRemoved: options.mixed === true ? [ServiceName.make("web")] : [],
+        networksRemoved: 0,
+        volumesRemoved: { data: 0, cache: 0 },
+      }),
   };
   const warnings = makeCommandWarnings(false);
   const layer = Layer.mergeAll(
@@ -147,4 +152,25 @@ test("a missing root's refusal names destroy --root, not a cwd destroy", async (
   );
   // Nothing was forgotten by the refusal itself.
   expect((await Effect.runPromise(f.storeFor(engineA).load(root)))?.groups).toHaveLength(1);
+});
+
+test("the mixed-root destroy it prints removes this engine's leftovers and forgets the other's", async () => {
+  const f = await fixture({ mixed: true });
+  const mixed = await Effect.runPromise(f.storeFor(engineB).load(root));
+  expect(mixed?.groups.map((group) => group.engine?.fingerprint).sort()).toEqual(
+    [engineA.fingerprint, engineB.fingerprint].sort(),
+  );
+
+  // The command apps:gc prints for a mixed root: `lando destroy --root <root> --provider=<id> --yes`.
+  const result = await Effect.runPromise(
+    destroyAppAtRoot(root, { providerId, yes: true }).pipe(Effect.provide(f.layer)),
+  );
+
+  expect(result.servicesDestroyed).toEqual([ServiceName.make("web")]);
+  const after = await Effect.runPromise(f.storeFor(engineB).load(root));
+  expect(after?.groups.some((group) => group.engine?.fingerprint === engineA.fingerprint)).toBe(false);
+  expect(after?.groups.some((group) => group.engine?.fingerprint === engineB.fingerprint)).toBe(true);
+  const recorded = await Effect.runPromise(f.warnings.list);
+  expect(recorded.map((warning) => warning.code)).toEqual(["LANDO_ENGINE_RECORDS_FORGOTTEN"]);
+  expect(recorded[0]?.context?.engine).toBe(engineA.fingerprint);
 });

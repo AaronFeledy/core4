@@ -175,6 +175,7 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
     Effect.fnUntraced(function* ([root, group]) {
       if (yield* fs.exists(root).pipe(Effect.catch(() => Effect.succeed(true)))) return [];
       const foreignEngines: (typeof ForeignEngineHolding.Type)[] = [];
+      let foreignOnly = false;
       let recordObserved = group.runtimeObserved;
       if (placement !== undefined) {
         for (const providerId of group.providers) {
@@ -197,6 +198,7 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
               break;
             case "foreign":
               recordObserved = false;
+              foreignOnly = true;
               foreignEngines.push({ providerId, recorded: evidence.recorded, current: evidence.current });
               break;
             case "unavailable":
@@ -251,6 +253,7 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
           cacheVolumes: [...group.cacheVolumes].sort(),
           journals: group.journals,
           ...(foreignEngines.length === 0 ? {} : { foreignEngines }),
+          ...(foreignOnly ? { foreignOnly } : {}),
         },
       ];
     }),
