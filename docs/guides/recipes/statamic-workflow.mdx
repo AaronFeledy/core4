@@ -89,10 +89,11 @@ lando npm run build
       <Run command="lando start" />
       <Run command="lando create-project statamic/statamic" />
     </Step>
-    <Hidden reason="Prove the routed URL answers and the starter home page renders">
+    <Hidden reason="Prove the starter home page renders on the plain and native TLS listeners and both routed URLs answer">
       <Step name="home">
-        <Verify command="lando start --format=json" expect={{ stdout: { regex: '"checks"[\\s\\S]*"service":"appserver","url":"https://statamic-demo[.][^"]+","verdict":"ready","statusCode":200' } }} />
         <Verify command="lando exec appserver -- curl -fsS http://localhost/" expect={{ stdout: { regex: "Your blank canvas is ready" } }} />
+        <Verify command="lando exec appserver -- curl -ksS https://localhost/" expect={{ stdout: { regex: "Your blank canvas is ready" } }} />
+        <Verify command="lando start --format=json" expect={{ stdout: { regex: '"checks"[\\s\\S]*"service":"appserver","url":"https://statamic-demo[.][^"]+","verdict":"ready","statusCode":200' } }} />
         <Verify command="lando exec appserver -- test -f database/database.sqlite" />
       </Step>
     </Hidden>
