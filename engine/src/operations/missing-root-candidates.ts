@@ -175,7 +175,9 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
     Effect.fnUntraced(function* ([root, group]) {
       if (yield* fs.exists(root).pipe(Effect.catch(() => Effect.succeed(true)))) return [];
       const foreignEngines: (typeof ForeignEngineHolding.Type)[] = [];
-      let foreignOnly = false;
+      const unverifiedProviders: ProviderId[] = [];
+      let classified = 0;
+      let foreignClassified = 0;
       let recordObserved = group.runtimeObserved;
       if (placement !== undefined) {
         for (const providerId of group.providers) {
@@ -188,6 +190,7 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
             case "observed":
               // The connected engine holds some of this root; another engine holding the rest still
               // means absence is unproven, so the same evidence is reported and the root is retained.
+              classified += 1;
               for (const holding of evidence.foreign) {
                 recordObserved = false;
                 foreignEngines.push({
@@ -198,13 +201,15 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
               break;
             case "foreign":
               recordObserved = false;
-              foreignOnly = true;
+              classified += 1;
+              foreignClassified += 1;
               foreignEngines.push({ providerId, recorded: evidence.recorded, current: evidence.current });
               break;
             case "unavailable":
               // Unknown, not foreign: nothing can be forgotten until an engine answers, and the
               // forget command would be a destroy on whatever engine answers later.
               recordObserved = false;
+              unverifiedProviders.push(providerId);
               break;
             default:
               evidence satisfies never;
@@ -253,7 +258,12 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
           cacheVolumes: [...group.cacheVolumes].sort(),
           journals: group.journals,
           ...(foreignEngines.length === 0 ? {} : { foreignEngines }),
-          ...(foreignOnly ? { foreignOnly } : {}),
+          // Foreign-only needs every decidable provider to be foreign; one that answered for this
+          // engine, or one that could not be asked, must not be described as absent.
+          ...(classified > 0 && classified === foreignClassified ? { foreignOnly: true } : {}),
+          ...(unverifiedProviders.length === 0
+            ? {}
+            : { unverifiedProviders: [...new Set(unverifiedProviders)] }),
         },
       ];
     }),

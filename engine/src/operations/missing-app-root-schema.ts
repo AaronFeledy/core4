@@ -22,8 +22,11 @@ export const MissingAppRoot = Schema.Struct({
   cacheVolumes: Schema.Array(Schema.String),
   journals: Schema.Array(PendingStart),
   foreignOnly: Schema.optionalKey(Schema.Boolean).annotate({
+    description: "Every provider that recorded this root and could be classified reports a foreign engine.",
+  }),
+  unverifiedProviders: Schema.optionalKey(Schema.Array(ProviderId)).annotate({
     description:
-      "Every engine that recorded this root is foreign; the connected engine holds nothing for it.",
+      "Providers whose records for this root could not be classified, so no command may claim them.",
   }),
   foreignEngines: Schema.optionalKey(Schema.Array(ForeignEngineHolding)).annotate({
     description:

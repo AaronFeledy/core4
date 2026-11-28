@@ -147,18 +147,29 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
                 `${entry.providerId} at ${entry.recorded.endpoint}${entry.current === undefined ? "" : ` (connected: ${entry.current.endpoint})`}`,
             )
             .filter((entry, index, all) => all.indexOf(entry) === index);
-          const forget = record.foreignEngines
+          // Every recorded provider needs its own command: a foreign one is forgotten, an observed
+          // one still holds leftovers here. An unverified provider gets no command, only a request.
+          const commandFor = (id: string) =>
+            `\`lando destroy --root ${candidate.root} --provider=${id} --yes\``;
+          const foreign = record.foreignEngines
             .map((entry) => String(entry.providerId))
-            .filter((id, index, all) => all.indexOf(id) === index)
-            .map((id) => `\`lando destroy --root ${candidate.root} --provider=${id} --yes\``);
-          const destroy = forget.join(" or ");
+            .filter((id, index, all) => all.indexOf(id) === index);
+          const destroy =
+            record.foreignOnly === true
+              ? foreign.map(commandFor).join(" or ")
+              : [...new Set(record.providers.map(String))].map(commandFor).join(" or ");
+          const unverified = record.unverifiedProviders ?? [];
+          const unverifiedNote =
+            unverified.length === 0
+              ? ""
+              : ` Records for this root on ${unverified.join(", ")} could not be verified: that engine did not answer or its records could not be classified. Start or reconnect it and rerun \`lando apps:gc --prune\`.`;
           return {
             outcome: "retained" as const,
             // These roots are missing folders, so the `--root` form is the one that runs.
             reason:
               record.foreignOnly === true
-                ? `This root is recorded only on ${engines.join(", ")}. Reconnect to that engine and retry \`lando apps:gc --prune\`, or run ${destroy} to forget those records from another engine; Lando then removes nothing there.`
-                : `This root is recorded on ${engines.join(", ")}, and this engine still holds leftovers for it. Reconnecting cannot converge: the other engine then sees this engine's records. Run ${destroy} to remove this engine's leftovers and forget the other engine's records, which removes nothing on that engine.`,
+                ? `This root is recorded ${unverified.length === 0 ? "only " : ""}on ${engines.join(", ")}. Reconnect to that engine and retry \`lando apps:gc --prune\`, or run ${destroy} to forget those records from another engine; Lando then removes nothing there.${unverifiedNote}`
+                : `This root is recorded on ${engines.join(", ")}, and this engine still holds leftovers for it. Reconnecting cannot converge: the other engine then sees this engine's records. Run ${destroy} to remove this engine's leftovers and forget the other engine's records, which removes nothing on that engine.${unverifiedNote}`,
           };
         }
         // A provider that could not be observed or classified cannot prove this root is absent, and
