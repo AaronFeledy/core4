@@ -50,32 +50,20 @@ If you already have Docker and the managed runtime is not what you want, the sup
 
 See [Pick a container provider](./provider-selection.mdx).
 
-## Recover when every exec fails under crun 1.31
+## Fix commands that fail with crun 1.31
 
-Rootless system Podman, run by the systemd user manager, cannot exec when the host OCI runtime is crun 1.31 or newer, until a Podman release with the exec clamp is recorded. The failure looks like `crun: write to /proc/self/oom_score_adj: Permission denied`, often with a companion `connection reset by peer` on the attach socket. Fedora 45 stable ships this pair as `crun-1.31-1.fc45` with Podman 6.1.3. Upstream tracking is [containers/crun#2466](https://github.com/containers/crun/issues/2466). A Podman exec clamp is merged after 6.2.0 and is not in a release yet.
+Rootless Podman before 6.2.1 cannot run commands inside containers when its OCI runtime is crun 1.31 or later and its service runs under your systemd user manager, as the usual `podman.socket` setup does ([containers/crun#2466](https://github.com/containers/crun/issues/2466)). `lando exec`, tooling commands, and build steps all fail, and Podman prints:
 
-Lando does not refuse start. `lando doctor` and `lando start` warn. `lando exec` then maps the failure to the same recovery.
+```text
+Error: crun: write to `/proc/self/oom_score_adj`: Permission denied: OCI permission denied
+```
 
-Use your package manager to downgrade or pin crun below 1.31, then retry:
+Lando then fails the command with a `ServiceExecError` that names the fix below. `lando start` warns when it finds that Podman and crun pair but keeps going. `lando doctor` reports it as the `crun-rootless-exec` warning, with the versions it found.
+
+Upgrade Podman to 6.2.1 or later with your package manager, then confirm the warning is gone:
 
 ```sh
-lando doctor --format=json
+lando doctor
 ```
 
-Or switch to the managed provider, which pins crun 1.28:
-
-```sh
-lando setup
-```
-
-An advanced workaround is a checksum-verified crun 1.28 binary plus a user drop-in at `~/.config/containers/containers.conf.d/99-crun-pin.conf`:
-
-```ini
-[engine]
-runtime = "crun"
-
-[engine.runtimes]
-crun = ["/home/you/bin/crun-1.28"]
-```
-
-Replace the path with the verified binary. Lando does not download crun or edit `containers.conf` for you.
+If your distribution does not ship Podman 6.2.1 yet, switch to the managed runtime. It bundles a crun that works with its own Podman. Follow [Switch providers](./provider-selection.mdx#switch-providers) and select it with `lando setup --provider=lando`.
