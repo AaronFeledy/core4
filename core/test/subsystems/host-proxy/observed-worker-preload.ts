@@ -1,6 +1,7 @@
 import { mock } from "bun:test";
 import { appendFile } from "node:fs/promises";
 import type { LandoRuntimeOptions } from "@lando/engine/runtime/runtime-options";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { ProviderId } from "@lando/sdk/schema";
 import {
   ConfigService,
@@ -9,8 +10,8 @@ import {
   RouterService,
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRouterService } from "@lando/sdk/test";
-import { Effect, Layer } from "effect";
+import { TestRuntimeProvider, makeTestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { Cause, Effect, Layer } from "effect";
 import { makeLandoRuntime } from "../../../src/runtime/layer.ts";
 
 const originalRuntime = makeLandoRuntime;
@@ -22,23 +23,34 @@ const provider = {
   ...TestRuntimeProvider,
   id: "lando",
   inspect: (target: Parameters<typeof TestRuntimeProvider.inspect>[0]) =>
-    Effect.succeed({
-      app: target.app,
-      service: target.service,
-      providerId: ProviderId.make("lando"),
-      status: "running" as const,
-      publications: { status: "present" as const, bindings: [] },
-    }),
+    target.service === "inspection-failure"
+      ? Effect.failCause(
+          Cause.combine(
+            Cause.fail(
+              new ProviderUnavailableError({
+                providerId: "lando",
+                operation: "inspect",
+                message: "Unable to inspect service at https://user:inspection-canary@missing.example.",
+                remediation: "Repair runtime.",
+              }),
+            ),
+            Cause.die(new Error("inspection cleanup failed")),
+          ),
+        )
+      : Effect.succeed({
+          app: target.app,
+          service: target.service,
+          providerId: ProviderId.make("lando"),
+          status: "running" as const,
+          publications: { status: "present" as const, bindings: [] },
+        }),
 };
 const registry = Layer.succeed(
   RuntimeProviderRegistry,
-  RuntimeProviderRegistry.of({
+  makeTestRuntimeProviderRegistry({
     list: Effect.succeed([ProviderId.make("lando")]),
     capabilities: Effect.succeed(provider.capabilities),
     select: () => Effect.succeed(provider),
-    appliedPlansFor: () => Effect.succeed([]),
-    resolveAppliedPlan: () => Effect.succeed(undefined),
-    resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
   }),
 );
 const router = Layer.succeed(
@@ -117,7 +129,10 @@ mock.module("../../../src/runtime/layer.ts", () => ({
               .publish(event)
               .pipe(
                 Effect.andThen(
-                  event._tag === "pre-host-proxy-call" || event._tag === "post-host-proxy-call"
+                  event._tag === "pre-host-proxy-call" ||
+                    event._tag === "post-host-proxy-call" ||
+                    event._tag === "cli-app:open-init" ||
+                    event._tag === "cli-app:open-error"
                     ? Effect.promise(() => appendFile(eventPath, `${JSON.stringify(event)}\n`))
                     : Effect.void,
                 ),

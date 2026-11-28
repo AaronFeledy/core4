@@ -27,9 +27,9 @@ test("rejects internal persisted narrowing even with an exception when the versi
   const findings = compareArtifactSets(before, after, {
     exceptions: [
       {
-        surface,
+        fingerprint: compareArtifactSets(before, after, { exceptions: [] })[0]?.fingerprint ?? "",
         changeKind: "enum-narrowed",
-        path: "$.items.status",
+        locations: [{ surface, path: "$.items.status" }],
         justification: "Migrate stopping records to running.",
         persistedState: { store: "scratch-registry", version: 1 },
       },
@@ -48,9 +48,9 @@ test.each([false, true])(
     const exceptions = parseCompatibilityExceptions(
       JSON.stringify([
         {
-          surface,
+          fingerprint: compareArtifactSets(before, after, { exceptions: [] })[0]?.fingerprint,
           changeKind: "enum-narrowed",
-          path: "$.items.status",
+          locations: [{ surface, path: "$.items.status" }],
           justification: "Version 2 migrates historical stopping entries to running.",
           persistedState: { store: "scratch-registry", version: 2 },
         },
@@ -64,15 +64,6 @@ test.each([false, true])(
   },
 );
 
-test("accepts internal input widening without a bump or exception", () => {
-  const before = new Map([[surface, artifact(["running"], 1)]]);
-  const after = new Map([[surface, artifact(["running", "stopping"], 1)]]);
-
-  const findings = compareArtifactSets(before, after, { exceptions: [] });
-
-  expect(findings).toEqual([expect.objectContaining({ verdict: "compatible", changeKind: "enum-widened" })]);
-});
-
 test.each([1, 2])("requires a version bump for unknown internal changes: current version %s", (version) => {
   const before = new Map([[surface, { ...artifact([], 1), schema: { type: "string", pattern: "^a" } }]]);
   const after = new Map([[surface, { ...artifact([], version), schema: { type: "string", pattern: "^b" } }]]);
@@ -80,9 +71,9 @@ test.each([1, 2])("requires a version bump for unknown internal changes: current
   const findings = compareArtifactSets(before, after, {
     exceptions: [
       {
-        surface,
+        fingerprint: compareArtifactSets(before, after, { exceptions: [] })[0]?.fingerprint ?? "",
         changeKind: "unsupported-keyword",
-        path: "$.pattern",
+        locations: [{ surface, path: "$.pattern" }],
         justification: "Migrate historical prefix a to b.",
         persistedState: { store: "scratch-registry", version },
       },

@@ -11,7 +11,11 @@ import { landoRootlessPrereqSteps } from "./build-ci-workflow.ts";
 import { renderInstallDockerCeLatestStep } from "./ci-docker-install.ts";
 import { LINUX_X64_TEST_RUNNER } from "./ci-platforms.ts";
 import { renderAssertPodman6Step, renderInstallPodman6Step } from "./ci-podman-install.ts";
-import { PROVIDER_ACCEPTANCE_CELLS, type ProviderAcceptanceCellPlan } from "./provider-matrix-plan.ts";
+import {
+  DOCKER_LATEST_ASSERTED_CHECK_IDS,
+  PROVIDER_ACCEPTANCE_CELLS,
+  type ProviderAcceptanceCellPlan,
+} from "./provider-matrix-plan.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const OUTPUT = resolve(REPO_ROOT, ".github/workflows/provider-matrix.yml");
@@ -136,8 +140,9 @@ ${containerHelperDownloadStep}
         run: |
           bun "$GITHUB_WORKSPACE/core/bin/lando.ts" start
           bun "$GITHUB_WORKSPACE/core/bin/lando.ts" info --format=json > "$RUNNER_TEMP/docker-fallback-info.json"
-          URL=$(jq -er '[.result.services[] | select(.service == "web") | .endpoints[] | select(startswith("https://docker-fallback.lndo.site"))][0]' "$RUNNER_TEMP/docker-fallback-info.json")
-          PORT=$(bun -e 'console.log(new URL(process.argv[1]).port || "443")' "$URL")
+          ROUTE=$(jq -ec '[.result.services[] | select(.service == "web") | .routes[] | select(.binding == "assigned" and .state == "active" and .hostMatch == "exact" and .protocol == "https" and .host == "docker-fallback.lndo.site")][0]' "$RUNNER_TEMP/docker-fallback-info.json")
+          URL=$(jq -er '.url' <<< "$ROUTE")
+          PORT=$(jq -er '.port' <<< "$ROUTE")
           curl --fail --silent --show-error --insecure --noproxy '*' --retry 10 --retry-all-errors --retry-delay 1 --resolve "docker-fallback.lndo.site:$PORT:127.0.0.1" "$URL" > "$RUNNER_TEMP/docker-fallback-response.html"
           grep -Fq 'Welcome to nginx!' "$RUNNER_TEMP/docker-fallback-response.html"
 
@@ -196,6 +201,8 @@ ${renderAssertPodman6Step({ condition: "matrix.cell == 'podman-podman6-linux'" }
         if: \${{ matrix.cell == 'podman-podman6-linux' }}
         run: |
           sudo sysctl net.ipv4.ip_unprivileged_port_start=0
+          # Match the systemd user manager's OOMScoreAdjust=100 floor for rootless Podman exec (containers/crun#2466).
+          sudo choom -n 100 -p $$
           podman system service --time=0 unix:///tmp/podman.sock > /tmp/podman-service.log 2>&1 &
           echo "$!" > /tmp/podman-service.pid
           for _ in {1..30}; do
@@ -203,6 +210,7 @@ ${renderAssertPodman6Step({ condition: "matrix.cell == 'podman-podman6-linux'" }
             sleep 1
           done
           curl --fail --max-time 5 --unix-socket /tmp/podman.sock http://localhost/_ping
+          test "$(cat "/proc/$(cat /tmp/podman-service.pid)/oom_score_adj")" = 100
           echo "LANDO_TEST_PODMAN_SOCKET=/tmp/podman.sock" >> "$GITHUB_ENV"
           echo "LANDO_CONFIG__default_provider_id=\${{ matrix.provider }}" >> "$GITHUB_ENV"
 
@@ -237,14 +245,16 @@ ${renderInstallDockerCeLatestStep({ condition: "matrix.cell == 'docker-engine-li
         run: |
           bun run scripts/provider-matrix-acceptance.ts --cell '\${{ matrix.cell }}' --report-dir provider-matrix-reports
 
-      - name: Assert Docker latest exec creates 0644 files
+      - name: Assert Docker latest feature checks passed
         if: \${{ matrix.cell == 'docker-engine-linux-latest' }}
         run: |
           bun -e '
             const report = await Bun.file("provider-matrix-reports/docker-engine-linux-latest.json").json();
-            const check = report.checks.find((entry) => entry.id === "exec-umask-mode");
-            if (check?.outcome !== "passed") {
-              throw new Error("exec-umask-mode " + (check?.outcome ?? "missing"));
+            for (const id of ${JSON.stringify(DOCKER_LATEST_ASSERTED_CHECK_IDS)}) {
+              const check = report.checks.find((entry) => entry.id === id);
+              if (check?.outcome !== "passed" || !/^\\s*[1-9]\\d* pass\\s*$/mu.test(Bun.stripANSI(check.evidence.stderr))) {
+                throw new Error(id + " did not report a passing test (" + (check?.outcome ?? "missing") + ")");
+              }
             }
           '
 
@@ -300,7 +310,20 @@ on:
   pull_request:
     paths:
       - container-runtime/**
+      - core/test/live/nginx-route-cli-live.integration.test.ts
+      - core/test/live/route-cli-live-support.ts
+      - engine/src/planner/endpoints.ts
+      - engine/src/planner/home.ts
+      - engine/src/planner/project-user.ts
+      - engine/src/planner/service-artifact.ts
+      - engine/src/services/app-feature-mutations.ts
+      - engine/src/services/draft.ts
+      - engine/src/services/extends.ts
+      - engine/src/services/extra-args-launcher.ts
       - plugins/provider-docker/**
+      - plugins/service-lando/src/services/default-images.ts
+      - plugins/service-lando/src/services/nginx*
+      - plugins/service-lando/src/services/static.ts
       - scripts/provider-matrix*
       - scripts/build-provider-matrix-workflow.ts
       - .github/workflows/provider-matrix.yml

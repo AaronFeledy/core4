@@ -23,7 +23,13 @@ import type {
   EngineHttpResponse,
   ProviderErrorContext,
 } from "../engine-api.ts";
-import { missingApi, missingService, parseEngineJson } from "../engine-errors.ts";
+import {
+  missingApi,
+  missingService,
+  parseEngineJson,
+  serviceContainerAbsent,
+  serviceNotRunning,
+} from "../engine-errors.ts";
 import { serviceContainerName } from "../plan.ts";
 import { httpResponseDetails, redactDetails, redactorFor } from "../redact.ts";
 import { makeAttachDecoder as makeRuntimeAttachDecoder } from "../streams.ts";
@@ -51,6 +57,8 @@ const textDecoder = new TextDecoder();
 // Podman reports its own stdin copy failing after the exec'd process exits and closes the attach socket.
 const PODMAN_ATTACH_STDIN_COPY_ERROR =
   /^Error: (?:read|write) unixpacket [^\r\n]+\/attach: (?:read|write): (?:connection reset by peer|broken pipe)\n(?![\s\S])/u;
+
+export const isPodmanAttachCopyError = (text: string): boolean => PODMAN_ATTACH_STDIN_COPY_ERROR.test(text);
 
 type ExecError = ProviderUnavailableError | ProviderInternalError | ServiceExecError | ServiceNotFoundError;
 
@@ -172,6 +180,12 @@ const createExec = Effect.fnUntraced(function* (
     },
   });
 
+  // Docker and Podman answer exec create on a container that is not running with 409, and on
+  // one that does not exist with 404.
+  if (response.status === 409)
+    return yield* Effect.fail(serviceNotRunning(session.ctx, session.service.name, "not-running"));
+  if (response.status === 404)
+    return yield* Effect.fail(serviceContainerAbsent(session.ctx, session.service.name));
   if (response.status < 200 || response.status >= 300) {
     yield* Effect.fail(
       execFailure(session, {

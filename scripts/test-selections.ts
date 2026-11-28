@@ -1,19 +1,27 @@
 import { CI_PLATFORMS } from "./ci-platforms.ts";
 
-export interface TestSelection {
+interface TestSelectors {
   readonly id: string;
   readonly paths: readonly string[];
   readonly ignore?: readonly string[];
+}
+
+export interface TestSelection extends TestSelectors {
   readonly args?: readonly string[];
   /** Run as `bun --no-orphans test`, killing every descendant on exit; live suites keep their daemons. */
   readonly noOrphans?: true;
+  readonly usesInheritedLivePodmanRoots?: true;
   readonly unit?: "exclude";
   readonly runner?: "go";
   readonly jobs: readonly { readonly workflow: string; readonly job: string }[];
   readonly needs?: string;
 }
 
-export const UNIT_SHARD_COUNT = 3;
+export interface ContributorTestPreset extends TestSelectors {
+  readonly kind: "preset";
+}
+
+export const UNIT_SHARD_COUNT = 4;
 export const NIGHTLY_TIER_TESTS = [
   "core/test/scripts/codegen-ci.test.ts",
   "core/test/build/linux-acceptance-criteria-10-14.test.ts",
@@ -24,6 +32,12 @@ const providers = CI_PLATFORMS.map(({ id }) => ({
   job: `provider-integration-${id}${id === "linux-x64" ? "-runner" : ""}`,
 }));
 const live = [{ workflow: "ci.yml", job: "provider-integration-linux-x64-runner" }] as const;
+const mssqlActivation = "core/test/live/mssql-activation-live.integration.test.ts";
+const setupElevationTerminal = [
+  "core/test/live/setup-elevation-pty-live.integration.test.ts",
+  "core/test/live/root-ownership-repair-pty-live.integration.test.ts",
+];
+const separatelySelectedLiveTests = [mssqlActivation, ...setupElevationTerminal];
 const helperJobs = [
   "ci.yml",
   "nightly.yml",
@@ -146,9 +160,25 @@ export const TEST_SELECTIONS = [
   },
   {
     id: "providers-core-live",
+    usesInheritedLivePodmanRoots: true,
     paths: ["core/test/live/"],
+    ignore: separatelySelectedLiveTests,
     jobs: live,
-    needs: "Live provider socket and compiled CLI",
+    needs: "Live provider socket and compiled CLI; shared-engine-data-roots uses the explicit Podman socket",
+  },
+  {
+    id: "providers-mssql-activation",
+    usesInheritedLivePodmanRoots: true,
+    paths: [mssqlActivation],
+    jobs: live,
+    needs: "Linux x64, live Podman socket, and compiled CLI",
+  },
+  {
+    id: "setup-elevation-terminal",
+    paths: setupElevationTerminal,
+    jobs: live,
+    needs:
+      "LANDO_TEST_PODMAN_SOCKET that builds images with egress (apt, mkcert download) and a compiled CLI",
   },
   {
     id: "providers-lando",
@@ -293,8 +323,15 @@ export const TEST_SELECTIONS = [
   {
     id: "nightly-provider-e2e",
     paths: ["core/test/live/", "plugins/service-lando/test/service-identity.live.integration.test.ts"],
+    ignore: separatelySelectedLiveTests,
     jobs: [{ workflow: "nightly.yml", job: "provider-lando-e2e-linux-x64" }],
     needs: "Live managed Podman and compiled CLI",
+  },
+  {
+    id: "ca-mkcert-homebrew-trust-live",
+    paths: ["plugins/ca-mkcert/test/homebrew-trust.integration.test.ts"],
+    jobs: [{ workflow: "nightly.yml", job: "provider-lando-e2e-linux-x64" }],
+    needs: "Answering LANDO_TEST_PODMAN_SOCKET, network for the Homebrew image and bottles, compiled CLI",
   },
   {
     id: "nightly-tier",
@@ -353,7 +390,54 @@ export const TEST_SELECTIONS = [
     ],
     jobs: [{ workflow: "node-releases-bump.yml", job: "bump" }],
   },
+  {
+    id: "xdebug-bump",
+    paths: [
+      "core/test/scripts/xdebug-update.test.ts",
+      "core/test/build/xdebug-bump-workflow.test.ts",
+      "plugins/service-lando/test/php-xdebug.test.ts",
+    ],
+    jobs: [{ workflow: "xdebug-bump.yml", job: "bump" }],
+  },
 ] as const satisfies readonly TestSelection[];
+
+export const TEST_PRESETS = [
+  {
+    id: "effect-upgrade",
+    kind: "preset",
+    ignore: ["**/*.integration.test.ts"],
+    paths: [
+      "sdk/test/schema/",
+      "sdk/test/library/",
+      "core/test/library/",
+      "core/test/runtime/",
+      "core/test/mcp/",
+      "mcp/test/",
+      "container-runtime/test/",
+      "http-client/test/",
+      "plugins/sql/test/",
+      "core/test/cli/doctor-chaos.test.ts",
+      "core/test/cli/doctor-database-credentials.test.ts",
+      "core/test/cli/doctor-layer-build-characterization.test.ts",
+      "core/test/cli/compiled-decoders.test.ts",
+      "core/test/cli/machine-output-conformance.test.ts",
+      "core/test/cli/commands/meta/mcp-list.test.ts",
+      "core/test/docs/component-props.test.ts",
+      "core/test/build/effect-version-pin.test.ts",
+      "engine/test/operations/plugin-scaffold.test.ts",
+      "engine/test/operations/ensure-global-warm.test.ts",
+      "engine/test/operations/global-mutation-lock.test.ts",
+      "engine/test/operations/info-file-sync-*.test.ts",
+      "engine/test/services/environment-value-resolver.test.ts",
+      "engine/test/services/event-service-waitfor-query.test.ts",
+      "engine/test/runtime/app-generations.test.ts",
+      "renderer/test/renderer-contract.test.ts",
+      "plugins/renderer-lando/test/renderer-contract.test.ts",
+      "redaction/test/exact-values.test.ts",
+      "sdk/test/command-result-json-redaction.test.ts",
+    ],
+  },
+] as const satisfies readonly ContributorTestPreset[];
 
 export type TestSelectionId = (typeof TEST_SELECTIONS)[number]["id"];
 export const testSelectionCommand = (id: TestSelectionId): string => `bun run test:selection ${id}`;
@@ -361,7 +445,7 @@ export const testSelectionCommand = (id: TestSelectionId): string => `bun run te
 export const selectorMatches = (selector: string, path: string): boolean =>
   selector.endsWith("/") ? path.startsWith(selector) : new Bun.Glob(selector).match(path);
 
-export const selectionMatches = (selection: TestSelection, path: string): boolean =>
+export const selectionMatches = (selection: TestSelectors, path: string): boolean =>
   selection.paths.some((selector) => selectorMatches(selector, path)) &&
   !(selection.ignore ?? []).some((selector) => selectorMatches(selector, path));
 

@@ -13,8 +13,11 @@ export interface CompatibilityFinding {
   readonly changeKind: string;
   readonly path: string;
   readonly message: string;
+  /** Digest of the change kind plus the normalized before/after values the finding judged. */
+  readonly fingerprint: string;
   readonly accepted: boolean;
   readonly justification?: string;
+  readonly persistedWidening?: "version-only" | "review";
 }
 
 export type PublishedPersistedStoreId = "applied-state" | "tunnel-registry";
@@ -30,16 +33,25 @@ export interface PersistedStateRef {
   readonly version: number;
 }
 
-export interface CompatibilityException {
+export interface CompatibilityLocation {
   readonly surface: string;
-  readonly changeKind: string;
   readonly path: string;
+}
+
+/** One reviewed change, accepted only at the listed surface paths. */
+export interface CompatibilityException {
+  readonly fingerprint: string;
+  readonly changeKind: string;
+  readonly locations: ReadonlyArray<CompatibilityLocation>;
   readonly justification: string;
   readonly persistedState?: PersistedStateRef | ReadonlyArray<PersistedStateRef>;
 }
 
 export const isJsonObject = (value: unknown): value is JsonObject =>
   value !== null && typeof value === "object" && !Array.isArray(value);
+
+export const childPath = (path: string, key: string): string =>
+  /^[A-Za-z_$][A-Za-z0-9_$-]*$/.test(key) ? `${path}.${key}` : `${path}[${JSON.stringify(key)}]`;
 
 export const jsonEquals = (left: JsonValue | undefined, right: JsonValue | undefined): boolean => {
   if (left === right) return true;

@@ -27,7 +27,7 @@ import {
 } from "@lando/core/services";
 import { AGENT_CONTEXT_ENV_ALLOWLIST } from "@lando/engine/config/agent-env";
 import type { RuntimeProviderShape, ServiceRuntimeInfo } from "@lando/sdk/services";
-import { TestRouterService, TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRouterService, TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { DateTime, Effect, Layer, Schema, Stream, Struct } from "effect";
 import { agentEnvConfigServiceLayer, emptyConfigServiceLayer } from "./agent-env-test-config.ts";
 
@@ -235,7 +235,6 @@ const makeInfoLayer = (
     platform: "linux",
     capabilities: providerCapabilities,
     isAvailable: Effect.succeed(true),
-    planSetup: () => Effect.succeed({ providerId, changes: [] }),
     setup: () => Effect.void,
     getStatus: Effect.succeed({ state: "running" as const }),
     getVersions: Effect.succeed({ provider: "0.0.0" }),
@@ -260,12 +259,11 @@ const makeInfoLayer = (
     removeArtifact: () => Effect.succeed({ kind: "absent" as const }),
     listArtifacts: () => Effect.succeed([]),
     apply: () => Effect.succeed({ changed: false }),
-    start: () => Effect.void,
-    stop: () => Effect.void,
     restart: () => Effect.void,
     waitForExit: () => Effect.succeed({ exitCode: 0 }),
-    destroy: () => Effect.succeed({ kind: "destroyed" as const, volumesRemoved: { data: 0, cache: 0 } }),
-    removeObservedService: () => Effect.succeed({ kind: "absent" as const }),
+    bringDown: () =>
+      Effect.succeed({ kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } }),
+    bringDownObserved: (observed) => Effect.succeed({ service: observed.service, action: "absent" as const }),
     readAppEnvironment: () => Effect.succeed([]),
     exec: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
     execStream: () => Stream.die("not used"),
@@ -332,10 +330,7 @@ const makeInfoLayer = (
     Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(currentTestPlan(plannedApp)) })),
     Layer.succeed(
       RuntimeProviderRegistry,
-      RuntimeProviderRegistry.of({
-        resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-        appliedPlansFor: () => Effect.succeed([]),
-        resolveAppliedPlan: () => Effect.succeed(undefined),
+      makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
         capabilities: Effect.succeed(providerCapabilities),
         select: () => Effect.succeed(provider),
@@ -546,6 +541,14 @@ describe("lando info", () => {
           endpoint: 3000,
           backend: { service: node.name, protocol: "http", port: 3000 },
         },
+        {
+          hostname: "*.node.test-info.lndo.site",
+          priority: 2,
+          scheme: "https",
+          service: node.name,
+          endpoint: 3000,
+          backend: { service: node.name, protocol: "http", port: 3000 },
+        },
       ],
     };
 
@@ -555,7 +558,10 @@ describe("lando info", () => {
         Effect.provide(
           makeInfoLayer("running", {
             plannedApp: routedPlan,
-            proxyAuthorities: [{ scheme: "https", hostname: "node.test-info.lndo.site", port: 7443 }],
+            proxyAuthorities: [
+              { scheme: "https", hostname: "node.test-info.lndo.site", port: 7443 },
+              { scheme: "https", hostname: "*.node.test-info.lndo.site", port: 443 },
+            ],
           }),
         ),
       ),
@@ -564,8 +570,15 @@ describe("lando info", () => {
     // Then the unpublished listener never becomes a bogus host URL: it is reported
     // only as the address other services dial on the app network.
     const nodeInfo = result.services.find((service) => service.service === "node");
-    expect(nodeInfo?.connections.filter((connection) => connection.scope === "host")).toMatchObject([
-      { source: "route", binding: "assigned", state: "active", url: "https://node.test-info.lndo.site:7443" },
+    expect(nodeInfo?.connections.filter((connection) => connection.scope === "host")).toEqual([]);
+    expect(nodeInfo?.routes).toMatchObject([
+      {
+        hostMatch: "exact",
+        binding: "assigned",
+        state: "active",
+        url: "https://node.test-info.lndo.site:7443",
+      },
+      { host: "*.node.test-info.lndo.site", hostMatch: "pattern", binding: "assigned", state: "active" },
     ]);
     expect(nodeInfo?.connections.filter((connection) => connection.scope === "app")).toMatchObject([
       { source: "listener", binding: "assigned", state: "active", url: "http://node:3000" },
@@ -573,6 +586,11 @@ describe("lando info", () => {
     const output = renderInfoAppResult(result);
     expect(output).not.toContain("localhost:3000");
     expect(output).toContain("node\trunning\thttps://node.test-info.lndo.site:7443\thttp://node:3000");
+    const lines = output.split("\n");
+    expect(lines[1]).toBe("service\tstate\tHost\tApp Network");
+    const row = lines.indexOf("node\trunning\thttps://node.test-info.lndo.site:7443\thttp://node:3000");
+    expect(row).toBeGreaterThan(1);
+    expect(lines[row + 1]).toBe("node\troute-pattern\t*.node.test-info.lndo.site [https pattern]");
   });
 
   test("prints a visible host-proxy unavailable notice from the plan extension", async () => {
@@ -771,7 +789,6 @@ describe("lando info — resolved log sources", () => {
       platform: "linux",
       capabilities: caps,
       isAvailable: Effect.succeed(true),
-      planSetup: () => Effect.succeed({ providerId, changes: [] }),
       setup: () => Effect.void,
       getStatus: Effect.succeed({ state: "running" as const }),
       getVersions: Effect.succeed({ provider: "0.0.0" }),
@@ -796,12 +813,12 @@ describe("lando info — resolved log sources", () => {
       removeArtifact: () => Effect.succeed({ kind: "absent" as const }),
       listArtifacts: () => Effect.succeed([]),
       apply: () => Effect.succeed({ changed: false }),
-      start: () => Effect.void,
-      stop: () => Effect.void,
       restart: () => Effect.void,
       waitForExit: () => Effect.succeed({ exitCode: 0 }),
-      destroy: () => Effect.succeed({ kind: "destroyed" as const, volumesRemoved: { data: 0, cache: 0 } }),
-      removeObservedService: () => Effect.succeed({ kind: "absent" as const }),
+      bringDown: () =>
+        Effect.succeed({ kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } }),
+      bringDownObserved: (observed) =>
+        Effect.succeed({ service: observed.service, action: "absent" as const }),
       readAppEnvironment: () => Effect.succeed([]),
       exec: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
       execStream: () => Stream.die("not used"),
@@ -840,10 +857,7 @@ describe("lando info — resolved log sources", () => {
       Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(currentTestPlan(logPlan)) })),
       Layer.succeed(
         RuntimeProviderRegistry,
-        RuntimeProviderRegistry.of({
-          resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-          appliedPlansFor: () => Effect.succeed([]),
-          resolveAppliedPlan: () => Effect.succeed(undefined),
+        makeTestRuntimeProviderRegistry({
           list: Effect.succeed([providerId]),
           capabilities: Effect.succeed(caps),
           select: () => Effect.succeed(provider),

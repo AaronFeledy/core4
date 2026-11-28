@@ -1,5 +1,6 @@
 import {
   type HostProxyContainerTarget,
+  type PreservedPathVerdict,
   buildProviderCapabilities,
   decodeProviderCapabilitiesFor,
   engineInfoArchitecture,
@@ -7,6 +8,7 @@ import {
   engineInfoUsernsRemap,
   hostProxyCapabilities,
   hostProxyContainerTargets,
+  withPreservedPathVerdict,
 } from "@lando/container-runtime/capabilities";
 import { volumeCreationLabels } from "@lando/container-runtime/data-plane";
 import {
@@ -21,8 +23,10 @@ import {
   isDockerApiVersionError,
   makeDockerApiClient as makeRuntimeDockerApiClient,
 } from "@lando/container-runtime/docker/api-client";
+import { compareDockerApiVersion } from "@lando/container-runtime/docker/api-version";
 import type { ProviderErrorContext } from "@lando/container-runtime/engine-api";
 import { apiResponseFailure, parseEngineJson } from "@lando/container-runtime/engine-errors";
+import { dockerEngineIdentity } from "@lando/container-runtime/engine-identity";
 import { validateHealthcheckExecution } from "@lando/container-runtime/healthcheck-attempt";
 import { buildContainerArtifact } from "@lando/container-runtime/image-build";
 import { makeEnsureImage } from "@lando/container-runtime/image-ensure";
@@ -35,7 +39,6 @@ import {
   makeProviderLogSourceBinding,
 } from "@lando/container-runtime/log-source-binding";
 import { serviceContainerName } from "@lando/container-runtime/plan";
-import { bringDown } from "@lando/container-runtime/podman/bring-down";
 import {
   type BringUpOptions,
   type StartFailureRemediation,
@@ -53,13 +56,13 @@ import { containerConsoleLogs, logs } from "@lando/container-runtime/podman/logs
 import {
   bindResolvedProviderOps,
   composeAdaptersFor,
-  forgetAppliedPlanUnlessKept,
   makeProviderPlanState,
   makeResourceOwnershipStore,
   notImplementedError,
   providerHostInputs,
   rememberAppliedPlan,
 } from "@lando/container-runtime/provider-assembly";
+import { preflightRecordedPurge } from "@lando/container-runtime/purge-placement";
 import {
   redactDetails,
   redactString,
@@ -72,14 +75,13 @@ import { inspectEngineResourceNames } from "@lando/container-runtime/resource-na
 import { runObservationFromListState } from "@lando/container-runtime/run-observation";
 import { readAppEnvironment } from "@lando/container-runtime/runtime-provider";
 import {
-  DESTROY_NO_OP,
+  BRING_DOWN_NO_OP,
   postExactServiceLifecycle,
   postServiceLifecycle,
-  removeObservedContainer,
 } from "@lando/container-runtime/service-lifecycle";
-import { normalizeNamedPipePath } from "@lando/container-runtime/transport";
 import { waitForExit } from "@lando/container-runtime/wait-for-exit";
 import { mapFailures } from "@lando/sdk/command-result";
+import { normalizeNamedPipePath } from "@lando/sdk/engine-placement";
 import { ProviderCapabilityError, ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import type { LogFileAccess } from "@lando/sdk/log-follow";
 import { type PluginStateStore, definePlugin } from "@lando/sdk/plugins";
@@ -101,17 +103,24 @@ import {
   type RuntimeProviderShape,
   type ServiceRuntimeInfo,
 } from "@lando/sdk/services";
-import { Effect, Layer, Schema, Stream } from "effect";
+import { Effect, Layer, Result, Schema, Stream } from "effect";
 
 import { AGENT_RELAY_IMAGE, makeDockerDesktopAgentSocketBridge } from "./agent-socket-relay.ts";
 import {
   listAppliedPlans,
-  listObservedPlans,
   loadAppliedPlanStrict,
   persistAppliedPlan,
   removeAppliedPlan,
 } from "./applied-state.ts";
+import {
+  type UnsupportedDockerEndpointError,
+  endpointLabel,
+  resolveDockerHost,
+  unsupportedEndpointDetails,
+} from "./docker-endpoint.ts";
+import { dockerEndpointCheck } from "./docker-endpoint-check.ts";
 import { makeIptablesForwardCheck } from "./iptables-forward-check.ts";
+import { dockerRuntimeForEndpoint, unreachableDockerRemediation } from "./runtime-hint.ts";
 
 export type {
   DockerApiClient,
@@ -123,10 +132,11 @@ export {
   appliedPlanPath,
   appliedPlansDir,
   listAppliedPlans,
-  loadAppliedPlan,
+  loadAppliedPlanStrict,
   persistAppliedPlan,
   removeAppliedPlan,
 } from "./applied-state.ts";
+export { resolveDockerHost } from "./docker-endpoint.ts";
 
 export const PLUGIN_NAME = "@lando/provider-docker" as const;
 
@@ -137,16 +147,6 @@ const DOCKER_CTX_BASE = {
   remediation:
     "Run `lando doctor --provider=docker` to inspect the Docker provider, then retry `lando start`.",
 } as const;
-
-const unreachableDocker = (error: ProviderUnavailableError) =>
-  new ProviderUnavailableError({
-    providerId: error.providerId,
-    operation: "getStatus",
-    message: error.message,
-    remediation:
-      "Start Docker Desktop or Docker Engine, verify access to the configured Docker socket, then retry the command.",
-    cause: error,
-  });
 
 const DOCKER_CTX: ProviderErrorContext = { ...DOCKER_CTX_BASE, env: {} };
 
@@ -173,12 +173,6 @@ export interface ProviderLayerOptions {
   readonly sanitizeAppliedPlan?: (plan: AppPlan) => AppPlan;
   /** Lando user-data root; file-mode bind copies live beneath it. */
   readonly userDataRoot?: string;
-}
-
-export interface ResolveDockerHostOptions {
-  readonly dockerHost?: string;
-  readonly platform?: HostPlatform;
-  readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
 export type EmitComposeOptions = Omit<RuntimeEmitComposeOptions, "ctx">;
@@ -247,9 +241,6 @@ const request = Effect.fn("DockerApi.request")(
     api.request === undefined ? Effect.fail(missingApi(operation)) : api.request(input),
 );
 
-const unixSocketPath = (dockerHost: string) =>
-  dockerHost.startsWith("unix://") ? dockerHost.slice("unix://".length) : dockerHost;
-
 export const isNpipeDockerHost = (dockerHost: string): boolean => dockerHost.startsWith("npipe:");
 
 export const npipeSocketPath = normalizeNamedPipePath;
@@ -257,29 +248,73 @@ export const npipeSocketPath = normalizeNamedPipePath;
 const isVmMediatedDockerHost = (platform: HostPlatform, dockerHost: string): boolean => {
   const family = hostPlatformFamily(platform);
   if (family === "darwin" || family === "win32") return true;
-  const socketPath = unixSocketPath(dockerHost);
-  return (
+  if (
     dockerHost.startsWith("tcp://") ||
     dockerHost.startsWith("http://") ||
-    dockerHost.startsWith("https://") ||
-    socketPath.includes("/.docker/desktop/") ||
-    socketPath.includes("/.docker/run/")
-  );
+    dockerHost.startsWith("https://")
+  ) {
+    return true;
+  }
+  return dockerRuntimeForEndpoint(dockerHost, platform)?.vmMediated === true;
+};
+
+/**
+ * The volume relay reaches its host broker through Docker Desktop's `host.docker.internal` gateway.
+ * A Linux VM runtime without that gateway gets no delivery rather than one that cannot connect.
+ */
+const agentSocketDelivery = (
+  platform: HostPlatform,
+  dockerHost: string,
+): "bind-directory" | "volume-relay" | undefined => {
+  if (!isVmMediatedDockerHost(platform, dockerHost)) return "bind-directory";
+  const runtime = dockerRuntimeForEndpoint(dockerHost, platform);
+  return hostPlatformFamily(platform) === "linux" && runtime?.hostGateway === false
+    ? undefined
+    : "volume-relay";
+};
+
+/** Engine facts that only a live endpoint reports. Omitted facts take the conservative default. */
+export interface DockerEngineFacts {
+  readonly containerTargets?: ReadonlyArray<HostProxyContainerTarget>;
+  readonly rootless?: boolean;
+  readonly usernsRemap?: boolean;
+  /**
+   * The request API version in use reaches 1.44, where Docker honors `Healthcheck.StartInterval`.
+   * Omitted when no live endpoint answered, so the declaration cannot know yet.
+   */
+  readonly healthStartInterval?: boolean;
+}
+
+const healthStartIntervalLiveRemediation =
+  "Lando declares `start_interval` only after it verifies live that Docker Engine speaks API 1.44 or newer (Docker Engine 25 and later); start Docker and rerun the command.";
+
+const healthStartIntervalOldApiRemediation =
+  "Upgrade to Docker Engine 25 or newer (API 1.44), or unset DOCKER_API_VERSION when it pins an older API.";
+
+const healthStartIntervalVerdict = (healthStartInterval: boolean | undefined): PreservedPathVerdict => {
+  switch (healthStartInterval) {
+    case true:
+      return { _tag: "supported" };
+    case undefined:
+      return { _tag: "withheld", remediation: healthStartIntervalLiveRemediation };
+    case false:
+      return { _tag: "withheld", remediation: healthStartIntervalOldApiRemediation };
+  }
 };
 
 export const dockerCapabilitiesForHost = (
   platform: HostPlatform,
   dockerHost: string,
-  containerTargets: ReadonlyArray<HostProxyContainerTarget> = [],
-  rootless = false,
-  usernsRemap = false,
+  facts: DockerEngineFacts = {},
 ): ProviderCapabilities => {
+  const { containerTargets = [], rootless = false, usernsRemap = false } = facts;
   // A VM-mediated endpoint hides the engine's identity facts. A rootless
   // Docker engine maps only container root to the host user, and a daemon
   // user namespace stores subordinate host ids, so neither can realize a
   // non-root project user. A local rootful engine writes real host ids and
   // can renumber a catalog account to them during the image build.
   const vmMediated = isVmMediatedDockerHost(platform, dockerHost);
+  const agentDelivery = agentSocketDelivery(platform, dockerHost);
   const bindOwnership = vmMediated
     ? ("unknown" as const)
     : usernsRemap
@@ -289,11 +324,12 @@ export const dockerCapabilitiesForHost = (
         : ("host-ids" as const);
   const projectUserMapping =
     vmMediated || usernsRemap || rootless ? ("unsupported" as const) : ("image-renumber" as const);
-  return buildProviderCapabilities({
+  const capabilities = buildProviderCapabilities({
     bindMounts: true,
+    serviceHealth: "native",
     artifactBuild: true,
     artifactPull: true,
-    bindMountPerformance: isVmMediatedDockerHost(platform, dockerHost) ? "slow" : "native",
+    bindMountPerformance: vmMediated ? "slow" : "native",
     serializesVolumeCopyUp: false,
     volumeSnapshot: "none",
     serviceFileCopy: "native",
@@ -312,10 +348,13 @@ export const dockerCapabilitiesForHost = (
     composeProjectFields: { supported: ["configs"] },
     providerExtensions: [],
     hostProxy: hostProxyCapabilities(platform, containerTargets, "host.docker.internal"),
-    agentSocket: {
-      delivery: isVmMediatedDockerHost(platform, dockerHost) ? "volume-relay" : "bind-directory",
-    },
+    ...(agentDelivery === undefined ? {} : { agentSocket: { delivery: agentDelivery } }),
   });
+  return withPreservedPathVerdict(
+    capabilities,
+    "healthcheck.start_interval",
+    healthStartIntervalVerdict(facts.healthStartInterval),
+  );
 };
 
 export const dockerCapabilitiesForPlatform = (platform: HostPlatform): ProviderCapabilities =>
@@ -327,11 +366,7 @@ export const windowsDockerCapabilities = dockerCapabilitiesForHost("win32", "npi
 
 export const decodeProviderCapabilities = decodeProviderCapabilitiesFor(PROVIDER_ID);
 
-export const introspectProviderCapabilities = (
-  api: DockerApiClient,
-  platform: HostPlatform,
-  dockerHost = "/var/run/docker.sock",
-): Effect.Effect<ProviderCapabilities, ProviderCapabilityError | ProviderUnavailableError> =>
+const inspectEngine = (api: DockerApiClient, platform: HostPlatform, dockerHost = "/var/run/docker.sock") =>
   api.info.pipe(
     mapFailures((cause) =>
       cause instanceof ProviderInternalError
@@ -349,38 +384,37 @@ export const introspectProviderCapabilities = (
     ),
     Effect.map((info) => {
       const engineArch = engineInfoArchitecture(info);
-      return dockerCapabilitiesForHost(
-        platform,
-        dockerHost,
-        hostProxyContainerTargets(engineArch),
-        engineInfoRootless(info) ?? false,
-        engineInfoUsernsRemap(info) ?? false,
-      );
+      const startIntervalVersion = api.requestApiVersion?.(["1.44"]);
+      const capabilities = dockerCapabilitiesForHost(platform, dockerHost, {
+        containerTargets: hostProxyContainerTargets(engineArch),
+        rootless: engineInfoRootless(info) ?? false,
+        usernsRemap: engineInfoUsernsRemap(info) ?? false,
+        healthStartInterval:
+          startIntervalVersion !== undefined &&
+          (compareDockerApiVersion(startIntervalVersion, "1.44") ?? -1) >= 0,
+      });
+      return { capabilities, engineIdentity: dockerEngineIdentity(info, dockerHost) };
     }),
   );
 
-export const makeDockerApiClient = (
-  dockerHost = process.env.DOCKER_HOST ?? "/var/run/docker.sock",
-): DockerApiClient => makeRuntimeDockerApiClient(dockerHost, dockerContextForEnv({ ...process.env }));
+export const introspectProviderCapabilities = (
+  api: DockerApiClient,
+  platform: HostPlatform,
+  dockerHost?: string,
+) => inspectEngine(api, platform, dockerHost).pipe(Effect.map(({ capabilities }) => capabilities));
 
-export const resolveDockerHost = (options: ResolveDockerHostOptions = {}): string => {
-  const env = options.env ?? process.env;
-  if (options.dockerHost !== undefined) return options.dockerHost;
-  if (options.platform === undefined) {
-    throw unavailable("select", "provider-docker host resolution requires the resolved host platform.");
-  }
-  const family = hostPlatformFamily(options.platform);
-  if (family === "win32" && env.LANDO_TEST_WINDOWS_DOCKER_SOCKET !== undefined) {
-    return env.LANDO_TEST_WINDOWS_DOCKER_SOCKET;
-  }
-  if (env.LANDO_TEST_DOCKER_SOCKET !== undefined) return env.LANDO_TEST_DOCKER_SOCKET;
-  if (env.DOCKER_HOST !== undefined) return env.DOCKER_HOST;
-  if (family === "win32") return "npipe://./pipe/docker_engine";
-  if (family === "linux" && env.HOME !== undefined && env.LANDO_DOCKER_DESKTOP === "1") {
-    return `${env.HOME}/.docker/desktop/docker.sock`;
-  }
-  return "/var/run/docker.sock";
-};
+export const makeDockerApiClient = (dockerHost: string): DockerApiClient =>
+  makeRuntimeDockerApiClient(dockerHost, dockerContextForEnv({ ...process.env }));
+
+const unsupportedEndpointUnavailable = (error: UnsupportedDockerEndpointError) =>
+  new ProviderUnavailableError({
+    providerId: PROVIDER_ID,
+    operation: "select",
+    message: error.message,
+    remediation: error.remediation,
+    details: { ...unsupportedEndpointDetails(error), reason: error.reason },
+    cause: error,
+  });
 
 export const { renderCompose, emitCompose, composePath } = composeAdaptersFor(DOCKER_CTX);
 
@@ -485,18 +519,27 @@ export const makeRuntimeProvider = Effect.fnUntraced(function* (options: Provide
   return yield* makeRuntimeProviderWithContext(options, ctx);
 });
 
-const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, DOCKER_CTX: ProviderErrorContext) => {
+const makeRuntimeProviderWithContext = (
+  options: ProviderLayerOptions,
+  diagnosticCtx: ProviderErrorContext,
+) => {
   if (options.platform === undefined) {
     return Effect.fail(
       unavailable("select", "provider-docker construction requires the resolved host platform."),
     );
   }
   const platform = options.platform;
-  const resolvedDockerHost = resolveDockerHost({
+  const endpoint = resolveDockerHost({
     platform,
+    env: options.env ?? process.env,
     ...(options.dockerHost === undefined ? {} : { dockerHost: options.dockerHost }),
-    ...(options.env === undefined ? {} : { env: options.env }),
   });
+  if (Result.isFailure(endpoint)) return Effect.fail(unsupportedEndpointUnavailable(endpoint.failure));
+  const resolvedDockerHost = endpoint.success.host;
+  const DOCKER_CTX: ProviderErrorContext = {
+    ...diagnosticCtx,
+    unreachableRemediation: unreachableDockerRemediation(resolvedDockerHost, platform),
+  };
   const dockerApi =
     options.dockerApi ??
     (options.dockerApiFactory === undefined
@@ -504,15 +547,18 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, DOCKER_CT
       : options.dockerApiFactory(resolvedDockerHost));
   const defaultFactoryConstruction =
     options.dockerApi === undefined && options.dockerApiFactory === undefined;
-  const capabilities = introspectProviderCapabilities(dockerApi, platform, resolvedDockerHost).pipe(
+  const capabilities = inspectEngine(dockerApi, platform, resolvedDockerHost).pipe(
     Effect.catch((failure) =>
       defaultFactoryConstruction
-        ? Effect.succeed(dockerCapabilitiesForHost(platform, resolvedDockerHost))
+        ? Effect.succeed({
+            capabilities: dockerCapabilitiesForHost(platform, resolvedDockerHost),
+            engineIdentity: undefined,
+          })
         : Effect.fail(failure),
     ),
   );
   const runtimeCapabilities = capabilities.pipe(
-    Effect.map((resolved) => {
+    Effect.map(({ capabilities: resolved, engineIdentity }) => {
       const logSourceBinding = makeProviderLogSourceBinding({
         ...(DOCKER_CTX.redactor === undefined ? {} : { redactor: DOCKER_CTX.redactor }),
         sourceEnv: DOCKER_CTX.env,
@@ -527,19 +573,26 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, DOCKER_CT
           serviceLogSources: logSourceBinding.supported && resolved.serviceLogSources,
         },
         logSourceBinding,
+        engineIdentity,
       };
     }),
   );
   return Effect.gen(function* () {
-    const { capabilities: resolvedCapabilities, logSourceBinding } = yield* runtimeCapabilities;
+    const {
+      capabilities: resolvedCapabilities,
+      logSourceBinding,
+      engineIdentity,
+    } = yield* runtimeCapabilities;
     const execHelper = {
       resolveContainerHelper: options.resolveContainerHelper,
       helperTarget: resolvedCapabilities.hostProxy?.containerTargets[0],
     };
     const planState = makeProviderPlanState({
       ctx: DOCKER_CTX,
+      userDataRoot: options.userDataRoot,
       providerId: ProviderId.make(PROVIDER_ID),
       endpointNamespace: resolvedDockerHost,
+      ...(engineIdentity === undefined ? {} : { engineIdentity }),
       pullHelperImage: (ref) =>
         pullImage(dockerApi, ref, {
           ctx: DOCKER_CTX,
@@ -559,12 +612,10 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, DOCKER_CT
       persist: persistAppliedPlan,
       remove: removeAppliedPlan,
     });
+    const providerBringDown = planState.bringDownWith({ api: dockerApi, dialect: dockerLifecycleDialect });
     const { appliedPlans } = planState;
-    const resolvePlan = (target: {
-      readonly app: AppId;
-      readonly plan?: AppPlan;
-    }): Effect.Effect<AppPlan | undefined, never> =>
-      target.plan === undefined ? appliedPlans.resolvePlan(target.app) : Effect.succeed(target.plan);
+    const resolvePlan = (target: { readonly app: AppId; readonly plan?: AppPlan }) =>
+      appliedPlans.resolvePlan(target.app).pipe(Effect.map((recorded) => target.plan ?? recorded));
 
     const resolvedOps = bindResolvedProviderOps(planState, {
       ctx: DOCKER_CTX,
@@ -572,8 +623,8 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, DOCKER_CT
         readAppEnvironment(target, names, { api: dockerApi, ctx: DOCKER_CTX }),
       noPlanError: (_app, operation) => makeUnavailable(operation),
       service: {
-        lifecycle: (plan, target, action) =>
-          postServiceLifecycle(plan, target, action, { api: dockerApi, ctx: DOCKER_CTX }),
+        restart: (plan, target) =>
+          postServiceLifecycle(plan, target, "restart", { api: dockerApi, ctx: DOCKER_CTX }),
         resume: (target, identity) =>
           postExactServiceLifecycle(target, identity, "start", { api: dockerApi, ctx: DOCKER_CTX }),
         suspend: (target, identity) =>
@@ -610,8 +661,9 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, DOCKER_CT
       version: "0.0.0",
       platform,
       runtimeIdentity: resolvedDockerHost,
+      ...(engineIdentity === undefined ? {} : { engineIdentity }),
       capabilities: resolvedCapabilities,
-      ...(isVmMediatedDockerHost(platform, resolvedDockerHost)
+      ...(agentSocketDelivery(platform, resolvedDockerHost) === "volume-relay"
         ? {
             openAgentSocketBridge: makeDockerDesktopAgentSocketBridge({
               api: dockerApi,
@@ -629,17 +681,11 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, DOCKER_CT
       appliedPlans:
         options.appliedPlanState === undefined || options.appliedPlanStateDir === undefined
           ? Effect.succeed([])
-          : listObservedPlans(options.appliedPlanState, options.appliedPlanStateDir),
-      planSetup: Effect.fn("RuntimeProvider.planSetup")(() =>
-        Effect.succeed({ providerId: ProviderId.make(PROVIDER_ID), changes: [] }),
-      ),
+          : listAppliedPlans(options.appliedPlanState, options.appliedPlanStateDir).pipe(
+              Effect.map(({ plans }) => plans),
+            ),
       setup: Effect.fn("RuntimeProvider.setup")(() => Effect.void),
-      getStatus: dockerApi.info.pipe(
-        Effect.as({ state: "running" as const, message: "ready" }),
-        mapFailures((error) =>
-          error instanceof ProviderUnavailableError ? unreachableDocker(error) : error,
-        ),
-      ),
+      getStatus: dockerApi.info.pipe(Effect.as({ state: "running" as const, message: "ready" })),
       getVersions: dockerApi.info.pipe(
         Effect.map((info) => {
           const runtime =
@@ -669,11 +715,17 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, DOCKER_CT
       ),
       removeArtifact: (request) => removeContainerArtifact(dockerApi, request, DOCKER_CTX),
       listArtifacts: (selector) => listContainerArtifacts(dockerApi, selector, DOCKER_CTX),
+      adoptDataRoot: Effect.fn("RuntimeProvider.adoptDataRoot")(function* (plan, witness) {
+        if (plan.identity?.dataRoot === undefined) return;
+        yield* planState.ownership.adopt(plan, yield* appliedPlans.resolveMutationPlan(plan.id), witness);
+      }),
+      healthyDependencyContinuation: true,
       apply: Effect.fn("RuntimeProvider.apply")(function* (plan, applyOptions) {
         yield* validateHealthcheckExecution(plan, applyOptions.executeReadinessAttempt);
         const previous = yield* appliedPlans.resolveMutationPlan(plan.id);
-        yield* planState.ownership.prepare(plan, previous);
+        const adoptionReceipts = yield* planState.ownership.prepare(plan, previous);
         return yield* bringUp(plan, {
+          adoptionReceipts,
           ...(applyOptions.executeReadinessAttempt === undefined
             ? {}
             : { executeReadinessAttempt: applyOptions.executeReadinessAttempt }),
@@ -694,6 +746,7 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, DOCKER_CT
             : { resolveServiceEnvironment: applyOptions.resolveServiceEnvironment }),
           reconcile: applyOptions.reconcile,
           onVolumeCreated: applyOptions.onVolumeCreated,
+          continueHealthyDependency: applyOptions.continueHealthyDependency,
           completionPlan: applyOptions.completionPlan ?? applyOptions.recordedPlan ?? plan,
           ...(options.eventService === undefined ? {} : { eventService: options.eventService }),
         }).pipe(
@@ -703,38 +756,13 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, DOCKER_CT
       }),
       ...resolvedOps,
       cleanupOwnedResources: planState.cleanupOwnedResources,
-      destroy: Effect.fn("RuntimeProvider.destroy")(function* (target, destroyOptions) {
-        return yield* appliedPlans.resolveMutationPlan(target.app).pipe(
-          Effect.map((previous) => target.plan ?? previous),
-          Effect.flatMap((plan) =>
-            plan === undefined
-              ? Effect.succeed(DESTROY_NO_OP)
-              : bringDown(plan, {
-                  api: dockerApi,
-                  endpointNamespace: resolvedDockerHost,
-                  ctx: DOCKER_CTX,
-                  dialect: dockerLifecycleDialect,
-                  volumes: destroyOptions.volumes,
-                  ...(destroyOptions.purgeCaches === undefined
-                    ? {}
-                    : { purgeCaches: destroyOptions.purgeCaches }),
-                }).pipe(
-                  Effect.tap(() => forgetAppliedPlanUnlessKept(appliedPlans, target.app, destroyOptions)),
-                  Effect.map(({ shutdownObservations, volumesRemoved, skipped }) => ({
-                    kind: "destroyed" as const,
-                    volumesRemoved,
-                    shutdownObservations,
-                    ...(skipped === undefined ? {} : { skipped }),
-                  })),
-                ),
-          ),
-        );
+      bringDown: Effect.fn("RuntimeProvider.bringDown")(function* (target, bringDownOptions) {
+        const previous = yield* appliedPlans.resolveMutationPlan(target.app);
+        const plan = target.plan ?? previous;
+        if (plan === undefined) return BRING_DOWN_NO_OP;
+        return yield* providerBringDown.app({ app: target.app, plan, options: bringDownOptions });
       }),
-      removeObservedService: Effect.fn("RuntimeProvider.removeObservedService")((observed) =>
-        appliedPlans
-          .resolveMutationPlan(observed.app)
-          .pipe(Effect.andThen(removeObservedContainer(observed, { api: dockerApi, ctx: DOCKER_CTX }))),
-      ),
+      bringDownObserved: providerBringDown.observed,
       logs: (target, logOptions) =>
         Stream.unwrap(
           resolvePlan(target).pipe(
@@ -820,6 +848,7 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, DOCKER_CT
                     providerId: ProviderId.make(PROVIDER_ID),
                     ...runObservationFromListState(container.state),
                     containerId: container.id,
+                    nativeName: container.name,
                     labels: container.labels,
                     publications,
                   };
@@ -858,6 +887,35 @@ export const plugin = definePlugin({
       runtimeProviderId,
       {
         id: runtimeProviderId,
+        purge: Effect.fn("Docker.preflightPurge")(function* (input) {
+          const resolved = resolveDockerHost(input);
+          const ctx = dockerContextForEnv(input.env);
+          const scope = { ...input, pluginId: PLUGIN_NAME };
+          // Like an engine that does not answer: never substitute the default socket for it.
+          if (Result.isFailure(resolved)) {
+            return yield* preflightRecordedPurge(
+              ctx,
+              scope,
+              { list: listAppliedPlans, remove: removeAppliedPlan },
+              {
+                kind: "skipped" as const,
+                endpoint: endpointLabel(resolved.failure),
+                reason: resolved.failure.message,
+              },
+            );
+          }
+          const endpoint = resolved.success.host;
+          return yield* preflightRecordedPurge(
+            ctx,
+            scope,
+            { list: listAppliedPlans, remove: removeAppliedPlan },
+            {
+              api: makeRuntimeDockerApiClient(endpoint, ctx, { env: input.env }),
+              endpoint,
+              identify: dockerEngineIdentity,
+            },
+          );
+        }),
         declaredCapabilities: dockerCapabilitiesForPlatform,
         resourceOwnership: (ctx, root) =>
           makeResourceOwnershipStore(PROVIDER_ID, ctx.stateStore).summary(root),
@@ -865,10 +923,7 @@ export const plugin = definePlugin({
           Effect.flatMap(PathsService, (paths) =>
             listAppliedPlans(ctx.stateStore, paths.pluginStateDir(PLUGIN_NAME)),
           ),
-        appliedPlans: (ctx) =>
-          Effect.flatMap(PathsService, (paths) =>
-            listObservedPlans(ctx.stateStore, paths.pluginStateDir(PLUGIN_NAME)),
-          ),
+        readAppliedPlanStrict: (ctx, appId) => loadAppliedPlanStrict(ctx.stateStore, appId),
         make: Effect.fn("RuntimeProvider.make")(function* (ctx) {
           const { paths, platform, resolveContainerHelper, sanitizeAppliedPlan, eventService } =
             yield* providerHostInputs;
@@ -885,5 +940,5 @@ export const plugin = definePlugin({
       },
     ],
   ]),
-  doctorChecks: [makeIptablesForwardCheck()],
+  doctorChecks: [dockerEndpointCheck, makeIptablesForwardCheck()],
 });

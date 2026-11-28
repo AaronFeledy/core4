@@ -1,9 +1,14 @@
-import type { DatabaseConnection, RouteText, ServiceCreds } from "@lando/sdk/schema";
+import type {
+  DatabaseConnection,
+  PortNumber,
+  PublicRouteFact,
+  RouteText,
+  ServiceCreds,
+} from "@lando/sdk/schema";
 
-export interface ServiceExpressionFacts {
+export interface ServiceExpressionFacts extends Readonly<Record<PublicRouteFact, RouteText>> {
   readonly creds?: ServiceCreds;
-  readonly url: RouteText;
-  readonly port?: DatabaseConnection["port"];
+  readonly port?: PortNumber;
 }
 
 export const serviceExpressionFacts = (
@@ -12,10 +17,23 @@ export const serviceExpressionFacts = (
     readonly connection?: DatabaseConnection;
     readonly nonSqlCreds?: ServiceCreds;
   },
+  /** The type's planned listen port, published when the service has no database connection. */
+  plannedPort?: PortNumber,
 ): ServiceExpressionFacts => {
-  const url: RouteText = { _tag: "RouteText", parts: [{ service: name, encoding: "raw" }] };
+  const binding = (fact: PublicRouteFact): RouteText => ({
+    _tag: "RouteText",
+    parts: [{ service: name, ...(fact === "url" ? {} : { member: fact }), encoding: "raw" }],
+  });
+  const route = {
+    url: binding("url"),
+    hostname: binding("hostname"),
+    origin: binding("origin"),
+    publicPort: binding("publicPort"),
+    scheme: binding("scheme"),
+  } satisfies Readonly<Record<PublicRouteFact, RouteText>>;
   if (service?.connection !== undefined)
-    return { url, creds: service.connection.creds, port: service.connection.port };
-  if (service?.nonSqlCreds !== undefined) return { url, creds: service.nonSqlCreds };
-  return { url };
+    return { ...route, creds: service.connection.creds, port: service.connection.port };
+  const port = plannedPort === undefined ? {} : { port: plannedPort };
+  if (service?.nonSqlCreds !== undefined) return { ...route, creds: service.nonSqlCreds, ...port };
+  return { ...route, ...port };
 };

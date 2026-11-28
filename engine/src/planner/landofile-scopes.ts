@@ -1,4 +1,11 @@
-import { compiledValueError, consumeSites, siteExpression } from "@lando/landofile/compiled-sites";
+import {
+  compiledValueError,
+  consumeSites,
+  isPublicRouteFact,
+  isServiceUrlInvocationPath,
+  serviceUrlReads,
+  siteExpression,
+} from "@lando/landofile/compiled-sites";
 import { provenanceOf } from "@lando/landofile/provenance";
 import {
   PLAN_IDENTITY_EXPRESSION_SCOPES,
@@ -9,6 +16,7 @@ import { pathHasPrefix, pathsOverlap } from "@lando/landofile/validation";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigExpressionError } from "@lando/sdk/errors";
 import { type ExpressionContext, expressionScopeMemberPaths } from "@lando/sdk/expressions";
+import { executableExpressionPath } from "@lando/sdk/landofile/execution-sites";
 import {
   type AppPlan,
   type CompilationContext,
@@ -132,7 +140,7 @@ export const serviceCredsScopeForPlan = (plan: AppPlan): ServiceCredsScope =>
   Object.fromEntries(
     Object.values(plan.services).map((service) => [
       service.name,
-      serviceExpressionFacts(service.name, service),
+      serviceExpressionFacts(service.name, service, service.plannedPort),
     ]),
   );
 
@@ -169,7 +177,13 @@ export const referencedServices = (
   for (const site of sites) {
     if (!pathHasPrefix(site.path, pathPrefix)) continue;
     const members = expressionScopeMemberPaths(site.template, "services");
-    if (!members.analyzable)
+    const [root] = site.path;
+    const invocation =
+      root === "hostEvents"
+        ? isServiceUrlInvocationPath(site.path)
+        : (root === "tooling" || root === "toolingDefaults" || root === "events") &&
+          executableExpressionPath(site.path);
+    if (!members.analyzable && !(invocation && serviceUrlReads(site.template).refusal === undefined))
       return Result.fail(
         new ConfigExpressionError({
           message: "A services.<name> reference must name the service literally.",
@@ -180,9 +194,9 @@ export const referencedServices = (
           remediation: "Write the service name directly, for example services.database.creds.user.",
         }),
       );
-    // URL facts are descriptors available before any service resolves, including self reads.
+    // Route facts are descriptors available before any service resolves, including self reads.
     for (const [name, member] of members.paths)
-      if (member !== "url" && !references.has(name)) references.set(name, site);
+      if (!isPublicRouteFact(member) && !references.has(name)) references.set(name, site);
   }
   return Result.succeed(references);
 };

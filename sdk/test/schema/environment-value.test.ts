@@ -1,12 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import {
+  AppliedAppPlan,
   type BoundText,
   DatabaseConnection,
   Environment,
   EnvironmentValue,
   EventCmdStep,
+  PUBLIC_ROUTE_FACTS,
+  RouteUrlPart,
   ServiceConfig,
   ServiceCredsDisplay,
+  ServiceName,
   ToolingEnvironment,
   ToolingTaskShape,
   encodeUriComponent,
@@ -134,4 +138,78 @@ describe("environment values", () => {
     expect(encoded).toBe("p%20%21%27%28%29%2A%3A%2F%40%C3%A9%F0%9F%98%80");
     expect(encodeUriComponent("AZaz09-._~")).toBe("AZaz09-._~");
   });
+});
+
+describe("applied route text", () => {
+  const appliedPlan = (environment: Record<string, unknown>) => ({
+    id: "demo",
+    name: "demo",
+    slug: "demo",
+    root: "/app",
+    provider: "lando",
+    services: {
+      web: {
+        name: "web",
+        type: "nginx",
+        provider: "lando",
+        primary: true,
+        environment,
+        mounts: [],
+        endpoints: [],
+        routes: [],
+        dependsOn: [],
+        hostAliases: [],
+        metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: "/app/.lando.yml", runtime: 4 },
+        extensions: {},
+      },
+    },
+    routes: [],
+    stores: [],
+    fileSync: [],
+    metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: "/app/.lando.yml", runtime: 4 },
+    extensions: {},
+  });
+
+  test.each([
+    { name: "before route facts", parts: [{ service: "web", encoding: "raw" }, "/api"] },
+    {
+      name: "with hostname and origin facts",
+      parts: [
+        { service: "web", member: "hostname", encoding: "raw" },
+        ",",
+        { service: "web", member: "origin", encoding: "uri-component" },
+      ],
+    },
+    {
+      name: "with public port and scheme facts",
+      parts: [
+        { service: "web", member: "scheme", encoding: "raw" },
+        "://example.test:",
+        { service: "web", member: "publicPort", encoding: "uri-component" },
+      ],
+    },
+  ])("decodes and re-encodes a record written $name", ({ parts }) => {
+    // Given
+    const record = appliedPlan({ APP: { _tag: "RouteText", parts } });
+    // When
+    const decoded = Schema.decodeUnknownSync(AppliedAppPlan)(record, { onExcessProperty: "error" });
+    const encoded = Schema.encodeSync(AppliedAppPlan)(decoded);
+    // Then
+    expect(decoded.services[ServiceName.make("web")]?.environment.APP).toEqual({ _tag: "RouteText", parts });
+    expect(encoded.services.web?.environment.APP).toEqual({ _tag: "RouteText", parts });
+    expect(Schema.decodeUnknownSync(AppliedAppPlan)(encoded, { onExcessProperty: "error" })).toEqual(decoded);
+  });
+
+  test("refuses an unknown route fact member", () => {
+    const record = appliedPlan({
+      APP: { _tag: "RouteText", parts: [{ service: "web", member: "port", encoding: "raw" }] },
+    });
+    expect(Result.isFailure(Schema.decodeUnknownResult(AppliedAppPlan)(record))).toBe(true);
+  });
+});
+
+test("route text members name exactly the public route facts other than the implicit URL", () => {
+  expect([...RouteUrlPart.fields.member.schema.literals]).toEqual(
+    PUBLIC_ROUTE_FACTS.filter((fact) => fact !== "url"),
+  );
 });

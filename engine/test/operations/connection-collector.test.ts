@@ -2,7 +2,11 @@ import { expect, test } from "bun:test";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { AppId, ServiceName, StartedService, appIdentityKey } from "@lando/sdk/schema";
 import { RouterService, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { makeTestRouterService, makeTestRuntimeProvider } from "@lando/sdk/test";
+import {
+  makeTestRouterService,
+  makeTestRuntimeProvider,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { Effect, Schema } from "effect";
 import {
   collectObservedConnections,
@@ -14,10 +18,7 @@ import { plan, web } from "./start-progress-topology-support.ts";
 
 test("observes an unapplied service as absent while preserving provider failures", async () => {
   const provider = makeTestRuntimeProvider();
-  const registry = RuntimeProviderRegistry.of({
-    appliedPlansFor: () => Effect.succeed([]),
-    resolveAppliedPlan: () => Effect.succeed(undefined),
-    resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" }),
+  const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([plan.provider]),
     capabilities: Effect.succeed(provider.capabilities),
     select: () => Effect.succeed(provider),
@@ -96,8 +97,9 @@ test("observes routes once for the plan and retains unmatched runtime rows witho
   expect(rows.at(-1)?.connections).toMatchObject([
     { protocol: "tcp", endpoint: { names: [], primary: false } },
   ]);
+  expect(rows.map((row) => row.routes)).toMatchObject([[{ host: "web.test", binding: "pending" }], [], []]);
   expect(rows.map((row) => Object.keys(row).sort())).toEqual(
-    Array.from({ length: 3 }, () => ["connections", "name", "state"]),
+    Array.from({ length: 3 }, () => ["connections", "name", "routes", "state"]),
   );
 });
 
@@ -158,7 +160,8 @@ test("observes cwd scratch routes under the scratch owner instead of the source 
     collectObservedConnections(scratch, [runtime]).pipe(Effect.provideService(RouterService, router)),
   );
 
-  expect(rows[0]?.connections.find((connection) => connection.source === "route")).toMatchObject({
+  expect(rows[0]?.routes[0]).toMatchObject({
+    hostMatch: "exact",
     url: "https://scratch.test:38443",
     state: "active",
   });

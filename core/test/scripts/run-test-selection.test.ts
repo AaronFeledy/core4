@@ -1,11 +1,28 @@
 import { expect, test } from "bun:test";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { TestSelectionError, runTestSelection } from "../../../scripts/run-test-selection.ts";
 import { collectTestFiles, resolveTestSelection } from "../../../scripts/test-selection-files.ts";
-import { type TestSelection, selectionMatches } from "../../../scripts/test-selections.ts";
+import {
+  type ContributorTestPreset,
+  type TestSelection,
+  selectionMatches,
+} from "../../../scripts/test-selections.ts";
 import { createTestSelectionFixture } from "./support/test-selection-fixture.ts";
 
-const runCapturedSelection = async (root: string, selection: TestSelection) => {
+const ROOT_KEYS = [
+  "LANDO_USER_DATA_ROOT",
+  "LANDO_USER_CACHE_ROOT",
+  "LANDO_USER_CONF_ROOT",
+  "LANDO_SYSTEM_PLUGIN_ROOT",
+] as const;
+
+const runCapturedSelection = async (
+  root: string,
+  selection: TestSelection | ContributorTestPreset,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+) => {
   const runner = new URL("../../../scripts/run-test-selection.ts", import.meta.url).href;
   await using child = Bun.spawn(
     [
@@ -13,9 +30,12 @@ const runCapturedSelection = async (root: string, selection: TestSelection) => {
       "--no-orphans",
       "--eval",
       `import { runTestSelection } from ${JSON.stringify(runner)};
-       process.exitCode = await runTestSelection(${JSON.stringify(selection.id)}, ${JSON.stringify({ root, selections: [selection] })});`,
+       process.exitCode = await runTestSelection(${JSON.stringify(selection.id)}, ${JSON.stringify({
+         root,
+         ...("kind" in selection ? { presets: [selection] } : { selections: [selection] }),
+       })});`,
     ],
-    { cwd: root, stdout: "pipe", stderr: "pipe" },
+    { cwd: root, env, stdout: "pipe", stderr: "pipe" },
   );
   const [code, stdout, stderr] = await Promise.all([
     child.exited,
@@ -74,6 +94,29 @@ test("runs a tree selector through Bun's directory walk with ignore patterns and
   expect(await Bun.file(receipt).text()).toBe("tree\n");
 });
 
+test("runs a contributor preset by id without running its ignored files", async () => {
+  await using fixture = await createTestSelectionFixture();
+  const receipt = join(fixture.root, "preset.txt");
+  await fixture.put(
+    "pkg/test/unit.test.ts",
+    `import { test } from "bun:test";
+    test("selected case", async () => { await Bun.write(${JSON.stringify(receipt)}, "selected"); });`,
+  );
+  await fixture.put(
+    "pkg/test/live.integration.test.ts",
+    `import { test } from "bun:test";
+    test("ignored case", () => { throw new Error("Preset ran a live test"); });`,
+  );
+  const { code, output } = await runCapturedSelection(fixture.root, {
+    kind: "preset",
+    id: "upgrade",
+    paths: ["pkg/test/"],
+    ignore: ["**/*.integration.test.ts"],
+  });
+  expect(code, output).toBe(0);
+  expect(await Bun.file(receipt).text()).toBe("selected");
+});
+
 test("rejects unknown, empty, and Go selections before spawning Bun", async () => {
   await using fixture = await createTestSelectionFixture();
   const selections = [
@@ -126,14 +169,38 @@ test("executes filtered selections while forwarding their name filter to Bun", a
   expect(await Bun.file(receipt).text()).toBe("kept");
 });
 
-test("matches file, tree, and glob selectors without substring expansion", () => {
-  expect(selectionMatches({ id: "tree", paths: ["pkg/test/"], jobs: [] }, "pkg/test/nested/a.test.ts")).toBe(
-    true,
+test.each([
+  { kind: "an ordinary selection", live: false },
+  { kind: "a live selection", live: true },
+])("fills unset roots with a runner-owned tree only for $kind", async ({ live }) => {
+  await using fixture = await createTestSelectionFixture();
+  await fixture.put(
+    "pkg/test/roots.test.ts",
+    `import { test } from "bun:test";
+    test("roots", () => { console.log("ROOT=" + (process.env.LANDO_USER_DATA_ROOT ?? "")); });`,
   );
-  expect(selectionMatches({ id: "tree", paths: ["pkg/test/"], jobs: [] }, "other/pkg/test/a.test.ts")).toBe(
+  const selection: TestSelection = {
+    id: "roots",
+    paths: ["pkg/test/roots.test.ts"],
+    jobs: [],
+    ...(live ? { usesInheritedLivePodmanRoots: true } : {}),
+  };
+  const env = { ...process.env };
+  for (const key of [...ROOT_KEYS, "LANDO_TEST_USE_REAL_ROOTS", "LANDO_TEST_PODMAN_SOCKET"]) delete env[key];
+  const { code, output } = await runCapturedSelection(fixture.root, selection, env);
+  expect(code, output).toBe(0);
+  const root = /ROOT=(.*)/.exec(output)?.[1]?.trim() ?? "";
+  // A live selection leaves every key unset so runWithLiveTestRoots can allocate Podman roots.
+  expect({
+    owned: root.startsWith(join(tmpdir(), "lando-test-roots-")),
+    left: root !== "" && existsSync(dirname(root)),
+  }).toEqual({ owned: !live, left: false });
+});
+
+test("matches file, tree, and glob selectors without substring expansion", () => {
+  expect(selectionMatches({ id: "tree", paths: ["pkg/test/"] }, "pkg/test/nested/a.test.ts")).toBe(true);
+  expect(selectionMatches({ id: "tree", paths: ["pkg/test/"] }, "other/pkg/test/a.test.ts")).toBe(false);
+  expect(selectionMatches({ id: "glob", paths: ["pkg/test/*.test.ts"] }, "pkg/test/nested/a.test.ts")).toBe(
     false,
   );
-  expect(
-    selectionMatches({ id: "glob", paths: ["pkg/test/*.test.ts"], jobs: [] }, "pkg/test/nested/a.test.ts"),
-  ).toBe(false);
 });

@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { isAddressedRoute } from "@lando/engine/operations/service-connections";
 import { RequestPolicy, layerWith } from "@lando/http-client";
 import { NetworkTrust } from "@lando/http-client/network-trust";
 import { makeLandoPaths } from "@lando/paths";
@@ -34,12 +35,13 @@ export const resolveFetchUrl = Effect.fnUntraced(function* (
           }),
       ),
     );
-    const connections = result.services.find((item) => item.service === service)?.connections ?? [];
-    const routes = connections.filter((item) => item.source === "route" && item.binding === "assigned");
+    const routes = (result.services.find((item) => item.service === service)?.routes ?? []).filter(
+      isAddressedRoute,
+    );
     const selected = routes.find((item) => item.protocol === "https") ?? routes[0];
     if (selected === undefined) {
       return yield* new ScenarioFetchError({
-        message: `No assigned host route for ${service}.`,
+        message: `No assigned host route with a concrete hostname for ${service}.`,
         remediation: "Start the fixture app and check its assigned routes with `lando info`.",
       });
     }
@@ -56,13 +58,16 @@ export const resolveFetchUrl = Effect.fnUntraced(function* (
   return url;
 });
 
-export const readScenarioCa = Effect.fnUntraced(function* (cwd: string) {
-  const { binDir } = makeLandoPaths();
+export const readScenarioCa = Effect.fnUntraced(function* (
+  cwd: string,
+  env: Readonly<Record<string, string | undefined>>,
+) {
+  const { binDir } = makeLandoPaths({ env });
   const mkcert = join(binDir, process.platform === "win32" ? "mkcert.exe" : "mkcert");
   return yield* Effect.tryPromise({
     try: async (signal) => {
       // Read the CA installed by setup rather than creating one in the test.
-      const child = Bun.spawn([mkcert, "-CAROOT"], { cwd, signal, stdout: "pipe", stderr: "ignore" });
+      const child = Bun.spawn([mkcert, "-CAROOT"], { cwd, env, signal, stdout: "pipe", stderr: "ignore" });
       const [code, output] = await Promise.all([child.exited, new Response(child.stdout).text()]);
       const root = output.trim();
       if (code !== 0 || root === "") return undefined;

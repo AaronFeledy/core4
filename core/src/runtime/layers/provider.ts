@@ -8,6 +8,7 @@ import * as SubscriberRuntimeLayer from "@lando/engine/lifecycle/subscribers";
 import * as PlannedServiceReadiness from "@lando/engine/operations/service-readiness";
 import * as CertificateAuthorityResolverLayer from "@lando/engine/plugins/certificate-authority-resolver";
 import * as FileSyncResolverLayer from "@lando/engine/plugins/file-sync-resolver";
+import { suppliesEngineRecords } from "@lando/engine/providers/engine-records";
 import { makeRuntimeProviderRegistryWithPrivateFileAccess } from "@lando/engine/providers/registry";
 import {
   type BootstrapLayerInputs,
@@ -27,9 +28,26 @@ import { BUILT_IN_COMMAND_IDS } from "../../cli/generated/command-ids.ts";
 import { buildSourceStoreLayer } from "../engine-composition.ts";
 import { makeCommandsBootstrapBaseLayer } from "./commands.ts";
 import type { MinimalBootstrapLayerInputs } from "./minimal.ts";
+import { makePluginsBootstrapBaseLayer } from "./plugins.ts";
 
-export const makeProviderBootstrapBaseLayer = (inputs: MinimalBootstrapLayerInputs) => {
-  // Effect 4 memoizes leaf layers, not composite traversal. Share this dependency graph too.
+export const makeProviderInventoryLayer = (inputs: MinimalBootstrapLayerInputs) => {
+  if (inputs.runtimeProviderRegistry !== undefined) return inputs.runtimeProviderRegistry;
+  const plugins = makePluginsBootstrapBaseLayer<never>({ ...inputs, pluginLayers: [] });
+  return suppliesEngineRecords(
+    makeRuntimeProviderRegistryWithPrivateFileAccess(bundledPluginModules()).pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          plugins,
+          AppPlanSanitizerLayer.layer,
+          ContainerHelperAssetsLayer.layer.pipe(Layer.provide(plugins)),
+        ),
+      ),
+    ),
+  );
+};
+
+export const makeProviderBootstrapBaseLayer = <R>(inputs: MinimalBootstrapLayerInputs<R>) => {
+  // The commands graph ends in a non-memoized Layer.tap. Share that completion across consumers.
   const commandsRuntimeLayer = Layer.suspend(() => makeCommandsBootstrapBaseLayer(inputs));
   const providerSupportLayer = Layer.mergeAll(
     AppPlanSanitizerLayer.layer,
@@ -163,16 +181,18 @@ export const makeProviderBootstrapBaseLayer = (inputs: MinimalBootstrapLayerInpu
     ),
   );
 
-  return Layer.mergeAll(
-    baseProviderLayer,
-    appPlannerLayer,
-    buildOrchestratorLayer,
-    globalAppRuntimeLayer,
-    routerRegistryLayer,
-    routerServiceLayer,
-    sshRegistryLayer,
-    sshServiceLayer,
-  ).pipe(Layer.tap((context) => inputs.lifecycle.complete("provider", Context.get(context, EventService))));
+  return suppliesEngineRecords(
+    Layer.mergeAll(
+      baseProviderLayer,
+      appPlannerLayer,
+      buildOrchestratorLayer,
+      globalAppRuntimeLayer,
+      routerRegistryLayer,
+      routerServiceLayer,
+      sshRegistryLayer,
+      sshServiceLayer,
+    ).pipe(Layer.tap((context) => inputs.lifecycle.complete("provider", Context.get(context, EventService)))),
+  );
 };
 
 export const makeProviderBootstrapLayer = (inputs: BootstrapLayerInputs) => {
@@ -181,5 +201,5 @@ export const makeProviderBootstrapLayer = (inputs: BootstrapLayerInputs) => {
     bundledPluginModules(),
     BUILT_IN_COMMAND_IDS,
   ).pipe(Layer.provide(providerBase));
-  return Layer.merge(providerBase, subscriberRuntimeLayer);
+  return suppliesEngineRecords(Layer.merge(providerBase, subscriberRuntimeLayer));
 };

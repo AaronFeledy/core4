@@ -1,21 +1,27 @@
 import type { Effect, Layer } from "effect";
 import type {
+  AppliedStateVersionError,
   ProviderCapabilityError,
+  ProviderInternalError,
   ProviderUnavailableError,
   ProxyError,
   SshError,
 } from "../errors/index.ts";
 import type { SecretStoreUnavailableError } from "../errors/secret.ts";
 import type { RendererContribution } from "../renderer/index.ts";
+import type { HostChangeReceipt } from "../schema/host-change.ts";
 import type { HostUninstallOutcome, HostUninstallStep } from "../schema/host-maintenance.ts";
 import type {
   AbsolutePath,
+  AppId,
   AppPlan,
   AppliedStateInventory,
   HostPlatform,
   PluginManifest,
   ProviderCapabilities,
   ProviderId,
+  PurgeEngineClaim,
+  PurgeForgottenEngine,
   ResourceOwnership,
   ServiceConfig,
 } from "../schema/index.ts";
@@ -28,6 +34,7 @@ import type {
 } from "../schema/plugin-doctor.ts";
 import type { ConfigTranslatorShape } from "../services/config-translator.ts";
 import type { ContainerHelperAssets } from "../services/host-assets.ts";
+import type { HostChangeStepRunner } from "../services/host-change.ts";
 import type {
   AppFeatureDefinition,
   CertificateAuthority,
@@ -38,6 +45,7 @@ import type {
   PathsService,
   ProcessRunner,
   RouterService,
+  RuntimeProviderRegistry,
   RuntimeProviderShape,
   SecretStore,
   ServiceFeatureDefinition,
@@ -45,7 +53,6 @@ import type {
   SshService,
 } from "../services/index.ts";
 import type { AppPlanSanitizer } from "../services/plan-sanitizer.ts";
-import type { PrivilegeService } from "../services/process.ts";
 import type { TemplateEngine } from "../template/index.ts";
 import type { ExecutableCommandLoader } from "./command.ts";
 import type { LandoPluginContext, PluginStateStore } from "./index.ts";
@@ -56,20 +63,92 @@ export type RuntimeProviderFactoryRequirements =
   | ContainerHelperAssets
   | AppPlanSanitizer;
 
+/** One engine a data root recorded resources on, as a purge hook sees it. */
+export type ProviderPurgeClaim = PurgeEngineClaim;
+/** An engine whose records purge dropped under an explicit `--forget-engine`. */
+export type ProviderPurgeForgottenEngine = PurgeForgottenEngine;
+
+export type ProviderPurgeResult = {
+  readonly endpoint: string;
+  readonly removed: readonly string[];
+  readonly retained: readonly string[];
+  readonly failed: readonly string[];
+  readonly outsideScope: number;
+  readonly forgotten?: readonly ProviderPurgeForgottenEngine[];
+};
+
+/**
+ * A record that names no engine: an applied plan written without an identity, or an ownership group
+ * without one. No waiver can cover it, so a purge may not drop it.
+ */
+export type ProviderPurgeUnattributableRecord = {
+  readonly kind: "applied-plan" | "inventory";
+  readonly appRoots: readonly string[];
+  readonly resources: number;
+};
+
+export type ProviderPurgePreflight = {
+  /** Unreadable slots do not prove ownership; sweep only independently identified resources. */
+  readonly unreadableAppliedState?: readonly string[];
+  /**
+   * Engines this installation recorded that the connected engine cannot account for. Listed, never
+   * swept: their silence is not proof the resources are gone.
+   */
+  readonly unverifiedClaims?: readonly ProviderPurgeClaim[];
+  /** Records no engine can be attributed to; `--forget-engine` cannot waive them. */
+  readonly unattributableRecords?: readonly ProviderPurgeUnattributableRecord[];
+} & (
+  | {
+      readonly kind: "skipped";
+      readonly endpoint: string;
+      readonly reason: string;
+      /**
+       * The endpoint answered an identity probe although it could not list its resources. The
+       * engine is reachable, so the reason names a retry rather than a fingerprint match.
+       */
+      readonly probeAnswered?: boolean;
+      /** Present when recorded engines can still be forgotten without reaching one. */
+      readonly sweep?: () => Effect.Effect<ProviderPurgeResult, ProviderUnavailableError>;
+    }
+  | {
+      readonly kind: "reachable";
+      readonly endpoint: string;
+      readonly counts: Readonly<Record<"container" | "network" | "volume" | "image", number>>;
+      readonly apps: readonly { readonly appId: string; readonly appRoot: string }[];
+      readonly syncPresent: boolean;
+      readonly sweep: () => Effect.Effect<ProviderPurgeResult, ProviderUnavailableError>;
+    }
+);
+
+export type ProviderPurgeHook = (input: {
+  readonly platform: HostPlatform;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly dataRoot: string;
+  readonly buildStore: string;
+  /** Claim ids the user explicitly waived; purge forgets their records and removes nothing there. */
+  readonly forgetEngines?: readonly string[];
+}) => Effect.Effect<ProviderPurgePreflight | undefined, ProviderUnavailableError | ProviderInternalError>;
+
 export interface RuntimeProviderContribution {
-  readonly appliedStateInventory?: (
+  readonly purge?: ProviderPurgeHook;
+  readonly appliedStateInventory: (
     ctx: LandoPluginContext,
-  ) => Effect.Effect<AppliedStateInventory, ProviderUnavailableError, PathsService>;
+  ) => Effect.Effect<
+    AppliedStateInventory,
+    ProviderUnavailableError | AppliedStateVersionError,
+    PathsService
+  >;
+  /** Filesystem-only targeted read. Returns undefined only when the app has no record. */
+  readonly readAppliedPlanStrict: (
+    ctx: LandoPluginContext,
+    appId: AppId,
+  ) => Effect.Effect<AppPlan | undefined, ProviderUnavailableError | AppliedStateVersionError, PathsService>;
   readonly id: ProviderId;
   readonly declaredCapabilities?: (platform: HostPlatform, arch?: string) => ProviderCapabilities;
   readonly resourceOwnership?: (
     ctx: LandoPluginContext,
     root: AbsolutePath,
   ) => Effect.Effect<ResourceOwnership | undefined, ProviderUnavailableError>;
-  /** Read durable ownership claims without connecting to or initializing the runtime. */
-  readonly appliedPlans: (
-    ctx: LandoPluginContext,
-  ) => Effect.Effect<ReadonlyArray<AppPlan>, ProviderUnavailableError, PathsService>;
   readonly make: (
     ctx: LandoPluginContext,
   ) => Effect.Effect<
@@ -91,7 +170,11 @@ export interface HostMaintenanceContribution {
     readonly execute: (
       input: HostUninstallInput & {
         readonly step: HostUninstallStep;
-        readonly elevate?: PrivilegeService["Service"]["elevate"];
+        /**
+         * Runs the steps `step.change` declared, privileged ones through the uninstall's one
+         * administrator session. Absent when the step declared no change or no session exists.
+         */
+        readonly run?: HostChangeStepRunner;
       },
     ) => Effect.Effect<HostUninstallOutcome, never>;
   };
@@ -100,6 +183,8 @@ export interface HostMaintenanceContribution {
 export interface HostUninstallInput {
   readonly platform: HostPlatform;
   readonly userDataRoot: string;
+  /** The host changes setup recorded for this maintainer's plugin. */
+  readonly receipts: ReadonlyArray<HostChangeReceipt>;
 }
 
 export interface HostRuntimePaths {
@@ -186,7 +271,7 @@ export interface RouterServiceContribution {
 export type SshServiceContributionLayer = Layer.Layer<
   SshService,
   SshError,
-  FileSystem | GlobalAppService | PathsService
+  FileSystem | GlobalAppService | PathsService | RuntimeProviderRegistry
 >;
 export type SecretStoreContributionLayer = Layer.Layer<
   SecretStore,

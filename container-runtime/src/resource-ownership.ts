@@ -1,26 +1,42 @@
 import { mapFailures } from "@lando/sdk/command-result";
-import { canonicalJson } from "@lando/sdk/digest";
 import { ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import {
   type AbsolutePath,
+  type AppId,
   type AppPlan,
+  type EngineIdentity,
+  ProviderId,
   type ResourceOwnership,
-  landoOwnedNetworkNames,
   planAppIdentity,
 } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
-import { SCRATCH_ID_LABEL, scratchLabelsForPlan } from "./labels.ts";
-import { isSharedNetwork } from "./native-ownership.ts";
 import {
+  type ForeignRecordRelease,
+  foreignGroups,
+  forgetEngineGroup,
+  forgetForeignGroups,
+  groupAppIds,
+  mergePlanGroups,
+  ownedGroups,
+  recordGroupAdoption,
+  retireGroupResource,
+} from "./resource-ownership-groups.ts";
+import {
+  type AdoptionBatch,
   ResourceOwnershipInventory as Inventory,
+  type InventoryGroup,
   type OwnedResource,
+  RESOURCE_OWNERSHIP_NAMESPACE,
   RESOURCE_OWNERSHIP_VERSION,
   type ResourceInventory,
+  inventoryAdoptions,
+  inventoryResources,
   ownershipFailure,
   resourcesForPlan,
   validate,
 } from "./resource-ownership-inventory.ts";
+import { migrateLegacyInventory } from "./resource-ownership-migration.ts";
 
 export {
   OwnedResource,
@@ -30,23 +46,33 @@ export {
   ownershipFailure,
 } from "./resource-ownership-inventory.ts";
 
-const keyFor = (resource: OwnedResource) => resource.identityDigest;
+const inventoryKey = (root: AbsolutePath) => `${planAppIdentity({ root }).ownerKey}.json`;
 
-export const makeResourceOwnershipStore = (providerId: string, state?: PluginStateStore) => {
-  const open = (root: AbsolutePath) =>
+type OwnedInventory = {
+  readonly resources: OwnedResource[];
+  readonly adoptions: AdoptionBatch[];
+};
+
+export const makeResourceOwnershipStore = (
+  providerId: string,
+  state?: PluginStateStore,
+  engine?: EngineIdentity,
+) => {
+  const open = (key: string) =>
     state === undefined
       ? Effect.fail(ownershipFailure(providerId))
       : state
           .open({
-            namespace: "resource-ownership",
-            key: `${planAppIdentity({ root }).ownerKey}.json`,
+            namespace: RESOURCE_OWNERSHIP_NAMESPACE,
+            key,
             schema: Inventory,
             version: RESOURCE_OWNERSHIP_VERSION,
             codec: "json",
             mode: 0o600,
             lock: "advisory",
             onCorrupt: "fail",
-            onVersionMismatch: (_raw, version): ResourceInventory => {
+            onVersionMismatch: (raw, version): ResourceInventory => {
+              if (version === 1 || version === 2 || version === 3) return migrateLegacyInventory(raw);
               throw new StateStoreError({
                 reason: "version",
                 operation: "resource-ownership",
@@ -57,14 +83,38 @@ export const makeResourceOwnershipStore = (providerId: string, state?: PluginSta
             },
           })
           .pipe(mapFailures((cause) => ownershipFailure(providerId, cause)));
-  const load = Effect.fn("ResourceOwnership.load")(function* (root: AbsolutePath) {
-    const bucket = yield* open(root);
+  const loadRecord = Effect.fn("ResourceOwnership.loadRecord")(function* (key: string, root?: AbsolutePath) {
+    const bucket = yield* open(key);
     const value = yield* bucket.get.pipe(mapFailures((cause) => ownershipFailure(providerId, cause)));
     return yield* Effect.try({
-      try: () => (value === null ? undefined : validate(value, root, providerId)),
+      try: () => {
+        if (value === null) return undefined;
+        if (inventoryKey(value.appRoot) !== key) throw ownershipFailure(providerId);
+        return validate(value, root ?? value.appRoot, providerId);
+      },
       catch: (cause) => ownershipFailure(providerId, cause),
     });
   });
+  const load = (root: AbsolutePath) => loadRecord(inventoryKey(root), root);
+  const loadOwned = (root: AbsolutePath) =>
+    state === undefined
+      ? Effect.succeed<OwnedInventory | undefined>(undefined)
+      : load(root).pipe(
+          Effect.map((inventory) => {
+            if (inventory === undefined) return undefined;
+            const owned = ownedGroups(inventory, engine);
+            return {
+              resources: owned.flatMap((group) => group.resources),
+              adoptions: owned.flatMap((group) => group.adoptions ?? []),
+            };
+          }),
+        );
+  const loadForeign = (root: AbsolutePath) =>
+    state === undefined
+      ? Effect.succeed<readonly InventoryGroup[]>([])
+      : load(root).pipe(
+          Effect.map((inventory) => (inventory === undefined ? [] : foreignGroups(inventory, engine))),
+        );
   const prepare = Effect.fn("ResourceOwnership.prepare")(function* (plan: AppPlan, previous?: AppPlan) {
     const owner = planAppIdentity(plan);
     const root = owner.appRoot;
@@ -90,7 +140,7 @@ export const makeResourceOwnershipStore = (providerId: string, state?: PluginSta
           message: `App name ${plan.name} is still assigned to the project at ${previous.root}. Stopping that project does not release its name.`,
           remediation:
             "Change `name:` in this project's .lando.yml and run `lando start` again. To release the runtime name instead, run `lando destroy` from the other project, only if you intend to tear it down.",
-          details: { root: previous.root, app: previous.id, name: plan.name, reason: "name-reserved" },
+          details: { root: previous.root, app: plan.id, name: plan.name, reason: "name-reserved" },
         }),
       );
     }
@@ -106,72 +156,20 @@ export const makeResourceOwnershipStore = (providerId: string, state?: PluginSta
         return yield* Effect.fail(ownershipFailure(providerId));
       resources.push(...resourcesForPlan(attempt));
     }
-    const bucket = yield* open(root);
+    const bucket = yield* open(inventoryKey(root));
     yield* bucket
       .modify((current) => {
         if (current !== null) validate(current, root, providerId);
-        const networkSlot = (item: OwnedResource) =>
-          item.kind === "network"
-            ? canonicalJson({
-                appRoot: item.appRoot,
-                ownerKey: item.ownerKey,
-                providerId: item.providerId,
-                appId: item.appId,
-                nativeName: item.nativeName,
-                role: item.role ?? null,
-              })
-            : undefined;
-        const finalScratchId = scratchLabelsForPlan(plan)[SCRATCH_ID_LABEL];
-        const finalNetworkNames = new Set(
-          landoOwnedNetworkNames(plan).filter((name) => !isSharedNetwork(plan, name)),
-        );
-        const finalScratchSlots = new Set(
-          finalScratchId === undefined
-            ? []
-            : resources
-                .filter(
-                  (item) =>
-                    item.kind === "network" &&
-                    item.scratchId === finalScratchId &&
-                    finalNetworkNames.has(item.nativeName) &&
-                    (item.role === "authored") ===
-                      !!plan.networking?.authoredNetworks?.some(
-                        (network) => !network.external && network.name === item.nativeName,
-                      ),
-                )
-                .map((item) => networkSlot(item)),
-        );
-        const unionByKey = new Map<string, OwnedResource>();
-        for (const item of [...(current?.resources ?? []), ...resources]) {
-          const slot = networkSlot(item);
-          const key = slot === undefined ? `resource:${keyFor(item)}` : `network:${slot}`;
-          const existing = unionByKey.get(key);
-          if (slot !== undefined && existing?.kind === "network" && item.kind === "network") {
-            if (existing.scratchId !== undefined && item.scratchId === undefined) {
-              // A prior scratch proof cannot be downgraded by an ordinary plan.
-              // A previous ordinary attempt is allowed only when the final plan restores proof.
-              if (!finalScratchSlots.has(slot)) throw ownershipFailure(providerId);
-              continue;
-            }
-            if (
-              existing.scratchId !== undefined &&
-              item.scratchId !== undefined &&
-              existing.scratchId !== item.scratchId
-            )
-              throw ownershipFailure(providerId);
-          }
-          unionByKey.set(key, item);
-        }
-        const union = [...unionByKey.values()];
+        const groups = mergePlanGroups({ groups: current?.groups ?? [], engine, resources, plan });
         return [
           undefined,
           {
             appRoot: root,
             ownerKey: owner.ownerKey,
             providerId: plan.provider,
-            appIds: [...new Set(union.map((item) => item.appId))],
-            resources: union,
-          },
+            appIds: groupAppIds(groups),
+            groups,
+          } satisfies ResourceInventory,
         ];
       })
       .pipe(
@@ -181,39 +179,160 @@ export const makeResourceOwnershipStore = (providerId: string, state?: PluginSta
         ),
       );
   });
+  const mutateGroups = Effect.fnUntraced(function* <A>(
+    root: AbsolutePath,
+    absent: A,
+    change: (groups: readonly InventoryGroup[]) => {
+      readonly groups: readonly InventoryGroup[];
+      readonly result: A;
+    },
+  ) {
+    const bucket = yield* open(inventoryKey(root));
+    return yield* bucket
+      .mutate((current) =>
+        Effect.try({
+          try: () => {
+            if (current === null) return { _tag: "Keep" as const, result: absent };
+            validate(current, root, providerId);
+            const { groups, result } = change(current.groups);
+            if (groups.length === 0) return { _tag: "Remove" as const, result };
+            return {
+              _tag: "Set" as const,
+              value: {
+                ...current,
+                groups,
+                appIds: groupAppIds(groups),
+              },
+              result,
+            };
+          },
+          catch: (cause) => ownershipFailure(providerId, cause),
+        }),
+      )
+      .pipe(mapFailures((cause) => ownershipFailure(providerId, cause)));
+  });
   const retire = Effect.fn("ResourceOwnership.retire")(function* (
     root: AbsolutePath,
     resource: OwnedResource,
   ) {
-    const bucket = yield* open(root);
+    yield* mutateGroups(root, undefined, (groups) => ({
+      groups: retireGroupResource(groups, resource, engine),
+      result: undefined,
+    }));
+  });
+
+  const forgetForeign = Effect.fn("ResourceOwnership.forgetForeign")(function* (
+    root: AbsolutePath,
+    appIds: ReadonlyArray<AppId>,
+  ) {
+    if (engine === undefined) return [];
+    return yield* mutateGroups<ForeignRecordRelease[]>(root, [], (groups) =>
+      forgetForeignGroups(groups, engine, appIds),
+    );
+  });
+  /**
+   * Drops every record the store's own engine holds. Used only by an explicit decision to forget an
+   * engine, never by cleanup: no resource is inspected, deleted, or claimed removed.
+   */
+  const forgetEngine = Effect.fn("ResourceOwnership.forgetEngine")(function* (root: AbsolutePath) {
+    if (engine === undefined) return [];
+    return yield* mutateGroups<string[]>(root, [], (groups) => forgetEngineGroup(groups, engine));
+  });
+  const recordAdoption = Effect.fn("ResourceOwnership.recordAdoption")(function* (
+    root: AbsolutePath,
+    batch: AdoptionBatch,
+    verifiedVolumes: readonly OwnedResource[],
+  ) {
+    const bucket = yield* open(inventoryKey(root));
     yield* bucket
       .modify((current) => {
-        if (current === null) throw ownershipFailure(providerId);
-        validate(current, root, providerId);
-        const resources = current.resources.filter((item) => keyFor(item) !== keyFor(resource));
+        const existing = current === null ? undefined : validate(current, root, providerId);
+        if (
+          existing !== undefined &&
+          ownedGroups(existing, engine).some((group) =>
+            group.adoptions?.some(
+              (entry) => entry.dataRoot === batch.dataRoot && entry.previousAppId === batch.previousAppId,
+            ),
+          )
+        )
+          return [undefined, existing];
+        const groups = recordGroupAdoption({
+          groups: existing?.groups ?? [],
+          engine,
+          batch,
+          verifiedVolumes,
+        });
         return [
           undefined,
-          { ...current, resources, appIds: [...new Set(resources.map((item) => item.appId))] },
+          validate(
+            {
+              appRoot: root,
+              ownerKey: planAppIdentity({ root }).ownerKey,
+              providerId: ProviderId.make(providerId),
+              appIds: groupAppIds(groups),
+              groups,
+            },
+            root,
+            providerId,
+          ),
         ];
       })
       .pipe(mapFailures((cause) => ownershipFailure(providerId, cause)));
   });
   return {
+    identity: engine,
     load,
+    loadRecord,
+    loadOwned,
+    loadForeign,
+    forgetForeign,
+    forgetEngine,
     prepare,
     retire,
-    summary: (root: AbsolutePath) =>
-      load(root).pipe(
-        Effect.map((inventory): ResourceOwnership | undefined =>
-          inventory === undefined || inventory.resources.length === 0
-            ? undefined
-            : {
-                appRoot: inventory.appRoot,
-                ownerKey: inventory.ownerKey,
-                providerId: inventory.providerId,
-                appIds: inventory.appIds,
-              },
-        ),
-      ),
+    recordAdoption,
+    summary: (root: AbsolutePath) => load(root).pipe(Effect.map(resourceOwnershipSummary)),
   };
+};
+
+/** The public summary of one inventory; an inventory with no members has none. */
+export const resourceOwnershipSummary = (
+  inventory: ResourceInventory | undefined,
+): ResourceOwnership | undefined => {
+  const resources = inventoryResources(inventory);
+  const adoptions = inventoryAdoptions(inventory);
+  return inventory === undefined ||
+    (resources.length === 0 && !adoptions.some((batch) => batch.receipts.length > 0))
+    ? undefined
+    : {
+        appRoot: inventory.appRoot,
+        ownerKey: inventory.ownerKey,
+        providerId: inventory.providerId,
+        appIds: [
+          ...new Set([
+            ...inventory.appIds,
+            ...adoptions.flatMap((batch) => batch.receipts.map((receipt) => receipt.appId)),
+          ]),
+        ],
+        members: [
+          ...resources.map((resource) => ({
+            kind: resource.kind,
+            nativeName: resource.nativeName,
+            appId: resource.appId,
+            ...(resource.kind === "container" ? { service: resource.service } : {}),
+          })),
+          ...adoptions.flatMap((batch) =>
+            batch.receipts.map((receipt) => ({
+              kind: receipt.kind,
+              nativeName: receipt.nativeName,
+              appId: receipt.appId,
+              dataRoot: receipt.dataRoot,
+              ...(receipt.kind === "volume"
+                ? receipt.volumeInstance === undefined
+                  ? {}
+                  : { volumeInstance: receipt.volumeInstance }
+                : { nativeId: receipt.nativeId }),
+            })),
+          ),
+        ],
+      };
 };

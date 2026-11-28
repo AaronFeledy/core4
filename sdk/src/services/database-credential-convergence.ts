@@ -1,7 +1,10 @@
 import { Context, type Effect, type Redacted, Schema } from "effect";
 import {
+  type AppPlacementError,
+  type AppliedStateVersionError,
   type CommandInputValidationError,
   type CommandStdioError,
+  type ProviderUnavailableError,
   type SqlCredentialAdminAuthError,
   type SqlCredentialApplyError,
   SqlCredentialMember,
@@ -57,6 +60,9 @@ export interface DatabaseCredentialConvergenceRequest {
 }
 
 export type DatabaseCredentialConvergenceError =
+  | AppPlacementError
+  | AppliedStateVersionError
+  | ProviderUnavailableError
   | SqlCredentialTargetError
   | SqlCredentialApplyError
   | SqlCredentialAdminAuthError

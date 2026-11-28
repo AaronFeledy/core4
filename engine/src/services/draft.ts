@@ -10,6 +10,7 @@
  */
 
 import type {
+  CommandSpec,
   DatabaseConnection,
   Environment,
   EnvironmentValue,
@@ -19,6 +20,7 @@ import type {
   VolumeMountPlan,
 } from "@lando/sdk/schema";
 import type {
+  LauncherCommandOptions,
   ServiceAppMountIntent,
   ServiceBuildStepIntent,
   ServiceFeatureDefinition,
@@ -54,6 +56,7 @@ export const DRAFT_OPTIONAL_PASS_THROUGH_KEYS = [
   "readiness",
   "readinessSource",
   "listenerAuthority",
+  "dataVersion",
   "certs",
   "provenance",
 ] as const satisfies ReadonlyArray<keyof ServicePlan>;
@@ -69,6 +72,7 @@ type DraftExternalOptionalServicePlanKey =
   | "pullPolicy"
   | "scanner"
   | "logSources"
+  | "plannedPort"
   | "connection"
   | "nonSqlCreds"
   | "sqlite"
@@ -123,6 +127,8 @@ export interface DraftServicePlan {
   primary: boolean;
   artifact?: ServicePlan["artifact"];
   command?: ServicePlan["command"];
+  /** Opt-in from the last command writer, not a property of the argv. */
+  launcherProjectUser?: true | undefined;
   entrypoint?: ServicePlan["entrypoint"];
   init?: boolean;
   environment: Record<string, EnvironmentValue>;
@@ -145,10 +151,28 @@ export interface DraftServicePlan {
   readiness?: ServicePlan["readiness"];
   readinessSource?: ServicePlan["readinessSource"];
   listenerAuthority?: ListenerAuthority;
+  dataVersion?: ServicePlan["dataVersion"];
+  dataVersionProcess?: DataVersionProcess;
   certs?: ServicePlan["certs"];
   hostAliases: Array<ServicePlan["hostAliases"][number]>;
   provenance?: ServicePlan["provenance"];
 }
+
+export interface DataVersionProcess {
+  readonly artifactRef: string | undefined;
+  readonly command: ServicePlan["command"];
+  readonly entrypoint: ServicePlan["entrypoint"];
+  readonly pgdata: EnvironmentValue | undefined;
+}
+
+export const writeServiceCommand = (
+  draft: DraftServicePlan,
+  command: CommandSpec,
+  options?: Pick<LauncherCommandOptions, "projectUser">,
+): void => {
+  draft.command = Array.isArray(command) ? [...command] : command;
+  draft.launcherProjectUser = options?.projectUser;
+};
 
 /** Deterministic metadata stamped on every composed plan (no wall-clock). */
 export const deterministicMetadata: ServicePlan["metadata"] = {

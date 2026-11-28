@@ -4,7 +4,7 @@ import { StateStore } from "@lando/sdk/services";
 import { Effect } from "effect";
 
 /** Desired-plan cache frame; bumps discard incompatible executable scratch plans. */
-export const SCRATCH_DESIRED_PLAN_VERSION = 3;
+export const SCRATCH_DESIRED_PLAN_VERSION = 4;
 export const ScratchDesiredPlan = AppPlan;
 
 export const openScratchPlan = Effect.fn("ScratchAppService.openPlan")(function* (planCache: AbsolutePath) {
@@ -18,5 +18,6 @@ export const openScratchPlan = Effect.fn("ScratchAppService.openPlan")(function*
     mode: 0o600,
     onCorrupt: "quarantine",
     onVersionMismatch: "discard",
+    onNewerVersion: "discard",
   });
 });

@@ -1,12 +1,19 @@
 import { withAgentContextEnv } from "@lando/engine/config/agent-env";
 import { resolveAgentEnvForwardAllowlist } from "@lando/engine/config/agent-env-policy";
+import { execExitUnobserved } from "@lando/engine/operations/exec-stream-drain";
 import { availableServiceList, unknownPlanServiceError } from "@lando/engine/operations/unknown-service";
-import { appliedServicePlan, selectCommandIdentity } from "@lando/engine/services/execution-identity";
+import { planAppKind, requireOwningEngine } from "@lando/engine/providers/app-placement";
+import {
+  appliedAppPlan,
+  appliedServicePlanFrom,
+  selectCommandIdentity,
+} from "@lando/engine/services/execution-identity";
 import { RedactionService, createPayloadValues } from "@lando/redaction/service";
 import { isStdioRendererIO } from "@lando/renderer/io";
 import { emitOptionalStderr, emitOptionalStdout } from "@lando/renderer/output";
 import type { AppPlanResolutionError } from "@lando/sdk/app";
 import {
+  type AppPlacementError,
   type DeprecatedSurfaceError,
   type ShellExecError,
   ShellRequiresTtyError,
@@ -26,6 +33,7 @@ import {
   RuntimeProviderRegistry,
   SecretStore,
   ShellRunner,
+  drainExecStream,
 } from "@lando/sdk/services";
 /**
  * `lando shell` — host shell at the app root by default, or a service shell with `--service`.
@@ -110,6 +118,7 @@ export const ShellAppResult = Schema.Struct({
 export type ShellAppResult = typeof ShellAppResult.Type;
 
 export type ShellAppError =
+  | AppPlacementError
   | AppPlanResolutionError
   | ProviderError
   | DeprecatedSurfaceError
@@ -271,8 +280,10 @@ export const shellApp = Effect.fn("ShellApp.shell")(function* (
             stdinIsTTY: () => invocation.io.stdinIsTTY === true,
           });
     const service = yield* resolveService(options.service, plan);
+    const applied = yield* appliedAppPlan(registry, plan);
     const provider = yield* registry.select(plan);
-    const appliedService = yield* appliedServicePlan(registry, plan, String(service.name));
+    yield* requireOwningEngine(provider, planAppKind(plan), [applied]);
+    const appliedService = appliedServicePlanFrom(applied, String(service.name));
     const identity = selectCommandIdentity({
       cliUser: options.user,
       service: appliedService,
@@ -310,28 +321,25 @@ export const shellApp = Effect.fn("ShellApp.shell")(function* (
       ...(terminalSize === undefined ? {} : { terminalSize }),
       terminalResize: resizeStream(io),
     };
-    let exitCode = 0;
-    yield* withInteractiveStdinRawMode(
+    const exitCode = yield* withInteractiveStdinRawMode(
       io,
-      Effect.scoped(
-        provider.execStream(target, spec).pipe(
-          Stream.runForEach((chunk) => {
-            if ("exitCode" in chunk) {
-              exitCode = chunk.exitCode;
-              return Effect.void;
-            }
-            const bytes = payloads[chunk.kind].write(chunk.chunk);
-            return chunk.kind === "stdout" ? writeStdout(options.io, bytes) : writeStderr(options.io, bytes);
-          }),
-          Effect.ensuring(
-            Effect.suspend(() =>
-              Effect.all([
-                writeStdout(options.io, payloads.stdout.flush()),
-                writeStderr(options.io, payloads.stderr.flush()),
-              ]),
-            ),
+      drainExecStream(
+        provider.execStream(target, spec),
+        (chunk) => {
+          const bytes = payloads[chunk.kind].write(chunk.chunk);
+          return chunk.kind === "stdout" ? writeStdout(options.io, bytes) : writeStderr(options.io, bytes);
+        },
+        { signal: options.signal, failure: () => execExitUnobserved(provider.id, service.name) },
+      ).pipe(
+        Effect.ensuring(
+          Effect.suspend(() =>
+            Effect.all([
+              writeStdout(options.io, payloads.stdout.flush()),
+              writeStderr(options.io, payloads.stderr.flush()),
+            ]),
           ),
         ),
+        Effect.scoped,
       ),
     );
     return {

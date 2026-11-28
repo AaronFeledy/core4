@@ -1,39 +1,48 @@
+import type { AbsolutePath, ProviderId } from "@lando/sdk/schema";
 import { type ProviderRuntimeSnapshot, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { Effect, Result } from "effect";
+import { Effect, Option, Result } from "effect";
 import { TeardownProvider } from "../providers/app-placement.ts";
+import { EngineRecords, type RootRecordEvidence } from "../providers/engine-records.ts";
+import { appliedStateIssueError } from "./applied-state-issue.ts";
 import type { MissingRootScan } from "./missing-app-root-schema.ts";
 import { collectMissingAppRoots } from "./missing-root-candidates.ts";
 
 export { MissingAppRoot } from "./missing-app-root-schema.ts";
 
+type PlacementLookup = (
+  providerId: ProviderId,
+  root: AbsolutePath,
+) => Effect.Effect<RootRecordEvidence | undefined, unknown>;
+
 export const scanMissingAppRoots = Effect.fn("AppOperation.scanMissingAppRoots")(function* () {
   const registry = yield* RuntimeProviderRegistry;
+  const records = yield* Effect.serviceOption(EngineRecords);
   const selected = yield* TeardownProvider;
   const ids = (yield* registry.list).filter((id) => selected === undefined || id === selected);
   const scans: (typeof MissingRootScan.Type)[] = [];
   const snapshots: ProviderRuntimeSnapshot[] = [];
+  const placements = new Map<ProviderId, PlacementLookup>();
+  // One observation per provider: the snapshots and the per-root record classification come from
+  // the same provider evaluation, so no provider is built twice.
+  const observeProvider = (id: ProviderId) => {
+    if (Option.isSome(records))
+      return records.value.observe.pipe(
+        Effect.provideService(TeardownProvider, id),
+        Effect.map((observed) => {
+          placements.set(id, observed.placement);
+          return observed.snapshots;
+        }),
+      );
+    return (registry.observeRuntime ?? Effect.succeed([] as readonly ProviderRuntimeSnapshot[])).pipe(
+      Effect.provideService(TeardownProvider, id),
+    );
+  };
   // Scope each scan so a broken provider cannot hide another provider's leftovers.
   for (const id of ids) {
-    const state =
-      registry.appliedStateInventory === undefined
-        ? undefined
-        : yield* registry.appliedStateInventory(id).pipe(Effect.result);
+    const state = yield* registry.appliedStateInventory(id).pipe(Effect.result);
     const recordedState =
-      state !== undefined &&
-      Result.isSuccess(state) &&
-      (state.success.plans.length > 0 || state.success.unreadable.length > 0);
-    const result = yield* (
-      registry.observeRuntime ??
-      Effect.succeed<readonly ProviderRuntimeSnapshot[]>([
-        {
-          providerId: id,
-          runtimeObserved: false,
-          appliedPlans: state !== undefined && Result.isSuccess(state) ? state.success.plans : [],
-          services: [],
-          volumes: [],
-        },
-      ])
-    ).pipe(Effect.provideService(TeardownProvider, id), Effect.result);
+      Result.isSuccess(state) && (state.success.plans.length > 0 || state.success.unreadable.length > 0);
+    const result = yield* observeProvider(id).pipe(Effect.result);
     if (Result.isFailure(result)) {
       if (state !== undefined && Result.isSuccess(state))
         snapshots.push({
@@ -56,8 +65,12 @@ export const scanMissingAppRoots = Effect.fn("AppOperation.scanMissingAppRoots")
       const providerSnapshots = result.success.filter((item) => item.providerId === id);
       snapshots.push(...providerSnapshots);
       const observed = providerSnapshots[0]?.runtimeObserved === true;
-      const stateFailure = state !== undefined && Result.isFailure(state) ? state.failure : undefined;
-      const unreadable = state !== undefined && Result.isSuccess(state) ? state.success.unreadable.length : 0;
+      const stateFailure = Result.isFailure(state) ? state.failure : undefined;
+      const issues = Result.isSuccess(state) ? state.success.unreadable : [];
+      const unreadable = issues.length;
+      // A newer record outranks a corrupt one: its remediation is to run or install that Lando.
+      const issue = issues.find((item) => item.reason === "newer-version") ?? issues[0];
+      const issueError = issue === undefined ? undefined : appliedStateIssueError(id, issue, "lando apps:gc");
       scans.push({
         providerId: id,
         runtimeObserved: observed,
@@ -69,26 +82,28 @@ export const scanMissingAppRoots = Effect.fn("AppOperation.scanMissingAppRoots")
         complete: observed && stateFailure === undefined && unreadable === 0,
         message:
           stateFailure?.message ??
-          (unreadable > 0
-            ? `${unreadable} applied-state records could not be read.`
+          (issueError !== undefined
+            ? unreadable === 1
+              ? issueError.message
+              : `${unreadable} applied-state records are protected. ${issueError.message}`
             : observed
               ? "Runtime resources inspected."
               : "Runtime not observed; containers and volumes are not listed."),
         ...(stateFailure !== undefined
           ? { errorTag: stateFailure._tag, remediation: stateFailure.remediation }
-          : unreadable > 0
-            ? {
-                errorTag: "AppResolveError",
-                remediation: "Repair the unreadable applied-state records, then rerun apps:gc.",
-              }
+          : issueError !== undefined
+            ? { errorTag: issueError._tag, remediation: issueError.remediation }
             : {}),
       });
     }
   }
   if (ids.length === 0 && selected === undefined && registry.observeRuntime !== undefined)
     snapshots.push(...(yield* registry.observeRuntime));
-  const inventory = yield* collectMissingAppRoots(snapshots);
-  for (const [id, failure] of inventory.capabilityFailures) {
+  const inventory = yield* collectMissingAppRoots(snapshots, (providerId, root) => {
+    const placement = placements.get(providerId);
+    return placement === undefined ? Effect.succeed(undefined) : placement(providerId, root);
+  });
+  for (const [id, failure] of inventory.scanFailures) {
     const index = scans.findIndex((scan) => scan.providerId === id);
     if (index < 0) scans.push(failure);
     else scans[index] = failure;
