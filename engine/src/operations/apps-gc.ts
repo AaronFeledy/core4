@@ -9,6 +9,7 @@ import { withBuiltImageCleanupBatch } from "../services/build-image-cleanup.ts";
 import { UnreadableStartJournal, sweepCompletedAcceleratedStarts } from "./accelerated-start-inventory.ts";
 import { digest } from "./accelerated-start-record.ts";
 import { withAppMutationLock } from "./app-mutation-lock.ts";
+import { foreignRootReason } from "./apps-gc-foreign-reason.ts";
 import { destroyAppAtRoot } from "./destroy.ts";
 import { MissingAppRoot, MissingRootScan } from "./missing-app-root-schema.ts";
 import { scanMissingAppRoots } from "./missing-app-roots.ts";
@@ -140,54 +141,11 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
           };
         if (record === undefined)
           return { outcome: "unchanged" as const, reason: "The recorded leftovers are already absent." };
-        if (record.foreignEngines !== undefined && record.foreignEngines.length > 0) {
-          const engines = record.foreignEngines
-            .map(
-              (entry) =>
-                `${entry.providerId} at ${entry.recorded.endpoint}${entry.current === undefined ? "" : ` (connected: ${entry.current.endpoint})`}`,
-            )
-            .filter((entry, index, all) => all.indexOf(entry) === index);
-          // Each provider needs its own command: a foreign one is forgotten, an observed one
-          // still holds leftovers here. An unverified provider gets no command, only a request.
-          const commandFor = (id: string) =>
-            `\`lando destroy --root ${candidate.root} --provider=${id} --yes\``;
-          const foreign = record.foreignEngines
-            .map((entry) => String(entry.providerId))
-            .filter((id, index, all) => all.indexOf(id) === index);
-          const unverified = record.unverifiedProviders ?? [];
-          const unverifiedSet = new Set(unverified.map(String));
-          const actionProviders = (
-            record.foreignOnly === true ? foreign : [...new Set(record.providers.map(String))]
-          ).filter((id) => !unverifiedSet.has(id));
-          // One command per provider; each only covers that provider, so all of them are required.
-          // A holding with no `current` is this engine's own group beside another engine's records,
-          // so that provider's command cleans here and forgets there.
-          const effectFor = (id: string): string => {
-            const holdings = record.foreignEngines?.filter((entry) => String(entry.providerId) === id) ?? [];
-            if (holdings.length === 0) return `removes this engine's leftovers for ${id}`;
-            return holdings.every((entry) => entry.current !== undefined)
-              ? `forgets ${id}'s records; nothing is removed on that engine`
-              : `removes this engine's leftovers and forgets the other engine's records for ${id}, which removes nothing on that engine`;
-          };
-          const steps = actionProviders.map(
-            (id, index) => `${index + 1}) ${commandFor(id)} (${effectFor(id)})`,
-          );
-          const stepText = steps.join("; ");
-          const unverifiedNote =
-            unverified.length === 0
-              ? ""
-              : ` Records for this root on ${unverified.join(", ")} could not be verified: that engine did not answer or its records could not be classified. Start or reconnect it and rerun \`lando apps:gc --prune\`.`;
+        if (record.foreignEngines !== undefined && record.foreignEngines.length > 0)
           return {
             outcome: "retained" as const,
-            // These roots are missing folders, so the `--root` form is the one that runs.
-            reason:
-              record.foreignOnly === true
-                ? steps.length <= 1
-                  ? `This root is recorded ${unverified.length === 0 ? "only " : ""}on ${engines.join(", ")}. Reconnect to that engine and retry \`lando apps:gc --prune\`, or run ${stepText} to forget those records from another engine; Lando then removes nothing there.${unverifiedNote}`
-                  : `This root is recorded on ${engines.join(", ")}. Reconnect to those engines and retry \`lando apps:gc --prune\`, or run each of these, one per provider; the root keeps being reported until every one has run: ${stepText}.${unverifiedNote}`
-                : `This root is recorded on ${engines.join(", ")}, and this engine still holds leftovers for it. Reconnecting cannot converge: the other engine then sees this engine's records. Run each of these, one per provider; the root keeps being reported until every one has run: ${stepText}.${unverifiedNote}`,
+            reason: foreignRootReason(record, record.foreignEngines),
           };
-        }
         // A provider that could not be observed or classified cannot prove this root is absent, and
         // its records cannot be forgotten: forgetting needs an engine that answers.
         if (!record.runtimeObserved)

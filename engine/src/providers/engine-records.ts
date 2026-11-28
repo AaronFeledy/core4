@@ -8,7 +8,6 @@ import type { AppliedStateProvider } from "./applied-state-resolution.ts";
 /** One engine that recorded holdings for a root, as reported to a user. */
 export interface RecordedEngineHolding {
   readonly engine: EngineIdentity;
-  /** `applied-plan` follows #2843's placement rule; `inventory` follows the fingerprint-only rule. */
   readonly kind: "applied-plan" | "inventory";
   readonly appRoots: ReadonlyArray<AbsolutePath>;
 }
@@ -91,9 +90,8 @@ export const suppliesEngineRecords = <A, E, R>(layer: Layer.Layer<A, E, R>): Lay
 
 /**
  * The one rule every sweep uses: an attributed record that names another engine makes this
- * engine's silence no evidence of absence. Applied plans match by fingerprint or canonical
- * endpoint; inventory groups match by fingerprint only, because two engines can take turns
- * behind one socket path.
+ * engine's silence is not evidence of absence. Both record kinds match by fingerprint because
+ * two engines can take turns behind one socket path.
  */
 export const rootRecordEvidence = (input: {
   readonly root: AbsolutePath;
@@ -125,8 +123,6 @@ export const rootRecordEvidence = (input: {
     return recorded.length === 0
       ? { kind: "observed", foreign: [] }
       : { kind: "unavailable", reason: "identity", recorded, foreign: [] };
-  // Absence is judged by fingerprint alone: a replacement engine at the same address is not proof
-  // that the recorded engine's data is gone. Placement may accept an endpoint match; this may not.
   const matches = (engine: EngineIdentity) => engine.fingerprint === current.fingerprint;
   const foreign = holdings.filter((entry) => !matches(entry.engine));
   const matchesConnected = holdings.some((entry) => matches(entry.engine));

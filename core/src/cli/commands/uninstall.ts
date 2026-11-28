@@ -1,4 +1,8 @@
-import { describeEngineClaim, groupClaimsByEngine } from "@lando/container-runtime/purge-placement";
+import {
+  describeEngineClaim,
+  forgetCommand,
+  groupClaimsByEngine,
+} from "@lando/container-runtime/purge-placement";
 import type { UninstallResult, UninstallStepStatus } from "@lando/engine/operations/uninstall";
 import { type SummaryDocument, type SummaryTone, formatSummary } from "@lando/renderer/summary";
 import { type RenderContext, summaryPaintOptions } from "../renderer-boundary";
@@ -60,45 +64,38 @@ const forgetNextStep = (result: UninstallResult): string | undefined => {
   const groups = groupClaimsByEngine(result.unverifiedEngines ?? []);
   if (groups.length === 0) return undefined;
   const endpoints = [...new Set(groups.map((group) => group.endpoint))].join(", ");
-  const ids = groups.map((group) => `--forget-engine ${group.id}`).join(" ");
-  return `Reconnect to ${endpoints} and retry, or forget those records with \`lando uninstall --purge --yes ${ids}\`; Lando then removes nothing from that engine.`;
+  const command = forgetCommand(groups.map((group) => group.id));
+  return `Reconnect to ${endpoints} and retry, or forget those records with \`${command}\`; Lando then removes nothing from that engine.`;
 };
 
-/** The command that executes this plan: its mode, and the waivers the plan was reviewed without. */
 const executeCommand = (result: UninstallResult): string => {
-  const mode = result.mode === "purge" ? "--purge" : "--keep-data";
-  const waivers =
-    result.mode === "purge"
-      ? (result.unverifiedEngines ?? [])
-          .map((claim) => claim.id)
-          .filter((id, index, all) => all.indexOf(id) === index)
-          .map((id) => ` --forget-engine ${id}`)
-          .join("")
-      : "";
-  return `lando uninstall ${mode} --yes${waivers}`;
+  if (result.mode !== "purge") return "lando uninstall --keep-data --yes";
+  const ids = (result.unverifiedEngines ?? []).map((claim) => claim.id);
+  return ids.length === 0 ? "lando uninstall --purge --yes" : forgetCommand(ids);
 };
 
 const uninstallNextSteps = (result: UninstallResult): ReadonlyArray<string> => {
-  if (result.refused)
+  if (result.refused) {
+    const forget = forgetNextStep(result);
     return [
       `Rerun \`${executeCommand(result)}\` after reviewing this plan.`,
-      ...(forgetNextStep(result) === undefined ? [] : [forgetNextStep(result) as string]),
+      ...(forget === undefined ? [] : [forget]),
     ];
-  if (result.dryRun) {
+  }
+  if (result.dryRun || result.failed) {
     const forget = forgetNextStep(result);
     const unattributable = unattributableNextStep(result);
-    return [
-      "No changes were made.",
+    const steps = [
       ...(forget === undefined ? [] : [forget]),
       ...(unattributable === undefined ? [] : [unattributable]),
     ];
+    return result.dryRun
+      ? ["No changes were made.", ...steps]
+      : [
+          ...steps,
+          `Partial failure report: ${result.reportPath ?? "unavailable"}. Rerun the same uninstall command after remediation.`,
+        ];
   }
-  if (result.failed)
-    return [
-      ...(forgetNextStep(result) === undefined ? [] : [forgetNextStep(result) as string]),
-      ...(unattributableNextStep(result) === undefined ? [] : [unattributableNextStep(result) as string]),
-      `Partial failure report: ${result.reportPath ?? "unavailable"}. Rerun the same uninstall command after remediation.`,
-    ];
   return ["removed allowed Lando-owned uninstall targets."];
 };
 

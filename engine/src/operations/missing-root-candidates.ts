@@ -9,17 +9,12 @@ import {
 } from "@lando/sdk/services";
 import { Effect, Option, Result } from "effect";
 import { TeardownProvider } from "../providers/app-placement.ts";
-import { unclassifiedRecordEvidence } from "../providers/engine-records.ts";
 import { acceleratedStartInventory } from "./accelerated-start-inventory.ts";
 import { type PendingStart, digest } from "./accelerated-start-record.ts";
 import { appRootIdentityKey } from "./app-root-identity.ts";
 import { currentDataRoot, localAppliedRecord, scopeRuntimeSnapshot } from "./data-root-scope.ts";
-import type { ForeignEngineHolding, MissingRootScan } from "./missing-app-root-schema.ts";
-
-type PlacementLookup = (
-  providerId: ProviderId,
-  root: AbsolutePath,
-) => Effect.Effect<import("../providers/engine-records.ts").RootRecordEvidence | undefined, unknown>;
+import type { MissingRootScan } from "./missing-app-root-schema.ts";
+import { type PlacementLookup, classifyMissingRoot } from "./missing-root-placement.ts";
 
 /** Groups observed and recorded leftovers by the app root whose folder no longer exists. */
 export const collectMissingAppRoots = Effect.fnUntraced(function* (
@@ -174,48 +169,10 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
     [...groups.entries()].sort(([a], [b]) => a.localeCompare(b)),
     Effect.fnUntraced(function* ([root, group]) {
       if (yield* fs.exists(root).pipe(Effect.catch(() => Effect.succeed(true)))) return [];
-      const foreignEngines: (typeof ForeignEngineHolding.Type)[] = [];
-      const unverifiedProviders: ProviderId[] = [];
-      let classified = 0;
-      let foreignClassified = 0;
-      let recordObserved = group.runtimeObserved;
-      if (placement !== undefined) {
-        for (const providerId of group.providers) {
-          const evidence = yield* placement(providerId, root).pipe(
-            Effect.catch(() => Effect.succeed(unclassifiedRecordEvidence)),
-          );
-          // A provider this host cannot classify behaves as it did before the classifier existed.
-          if (evidence === undefined) continue;
-          switch (evidence.kind) {
-            case "observed":
-              // The connected engine holds some of this root; another engine holding the rest still
-              // means absence is unproven, so the same evidence is reported and the root is retained.
-              classified += 1;
-              for (const holding of evidence.foreign) {
-                recordObserved = false;
-                foreignEngines.push({
-                  providerId,
-                  recorded: holding.engine,
-                });
-              }
-              break;
-            case "foreign":
-              recordObserved = false;
-              classified += 1;
-              foreignClassified += 1;
-              foreignEngines.push({ providerId, recorded: evidence.recorded, current: evidence.current });
-              break;
-            case "unavailable":
-              // Unknown, not foreign: nothing can be forgotten until an engine answers, and the
-              // forget command would be a destroy on whatever engine answers later.
-              recordObserved = false;
-              unverifiedProviders.push(providerId);
-              break;
-            default:
-              evidence satisfies never;
-          }
-        }
-      }
+      const evidence =
+        placement === undefined
+          ? undefined
+          : yield* classifyMissingRoot({ root, providers: group.providers, placement });
       const providers = yield* Effect.forEach(
         [
           ...new Set(
@@ -251,19 +208,19 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
           apps: [...group.apps].sort(),
           providers: [...group.providers].sort(),
           appliedState: group.appliedState,
-          runtimeObserved: group.runtimeObserved && recordObserved,
+          runtimeObserved: group.runtimeObserved && (evidence?.observed ?? true),
           fileSyncCopiesRemovable: providers.every(Boolean),
           services: [...group.services].sort(),
           dataVolumes: [...group.dataVolumes].sort(),
           cacheVolumes: [...group.cacheVolumes].sort(),
           journals: group.journals,
-          ...(foreignEngines.length === 0 ? {} : { foreignEngines }),
-          // Foreign-only needs every decidable provider to be foreign; one that answered for this
-          // engine, or one that could not be asked, must not be described as absent.
-          ...(classified > 0 && classified === foreignClassified ? { foreignOnly: true } : {}),
-          ...(unverifiedProviders.length === 0
+          ...(evidence === undefined || evidence.foreignEngines.length === 0
             ? {}
-            : { unverifiedProviders: [...new Set(unverifiedProviders)] }),
+            : { foreignEngines: evidence.foreignEngines }),
+          ...(evidence?.foreignOnly === true ? { foreignOnly: true } : {}),
+          ...(evidence === undefined || evidence.unverifiedProviders.length === 0
+            ? {}
+            : { unverifiedProviders: evidence.unverifiedProviders }),
         },
       ];
     }),

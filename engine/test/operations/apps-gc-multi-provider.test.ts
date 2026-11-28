@@ -14,6 +14,7 @@ import {
   TestRuntimeProvider,
   assertDestroyCommandsPairProviders,
   makeTestRuntimeProviderRegistry,
+  printedDestroyCommands,
 } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import { prepareAppsGc } from "../../src/operations/apps-gc.ts";
@@ -169,16 +170,24 @@ test("a foreign and an observed provider on one root name a command for each", a
   const pruned = await Effect.runPromise(prepared.prune.pipe(Effect.provide(f.layer)));
   const retained = pruned.roots.find((root) => root.root === f.shared.root);
   expect(retained?.outcome).toBe("retained");
-  // Both providers are named: the foreign one is forgotten, the observed one still holds leftovers.
-  expect(retained?.reason).toContain(`lando destroy --root ${f.shared.root} --provider=docker --yes`);
-  expect(retained?.reason).toContain(`lando destroy --root ${f.shared.root} --provider=podman --yes`);
+  expect(printedDestroyCommands(retained?.reason ?? "")).toEqual([
+    `\`lando destroy --root ${f.shared.root} --provider=docker --yes\``,
+    `\`lando destroy --root ${f.shared.root} --provider=podman --yes\``,
+  ]);
   expect(retained?.reason).toContain("this engine still holds leftovers");
   expect(retained?.reason).toContain("removes this engine's leftovers for docker");
   expect(retained?.reason).toContain("forgets podman's records; nothing is removed on that engine");
   expect(retained?.reason).toContain("keeps being reported until every one has run");
   expect(retained?.reason).not.toContain("recorded only on");
-  // Both commands are required, so neither may be presented as an alternative to the other.
-  expect(retained?.reason).not.toMatch(/`lando destroy[^`]*`\s*(?:or|and)\s*`lando destroy/u);
+  const podmanOnly = pruned.roots.find((root) => root.root === f.podmanOnly.root);
+  expect(printedDestroyCommands(podmanOnly?.reason ?? "")).toEqual([
+    `\`lando destroy --root ${f.podmanOnly.root} --provider=podman --yes\``,
+  ]);
+  const ownership = [
+    { providerId: "docker", roots: [String(f.own.root), String(f.shared.root)] },
+    { providerId: "podman", roots: [String(f.shared.root), String(f.podmanOnly.root)] },
+  ];
+  for (const { reason } of pruned.roots) assertDestroyCommandsPairProviders(reason, ownership);
   expect(f.destroyed).toEqual([f.own.id]);
 });
 
@@ -201,17 +210,4 @@ test("a foreign provider and an unverified provider both appear in the reason", 
   expect(retained?.reason).toContain("Start or reconnect it and rerun `lando apps:gc --prune`");
   expect(retained?.reason).not.toContain("this engine still holds leftovers");
   expect(f.destroyed).toEqual([f.own.id]);
-});
-
-test("every destroy command gc prints names a root its own provider recorded", async () => {
-  const f = fixture("mixed");
-  const prepared = await Effect.runPromise(prepareAppsGc({}, {}).pipe(Effect.provide(f.layer)));
-  const pruned = await Effect.runPromise(prepared.prune.pipe(Effect.provide(f.layer)));
-  const ownership = [
-    { providerId: "docker", roots: [String(f.own.root), String(f.shared.root)] },
-    { providerId: "podman", roots: [String(f.shared.root), String(f.podmanOnly.root)] },
-  ];
-  const printed = pruned.roots.flatMap((root) => (root.reason === undefined ? [] : [root.reason]));
-  expect(printed.length).toBeGreaterThanOrEqual(2);
-  for (const text of printed) assertDestroyCommandsPairProviders(text, ownership);
 });

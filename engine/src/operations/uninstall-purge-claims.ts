@@ -69,9 +69,6 @@ export class UninstallUnverifiedEnginesError extends Schema.TaggedError<Uninstal
   },
 ) {}
 
-const describeEngines = (claims: ReadonlyArray<PurgeEngineClaim>): string =>
-  groupClaimsByEngine(claims).map(describeEngineClaim).join("; ");
-
 /**
  * Fail before any work when `--forget-engine` comes without `--purge`, names an id this run cannot
  * waive, or when a purge has unverifiable claims and no waiver for them.
@@ -146,15 +143,15 @@ export const validateForgetEngines = (
   const remaining = claims.filter((claim) => !waived.has(claim.id));
   if (remaining.length === 0) return Effect.void;
   const groups = groupClaimsByEngine(remaining);
-  const remainingIds = [...new Set(remaining.map((claim) => claim.id))];
+  const remainingIds = groups.map((group) => group.id);
   const partial =
     forgetEngines.length === 0
       ? ""
       : ` \`--forget-engine\` covered only ${[...new Set(forgetEngines)].join(", ")}, so ${remainingIds.join(", ")} ${remainingIds.length === 1 ? "is" : "are"} still unverified; a purge needs every one waived.`;
   return Effect.fail(
     new UninstallUnverifiedEnginesError({
-      message: `Purge cannot verify ${groups.length} recorded engine${groups.length === 1 ? "" : "s"} for this data root: ${describeEngines(remaining)}.${partial} Lando leaves those records untouched.`,
-      remediation: `Reconnect to ${[...new Set(remaining.map((claim) => claim.endpoint))].join(", ")} and retry \`lando uninstall --purge --yes\`, or run \`${forgetCommand([...new Set(claims.map((claim) => claim.id))])}\` to forget every recorded engine; Lando then removes nothing from that engine.`,
+      message: `Purge cannot verify ${groups.length} recorded engine${groups.length === 1 ? "" : "s"} for this data root: ${groups.map(describeEngineClaim).join("; ")}.${partial} Lando leaves those records untouched.`,
+      remediation: `Reconnect to ${[...new Set(remaining.map((claim) => claim.endpoint))].join(", ")} and retry \`lando uninstall --purge --yes\`, or run \`${forgetCommand(known)}\` to forget every recorded engine; Lando then removes nothing from that engine.`,
       claims: remaining.map((claim) => ({
         id: claim.id,
         engine: claim.engine,

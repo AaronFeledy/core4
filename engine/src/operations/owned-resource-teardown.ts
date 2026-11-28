@@ -82,17 +82,15 @@ const foreignPlacement = Effect.fnUntraced(function* (input: {
   const selected = new Set(input.appIds);
   let recorded: EngineIdentity | undefined;
   let holdsOwn = false;
-  let holdsOther = false;
   for (const { engine, resources } of groups) {
     if (!resources.some((resource) => selected.has(resource.appId))) continue;
     if (engine === undefined || engine.fingerprint === current.fingerprint) {
       holdsOwn = true;
       continue;
     }
-    holdsOther = true;
     recorded ??= engine;
   }
-  return recorded === undefined ? undefined : { recorded, current, records, holdsOwn, holdsOther };
+  return recorded === undefined ? undefined : { recorded, current, records, holdsOwn };
 });
 
 const forgottenWarning = (input: {
@@ -194,7 +192,6 @@ export const prepareOwnedResourceCleanupFrom = Effect.fnUntraced(function* (
               : Effect.forEach(warnings, recordCommandWarning, { discard: true });
           }
         }
-        // Nothing of this owner lives on the connected engine, so there is nothing to clean.
         if (!holdsOwn) return undefined;
       }
       const cleanup = provider.cleanupOwnedResources;
