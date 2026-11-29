@@ -586,7 +586,8 @@ describe("meta:uninstall", () => {
       const output = formatUninstallResult(result);
       expect(result.refused).toBe(true);
       expect(output).toContain("uninstall refused");
-      expect(output).toContain("Rerun `lando uninstall --yes` after reviewing this plan.");
+      // The next step names the plan's own mode, so it executes what was reviewed.
+      expect(output).toContain("Rerun `lando uninstall --keep-data --yes` after reviewing this plan.");
       expect(output).toContain("uninstall plan");
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -940,7 +941,9 @@ describe("meta:uninstall", () => {
       const refused = await runCli(["meta:uninstall"], env);
       expect(refused.exitCode).toBe(1);
       expect(refused.stdout).toContain("uninstall refused");
-      expect(refused.stdout).toContain("Rerun `lando uninstall --yes` after reviewing this plan.");
+      expect(refused.stdout).toContain(
+        "Rerun `lando uninstall --keep-data --yes` after reviewing this plan.",
+      );
 
       // Execute through the same sandboxed extras as the other confirm tests.
       // Live CLI uses the real /etc/systemd/.../delegate.conf default and must

@@ -187,6 +187,13 @@ export interface ServiceFeatureContext {
   serviceStoreName(role: string): string;
   /** Add or overwrite an environment variable on the draft. */
   addEnv(name: string, value: EnvironmentValue): void;
+  /**
+   * Default an environment variable from this service's own primary published
+   * hostname. Planning fills the value once it resolves the service's routes,
+   * and only when the author set no value (an authored empty string opts out).
+   * Omitted when routing is disabled or the service publishes no concrete route.
+   */
+  defaultEnvFromPrimaryRouteHostname(name: string): void;
   /** Add a mount (without a realization decision). */
   addMount(mount: ServiceMountIntent): void;
   /** Set the app-source mount (without a realization decision). */

@@ -16,7 +16,7 @@ import {
   ownershipFailure,
   resourceOwnershipSummary,
 } from "./resource-ownership.ts";
-import { RESOURCE_OWNERSHIP_NAMESPACE } from "./resource-ownership-inventory.ts";
+import { RESOURCE_OWNERSHIP_NAMESPACE, inventoryAdoptions } from "./resource-ownership-inventory.ts";
 
 const inventoryDir = (pluginStateRoot: string) => join(pluginStateRoot, RESOURCE_OWNERSHIP_NAMESPACE);
 
@@ -92,7 +92,7 @@ export const readDataRootAdoptionReceipts = Effect.fn("ResourceOwnership.readDat
     const receipts: AdoptionReceipt[] = [];
     for (const record of records) {
       const inventory = yield* store.loadRecord(record);
-      for (const batch of inventory?.adoptions ?? []) {
+      for (const batch of inventoryAdoptions(inventory)) {
         if (batch.dataRoot === dataRoot) receipts.push(...batch.receipts);
       }
     }

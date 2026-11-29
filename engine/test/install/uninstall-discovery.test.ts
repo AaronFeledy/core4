@@ -31,7 +31,7 @@ test.each([200, 503])(
         preflightRecordedPurge(
           { providerId: "docker", remediation: "Retry", env: {} },
           { ...input, pluginId },
-          store.listAppliedPlans,
+          { list: store.listAppliedPlans, remove: store.removeAppliedPlan },
           {
             endpoint: "/fixture.sock",
             identify: dockerEngineIdentity,

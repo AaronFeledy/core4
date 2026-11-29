@@ -41,6 +41,7 @@ import {
 } from "@lando/container-runtime/podman/bring-up";
 import { composeKnobsForDialect } from "@lando/container-runtime/podman/compose-knobs";
 import { getContainerDiedEvents as getRuntimeContainerDiedEvents } from "@lando/container-runtime/podman/container-events";
+import { crunExecAdvisory } from "@lando/container-runtime/podman/crun-exec-oom-score-adj";
 import {
   discoverLabeledContainers,
   mergeDiscoveredContainers,
@@ -728,6 +729,7 @@ const assembleRuntimeProvider = (
           });
           return {
             serverVersion,
+            crunAdvisory: crunExecAdvisory(info),
             engineIdentity: podmanEngineIdentity(info, endpoint),
             capabilities: {
               ...capabilities,
@@ -762,6 +764,7 @@ const assembleRuntimeProvider = (
     yield* conflictCheck;
     const {
       serverVersion,
+      crunAdvisory,
       capabilities: resolvedCapabilities,
       logSourceBinding,
       engineIdentity,
@@ -769,6 +772,7 @@ const assembleRuntimeProvider = (
     const execHelper = {
       resolveContainerHelper: options.resolveContainerHelper,
       helperTarget: resolvedCapabilities.hostProxy?.containerTargets[0],
+      ...(crunAdvisory === undefined ? {} : { crunExecDenied: true }),
     };
     const agentBridge = yield* resolvePodmanAgentBridge({ ...options, platform });
     const planState = makeProviderPlanState({
@@ -846,6 +850,7 @@ const assembleRuntimeProvider = (
       platform,
       runtimeIdentity: endpoint,
       ...(engineIdentity === undefined ? {} : { engineIdentity }),
+      ...(crunAdvisory === undefined ? {} : { advisories: [crunAdvisory] }),
       capabilities: {
         ...resolvedCapabilities,
         ...(agentBridge === undefined ? {} : { agentSocket: { delivery: "guest-bridge" } }),
@@ -1087,16 +1092,26 @@ export const plugin = definePlugin({
           const ctx = podmanContextForEnv(input.env);
           const scope = { ...input, pluginId: PLUGIN_NAME };
           if (unsupported)
-            return yield* preflightRecordedPurge(ctx, scope, listAppliedPlans, {
-              kind: "skipped" as const,
-              endpoint: "Podman socket",
-              reason: "Unsupported socket transport",
-            });
-          return yield* preflightRecordedPurge(ctx, scope, listAppliedPlans, {
-            api: makeRuntimePodmanApiClient(endpoint, ctx),
-            endpoint,
-            identify: podmanEngineIdentity,
-          });
+            return yield* preflightRecordedPurge(
+              ctx,
+              scope,
+              { list: listAppliedPlans, remove: removeAppliedPlan },
+              {
+                kind: "skipped" as const,
+                endpoint: "Podman socket",
+                reason: "Unsupported socket transport",
+              },
+            );
+          return yield* preflightRecordedPurge(
+            ctx,
+            scope,
+            { list: listAppliedPlans, remove: removeAppliedPlan },
+            {
+              api: makeRuntimePodmanApiClient(endpoint, ctx),
+              endpoint,
+              identify: podmanEngineIdentity,
+            },
+          );
         }),
         declaredCapabilities: (platform, arch) =>
           podmanCapabilitiesForPlatform(platform, hostProxyContainerTargets(arch)),
@@ -1105,7 +1120,8 @@ export const plugin = definePlugin({
         appliedStateInventory: (ctx) => listAppliedPlans(ctx.stateStore),
         readAppliedPlanStrict: (ctx, appId) => loadAppliedPlanStrict(ctx.stateStore, appId),
         make: Effect.fn("RuntimeProvider.make")(function* (ctx) {
-          const { paths, platform, resolveContainerHelper, sanitizeAppliedPlan } = yield* providerHostInputs;
+          const { paths, platform, resolveContainerHelper, sanitizeAppliedPlan, eventService } =
+            yield* providerHostInputs;
           return yield* makeRuntimeProvider({
             platform,
             stateDir: `${paths.roots.userDataRoot}/providers`,
@@ -1113,6 +1129,7 @@ export const plugin = definePlugin({
             resolveContainerHelper,
             sanitizeAppliedPlan,
             userDataRoot: paths.roots.userDataRoot,
+            ...(eventService === undefined ? {} : { eventService }),
           });
         }),
       },

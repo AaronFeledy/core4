@@ -140,8 +140,9 @@ ${containerHelperDownloadStep}
         run: |
           bun "$GITHUB_WORKSPACE/core/bin/lando.ts" start
           bun "$GITHUB_WORKSPACE/core/bin/lando.ts" info --format=json > "$RUNNER_TEMP/docker-fallback-info.json"
-          URL=$(jq -er '[.result.services[] | select(.service == "web") | .endpoints[] | select(startswith("https://docker-fallback.lndo.site"))][0]' "$RUNNER_TEMP/docker-fallback-info.json")
-          PORT=$(bun -e 'console.log(new URL(process.argv[1]).port || "443")' "$URL")
+          ROUTE=$(jq -ec '[.result.services[] | select(.service == "web") | .routes[] | select(.binding == "assigned" and .state == "active" and .hostMatch == "exact" and .protocol == "https" and .host == "docker-fallback.lndo.site")][0]' "$RUNNER_TEMP/docker-fallback-info.json")
+          URL=$(jq -er '.url' <<< "$ROUTE")
+          PORT=$(jq -er '.port' <<< "$ROUTE")
           curl --fail --silent --show-error --insecure --noproxy '*' --retry 10 --retry-all-errors --retry-delay 1 --resolve "docker-fallback.lndo.site:$PORT:127.0.0.1" "$URL" > "$RUNNER_TEMP/docker-fallback-response.html"
           grep -Fq 'Welcome to nginx!' "$RUNNER_TEMP/docker-fallback-response.html"
 
@@ -200,6 +201,8 @@ ${renderAssertPodman6Step({ condition: "matrix.cell == 'podman-podman6-linux'" }
         if: \${{ matrix.cell == 'podman-podman6-linux' }}
         run: |
           sudo sysctl net.ipv4.ip_unprivileged_port_start=0
+          # Match the systemd user manager's OOMScoreAdjust=100 floor for rootless Podman exec (containers/crun#2466).
+          sudo choom -n 100 -p $$
           podman system service --time=0 unix:///tmp/podman.sock > /tmp/podman-service.log 2>&1 &
           echo "$!" > /tmp/podman-service.pid
           for _ in {1..30}; do
@@ -207,6 +210,7 @@ ${renderAssertPodman6Step({ condition: "matrix.cell == 'podman-podman6-linux'" }
             sleep 1
           done
           curl --fail --max-time 5 --unix-socket /tmp/podman.sock http://localhost/_ping
+          test "$(cat "/proc/$(cat /tmp/podman-service.pid)/oom_score_adj")" = 100
           echo "LANDO_TEST_PODMAN_SOCKET=/tmp/podman.sock" >> "$GITHUB_ENV"
           echo "LANDO_CONFIG__default_provider_id=\${{ matrix.provider }}" >> "$GITHUB_ENV"
 

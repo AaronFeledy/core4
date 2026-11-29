@@ -42,10 +42,9 @@ test("a busy shared cache inventory entry does not prevent app resource removal"
     endpointNamespace: "test-daemon",
     store: {
       ...store,
-      load: () =>
+      loadOwned: () =>
         Effect.succeed({
-          ...owner,
-          appIds: [appId],
+          adoptions: [],
           resources: [
             {
               ...owner,
@@ -122,14 +121,7 @@ test("planful volume coverage still retires an already-removed app volume", asyn
     endpointNamespace: "test-daemon",
     store: {
       ...makeResourceOwnershipStore("test"),
-      load: () =>
-        Effect.succeed({
-          appRoot: root,
-          ownerKey: owner.ownerKey,
-          providerId,
-          appIds: [appId],
-          resources: [volume],
-        }),
+      loadOwned: () => Effect.succeed({ adoptions: [], resources: [volume] }),
       retire: (_root, resource) =>
         Effect.sync(() => {
           retired.push(resource);
@@ -183,14 +175,7 @@ test.each([204, 404])(
       ctx: { providerId: "test", remediation: "Retry cleanup.", env: {} },
       store: {
         ...makeResourceOwnershipStore("test"),
-        load: () =>
-          Effect.succeed({
-            appRoot: root,
-            ownerKey: "owner",
-            providerId: owner.providerId,
-            appIds: [owner.appId],
-            resources: [container, volume],
-          }),
+        loadOwned: () => Effect.succeed({ adoptions: [], resources: [container, volume] }),
         retire: (_root, resource) =>
           Effect.sync(() => {
             retired.push(resource);
@@ -283,10 +268,8 @@ const ownershipFixture = (input: {
     endpointNamespace: "test-daemon",
     store: {
       ...makeResourceOwnershipStore("test"),
-      load: () =>
-        Effect.succeed(
-          input.missingInventory ? undefined : { ...owner, appIds: [owner.appId], resources: [resource] },
-        ),
+      loadOwned: () =>
+        Effect.succeed(input.missingInventory ? undefined : { adoptions: [], resources: [resource] }),
       retire: (_root, resource) =>
         Effect.sync(() => {
           retired.push(resource);
@@ -497,9 +480,9 @@ test.each([
 
     // Then a released cache member leaves with the rest of the inventory, and the cache volume is never inspected.
     const remaining = await Effect.runPromise(store.load(root));
-    expect(remaining?.resources.map((resource) => resource.nativeName)).toEqual(
-      cacheKept ? [cache.name] : undefined,
-    );
+    expect(
+      remaining?.groups.flatMap((group) => group.resources).map((resource) => resource.nativeName) ?? [],
+    ).toEqual(cacheKept ? [cache.name] : []);
     expect(requests).toContain("GET /volumes/data");
     expect(requests.some((request) => request.includes(cache.name))).toBe(false);
   },

@@ -20,13 +20,10 @@ import {
   privateNetworkLabels,
   serviceContainerOwnershipProblem,
 } from "./native-ownership.ts";
-import { type makeResourceOwnershipStore, ownershipFailure } from "./resource-ownership.ts";
-import {
-  PlanfulVolumeCoverage,
-  type SkippedVolume,
-  deleteVolumeSnapshot,
-  protectedSkip,
-} from "./teardown-volumes.ts";
+import { checkCleanupPlacement } from "./resource-cleanup-placement.ts";
+import type { makeResourceOwnershipStore } from "./resource-ownership.ts";
+import { ownershipFailure } from "./resource-ownership-inventory.ts";
+import { PlanfulVolumeCoverage, deleteVolumeSnapshot, protectedSkip } from "./teardown-volumes.ts";
 
 export { privateNetworkLabels } from "./native-ownership.ts";
 
@@ -46,10 +43,19 @@ export const makeOwnedResourcesCleanup = (input: {
     root: AbsolutePath,
     options: OwnedResourcesCleanupOptions,
   ) {
-    const inventory = yield* input.store.load(root);
-    const receipts = inventory?.adoptions?.flatMap((batch) => batch.receipts) ?? [];
+    const inventory = yield* input.store.loadOwned(root);
+    const foreign = yield* input.store.loadForeign(root);
+    const receipts = inventory?.adoptions.flatMap((batch) => batch.receipts) ?? [];
+    const skipped = checkCleanupPlacement({
+      root,
+      providerId: input.ctx.providerId,
+      current: input.store.identity,
+      appIds: options.appIds,
+      owned: inventory?.resources ?? [],
+      foreign,
+    });
+    if (skipped instanceof ProviderUnavailableError) return yield* skipped;
     const servicesRemoved: ServiceName[] = [];
-    const skipped: SkippedVolume[] = [];
     const events = yield* Effect.serviceOption(EventService);
     let networksRemoved = 0;
     const coverage = yield* PlanfulVolumeCoverage;

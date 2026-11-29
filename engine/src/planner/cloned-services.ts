@@ -218,6 +218,8 @@ const clonePlannedDraft = (
   const plannedRules = {
     name: { replace: name },
     dependencyEnvironments: "inherit",
+    // A companion publishes no route of its own, so it defaults no route hostname.
+    routeHostnameEnv: "drop",
     extraArgsProcess: "drop",
     dataVersionProcess: "drop",
     authoredStorage: "inherit",

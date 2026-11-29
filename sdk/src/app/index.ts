@@ -136,6 +136,7 @@ export type {
   RebuildAppResult,
   RestartAppResult,
   ServiceConnection,
+  ServiceRoute,
   ServiceState,
   ShareStopAppResult,
   StartAppResult,
@@ -434,6 +435,7 @@ export interface ToolingOptions {
 }
 
 export type ToolingError =
+  | AppPlacementError
   | CommandAliasConflictError
   | UserLandofileError
   | AppPlannerError

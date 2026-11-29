@@ -58,6 +58,8 @@ const textDecoder = new TextDecoder();
 const PODMAN_ATTACH_STDIN_COPY_ERROR =
   /^Error: (?:read|write) unixpacket [^\r\n]+\/attach: (?:read|write): (?:connection reset by peer|broken pipe)\n(?![\s\S])/u;
 
+export const isPodmanAttachCopyError = (text: string): boolean => PODMAN_ATTACH_STDIN_COPY_ERROR.test(text);
+
 type ExecError = ProviderUnavailableError | ProviderInternalError | ServiceExecError | ServiceNotFoundError;
 
 interface ExecCreateResponse {

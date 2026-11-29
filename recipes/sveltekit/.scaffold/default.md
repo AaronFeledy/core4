@@ -41,7 +41,7 @@ The scaffold writes only `.lando.yml`. It declares a `web` service on `node:<nod
 lando dev
 ```
 
-`lando dev` runs `vite dev --host 0.0.0.0 --port 5173 --strictPort`, so the proxy can reach Vite on the recipe's port without any `server` settings in `vite.config`. It also sets Vite's `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS` variable to the hostname Lando publishes for `web`, so Vite accepts requests through the proxy and still rejects every other hostname. It needs a started app. Change the `--port` value in `tooling.dev` when you change `port:`. An authored `environment.PORT` must match `port:` or planning fails.
+`lando dev` runs `vite dev --host 0.0.0.0 --port 5173 --strictPort`, so the proxy can reach Vite on the recipe's port without any `server` settings in `vite.config`. The `web` service sets Vite's `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS` to the hostname Lando publishes for it, so it adds that hostname to Vite's allow-list. It needs a started app. Change the `--port` value in `tooling.dev` when you change `port:`. An authored `environment.PORT` must match `port:` or planning fails.
 
 The Landofile also declares `lando svelte`, and the `web` service adds `lando npm` and `lando npx`. All of them run inside `web`:
 

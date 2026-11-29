@@ -1,4 +1,5 @@
 import {
+  AppId,
   type ContainerBringDownReceipt,
   type ServiceShutdownObservation,
   type VolumeRemovalCounts,
@@ -29,6 +30,10 @@ export const removeGlobalResources = Effect.fn("GlobalApp.removeResources")(func
     resolved.evidence.kind === "absent" ? [] : (resolved.evidence.ownership ?? []),
     resolved.paths.root,
     options,
+    {
+      owner: { kind: "global", id: AppId.make("global") },
+      ...(resolved.explicit ? { forgetForeign: true } : {}),
+    },
   );
   const result: GlobalResourceReceipt = yield* Effect.gen(function* () {
     switch (resolved.evidence.kind) {

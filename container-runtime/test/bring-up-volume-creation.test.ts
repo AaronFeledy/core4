@@ -316,13 +316,17 @@ test("v1 inventory upgrades and destroys the legacy app without touching peer-ro
   );
   const result = await Effect.runPromise(
     Effect.gen(function* () {
-      expect((yield* inventory.load(old.root))?.resources.every((row) => row.dataRoot === undefined)).toBe(
-        true,
-      );
+      expect(
+        (yield* inventory.load(old.root))?.groups
+          .flatMap((group) => group.resources)
+          .every((row) => row.dataRoot === undefined),
+      ).toBe(true);
       yield* adoptLegacyDataRoot(desired, old, { request: api.request, store: inventory });
       yield* inventory.prepare(desired, old);
       const adoptionReceipts =
-        (yield* inventory.load(old.root))?.adoptions?.flatMap((batch) => batch.receipts) ?? [];
+        (yield* inventory.load(old.root))?.groups
+          .flatMap((group) => group.adoptions ?? [])
+          .flatMap((batch) => batch.receipts) ?? [];
       return yield* bringUp(desired, { ctx, api, adoptionReceipts });
     }),
   );
@@ -342,7 +346,8 @@ test("v1 inventory upgrades and destroys the legacy app without touching peer-ro
   const adopted = await Effect.runPromise(inventory.load(old.root));
   const receipt = await Effect.runPromise(
     bringDown(desired, {
-      adoptionReceipts: adopted?.adoptions?.flatMap((batch) => batch.receipts) ?? [],
+      adoptionReceipts:
+        adopted?.groups.flatMap((group) => group.adoptions ?? []).flatMap((batch) => batch.receipts) ?? [],
       ctx,
       api,
       volumes: true,
@@ -356,15 +361,18 @@ test("v1 inventory upgrades and destroys the legacy app without touching peer-ro
   expect(containerExists).toBe(false);
   const migrated = await Effect.runPromise(inventory.load(old.root));
   expect(
-    migrated?.resources.map(({ nativeName, dataRoot: recorded }) => [nativeName, recorded]).sort(),
+    migrated?.groups
+      .flatMap((group) => group.resources)
+      .map(({ nativeName, dataRoot: recorded }) => [nativeName, recorded])
+      .sort(),
   ).toEqual(
     [container, networkName, ...stores.map(({ name }) => name)].map((name) => [name, dataRoot]).sort(),
   );
   expect(
     Schema.decodeUnknownSync(
-      Schema.fromJsonString(Schema.Struct({ version: Schema.Literal(3), data: ResourceOwnershipInventory })),
+      Schema.fromJsonString(Schema.Struct({ version: Schema.Literal(4), data: ResourceOwnershipInventory })),
     )(new TextDecoder().decode((await Effect.runPromise(state.readRaw(file))) ?? undefined)).version,
-  ).toBe(3);
+  ).toBe(4);
   const cleanup = makeOwnedResourcesCleanup({
     ctx,
     api,
@@ -374,7 +382,9 @@ test("v1 inventory upgrades and destroys the legacy app without touching peer-ro
   });
   await Effect.runPromise(cleanup(old.root, { volumes: true }).pipe(Effect.provide(state.layer)));
   // The adoption batch still records that this data root was checked, so the inventory stays.
-  expect((await Effect.runPromise(inventory.load(old.root)))?.resources).toEqual([]);
+  expect(
+    (await Effect.runPromise(inventory.load(old.root)))?.groups.flatMap((group) => group.resources),
+  ).toEqual([]);
 });
 
 test.each([false, true])(

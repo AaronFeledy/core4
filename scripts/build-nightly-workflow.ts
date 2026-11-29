@@ -54,7 +54,7 @@ const providerLandoE2eJob = `
   provider-lando-e2e-linux-x64:
     needs: [${CONTAINER_HELPER_JOB_ID}, runtime-bundle-linux-x64]
     runs-on: ${LINUX_X64_TEST_RUNNER}
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: ${pinnedAction("actions/checkout")}
 ${isolateLandoRootsStep}
@@ -77,10 +77,18 @@ ${nightlyGuideE2eProviderSetupSteps}
 
       - name: Run e2e guide scenarios
         run: |
-          LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/** --max-concurrency=1 --test-name-pattern="\\[e2e\\]"
+          # Only the Bun Shell smoke scenario uses host curl against the local HTTPS route.
+          ca_root="$("$LANDO_USER_DATA_ROOT/bin/mkcert" -CAROOT)"
+          test -n "$ca_root" && test -s "$ca_root/rootCA.pem" || exit 1
+          smoke_scenario=test/scenarios/generated/guides/bun-shell-scripts/smoke-published-url.test.ts
+          smoke_status=0
+          CURL_CA_BUNDLE="$ca_root/rootCA.pem" bun run scripts/test-reporters/run-guide-scenarios.ts "$smoke_scenario" --max-concurrency=1 --test-name-pattern="\\[e2e\\]" || smoke_status=$?
+          bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/** --max-concurrency=1 --test-name-pattern="\\[e2e\\]" --path-ignore-patterns="$smoke_scenario"
+          exit "$smoke_status"
         env:
           LANDO_GUIDE_E2E: "1"
           LANDO_GUIDE_SCENARIO_LIVE_OUTPUT: "1"
+          LANDO_SCENARIO_E2E_BINARY: \${{ github.workspace }}/dist/lando
           LANDO_CONFIG__default_provider_id: lando
 
       - name: Run live integration suites

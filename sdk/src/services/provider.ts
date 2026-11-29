@@ -33,6 +33,7 @@ import type {
   ArtifactRemoval,
   ArtifactRemovalRequest,
   ArtifactSelector,
+  CommandWarning,
   DoctorResourceNameQuery,
   EngineIdentity,
   FileSyncSessionSpec,
@@ -521,6 +522,8 @@ export class RuntimeProvider extends Context.Service<
     readonly runtimeIdentity?: string;
     /** Storage identity from the provider's existing engine observation, not an endpoint cache key. */
     readonly engineIdentity?: EngineIdentity;
+    /** Non-blocking engine warnings from the existing observation, without another request. */
+    readonly advisories?: ReadonlyArray<CommandWarning>;
     readonly capabilities: ProviderCapabilities;
     /** Apply honors the healthy-dependency continuation contract. Omission means unsupported. */
     readonly healthyDependencyContinuation?: true;

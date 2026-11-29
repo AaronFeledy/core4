@@ -80,8 +80,12 @@
       "digest": "fab07a0f379902450c5926603a2858069d4c12018e4208646164bdadf8d2a4f4"
     },
     {
+      "fixture": "docs/guides/bun-shell-scripts/fixtures/route-fact-refusal",
+      "digest": "d804f3e0d274ef162a60026418694990776064042f2ae5ad4168170300b8e4b2"
+    },
+    {
       "fixture": "docs/guides/bun-shell-scripts/fixtures/scripts-demo",
-      "digest": "11fe427cdb5fbba8502a2c3688914f5a5b473613ffba114d1a1563481c392884"
+      "digest": "5d9430ae3101cc9c235fb83376a77bd7f6ba7ad82fa6ffdcf4348a56215a0cce"
     },
     {
       "fixture": "docs/guides/bun-shell-scripts/fixtures/service-front-matter",
@@ -569,11 +573,11 @@
     },
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-public-url-live",
-      "digest": "188c17af79fe099ea2d0e22bdff6d7ca0b0fcae92140bdd4bb31618ccb7ffa2d"
+      "digest": "038b9711259098288580417cd9af8d04746c8048742ce890ec2ee4ad2a959488"
     },
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-public-url",
-      "digest": "7f7ede7212d723dbd387236b9c68a207040c38f484c6cfbb51da14f7e05980e8"
+      "digest": "3d0e7d143bd9d44876d559102d67e639598d63761211b800c725582451570fa2"
     },
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-service-creds",
@@ -618,7 +622,7 @@
     },
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-url-tooling-live",
-      "digest": "71224a384de9bb76f1157c4a7f636081213dc4737a3b567fa0153425424717de"
+      "digest": "d2c64636578323cf151f5c8c63ae97b33f2d1efbc18077e5b59c7a159b20f117"
     },
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-url-tooling-refused",
@@ -629,7 +633,7 @@
     },
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-url-tooling",
-      "digest": "047ff5871a4591d255a743c11c2ca9cb87cf0e7f3b2fa7760b11578d9a9e3963"
+      "digest": "43ae1c3f91bb31aa261293fac3a0dd81a43ec598133b0bf95ddcfd3b3cf065f0"
     },
     {
       "fixture": "docs/guides/external-access/fixtures/external-access-demo",
@@ -860,15 +864,15 @@
     },
     {
       "fixture": "docs/guides/laravel-reverb/fixtures/laravel-reverb",
-      "digest": "3b1a29b3477819f66ec7e1cb563670aeccd59fb1e96003fd22545f3bf3b1730f"
+      "digest": "817bbd1a916491d652c54144ef76d259a1bf401ab434973b7fa5e6b00c36c56a"
     },
     {
       "fixture": "docs/guides/laravel-vite/fixtures/laravel-vite",
-      "digest": "00ea8ef5a37c7d63bda4f69e73303cbc39f28e7adfedaa33c9dca66347bec41e"
+      "digest": "957868f5b560a6e6fa1ecc98e5a1298799e59044f5b84c140802e3d89a21a1b9"
     },
     {
       "fixture": "docs/guides/list-and-info/fixtures/scratch-info-web",
-      "digest": "94a384275aa69d47e7f884b2a05cdc5c61a023e11acb9d04469f493aa6a6e922"
+      "digest": "b45212ab90fdc242d46f0ced49de2aaf7923eb561fc4bd109bcf75e1f63fe4de"
     },
     {
       "fixture": "docs/guides/locale/fixtures/locale-demo",
@@ -1033,6 +1037,10 @@
       "digest": "40607115b1266d77e18f358e03a5cb6095e7e93f281de59a63c50697f7fa8c1f"
     },
     {
+      "fixture": "docs/guides/mount-and-share-flags/fixtures/scratch-fork-node",
+      "digest": "afd7e8e0bd46f20ed7d0e2786c07517e11a44623f3cc00a503a726263b014106"
+    },
+    {
       "fixture": "docs/guides/mount-and-share-flags/fixtures/scratch-fork-web",
       "digest": "9d31b7fed27f306ddf2922949da5ac65197b99c3b7f9a142ded23e7e4e6026ee"
     },
@@ -1102,6 +1110,10 @@
       "digest": "46477862f1396130731af50aa2a97ff9e1acfcd3743553d7c6553ee2f2a9f4df"
     },
     {
+      "fixture": "docs/guides/node-nuxt/fixtures/nuxt-demo",
+      "digest": "a6f0df4d3a9ec6729225ff9196fa91403f0a2d460a663a711e7dcb8b27d9eb2e"
+    },
+    {
       "fixture": "docs/guides/node-playwright/fixtures/playwright-demo",
       "digest": "7a07cec9f964825aca7f28fddfa28707839dfd570afa2e80c3f4dc807c453c60"
     },
@@ -1111,11 +1123,7 @@
     },
     {
       "fixture": "docs/guides/node-tanstack-start/fixtures/tanstack-start-demo",
-      "digest": "d8de5ef818900ae4127d01725e5e0d436e269793914d45aef8ecb74967fa6b6b"
-    },
-    {
-      "fixture": "docs/guides/node-tanstack-start/fixtures/tanstack-start-serve",
-      "digest": "40ac068f48510799f1f1a33b950cd5e80e1d1c4e2d39a05d7d4563a8b2d46da7"
+      "digest": "4b1598ddb2a3dd10abe54c087341af868ae5609bc3a0559bb1adf223d8457bfa"
     },
     {
       "fixture": "docs/guides/node-theme-assets/fixtures/php-theme-child",
@@ -1187,6 +1195,10 @@
     {
       "fixture": "docs/guides/node/fixtures/node-port",
       "digest": "a46c69af113f682cd3e3bc9d35e0798c4118f96b40310286ad2fb85632210963"
+    },
+    {
+      "fixture": "docs/guides/node/fixtures/node-vite",
+      "digest": "f4cd4dcff15d76d43b7e7f5fb252961976f36f5814f2b01fe2eac7bb67c29b72"
     },
     {
       "fixture": "docs/guides/offline-dev/fixtures/offline-dev-demo",
@@ -1771,7 +1783,7 @@
     },
     {
       "fixture": "docs/guides/wordpress-vite/fixtures/wordpress-vite",
-      "digest": "dec4715bdf80d32cdefa77dfce8b5d2580b66571f60c4590b53333b7d52ced0c"
+      "digest": "4ff19c6e50bb123cf52e292c5866ba6b2f7f8d0709a1dc183ed0751bdaa6a8d4"
     },
     {
       "fixture": "docs/guides/xdebug-phpstorm/fixtures/xdebug-custom-image",

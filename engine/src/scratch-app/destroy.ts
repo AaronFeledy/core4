@@ -168,7 +168,12 @@ export const makeScratchReaper = Effect.gen(function* () {
             );
           }
           if (plan !== undefined && provider !== undefined) {
-            yield* cleanupScratchOwnedState({ plan, provider, keepVolumes }).pipe(
+            yield* cleanupScratchOwnedState({
+              plan,
+              provider,
+              keepVolumes,
+              explicit: reason === "explicit",
+            }).pipe(
               Effect.provideService(RuntimeProviderRegistry, providers),
               Effect.provideService(StateStore, stateStore),
             );
@@ -178,7 +183,12 @@ export const makeScratchReaper = Effect.gen(function* () {
               { containers: "remove", volumes: false, removeState: true },
             );
           } else
-            yield* cleanupScratchInventory({ id: input.id, ownership, keepVolumes }).pipe(
+            yield* cleanupScratchInventory({
+              id: input.id,
+              ownership,
+              keepVolumes,
+              explicit: reason === "explicit",
+            }).pipe(
               Effect.provideService(RuntimeProviderRegistry, providers),
               Effect.provideService(StateStore, stateStore),
             );

@@ -227,6 +227,7 @@ export interface BringUpOptions {
   readonly ctx: ProviderErrorContext;
   readonly resolveContainerHelper?: ExecOptions["resolveContainerHelper"];
   readonly helperTarget?: ExecOptions["helperTarget"];
+  readonly crunExecDenied?: ExecOptions["crunExecDenied"];
   readonly dialect?: LifecycleDialect;
   readonly ensureImage?: (input: {
     readonly service: ServicePlan;
@@ -1833,6 +1834,9 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
                         ctx: options.ctx,
                         resolveContainerHelper: options.resolveContainerHelper,
                         helperTarget: options.helperTarget,
+                        ...(options.crunExecDenied === undefined
+                          ? {}
+                          : { crunExecDenied: options.crunExecDenied }),
                       },
                     ),
               ),
@@ -1942,6 +1946,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
             execStream(plan, { app: plan.id, service: dependency.name, plan }, command, {
               api,
               ctx: options.ctx,
+              ...(options.crunExecDenied === undefined ? {} : { crunExecDenied: options.crunExecDenied }),
             }),
           );
     return yield* Effect.all([Effect.exit(capture), observation], { concurrency: "unbounded" }).pipe(

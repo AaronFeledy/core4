@@ -36,6 +36,7 @@ import {
   type ProviderStatusShape,
   UNKNOWN_PROVIDER_VERSION,
   diagnosePrimaryProvider,
+  providerAdvisoryChecks,
   providerStubFor,
   providerUnavailableCheck,
 } from "./doctor-provider";
@@ -344,6 +345,7 @@ export const doctor = Effect.fn("Doctor.collect")(
       ...withSelfFindings(
         [
           diagnosis.check,
+          ...providerAdvisoryChecks(provider.advisories, redact),
           ...(artifactRefresh === undefined ? [] : [artifactRefresh]),
           ...pluginChecks,
           ...setupReadinessChecks,

@@ -46,16 +46,12 @@ test.each(["legacy", "local", "peer"] as const)(
       userDataRoot,
       store: {
         ...makeResourceOwnershipStore("test"),
-        load: () =>
+        loadOwned: () =>
           Effect.succeed({
-            appRoot: root,
-            ownerKey: owner.ownerKey,
-            providerId: owner.providerId,
-            appIds: [owner.appId],
             resources: [container],
-            ...(kind === "legacy"
-              ? {
-                  adoptions: [
+            adoptions:
+              kind === "legacy"
+                ? [
                     {
                       previousAppId: owner.appId,
                       dataRoot: userDataRoot,
@@ -69,9 +65,8 @@ test.each(["legacy", "local", "peer"] as const)(
                         },
                       ],
                     },
-                  ],
-                }
-              : {}),
+                  ]
+                : [],
           }),
         retire: (_root, resource) =>
           Effect.sync(() => {

@@ -5,12 +5,61 @@ import { Effect, type Scope, Stream } from "effect";
 import { missingApi, missingService } from "../engine-errors.ts";
 import { type ExecSupervisionOptions, supervisedExecStream } from "../exec-supervision.ts";
 import {
+  CRUN_EXEC_DENIED,
+  CRUN_EXEC_OOM_SCORE_ADJ_ISSUE,
+  CRUN_EXEC_OOM_SCORE_ADJ_REMEDIATION,
+  isCrunExecOomScoreAdjDenial,
+} from "./crun-exec-oom-score-adj.ts";
+import {
   type ExecOptions as TransportOptions,
+  isPodmanAttachCopyError,
   prepareExecCommand,
   execStream as transportExecStream,
 } from "./exec-transport.ts";
 
-export interface ExecOptions extends TransportOptions, ExecSupervisionOptions {}
+export interface ExecOptions extends TransportOptions, ExecSupervisionOptions {
+  /** The engine is known to fail execs with crun's oom_score_adj denial (`LANDO_CRUN_EXEC_DENIED`). */
+  readonly crunExecDenied?: boolean;
+}
+
+// Podman's exit status when the OCI runtime could not start the exec'd command.
+const PODMAN_EXEC_CANNOT_INVOKE = 126;
+
+// When crun cannot start the command, its error is the first output Podman writes and Podman's
+// attach reset follows. Only an engine known to deny execs is checked, so command output elsewhere
+// is never reinterpreted.
+const withCrunExecDenial = (
+  target: ExecTarget,
+  options: ExecOptions,
+  chunks: Stream.Stream<ExecChunk, ProviderError, Scope.Scope>,
+): Stream.Stream<ExecChunk, ProviderError, Scope.Scope> => {
+  if (options.crunExecDenied !== true) return chunks;
+  const decoder = new TextDecoder();
+  let firstOutputIsDenial: boolean | undefined;
+  return chunks.pipe(
+    Stream.flatMap((chunk): Stream.Stream<ExecChunk, ServiceExecError> => {
+      if ("exitCode" in chunk)
+        return chunk.exitCode === PODMAN_EXEC_CANNOT_INVOKE && firstOutputIsDenial === true
+          ? Stream.fail(
+              new ServiceExecError({
+                providerId: options.ctx.providerId,
+                operation: "exec",
+                service: target.service,
+                message: `crun could not start the command in service ${String(target.service)}: Podman asked it to lower the exec process's oom_score_adj (${CRUN_EXEC_OOM_SCORE_ADJ_ISSUE}).`,
+                details: { exitCode: chunk.exitCode, code: CRUN_EXEC_DENIED },
+                remediation: CRUN_EXEC_OOM_SCORE_ADJ_REMEDIATION,
+              }),
+            )
+          : Stream.make(chunk);
+      if (firstOutputIsDenial === false) return Stream.make(chunk);
+      const text = decoder.decode(chunk.chunk);
+      firstOutputIsDenial ??= isCrunExecOomScoreAdjDenial(text);
+      return firstOutputIsDenial && chunk.kind === "stderr" && isPodmanAttachCopyError(text)
+        ? Stream.empty
+        : Stream.make(chunk);
+    }),
+  );
+};
 
 export const execStream = (
   plan: AppPlan,
@@ -23,14 +72,23 @@ export const execStream = (
       return Stream.fail(missingService(options.ctx, target, "exec"));
     if (options.api === undefined) return Stream.fail(missingApi(options.ctx, "exec"));
     if (command.tty === true || command.raw === true || options.raw === true)
-      return transportExecStream(plan, target, command, {
+      return withCrunExecDenial(
+        target,
+        options,
+        transportExecStream(plan, target, command, {
+          ...options,
+          ...(target.expectedContainerId === undefined ? {} : { containerId: target.expectedContainerId }),
+        }),
+      );
+    return withCrunExecDenial(
+      target,
+      options,
+      supervisedExecStream(plan, target, command, {
         ...options,
-        ...(target.expectedContainerId === undefined ? {} : { containerId: target.expectedContainerId }),
-      });
-    return supervisedExecStream(plan, target, command, {
-      ...options,
-      prepareCommand: (containerId) => prepareExecCommand(plan, target, command, { ...options, containerId }),
-    });
+        prepareCommand: (containerId) =>
+          prepareExecCommand(plan, target, command, { ...options, containerId }),
+      }),
+    );
   }).pipe(Stream.withSpan("RuntimeProvider.execStream"));
 
 export const exec = Effect.fn("RuntimeProvider.exec")(function* (

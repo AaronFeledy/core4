@@ -8,6 +8,7 @@ import * as SubscriberRuntimeLayer from "@lando/engine/lifecycle/subscribers";
 import * as PlannedServiceReadiness from "@lando/engine/operations/service-readiness";
 import * as CertificateAuthorityResolverLayer from "@lando/engine/plugins/certificate-authority-resolver";
 import * as FileSyncResolverLayer from "@lando/engine/plugins/file-sync-resolver";
+import { suppliesEngineRecords } from "@lando/engine/providers/engine-records";
 import { makeRuntimeProviderRegistryWithPrivateFileAccess } from "@lando/engine/providers/registry";
 import {
   type BootstrapLayerInputs,
@@ -32,12 +33,14 @@ import { makePluginsBootstrapBaseLayer } from "./plugins.ts";
 export const makeProviderInventoryLayer = (inputs: MinimalBootstrapLayerInputs) => {
   if (inputs.runtimeProviderRegistry !== undefined) return inputs.runtimeProviderRegistry;
   const plugins = makePluginsBootstrapBaseLayer<never>({ ...inputs, pluginLayers: [] });
-  return makeRuntimeProviderRegistryWithPrivateFileAccess(bundledPluginModules()).pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        plugins,
-        AppPlanSanitizerLayer.layer,
-        ContainerHelperAssetsLayer.layer.pipe(Layer.provide(plugins)),
+  return suppliesEngineRecords(
+    makeRuntimeProviderRegistryWithPrivateFileAccess(bundledPluginModules()).pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          plugins,
+          AppPlanSanitizerLayer.layer,
+          ContainerHelperAssetsLayer.layer.pipe(Layer.provide(plugins)),
+        ),
       ),
     ),
   );
@@ -178,16 +181,18 @@ export const makeProviderBootstrapBaseLayer = <R>(inputs: MinimalBootstrapLayerI
     ),
   );
 
-  return Layer.mergeAll(
-    baseProviderLayer,
-    appPlannerLayer,
-    buildOrchestratorLayer,
-    globalAppRuntimeLayer,
-    routerRegistryLayer,
-    routerServiceLayer,
-    sshRegistryLayer,
-    sshServiceLayer,
-  ).pipe(Layer.tap((context) => inputs.lifecycle.complete("provider", Context.get(context, EventService))));
+  return suppliesEngineRecords(
+    Layer.mergeAll(
+      baseProviderLayer,
+      appPlannerLayer,
+      buildOrchestratorLayer,
+      globalAppRuntimeLayer,
+      routerRegistryLayer,
+      routerServiceLayer,
+      sshRegistryLayer,
+      sshServiceLayer,
+    ).pipe(Layer.tap((context) => inputs.lifecycle.complete("provider", Context.get(context, EventService)))),
+  );
 };
 
 export const makeProviderBootstrapLayer = (inputs: BootstrapLayerInputs) => {
@@ -196,5 +201,5 @@ export const makeProviderBootstrapLayer = (inputs: BootstrapLayerInputs) => {
     bundledPluginModules(),
     BUILT_IN_COMMAND_IDS,
   ).pipe(Layer.provide(providerBase));
-  return Layer.merge(providerBase, subscriberRuntimeLayer);
+  return suppliesEngineRecords(Layer.merge(providerBase, subscriberRuntimeLayer));
 };

@@ -169,7 +169,7 @@ the fixture app. Include a cleanup step that destroys the app.
 
 | Field | What it does |
 | --- | --- |
-| `url` | Absolute HTTP(S) URL without credentials, or a URL beginning with `{{route:<service>}}`. The token uses the first assigned HTTPS host route in `lando info --format=json`, or the first assigned HTTP route if there is no HTTPS route. Its URL retains the router's bound port and path prefix. Use an absolute URL to choose a different route. |
+| `url` | Absolute HTTP(S) URL without credentials, or a URL beginning with `{{route:<service>}}`. The token reads the service's `routes` in `lando info --format=json`: the first assigned HTTPS route with `hostMatch: "exact"`, or the first such HTTP route if there is no HTTPS route. Wildcard pattern routes are skipped because they have no URL. Its URL retains the router's bound port and path prefix. Use an absolute URL to choose a different route. |
 | `method` | `GET` by default, or `HEAD`. |
 | `headers` | Optional request header names and string values. The request's `Host` comes from the URL. |
 | `expect.status` | Required final response status, or a nonempty list of accepted statuses. |
@@ -468,6 +468,20 @@ finish these steps from the repository root before you push:
    ```sh
    bun test landofile/test/pipeline/golden-corpus.test.ts landofile/test/provenance-invariant.test.ts sdk/test/schema/landofile-parity.test.ts core/test/guides/fixture-lint-plan-parity.test.ts
    ```
+
+## Keep a code block and its fixture file identical
+
+A scenario often copies a fixture file that holds the same text as a code
+block readers save, such as a config file. Add
+`fixture="<name>/<path-inside-fixture>"` to that block's opening fence, for
+example `` ```ts fixture="demo/files/config.ts.txt" ``, and reference `demo`
+with `<UseFixture name="demo" />` on the same page. `lint:guides` then fails
+with `guide.fixture.snippet-drift` when the two differ, and with
+`guide.fixture.snippet-missing` when the path doesn't resolve. It reads the
+file from the directory `<UseFixture>` copies: the guide's own
+`docs/guides/<guide-id>/fixtures/<name>/`, or `docs/guides/fixtures/<name>/`
+when the guide has none. It compares exactly, ignoring one final newline in
+the file.
 
 ## Put a feature's tests in its home guide
 

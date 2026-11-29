@@ -316,7 +316,7 @@ describe("ci workflow", () => {
     );
     expect(workflow).toContain("name: nightly");
     expect(providerLandoE2e).toContain("    runs-on: ubuntu-26.04");
-    expect(providerLandoE2e).toContain("    timeout-minutes: 90");
+    expect(providerLandoE2e).toContain("    timeout-minutes: 120");
     expect(providerLandoE2e).toContain("needs: [container-helper, runtime-bundle-linux-x64]");
     expect(providerLandoE2e).not.toContain("brew install podman");
     expect(providerLandoE2e).not.toContain("podman system service");
@@ -331,7 +331,7 @@ describe("ci workflow", () => {
     expect(providerLandoE2e).toContain("      - name: Build Linux x64 binary");
     expect(providerLandoE2e).toContain("      - name: Run e2e guide scenarios");
     expect(providerLandoE2e).toContain(
-      '          LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/** --max-concurrency=1 --test-name-pattern="\\[e2e\\]"',
+      '          bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/** --max-concurrency=1 --test-name-pattern="\\[e2e\\]"',
     );
     expect(providerLandoE2e).toContain('          LANDO_GUIDE_E2E: "1"');
     expect(providerLandoE2e).toContain('          LANDO_GUIDE_SCENARIO_LIVE_OUTPUT: "1"');
@@ -595,12 +595,12 @@ describe("ci workflow", () => {
     expect(unitTestShards.indexOf("Download container helper")).toBeLessThan(
       unitTestShards.indexOf("Unit test shard"),
     );
-    expect(unitTestShards).toContain("        shard: [1, 2, 3]");
+    expect(unitTestShards).toContain("        shard: [1, 2, 3, 4]");
     expect(unitTestShards).toContain("        runs-on: [ubuntu-26.04]");
     expect(unitTestShards).toContain("    runs-on: ${{ matrix.runs-on }}");
     expect(unitTestShards).toContain("    timeout-minutes: 25");
     expect(unitTestShards).toContain("      - name: Unit test shard");
-    expect(unitTestShards).toContain("        run: bun run test:unit:shard ${{ matrix.shard }}/3");
+    expect(unitTestShards).toContain("        run: bun run test:unit:shard ${{ matrix.shard }}/4");
     expect(unitTests).toContain("    needs: [selection, unit-tests-linux-x64-shard]");
     expect(unitTests).toContain("always() && !cancelled()");
     expect(unitTests).toContain("run: bun run scripts/validate-ci.ts");
@@ -1282,7 +1282,7 @@ describe("ci workflow", () => {
     expect(providerIntegration).toContain(
       '          LANDO_PODMAN_ARGS=(--root "$LANDO_USER_DATA_ROOT/runtime/storage" --runroot "$LANDO_USER_DATA_ROOT/runtime/run" --config "$LANDO_USER_DATA_ROOT/runtime/config")',
     );
-    expect(providerIntegration).toContain("          pull_image docker.io/library/node:22-alpine");
+    expect(providerIntegration).toContain("            docker.io/library/node:22-alpine\n");
     expect(providerIntegration).not.toContain("podman system service");
     expect(providerIntegration).toContain(
       '          echo "LANDO_TEST_PODMAN_SOCKET=$LANDO_USER_DATA_ROOT/runtime/run/podman.sock" >> "$GITHUB_ENV"',
@@ -1316,19 +1316,19 @@ describe("ci workflow", () => {
     expect(providerIntegration).toContain("      - name: Pre-pull container images");
     expect(providerIntegration).toContain("          for attempt in 1 2 3; do");
     expect(providerIntegration).toContain(
-      "          # Every supported Node major is pre-pulled from the service-type table.",
+      "            # Every supported Node major is pre-pulled from the service-type table.",
     );
-    expect(providerIntegration).toContain("          pull_image docker.io/library/node:22");
-    expect(providerIntegration).toContain("          pull_image docker.io/library/node:24");
-    expect(providerIntegration).toContain("          pull_image docker.io/library/node:26");
-    expect(providerIntegration).toContain("          pull_image docker.io/library/node:22-alpine");
-    expect(providerIntegration).toContain("          pull_image docker.io/library/postgres:16");
-    expect(providerIntegration).toContain("          pull_image docker.io/library/postgres:16-alpine");
-    expect(providerIntegration).toContain("          pull_image docker.io/library/golang:1.22");
-    expect(providerIntegration).toContain("          pull_image docker.io/library/alpine:3.21");
-    expect(providerIntegration).toContain("          pull_image docker.io/axllent/mailpit:v1.30.1");
-    expect(providerIntegration).toContain("          pull_image docker.io/library/memcached:1.6");
-    expect(providerIntegration).toContain("          pull_image docker.io/valkey/valkey:8");
+    expect(providerIntegration).toContain("            docker.io/library/node:22\n");
+    expect(providerIntegration).toContain("            docker.io/library/node:24\n");
+    expect(providerIntegration).toContain("            docker.io/library/node:26\n");
+    expect(providerIntegration).toContain("            docker.io/library/node:22-alpine\n");
+    expect(providerIntegration).toContain("            docker.io/library/postgres:16\n");
+    expect(providerIntegration).toContain("            docker.io/library/postgres:16-alpine\n");
+    expect(providerIntegration).toContain("            docker.io/library/golang:1.22\n");
+    expect(providerIntegration).toContain("            docker.io/library/alpine:3.21\n");
+    expect(providerIntegration).toContain("            docker.io/axllent/mailpit:v1.30.1\n");
+    expect(providerIntegration).toContain("            docker.io/library/memcached:1.6\n");
+    expect(providerIntegration).toContain("            docker.io/valkey/valkey:8\n");
     expect(providerIntegration).toContain("          docker_pull_image docker.io/library/node:22-alpine");
 
     expect(providerIntegration).toContain("      - name: Teardown Lando runtime");

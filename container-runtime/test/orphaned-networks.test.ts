@@ -67,13 +67,7 @@ const fixture = (
       },
       store: {
         ...makeResourceOwnershipStore("docker"),
-        load: () =>
-          Effect.succeed({
-            ...owner,
-            providerId: previous.provider,
-            appIds: [previous.id],
-            resources: [resource],
-          }),
+        loadOwned: () => Effect.succeed({ adoptions: [], resources: [resource] }),
         retire: (_root: AppPlan["root"], value: OwnedResource) =>
           Effect.sync(() => {
             retired.push(value);

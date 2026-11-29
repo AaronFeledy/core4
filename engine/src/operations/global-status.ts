@@ -1,8 +1,8 @@
 import { causeRemediation } from "@lando/sdk/command-result";
 import { ToolingExecError } from "@lando/sdk/errors";
-import { AppId, ServiceConnection, ServiceState } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, ServiceConnection, ServiceRoute, ServiceState } from "@lando/sdk/schema";
 import { FileSystem, GlobalAppService, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { Effect, Result, Schema } from "effect";
+import { Effect, Option, Result, Schema } from "effect";
 
 import { resolveGlobalPlacement } from "../global-app/placement.ts";
 import {
@@ -11,12 +11,17 @@ import {
   readGlobalReconciliation,
 } from "../global-app/reconciliation.ts";
 import { GlobalContributionStateSchema, readGlobalResolution } from "../global-app/resolution.ts";
+import { EngineRecords, unclassifiedRecordEvidence } from "../providers/engine-records.ts";
 import { hostProviderId } from "../providers/host-provider.ts";
 import { observeRuntime } from "../providers/runtime-observation.ts";
 import { withReadOnlyLandofile } from "../services/landofile-live.ts";
 import { canonicalMissingAppRoot } from "./app-mutation-lock.ts";
-import { type ObservedService, collectObservedConnections, observeService } from "./connection-collector.ts";
-import { serviceStateOf } from "./connection-state.ts";
+import {
+  type ServiceAddressObservation,
+  collectObservedConnections,
+  observeService,
+} from "./connection-collector.ts";
+import { connectionActivity, serviceStateOf } from "./connection-state.ts";
 import { readGlobalLandofile } from "./global-plan.ts";
 
 export interface GlobalStatusOptions {
@@ -32,6 +37,7 @@ export const GlobalStatusServiceSchema = Schema.Struct({
   primary: Schema.Boolean,
   status: ServiceState,
   connections: Schema.Array(ServiceConnection),
+  routes: Schema.Array(ServiceRoute),
   desired: Schema.Literals(["enabled", "disabled", "blocked", "unverified", "unmanaged", "unavailable"]),
   policy: Schema.optionalKey(GlobalContributionStateSchema),
   pending: Schema.Array(GlobalReconciliationPending),
@@ -121,8 +127,25 @@ export const globalStatus = Effect.fn("GlobalApp.status")(function* (options: Gl
         );
   const online = availability?._tag === "Success" && availability.success === "running";
   const idle = availability?._tag === "Success" && availability.success === "idle";
+  const records = yield* Effect.serviceOption(EngineRecords);
+  const recorded =
+    provider === undefined || Option.isNone(records)
+      ? undefined
+      : yield* records.value.observe.pipe(
+          Effect.flatMap((observed) => observed.placement(providerId, AbsolutePath.make(root))),
+          Effect.catch(() => Effect.succeed(unclassifiedRecordEvidence)),
+        );
+  const elsewhere = recorded !== undefined && recorded.kind !== "observed" ? recorded : undefined;
+  if (elsewhere?.kind === "foreign")
+    diagnostics.push(
+      `The global app's records belong to the engine at ${elsewhere.recorded.endpoint}; ${elsewhere.current.endpoint} is connected instead. Reconnect to ${elsewhere.recorded.endpoint} and retry.`,
+    );
+  if (elsewhere?.kind === "unavailable")
+    diagnostics.push(
+      "The global app's recorded engine could not be verified, so its resource state is unknown.",
+    );
   const observed =
-    provider === undefined || !online
+    provider === undefined || !online || elsewhere !== undefined
       ? undefined
       : yield* Effect.result(
           provider.list({ app: plan?.id ?? AppId.make("global"), includeUnplanned: true }),
@@ -150,7 +173,7 @@ export const globalStatus = Effect.fn("GlobalApp.status")(function* (options: Gl
     diagnostics.push(
       "Some global runtime observations have incomplete ownership metadata; their resource state is unknown.",
     );
-  if (!idle && observed?._tag !== "Success")
+  if (!idle && elsewhere === undefined && observed?._tag !== "Success")
     diagnostics.push(
       diagnostic(
         "The global runtime could not be observed; resource state is unknown.",
@@ -179,33 +202,44 @@ export const globalStatus = Effect.fn("GlobalApp.status")(function* (options: Gl
       }),
     );
   const selectedNames = new Set(options.services?.length ? options.services : names);
-  const observations: ObservedService[] = [];
+  const observations: ServiceAddressObservation[] = [];
+  const fallbackStatus = (name: string) => {
+    const runtime = owned.find((service) => service.service === name);
+    const ownershipUnknown = uncertain.some((service) => service.service === name);
+    return runtime !== undefined
+      ? serviceStateOf(runtime)
+      : (idle || observed?._tag === "Success") && !ownershipUnknown
+        ? ("stopped" as const)
+        : ("unknown" as const);
+  };
+  const statuses = new Map<string, typeof ServiceState.Type>();
   if (plan !== undefined) {
     for (const service of Object.values(plan.services)) {
-      if (!selectedNames.has(String(service.name))) continue;
+      const name = String(service.name);
+      if (!selectedNames.has(name)) continue;
       // Inspect can synthesize ownership from the plan; inventory must establish it first.
-      if (!owned.some((runtime) => runtime.service === service.name)) continue;
       const inspection =
-        provider === undefined || !online
+        provider === undefined || !owned.some((runtime) => runtime.service === service.name)
           ? undefined
           : yield* Effect.result(provider.inspect({ app: plan.id, service: service.name, plan }));
-      if (inspection?._tag === "Success") observations.push(observeService(plan, inspection.success));
+      if (inspection?._tag === "Success") {
+        const row = observeService(plan, inspection.success);
+        observations.push(row);
+        statuses.set(name, row.state);
+      } else {
+        const status = fallbackStatus(name);
+        statuses.set(name, status);
+        observations.push({ name, state: connectionActivity(status) === "inactive" ? status : "unknown" });
+      }
     }
   }
   const connections = plan === undefined ? [] : yield* collectObservedConnections(plan, observations);
   const services: GlobalStatusService[] = [...selectedNames].sort().map((name) => {
     const policy = entries.find((entry) => entry.id === name);
     const applied = Object.values(plan?.services ?? {}).find((service) => service.name === name);
-    const runtime = owned.find((service) => service.service === name);
     const collected = connections.find((row) => row.name === name);
     const ownershipUnknown = uncertain.some((service) => service.service === name);
-    const status =
-      collected?.state ??
-      (runtime !== undefined
-        ? serviceStateOf(runtime)
-        : (idle || observed?._tag === "Success") && !ownershipUnknown
-          ? "stopped"
-          : "unknown");
+    const status = statuses.get(name) ?? fallbackStatus(name);
     const work = pending.filter((entry) => entry.services.length === 0 || entry.services.includes(name));
     if (ownershipUnknown)
       work.push(
@@ -240,6 +274,7 @@ export const globalStatus = Effect.fn("GlobalApp.status")(function* (options: Gl
       primary: applied?.primary ?? false,
       status,
       connections: collected?.connections ?? [],
+      routes: collected?.routes ?? [],
       desired: policy?.state ?? (resolution._tag === "Success" ? "unmanaged" : "unavailable"),
       ...(policy === undefined ? {} : { policy }),
       pending: work,
