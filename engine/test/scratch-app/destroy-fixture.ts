@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { makeAppliedPlanStore } from "@lando/container-runtime/applied-state";
 import { makeLandoPaths } from "@lando/paths";
 import {
   DataTransferError,
@@ -15,8 +16,11 @@ import {
   AbsolutePath,
   AppId,
   AppPlan,
+  type EngineIdentity,
   ProviderId,
   type ResourceOwnership,
+  type RoutePlan,
+  ServiceName,
   type SnapshotInfo,
   appIdentityKey,
   planAppIdentity,
@@ -35,9 +39,16 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makePluginStateStore } from "@lando/state-store/plugin";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { DateTime, Effect, Layer, Predicate, Stream } from "effect";
+import { resolveAppliedPlanEvidence } from "../../src/providers/applied-state-resolution.ts";
+import {
+  EngineRecords,
+  type ForgetEngineRecordsInput,
+  type ForgottenEngineRecords,
+} from "../../src/providers/engine-records.ts";
 import { RuntimeCwd } from "../../src/runtime/cwd.ts";
 import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 import { SCRATCH_DESIRED_PLAN_VERSION } from "../../src/scratch-app/plan.ts";
@@ -88,7 +99,8 @@ interface DestroyFixtureOptions {
   /** Old desired-plan frame written instead of the current version. */
   readonly desiredPlanVersion?: number;
   /** Return the scratch app's applied plan from resolveAppliedPlan; defaults to none. */
-  readonly appliedPlan?: boolean;
+  readonly appliedPlan?: true | "other-engine";
+  readonly appliedRoute?: RoutePlan;
   /** A newer receipt protects this scratch app, by name or as the provider's shared record. */
   readonly offlineNewerReceipt?: "app" | "provider";
   /**
@@ -96,6 +108,11 @@ interface DestroyFixtureOptions {
    * source app's inventory that also records a scratch id.
    */
   readonly ownershipOnly?: boolean;
+  /**
+   * Seed this scratch's inventory with a second group recorded by another engine. The connected
+   * engine therefore holds part of a mixed root, which only an explicit destroy may decide.
+   */
+  readonly foreignInventory?: boolean;
 }
 
 export const withDestroyFixture = async (
@@ -199,10 +216,35 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
   if (!options.orphan && !options.ownershipOnly && options.skipDesiredPlan !== true)
     await seedScratchPlan(instanceRoot, plan, options.desiredPlanVersion ?? SCRATCH_DESIRED_PLAN_VERSION);
   const stateStore = makeStateStore({ privateFileAccess: ownerOnlyFileAccess });
+  const currentEngine: EngineIdentity = { fingerprint: "current", endpoint: "unix:///current.sock" };
+  const recordedEngine: EngineIdentity = { fingerprint: "recorded", endpoint: "unix:///recorded.sock" };
+  // The inventory is the record an explicit destroy may forget and a plain reap may not.
+  const inventoryGroup = (engine: EngineIdentity) => ({
+    engine,
+    resources: [
+      {
+        kind: "container" as const,
+        nativeName: `lando-${id}--web`,
+        service: ServiceName.make("web"),
+        appId: id,
+        appRoot: plan.identity?.appRoot ?? plan.root,
+        ownerKey: planAppIdentity(plan).ownerKey,
+        providerId: plan.provider,
+        identityDigest: "digest",
+      },
+    ],
+  });
+  let inventoryGroups: ReturnType<typeof inventoryGroup>[] =
+    options.foreignInventory === true ? [inventoryGroup(currentEngine), inventoryGroup(recordedEngine)] : [];
   // A reap brings the scratch down three times: stop, destroy, then forget its applied receipt.
   let stopped = false;
   const provider = {
     ...TestRuntimeProvider,
+    id: plan.provider,
+    ...(options.foreignInventory === true ? { engineIdentity: currentEngine } : {}),
+    ...(options.appliedPlan === "other-engine"
+      ? { engineIdentity: { fingerprint: "current", endpoint: "unix:///current.sock" } }
+      : {}),
     ...(options.offlineNewerReceipt
       ? { isAvailable: Effect.succeed(false), getStatus: Effect.succeed({ state: "idle" as const }) }
       : {}),
@@ -212,7 +254,7 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
         ownership = ownership.filter((hints) => hints.appRoot !== cleanupRoot);
         return { servicesRemoved: [], networksRemoved: 0, volumesRemoved: { data: 0, cache: 0 } };
       }),
-    bringDown: (_target: unknown, request: BringDownOptions) =>
+    bringDown: (target: { readonly app: AppId }, request: BringDownOptions) =>
       Effect.sync(() => {
         const call = request.removeState ? "forget" : stopped ? `destroy:${request.volumes}` : "stop";
         stopped = true;
@@ -230,22 +272,24 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
                 }),
               )
             : Effect.sync(() => {
-                if (call === "forget") applied = undefined;
+                if (call === "forget" && applied?.id === target.app) applied = undefined;
                 return { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } };
               }),
         ),
       ),
   };
   // The applied receipt a forgetting bring-down removes.
-  let applied: AppPlan | undefined =
-    options.appliedPlan === true
-      ? {
-          ...plan,
-          extensions: {
-            [SCRATCH_EXTENSION_KEY]: options.cwd ? { id } : { id, projectRoot: planRoot },
-          },
-        }
-      : undefined;
+  let applied = options.appliedPlan
+    ? {
+        ...plan,
+        ...(options.appliedPlan === "other-engine"
+          ? { engineIdentity: { fingerprint: "old", endpoint: "tcp://secret@old.example:2375" } }
+          : {}),
+        extensions: {
+          [SCRATCH_EXTENSION_KEY]: options.cwd ? { id } : { id, projectRoot: planRoot },
+        },
+      }
+    : undefined;
   const unreadable =
     options.offlineNewerReceipt === undefined
       ? []
@@ -258,6 +302,13 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
             supportedVersion: 10,
           },
         ];
+  const planStore = makeAppliedPlanStore({ providerId: "lando", layout: "per-app" });
+  const planState = makePluginStateStore(stateStore, AbsolutePath.make(root), ownerOnlyFileAccess);
+  if (options.appliedRoute !== undefined && applied !== undefined) {
+    await Effect.runPromise(
+      planStore.persistAppliedPlan(planState, { ...applied, routes: [options.appliedRoute] }),
+    );
+  }
   const providers = Layer.succeed(
     RuntimeProviderRegistry,
     makeTestRuntimeProviderRegistry({
@@ -266,7 +317,7 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
           (entry) => (entry.appId === undefined || entry.appId === id) && provider === plan.provider,
         );
         return issue === undefined
-          ? Effect.succeed(undefined)
+          ? Effect.succeed(applied?.id === id && applied.provider === provider ? applied : undefined)
           : Effect.fail(
               appliedStateVersionError({
                 ...issue,
@@ -279,7 +330,21 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
       appliedStateInventory: (provider) =>
         Effect.succeed({ plans: [], unreadable: provider === plan.provider ? unreadable : [] }),
       appliedPlansFor: () => Effect.sync(() => (applied === undefined ? [] : [applied])),
-      resolveAppliedPlan: () => Effect.sync(() => applied),
+      resolveAppliedPlan: (lookupRoot, app, lookup) =>
+        options.appliedRoute === undefined
+          ? Effect.sync(() => applied)
+          : resolveAppliedPlanEvidence(
+              lookupRoot,
+              [
+                {
+                  ...provider,
+                  id: plan.provider,
+                  appliedStateInventory: planStore.listAppliedPlans(planState, root),
+                },
+              ],
+              app,
+              lookup,
+            ),
       resolveTeardownEvidence: (lookupRoot) =>
         Effect.sync(() => {
           if (applied !== undefined) return { kind: "applied" as const, plan: applied };
@@ -301,6 +366,27 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
     FileSystem.layer,
     Layer.succeed(PathsService, makeLandoPaths()),
     Layer.succeed(StateStore, stateStore),
+    Layer.succeed(
+      EngineRecords,
+      EngineRecords.of({
+        groups: () => Effect.sync(() => inventoryGroups),
+        forget: (input: ForgetEngineRecordsInput) =>
+          Effect.sync((): ReadonlyArray<ForgottenEngineRecords> => {
+            const selected = new Set(input.appIds);
+            const forgotten = inventoryGroups.filter(
+              (group) =>
+                group.engine.fingerprint !== currentEngine.fingerprint &&
+                group.resources.some((resource) => selected.has(resource.appId)),
+            );
+            inventoryGroups = inventoryGroups.filter((group) => !forgotten.includes(group));
+            return forgotten.map((group) => ({
+              engine: group.engine,
+              resources: group.resources.map((resource) => resource.nativeName),
+            }));
+          }),
+        observe: Effect.die("observe is not used by the destroy fixture"),
+      }),
+    ),
     providers,
     ScratchResourceScanner.layer.pipe(Layer.provide(providers)),
     Layer.succeed(
@@ -351,6 +437,17 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
       RouterService,
       RouterService.of({
         ...makeTestRouterService(),
+        observeRoutes: (_owner, routes) =>
+          Effect.succeed({
+            configuredAuthorities: [],
+            observation: {
+              status: "present",
+              publications: routes.map((route) => ({
+                route,
+                authority: { hostname: route.hostname, scheme: "https", port: 8443 },
+              })),
+            },
+          }),
         removeRoutes: (owner) =>
           Effect.sync(() => {
             calls.push("routes");
@@ -450,6 +547,8 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
     removed,
     entries,
     stateStore,
+    inventoryGroups: () => inventoryGroups,
+    currentEngine,
     receipt: () => applied,
     layer: Scratch.layer.pipe(Layer.provideMerge(dependencies)),
   };

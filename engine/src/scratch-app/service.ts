@@ -60,7 +60,7 @@ import { loadUserLandofileFile, makeEngineUserAppResolution } from "../landofile
 import { routeOwnerFromPlan } from "../lifecycle/route-owner.ts";
 import { routeUrlRouterError } from "../lifecycle/route-url-bindings.ts";
 import { prepareServiceCertificates } from "../lifecycle/service-certificates.ts";
-import { routeUrl } from "../operations/connection-url.ts";
+import { routeAddress } from "../operations/connection-url.ts";
 import {
   type GlobalConsumerAdmissionServices,
   requireSelectableRouter,
@@ -69,7 +69,7 @@ import { publishStartWarnings } from "../operations/start-warnings.ts";
 import { resolveAppIdentity } from "../planner/app-identity.ts";
 import { validateAppPlan } from "../planner/plan-decode.ts";
 import { PluginContributionGraph } from "../plugins/contribution-graph.ts";
-import { ensureAppPlacement } from "../providers/app-placement.ts";
+import { ensureAppPlacementState, requireOwningEngine } from "../providers/app-placement.ts";
 import { prepareProvider } from "../providers/prepared.ts";
 import { RuntimeCwd } from "../runtime/cwd.ts";
 import { withBuildProvider } from "../services/build-orchestrator.ts";
@@ -577,7 +577,7 @@ const makeScratchAppService = Effect.fnUntraced(function* (
       ),
     );
     const preparedOverlays = yield* prepareDebuggerOverlay(markedPlan);
-    yield* ensureAppPlacement(
+    const placement = yield* ensureAppPlacementState(
       { kind: "scratch", id: scratchId, root: markedPlan.root },
       markedPlan.provider,
     ).pipe(
@@ -594,9 +594,12 @@ const makeScratchAppService = Effect.fnUntraced(function* (
     )
       yield* preflightGlobalPlacement;
     const provider = yield* providerRegistry.select(markedPlan).pipe(
+      Effect.tap((selected) => requireOwningEngine(selected, "scratch", [placement.plan])),
       Effect.flatMap(prepareProvider),
       mapFailures((cause) =>
-        scratchAppError("start", `Unable to select a provider for scratch app ${scratchId}.`, cause),
+        cause instanceof AppPlacementError
+          ? cause
+          : scratchAppError("start", `Unable to select a provider for scratch app ${scratchId}.`, cause),
       ),
     );
     yield* writeCachedPlan(planCache, markedPlan);
@@ -628,6 +631,7 @@ const makeScratchAppService = Effect.fnUntraced(function* (
         certificates,
         preparedOverlays,
         ...(landofileRouter === undefined ? {} : { landofileRouter }),
+        ...(placement.plan === undefined ? {} : { volumeBaseline: placement.plan }),
       },
       {
         provider,
@@ -897,10 +901,14 @@ const makeScratchAppService = Effect.fnUntraced(function* (
   ): Effect.fn.Return<ScratchInfo, ScratchAppNotFoundError | ScratchAppError> {
     const entry = yield* resolveEntry(reference);
     const scratchPaths = yield* paths(entry.id);
-    const cachedPlan = yield* readCachedPlan(scratchPaths.planCache);
-    const info = { ...summaryFromEntry(entry), ...scratchPlanDetail(cachedPlan) };
-    if (cachedPlan === undefined || cachedPlan.routes.length === 0 || !routerEnabled(cachedPlan)) return info;
-    const observation = yield* router.observeRoutes(routeOwnerFromPlan(cachedPlan), cachedPlan.routes).pipe(
+    const plan =
+      (yield* readCachedPlan(scratchPaths.planCache)) ??
+      (yield* providerRegistry
+        .resolveAppliedPlan(AbsolutePath.make(entry.rootPath), { kind: "scratch", id: entry.id }, "exact")
+        .pipe(Effect.catch(() => Effect.succeed(undefined))));
+    const info = { ...summaryFromEntry(entry), ...scratchPlanDetail(plan) };
+    if (plan === undefined || plan.routes.length === 0 || !routerEnabled(plan)) return info;
+    const observation = yield* router.observeRoutes(routeOwnerFromPlan(plan), plan.routes).pipe(
       Effect.map((evidence) => evidence.observation),
       Effect.catchTag("ProxyError", () => Effect.succeed(undefined)),
     );
@@ -909,9 +917,8 @@ const makeScratchAppService = Effect.fnUntraced(function* (
     return {
       ...info,
       routes: observation.publications.map(({ route, authority }) => ({
-        ...authority,
         service: route.service,
-        url: routeUrl(route, authority.scheme, authority.port),
+        ...routeAddress(route, authority.scheme, authority.port),
       })),
     };
   });

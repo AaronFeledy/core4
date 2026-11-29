@@ -2,9 +2,10 @@ import { isGlobalScopedVolume, volumeClassFromLabels } from "@lando/container-ru
 import type { AbsolutePath, OwnedResourcesCleanupResult, ProviderId, VolumeInfo } from "@lando/sdk/schema";
 import { planAppIdentity } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import { clearAppDataIdentity } from "../planner/data-identity.ts";
 import { TeardownProvider } from "../providers/app-placement.ts";
+import { EngineRecords, unclassifiedRecordEvidence } from "../providers/engine-records.ts";
 import { runtimeOnline } from "../providers/runtime-observation.ts";
 
 export type DataIdentityClearEvidence = {
@@ -42,11 +43,20 @@ const remainingDataVolumesForRoot = Effect.fnUntraced(function* (root: AbsoluteP
   const registry = yield* RuntimeProviderRegistry;
   const names = new Set<string>();
 
+  const records = yield* Effect.serviceOption(EngineRecords);
   // Live observation across providers is preferred when the registry exposes it.
   if (registry.observeRuntime !== undefined) {
     const snapshots = yield* registry.observeRuntime;
     if (snapshots.length === 0) names.add("unobserved:providers");
     for (const snapshot of snapshots) {
+      const placement = Option.isSome(records)
+        ? yield* records.value.observe.pipe(
+            Effect.flatMap((observed) => observed.placement(snapshot.providerId, root)),
+            Effect.catch(() => Effect.succeed(unclassifiedRecordEvidence)),
+          )
+        : undefined;
+      if (placement !== undefined && (placement.kind !== "observed" || placement.foreign.length > 0))
+        names.add(`unobserved:${snapshot.providerId}`);
       // Lando inventories every volume before creating it, so a provider whose runtime cannot be
       // observed holds this folder's data only if its ownership inventory still lists the folder.
       if (!snapshot.runtimeObserved && (yield* unobservedProviderMayHoldData(snapshot.providerId, root)))

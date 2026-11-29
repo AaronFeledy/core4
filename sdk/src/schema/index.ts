@@ -111,6 +111,7 @@ export {
   PublishedEndpointInput,
 } from "./endpoint.ts";
 export * from "./endpoint-selection.ts";
+export * from "./engine-identity.ts";
 export { ToolingEnvironment } from "./environment-input.ts";
 export * from "./environment-value.ts";
 export * from "./event-plan.ts";
@@ -130,6 +131,9 @@ export {
   RouteHostname,
   RoutePathPrefix,
   certificateNameForHostname,
+  hostnameMatchesRoute,
+  isWildcardHostname,
+  routeHostnameMatchSource,
 } from "./hostname.ts";
 export * from "./image-reference.ts";
 export * from "./json-schema.ts";
@@ -168,6 +172,7 @@ export * from "./primitives.ts";
 export * from "./privilege.ts";
 export * from "./prompt.ts";
 export * from "./proxy.ts";
+export * from "./purge.ts";
 export * from "./recipe.ts";
 export * from "./recipe-decompose.ts";
 export * from "./recipe-identity.ts";
@@ -184,6 +189,8 @@ export * from "./resource-ownership.ts";
 export { RouteFilter, RouteFilterKind } from "./route-filter.ts";
 export * from "./schedule.ts";
 export * from "./service-connection.ts";
+export * from "./service-data-version.ts";
+export * from "./service-data-version-evidence.ts";
 export * from "./service-dependency.ts";
 export * from "./service-feature-validation.ts";
 export * from "./service-info.ts";
@@ -192,6 +199,7 @@ export * from "./service-mount.ts";
 export * from "./service-probe.ts";
 export * from "./service-probe-url.ts";
 export * from "./service-resolution.ts";
+export * from "./service-route.ts";
 export * from "./service-run-observation.ts";
 export * from "./service-shutdown.ts";
 export * from "./services/index.ts";

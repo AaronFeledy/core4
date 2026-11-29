@@ -1,4 +1,5 @@
 import { mapFailures } from "@lando/sdk/command-result";
+import { engineEndpointDisplay } from "@lando/sdk/engine-placement";
 import { ProviderId } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
 import { removeRuntimeContainer } from "./container-removal.ts";
@@ -37,7 +38,7 @@ export const preflightDataRootPurge = Effect.fn("DataRootPurge.preflight")(funct
   ctx: ProviderErrorContext,
   options: DataRootPurgeOptions,
 ) {
-  const endpoint = redactString(options.endpoint, redactorFor(ctx));
+  const endpoint = redactString(engineEndpointDisplay(options.endpoint), redactorFor(ctx));
   const ownership = yield* readDataRootAdoptionReceipts(ctx.providerId, options);
   const send = api.request;
   if (!send) return yield* missingApi(ctx, operation);

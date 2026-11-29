@@ -153,6 +153,7 @@ export const harness = (
       ...(options.ownership === undefined ? {} : { ownership: [options.ownership] }),
     },
     materialized: false,
+    explicit: false,
     paths: {
       root,
       distLandofile: AbsolutePath.make(`${root}/.lando.dist.yml`),

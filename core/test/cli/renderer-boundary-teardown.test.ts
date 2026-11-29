@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { createBufferedRendererIO } from "@lando/renderer/io";
+import { annotateFailureContext } from "@lando/sdk/command-result";
 import { CommandResultEnvelope, StreamFrame } from "@lando/sdk/schema";
 import { Renderer, StreamFrameSink } from "@lando/sdk/services";
-import { Effect, Layer, Option, Schema } from "effect";
+import { Cause, Effect, Layer, Option, Schema } from "effect";
 import { formatBugReport } from "../../src/cli/bug-report";
 import type { ResultFormat } from "../../src/cli/format-flags";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary";
@@ -36,6 +37,7 @@ const runWithFailingTeardown = async (
     readonly streaming?: boolean;
     readonly live?: boolean;
     readonly exitCode?: number;
+    readonly jqExpression?: string;
   },
 ): Promise<Run> => {
   const io = createBufferedRendererIO();
@@ -58,6 +60,7 @@ const runWithFailingTeardown = async (
     setExitCode: (code) => exitCodes.push(code),
     ...(options.streaming === true ? { streaming: StreamFrame } : {}),
     ...(options.live === true ? { streamingMode: "live" as const } : {}),
+    ...(options.jqExpression === undefined ? {} : { jqExpression: options.jqExpression }),
     ...(options.exitCode === undefined
       ? {}
       : { completion: () => ({ ok: false as const, exitCode: options.exitCode ?? 1 }) }),
@@ -88,14 +91,34 @@ describe("a failing runtime teardown", () => {
   });
 
   test("adds itself to a json command failure as one cleanup error", async () => {
-    const run = await runWithFailingTeardown(Effect.fail(commandFailure), { format: "json" });
+    const context = { restorePointIds: ["retained"], discardedRestorePointIds: ["discarded"] };
+    const run = await runWithFailingTeardown(
+      Effect.failCause(annotateFailureContext(Cause.fail(commandFailure), context)),
+      { format: "json" },
+    );
     const lines = run.stdout.trim().split("\n");
     expect(lines).toHaveLength(1);
     const envelope = decodeEnvelope(lines[0] ?? "");
     expect(envelope.error?._tag).toBe("CommandFailure");
+    expect(envelope.error?.context).toEqual(context);
     expect(envelope.error?.additionalErrors?.map((error) => [error._tag, error.role])).toEqual([
       ["LandoInternalError", "cleanup"],
     ]);
+    expect(run.exitCodes).toEqual([1]);
+  });
+
+  test("streaming jq selects the cleanup error in one terminal document after teardown", async () => {
+    const run = await runWithFailingTeardown(Effect.fail(commandFailure), {
+      format: "json",
+      streaming: true,
+      jqExpression: ".error.additionalErrors | map({code: ._tag, role, message})",
+    });
+
+    expect(run.stdoutAtTeardown).toEqual([""]);
+    expect(JSON.parse(run.stdout)).toEqual([
+      { code: "LandoInternalError", role: "cleanup", message: "teardown failed" },
+    ]);
+    expect(run.stderr).toBe("");
     expect(run.exitCodes).toEqual([1]);
   });
 

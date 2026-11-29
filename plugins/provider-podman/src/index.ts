@@ -18,9 +18,9 @@ import {
   hostProxyCapabilities,
   hostProxyContainerTargets,
 } from "@lando/container-runtime/capabilities";
-import { preflightDataRootPurge } from "@lando/container-runtime/data-root-purge";
 import { libpodPullDialect, libpodWaitDialect } from "@lando/container-runtime/dialect";
 import type { PodmanApiClient, ProviderErrorContext } from "@lando/container-runtime/engine-api";
+import { podmanEngineIdentity } from "@lando/container-runtime/engine-identity";
 import { validateHealthcheckExecution } from "@lando/container-runtime/healthcheck-attempt";
 import { buildContainerArtifact } from "@lando/container-runtime/image-build";
 import { makeEnsureImage } from "@lando/container-runtime/image-ensure";
@@ -41,6 +41,7 @@ import {
 } from "@lando/container-runtime/podman/bring-up";
 import { composeKnobsForDialect } from "@lando/container-runtime/podman/compose-knobs";
 import { getContainerDiedEvents as getRuntimeContainerDiedEvents } from "@lando/container-runtime/podman/container-events";
+import { crunExecAdvisory } from "@lando/container-runtime/podman/crun-exec-oom-score-adj";
 import {
   discoverLabeledContainers,
   mergeDiscoveredContainers,
@@ -61,6 +62,7 @@ import {
   providerHostInputs,
   rememberAppliedPlan,
 } from "@lando/container-runtime/provider-assembly";
+import { preflightRecordedPurge } from "@lando/container-runtime/purge-placement";
 import {
   redactDetails,
   redactString,
@@ -706,6 +708,7 @@ const assembleRuntimeProvider = (
         ? noConflict()
         : detectProviderLandoConflict(options.stateDir, socketPath);
 
+  const endpoint = socketPath.startsWith("/") ? `unix://${socketPath}` : socketPath;
   const gatedRuntime = podmanApi.info.pipe(
     Effect.flatMap((info) =>
       enforceServerVersionFloor(info).pipe(
@@ -726,6 +729,8 @@ const assembleRuntimeProvider = (
           });
           return {
             serverVersion,
+            crunAdvisory: crunExecAdvisory(info),
+            engineIdentity: podmanEngineIdentity(info, endpoint),
             capabilities: {
               ...capabilities,
               serviceHealth: podmanServiceHealth(info),
@@ -757,17 +762,25 @@ const assembleRuntimeProvider = (
   );
   return Effect.gen(function* () {
     yield* conflictCheck;
-    const { serverVersion, capabilities: resolvedCapabilities, logSourceBinding } = yield* gatedRuntime;
+    const {
+      serverVersion,
+      crunAdvisory,
+      capabilities: resolvedCapabilities,
+      logSourceBinding,
+      engineIdentity,
+    } = yield* gatedRuntime;
     const execHelper = {
       resolveContainerHelper: options.resolveContainerHelper,
       helperTarget: resolvedCapabilities.hostProxy?.containerTargets[0],
+      ...(crunAdvisory === undefined ? {} : { crunExecDenied: true }),
     };
     const agentBridge = yield* resolvePodmanAgentBridge({ ...options, platform });
     const planState = makeProviderPlanState({
       ctx: PODMAN_CTX,
       userDataRoot: options.userDataRoot,
       providerId: providerIdBranded,
-      endpointNamespace: socketPath.startsWith("/") ? `unix://${socketPath}` : socketPath,
+      endpointNamespace: endpoint,
+      ...(engineIdentity === undefined ? {} : { engineIdentity }),
       pullHelperImage: (ref) =>
         pullImage(podmanApi, ref, {
           ctx: PODMAN_CTX,
@@ -835,7 +848,9 @@ const assembleRuntimeProvider = (
       displayName: "Podman Runtime Provider (user-installed)",
       version: "0.0.0",
       platform,
-      runtimeIdentity: socketPath.startsWith("/") ? `unix://${socketPath}` : socketPath,
+      runtimeIdentity: endpoint,
+      ...(engineIdentity === undefined ? {} : { engineIdentity }),
+      ...(crunAdvisory === undefined ? {} : { advisories: [crunAdvisory] }),
       capabilities: {
         ...resolvedCapabilities,
         ...(agentBridge === undefined ? {} : { agentSocket: { delivery: "guest-bridge" } }),
@@ -1074,18 +1089,29 @@ export const plugin = definePlugin({
         purge: Effect.fn("Podman.preflightPurge")(function* (input) {
           const endpoint = resolvePodmanSocket(input);
           const unsupported = unsupportedSocket(input.platform, endpoint);
-          if (unsupported)
-            return {
-              kind: "skipped" as const,
-              endpoint: "Podman socket",
-              reason: "Unsupported socket transport",
-            };
           const ctx = podmanContextForEnv(input.env);
-          return yield* preflightDataRootPurge(makeRuntimePodmanApiClient(endpoint, ctx), ctx, {
-            ...input,
-            endpoint,
-            pluginId: PLUGIN_NAME,
-          });
+          const scope = { ...input, pluginId: PLUGIN_NAME };
+          if (unsupported)
+            return yield* preflightRecordedPurge(
+              ctx,
+              scope,
+              { list: listAppliedPlans, remove: removeAppliedPlan },
+              {
+                kind: "skipped" as const,
+                endpoint: "Podman socket",
+                reason: "Unsupported socket transport",
+              },
+            );
+          return yield* preflightRecordedPurge(
+            ctx,
+            scope,
+            { list: listAppliedPlans, remove: removeAppliedPlan },
+            {
+              api: makeRuntimePodmanApiClient(endpoint, ctx),
+              endpoint,
+              identify: podmanEngineIdentity,
+            },
+          );
         }),
         declaredCapabilities: (platform, arch) =>
           podmanCapabilitiesForPlatform(platform, hostProxyContainerTargets(arch)),
@@ -1094,7 +1120,8 @@ export const plugin = definePlugin({
         appliedStateInventory: (ctx) => listAppliedPlans(ctx.stateStore),
         readAppliedPlanStrict: (ctx, appId) => loadAppliedPlanStrict(ctx.stateStore, appId),
         make: Effect.fn("RuntimeProvider.make")(function* (ctx) {
-          const { paths, platform, resolveContainerHelper, sanitizeAppliedPlan } = yield* providerHostInputs;
+          const { paths, platform, resolveContainerHelper, sanitizeAppliedPlan, eventService } =
+            yield* providerHostInputs;
           return yield* makeRuntimeProvider({
             platform,
             stateDir: `${paths.roots.userDataRoot}/providers`,
@@ -1102,6 +1129,7 @@ export const plugin = definePlugin({
             resolveContainerHelper,
             sanitizeAppliedPlan,
             userDataRoot: paths.roots.userDataRoot,
+            ...(eventService === undefined ? {} : { eventService }),
           });
         }),
       },

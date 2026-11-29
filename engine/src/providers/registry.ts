@@ -51,6 +51,7 @@ import {
   resolveAppliedPlanEvidence,
   resolveTeardownEvidence,
 } from "./applied-state-resolution.ts";
+import { EngineRecords, makeEngineRecords } from "./engine-records.ts";
 import { hostProviderId } from "./host-provider.ts";
 import { makeProviderFactory } from "./make-provider.ts";
 import { makeAppliedStateProvider } from "./registry-evidence.ts";
@@ -76,8 +77,7 @@ export const makeRuntimeProviderRegistry = (
 ) => {
   const capabilityIndex = makePluginCapabilityIndex(modules);
 
-  return Layer.effect(
-    RuntimeProviderRegistry,
+  return Layer.unwrap(
     Effect.gen(function* () {
       const configService = yield* ConfigService;
       const captured = yield* Effect.serviceOption(GlobalConfigSources);
@@ -302,7 +302,7 @@ export const makeRuntimeProviderRegistry = (
         );
       });
 
-      return RuntimeProviderRegistry.of({
+      const registry = RuntimeProviderRegistry.of({
         appliedStateInventory: Effect.fn("RuntimeProviderRegistry.appliedStateInventory")(function* (
           providerId: ProviderId,
         ) {
@@ -399,6 +399,15 @@ export const makeRuntimeProviderRegistry = (
         resolveTeardownEvidence: resolveTeardown,
         observeRuntime: appliedStateProviders.pipe(Effect.flatMap(observeProviderRuntime)),
       });
+      // The records service shares this closure so one layer build evaluates each provider once.
+      const engineRecords = makeEngineRecords({
+        providers: appliedStateProviders,
+        observeProviders: appliedStateProviders.pipe(Effect.flatMap(observeProviderRuntime)),
+      });
+      return Layer.mergeAll(
+        Layer.succeed(RuntimeProviderRegistry, registry),
+        Layer.succeed(EngineRecords, engineRecords),
+      );
     }),
   );
 };

@@ -545,12 +545,19 @@ import { OwnedResourcesCleanupResult, ResourceOwnership } from "./resource-owner
 import { RouteFilter, RouteFilterKind } from "./route-filter.ts";
 import { CronExpression, ScheduleConfig, ScheduleJob, ScheduleJobName } from "./schedule.ts";
 import { ServiceConnection, ServiceState } from "./service-connection.ts";
+import {
+  ServiceDataVersion,
+  ServiceDataVersionFinding,
+  ServiceDataVersionRecord,
+  ServiceDataVersionRefusal,
+} from "./service-data-version.ts";
 import { ServiceDependencyCondition } from "./service-dependency.ts";
 import { ServiceFeatureValidationResult } from "./service-feature-validation.ts";
 import { ServiceContainerChange, ServiceInfo, ServiceInfoLogSource, StartedService } from "./service-info.ts";
 import { ServiceLauncherMarker, ServiceLaunchers } from "./service-launchers.ts";
 import { MountObservation, ObservedMount, ServiceInfoMount } from "./service-mount.ts";
 import { GeneratedCertificateEndpoint } from "./service-resolution.ts";
+import { ServiceRoute } from "./service-route.ts";
 import {
   BringDownOutcome,
   ContainerBringDownReceipt,
@@ -816,6 +823,10 @@ const basePublicSchemaRegistry = schemaRegistry({
   CertificatePlan,
   CertificateSpec,
   ListenerAuthority,
+  ServiceDataVersion,
+  ServiceDataVersionFinding,
+  ServiceDataVersionRecord,
+  ServiceDataVersionRefusal,
   CertificateMaterial,
   CertificatePairPreparation,
   PreparedCertificatePair,
@@ -1001,6 +1012,7 @@ const basePublicSchemaRegistry = schemaRegistry({
   LogicalEndpoint,
   GeneratedCertificateEndpoint,
   ServiceConnection,
+  ServiceRoute,
   ServiceState,
   ServiceLauncherMarker,
   ServiceLaunchers,
@@ -1326,6 +1338,7 @@ const PUBLIC_SCHEMA_DESCRIPTIONS = {
   GeneratedCertificateEndpoint:
     "Owned launcher HTTPS listener that can serve the service's generated certificate.",
   ServiceConnection: "Scoped service connection with explicit binding and activity evidence.",
+  ServiceRoute: "Router route reported for a service, with binding and activity evidence.",
   ServiceState: "Shared observed and supervised service lifecycle vocabulary.",
   ServiceLauncherMarker: "Colon-prefixed kebab-case launcher marker such as :local-bin or :node-install-run.",
   ServiceLaunchers:

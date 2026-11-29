@@ -24,6 +24,7 @@ import { DateTime, Effect, Option } from "effect";
 import { resolveGlobalPlacement } from "../global-app/placement.ts";
 import { readGlobalResolution } from "../global-app/resolution.ts";
 import { adoptPlanDataRoot } from "../lifecycle/volume-coordination.ts";
+import { requireOwningEngine } from "../providers/app-placement.ts";
 import { prepareProvider } from "../providers/prepared.ts";
 import { serviceInDataRoot } from "./data-root-scope.ts";
 import { composeGlobalRecordedPlan } from "./global-recorded-plan.ts";
@@ -44,6 +45,7 @@ export const prepareGlobalReplacement = Effect.fn("GlobalApp.prepareReplacement"
   const registry = yield* RuntimeProviderRegistry;
   yield* registry.readAppliedPlanStrict(desired);
   const { plan: placed } = yield* resolveGlobalPlacement();
+  yield* requireOwningEngine(selectedProvider, "global", [placed]);
   const renamed = placed !== undefined && landoNativeAppSlug(placed) !== landoNativeAppSlug(desired);
   const prior = renamed ? undefined : placed;
   if (
@@ -68,7 +70,9 @@ export const prepareGlobalReplacement = Effect.fn("GlobalApp.prepareReplacement"
       }),
     );
   const provider = yield* prepareProvider(selectedProvider);
-  return { prior, provider, replacement: renamed ? placed : undefined };
+  // `placed` is the whole record, not the observation-filtered view: an absent container must not
+  // hide a volume the record still names.
+  return { prior, provider, replacement: renamed ? placed : undefined, strictPlan: placed };
 });
 
 export const retireGlobalReplacement = Effect.fn("GlobalApp.retireReplacement")(function* (
@@ -132,7 +136,10 @@ export const reconcileGlobalSiblings = Effect.fn("GlobalApp.reconcileSiblings")(
     readonly close: (ids: ReadonlySet<string>) => Set<string>;
   },
 ) {
-  const { prior, provider, replacement } = yield* prepareGlobalReplacement(desired, selectedProvider);
+  const { prior, provider, replacement, strictPlan } = yield* prepareGlobalReplacement(
+    desired,
+    selectedProvider,
+  );
   const registry = yield* RuntimeProviderRegistry;
   const dataRoot = desired.identity?.dataRoot;
   const receipts =
@@ -292,6 +299,7 @@ export const reconcileGlobalSiblings = Effect.fn("GlobalApp.reconcileSiblings")(
     provider,
     replacement,
     recordedPlan,
+    strictPlan,
     disabledIds,
     retainedIds: [...retained].sort(),
     selectedIds: [...selected],

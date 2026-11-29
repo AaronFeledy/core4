@@ -10,7 +10,7 @@ import {
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { DateTime, Effect } from "effect";
-import { makeResourceOwnershipStore } from "../src/resource-ownership.ts";
+import { type ResourceInventory, makeResourceOwnershipStore } from "../src/resource-ownership.ts";
 
 const root = AbsolutePath.make("/apps/source");
 const providerId = ProviderId.make("test");
@@ -64,14 +64,16 @@ test("retiring a mixed inventory keeps the source member and deletes the file on
   await Effect.runPromise(store.prepare(source));
   await Effect.runPromise(store.prepare(scratch, source));
   const mixed = await Effect.runPromise(store.load(root));
-  const scratchMembers = mixed?.resources.filter((item) => item.appId === scratch.id) ?? [];
+  const membersOf = (inventory: ResourceInventory | undefined) =>
+    inventory?.groups.flatMap((group) => group.resources) ?? [];
+  const scratchMembers = membersOf(mixed).filter((item) => item.appId === scratch.id);
   expect(scratchMembers.length).toBeGreaterThan(0);
-  expect(mixed?.resources.some((item) => item.appId === source.id)).toBe(true);
+  expect(membersOf(mixed).some((item) => item.appId === source.id)).toBe(true);
   for (const resource of scratchMembers) await Effect.runPromise(store.retire(root, resource));
   const afterScratch = await Effect.runPromise(store.load(root));
-  expect(afterScratch?.resources.some((item) => item.appId === scratch.id)).toBe(false);
-  expect(afterScratch?.resources.some((item) => item.appId === source.id)).toBe(true);
-  for (const resource of afterScratch?.resources ?? []) await Effect.runPromise(store.retire(root, resource));
+  expect(membersOf(afterScratch).some((item) => item.appId === scratch.id)).toBe(false);
+  expect(membersOf(afterScratch).some((item) => item.appId === source.id)).toBe(true);
+  for (const resource of membersOf(afterScratch)) await Effect.runPromise(store.retire(root, resource));
   expect(await Effect.runPromise(store.load(root))).toBeUndefined();
 });
 
@@ -93,12 +95,13 @@ test("retiring the last member keeps a checked adoption batch, and a retire afte
       [],
     ),
   );
-  const members = (await Effect.runPromise(store.load(root)))?.resources ?? [];
+  const members =
+    (await Effect.runPromise(store.load(root)))?.groups.flatMap((group) => group.resources) ?? [];
   expect(members.length).toBeGreaterThan(0);
   for (const resource of members) await Effect.runPromise(store.retire(root, resource));
   const retained = await Effect.runPromise(store.load(root));
-  expect(retained?.resources).toEqual([]);
-  expect(retained?.adoptions).toEqual([
+  expect(retained?.groups.flatMap((group) => group.resources)).toEqual([]);
+  expect(retained?.groups.flatMap((group) => group.adoptions ?? [])).toEqual([
     { dataRoot: AbsolutePath.make("/data"), previousAppId: scratch.id, receipts: [] },
   ]);
 

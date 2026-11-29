@@ -1,13 +1,16 @@
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlan, CommandWarning } from "@lando/sdk/schema";
 import {
   EnvironmentValueResolver,
   type EnvironmentValueResolverSession,
+  EventService,
   StateStore,
 } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
+import { publishCommandWarnings, recordCommandWarningOnce } from "../landofile/command-warnings.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import { makeActivationCredentialWorker } from "./activation-credentials.ts";
 import { HostMountPoints, prepareHostMountPoints } from "./host-mount-points.ts";
+import { recreatedVolumeWarnings } from "./recreated-volumes.ts";
 import { type PreparedRouteUrls, lowerRouteUrls } from "./route-url-bindings.ts";
 import { recordRouteUrlEvidence } from "./route-url-evidence.ts";
 import { type PreparedCertificates, stampPreparedCertificates } from "./service-certificates.ts";
@@ -33,9 +36,27 @@ export interface ActivationApply<E, R> {
   readonly beforeApply?: Effect.Effect<void, E, R>;
   readonly environment?: EnvironmentValueResolverSession;
   readonly previousPlan?: AppPlan | undefined;
+  /**
+   * The unfiltered recorded plan a recreated data volume is judged against. Defaults to
+   * `previousPlan`, which credentials own; a caller holding a wider record passes it here.
+   */
+  readonly volumeBaseline?: AppPlan | undefined;
   /** Full desired mount intent when completion uses an observation/recording view. */
   readonly credentialPlan?: AppPlan;
 }
+
+// A host with no event channel still records warnings for machine output. A warning that cannot
+// be printed never fails the activation it describes.
+const reportWarnings = Effect.fnUntraced(function* (warnings: ReadonlyArray<CommandWarning>) {
+  if (warnings.length === 0) return;
+  const events = yield* Effect.serviceOption(EventService);
+  yield* Option.isSome(events)
+    ? publishCommandWarnings(warnings).pipe(
+        Effect.provideService(EventService, events.value),
+        Effect.catchTag("EventError", () => Effect.void),
+      )
+    : Effect.forEach(warnings, recordCommandWarningOnce);
+});
 
 export const applyActivation = Effect.fn("Activation.apply")(
   <E = never, R = never>(request: ActivationApply<E, R>) =>
@@ -43,6 +64,7 @@ export const applyActivation = Effect.fn("Activation.apply")(
       Effect.gen(function* () {
         const stamped = yield* stampPreparedCertificates(request.plan, request.certificates);
         const plan = yield* Effect.fromResult(lowerRouteUrls(stamped, request.routeUrls));
+        yield* reportWarnings(request.provider.advisories ?? []);
         const record = request.recordedPlan ?? (plan === stamped ? undefined : stamped);
         const recordedPlan =
           record === undefined ? undefined : recordRouteUrlEvidence(record, stamped, request.routeUrls);
@@ -85,6 +107,13 @@ export const applyActivation = Effect.fn("Activation.apply")(
             });
           }),
         });
+        const baseline = request.volumeBaseline ?? request.previousPlan;
+        const facts = applied.createdVolumes ?? [];
+        if (baseline !== undefined && facts.length > 0) {
+          yield* reportWarnings(
+            recreatedVolumeWarnings({ facts, baseline, engine: request.provider.engineIdentity }),
+          );
+        }
         const credentialChanges = yield* credentials?.finish(applied) ?? Effect.succeed([]);
         return { ...applied, ...(credentialChanges.length === 0 ? {} : { credentialChanges }) };
       }),

@@ -114,6 +114,7 @@ const stepFailure = (
       label: eventStepLabel(options.event, leaf.source, leaf.authoredIndex),
       index: leaf.authoredIndex,
       kind: leaf.kind,
+      source: leaf.source,
       ...(leaf.kind === "cmd" && leaf.service !== undefined ? { service: leaf.service } : {}),
       hostShell: leafTargetsHost(leaf),
     },
@@ -267,6 +268,7 @@ const runTask = Effect.fnUntraced(function* (
       {
         name: leaf.task,
         cwd: String(options.plan.root),
+        plan: options.plan,
         ...(options.signal === undefined ? {} : { signal: options.signal }),
       },
       String(options.plan.root),
