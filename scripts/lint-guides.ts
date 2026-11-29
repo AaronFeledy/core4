@@ -21,6 +21,7 @@ import {
   buildFixtureInventory,
   lintFixtures,
 } from "./guides/fixture-lint.ts";
+import { type FixtureSnippet, lintFixtureSnippets } from "./guides/fixture-snippet-lint.ts";
 import { lintInstallCoverage } from "./guides/install-lint.ts";
 import {
   type GuideLintDiagnostic,
@@ -56,7 +57,7 @@ const lintParsed = (
   sourcePath: string,
   root: Root,
   options: GuideLintContentOptions,
-): GuideLintResult & { readonly guide?: GuideScenarioAst } => {
+): GuideLintResult & { readonly guide?: GuideScenarioAst; readonly snippets?: readonly FixtureSnippet[] } => {
   try {
     const diagnostics: GuideLintDiagnostic[] = [];
     const yamlNode = root.children?.find((node) => node.type === "yaml") ?? root;
@@ -91,13 +92,14 @@ const lintParsed = (
       ...lintEditorial(sourcePath, root, frontmatter),
     );
     lintYamlFences(sourcePath, root, diagnostics);
-    diagnostics.push(...lintFixtures(sourcePath, root, { frontmatter, fixtures: options.fixtures ?? [] }));
+    const fixtureLint = lintFixtures(sourcePath, root, { frontmatter, fixtures: options.fixtures ?? [] });
+    diagnostics.push(...fixtureLint.diagnostics);
     if (diagnostics.length === 0) {
       const guide = parseGuideRoot(sourcePath, root);
       diagnostics.push(...lintE2eDestroyVolumes(guide));
-      return { diagnostics, guide };
+      return { diagnostics, guide, snippets: fixtureLint.snippets };
     }
-    return { diagnostics };
+    return Result.isSuccess(decoded) ? { diagnostics, snippets: fixtureLint.snippets } : { diagnostics };
   } catch (error) {
     return { diagnostics: [errorDiagnostic(sourcePath, error)] };
   }
@@ -195,6 +197,9 @@ export const lintGuides = async (
     });
     if (result.guide === undefined) unchecked.add(sourcePath);
     diagnostics.push(...result.diagnostics);
+    diagnostics.push(
+      ...(await lintFixtureSnippets(root, sourcePath, { snippets: result.snippets ?? [], fixtures })),
+    );
     await lintFixtureLandofiles(root, fixtures, diagnostics);
     if (result.guide !== undefined)
       diagnostics.push(...lintResolvedTranscripts(result.guide, resolveHostGuidePlatform()).diagnostics);
