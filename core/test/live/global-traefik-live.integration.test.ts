@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { runHealthcheckProbe } from "@lando/container-runtime/healthcheck-probe";
 import { containerHelperTestOptions } from "@lando/container-runtime/testing/exec-supervision";
 import { resolveLiveProviderSocket } from "@lando/core/testing";
-import { bringDown, bringUp, exec, inspect, makePodmanApiClient } from "@lando/provider-lando";
+import { bringDown, bringUp, exec, inspect, makePodmanApiClient, pullImage } from "@lando/provider-lando";
 import { TRAEFIK_DYNAMIC_CONFIG_DIR, TRAEFIK_IMAGE, globalServices } from "@lando/proxy-traefik";
 import {
   AbsolutePath,
@@ -286,6 +286,8 @@ describe("global Traefik routing — live integration", () => {
       await Effect.runPromise(Effect.result(bringDown(previousPlan, { api })));
 
       try {
+        // CI pre-pulls only the bundled image. This leftover pin is not on that list.
+        await Effect.runPromise(pullImage(api, PREVIOUS_TRAEFIK_IMAGE, { policy: "missing" }));
         const previousApplied = await Effect.runPromise(bringUp(previousPlan, { api, ...helperOptions }));
         expect(previousApplied.changed).toBe(true);
         await waitUntilReady(previousPlan, api, readiness, "traefik-recreate:previous");
