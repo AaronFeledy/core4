@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { Result } from "effect";
 import { parseTypedValue } from "../../src/config-write/value-parse";
+import { parseConfigValue } from "../../src/config-write/write-core";
 
 const parse = (raw: string) => parseTypedValue(raw, "yaml");
 
@@ -48,21 +49,24 @@ test("rejects non-finite decimal YAML numbers", () => {
   expect(Result.isFailure(result)).toBe(true);
 });
 
-test("rejects a non-finite number nested in a collection", () => {
-  // Given: a flow list whose entry parses to Infinity.
+test("rejects a non-finite number nested in a collection without naming it", () => {
+  // Given: a flow list whose entry parses to a non-finite number.
   // When
   const message = failureMessage("[1, .inf]");
   // Then
-  expect(message).toContain("Infinity is not a finite number");
+  expect(message).toBe("The value contains a number that is not finite, which a config file cannot store.");
 });
 
-test.each([["---\n[a]"], ["[a]\n---\n[b]"], ["[a]\n..."]])("rejects a document marker for %s", (raw) => {
-  // Given: a `---` or `...` line, which is always a YAML document marker.
-  // When
-  const message = failureMessage(raw);
-  // Then
-  expect(message).toContain("without `---` or `...` markers");
-});
+test.each([["---\n[a]"], ["[a]\n---\n[b]"], ["[a]\n..."], ["[a]\r---\r[b]"], ["\uFEFF---\n[a]"]])(
+  "rejects a document marker for %s",
+  (raw) => {
+    // Given: a `---` or `...` line, by CR or LF and after a byte-order mark, which is always a marker.
+    // When
+    const message = failureMessage(raw);
+    // Then
+    expect(message).toContain("without `---` or `...` markers");
+  },
+);
 
 test.each([
   ["{msg: don't panic, x: !reset}"],
@@ -98,14 +102,39 @@ test.each([
   expect(result).toEqual(Result.succeed(expected));
 });
 
-test("rejects malformed YAML with the parser detail", () => {
+test("keeps a private-use character a YAML escape produced", () => {
+  // Given: the sentinel the tag check substitutes must not collide with a decoded value.
+  const raw = '["\\uE000", "!"]';
+  // When
+  const result = parse(raw);
+  // Then
+  expect(result).toEqual(Result.succeed(["\uE000", "!"]));
+});
+
+test("rejects malformed YAML with a fixed message", () => {
   // Given
   const raw = "{a: 1";
   // When
   const message = failureMessage(raw);
   // Then
-  expect(message).toContain("is not valid YAML");
+  expect(message).toBe("The value is not valid YAML.");
 });
+
+test.each([["[s3cr3t-T0KEN, .inf]"], ["[s3cr3t-T0KEN, !reset]"], ["{s3cr3t-T0KEN: 1"]])(
+  "never echoes the value in a failure for %s",
+  (raw) => {
+    // Given: a value carrying a token that must not reach a message or a public error field.
+    const token = "s3cr3t-T0KEN";
+    const message = failureMessage(raw);
+    const error = parseConfigValue(raw, "yaml", "/tmp/.lando.yml");
+    // When
+    const publicFields = Result.isFailure(error) ? JSON.stringify(error.failure) : "";
+    // Then
+    expect(message).not.toContain(token);
+    expect(publicFields).not.toContain(token);
+    expect(Result.isFailure(error)).toBe(true);
+  },
+);
 
 test("reports a failure instead of throwing for input too deep to parse", () => {
   // Given: nesting past the parser's and the value walk's recursion limit.

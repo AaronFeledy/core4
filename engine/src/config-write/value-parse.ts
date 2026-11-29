@@ -26,22 +26,42 @@ const fail = (type: ValueType, raw: string, message: string): Result.Result<neve
 
 // A line starting with `---` or `...` followed by whitespace or the end of the
 // line is always a YAML document marker; it cannot appear inside any scalar.
+// YAML treats a lone CR as a line break, and a leading byte-order mark is not
+// content.
 const DOCUMENT_MARKER = /^(?:---|\.\.\.)(?:[ \t]|$)/;
 
-const hasDocumentMarker = (raw: string): boolean =>
-  raw.split(/\r?\n/).some((line) => DOCUMENT_MARKER.test(line));
+const hasDocumentMarker = (raw: string): boolean => {
+  const text = raw.startsWith("\uFEFF") ? raw.slice(1) : raw;
+  return text.split(/\r\n|\r|\n/).some((line) => DOCUMENT_MARKER.test(line));
+};
 
 const PRIVATE_USE_START = 0xe000;
 const PRIVATE_USE_END = 0xf8ff;
 
-/** A string `raw` does not contain, so substituting it for `!` cannot collide with text. */
-const tagSentinel = (raw: string): string => {
+/** Every string value and mapping key in a parsed document, joined so a substring test covers all of them. */
+const decodedText = (value: unknown): string => {
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) return value.map(decodedText).join("\0");
+  if (value === null || typeof value !== "object") return "";
+  return Object.entries(value)
+    .map(([key, entry]) => `${key}\0${decodedText(entry)}`)
+    .join("\0");
+};
+
+/**
+ * A string that neither the raw text nor any decoded string or key contains, so
+ * substituting it for `!` cannot collide with text, including text a YAML
+ * escape produced such as `"\uE000"`.
+ */
+const tagSentinel = (raw: string, parsed: unknown): string => {
+  const unavailable = `${raw}\0${decodedText(parsed)}`;
+  const absent = (candidate: string): boolean => !unavailable.includes(candidate);
   for (let code = PRIVATE_USE_START; code <= PRIVATE_USE_END; code += 1) {
     const candidate = String.fromCodePoint(code);
-    if (!raw.includes(candidate)) return candidate;
+    if (absent(candidate)) return candidate;
   }
   let candidate = String.fromCodePoint(PRIVATE_USE_START);
-  while (raw.includes(candidate)) candidate += String.fromCodePoint(PRIVATE_USE_START);
+  while (!absent(candidate)) candidate += String.fromCodePoint(PRIVATE_USE_START);
   return candidate;
 };
 
@@ -85,7 +105,7 @@ const yamlDataEqual = (left: unknown, right: unknown): boolean => {
  */
 const hasYamlTag = (raw: string, parsed: unknown): boolean => {
   if (!raw.includes("!")) return false;
-  const sentinel = tagSentinel(raw);
+  const sentinel = tagSentinel(raw, parsed);
   let substituted: unknown;
   try {
     substituted = Bun.YAML.parse(raw.replaceAll("!", sentinel));
@@ -102,7 +122,7 @@ const nonJsonProblem = (value: unknown): string | undefined => {
   if (typeof value === "number") {
     return Number.isFinite(value)
       ? undefined
-      : `${String(value)} is not a finite number, which a config file cannot store.`;
+      : "The value contains a number that is not finite, which a config file cannot store.";
   }
   if (Array.isArray(value)) {
     for (const entry of value) {
@@ -121,8 +141,6 @@ const nonJsonProblem = (value: unknown): string | undefined => {
   return `${typeof value} is not a value a config file can store.`;
 };
 
-const yamlDetail = (cause: SyntaxError): string => cause.message.replace(/^YAML Parse error: /, "");
-
 const parseYamlDocument = (raw: string): Result.Result<unknown, ValueParseFailure> => {
   if (hasDocumentMarker(raw)) {
     return fail("yaml", raw, "A config value is one YAML document without `---` or `...` markers.");
@@ -139,8 +157,7 @@ const parseYamlDocument = (raw: string): Result.Result<unknown, ValueParseFailur
     const problem = nonJsonProblem(value);
     return problem === undefined ? Result.succeed(value) : fail("yaml", raw, problem);
   } catch (cause) {
-    if (cause instanceof SyntaxError)
-      return fail("yaml", raw, `The value is not valid YAML: ${yamlDetail(cause)}`);
+    if (cause instanceof SyntaxError) return fail("yaml", raw, "The value is not valid YAML.");
     // Bun's parser and the data walk are recursive, so deeply nested input exhausts the stack.
     if (cause instanceof RangeError)
       return fail("yaml", raw, "The value is too deeply nested to store as config data.");
