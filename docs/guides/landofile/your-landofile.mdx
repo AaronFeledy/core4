@@ -310,6 +310,18 @@ lando app:config describe 'services.web.environment["x.dotted"]'
 
 The first line says what the key takes, for example `` `services.web.port` takes an integer from 1 to 65535. ``, followed by its description and any default. Describing a mapping such as `services.web` also lists its keys. When `set` rejects a value, its remediation names the same accepted type.
 
+### Set a list or a mapping
+
+A list or a mapping needs `--type yaml`. Write it as a YAML flow value and wrap the whole value in the shell's double quotes: a plain YAML scalar keeps `:`, `/`, and a leading `:` as written, and the value has no inner double quotes, so the same command works in bash, zsh, PowerShell, and `cmd.exe`.
+
+```sh
+lando app:config set services.web.command "[:node-install-run, dev]" --type yaml --format=json
+lando app:config set services.web.readiness "{kind: http, url: http://localhost:3000/api/hello, retries: 30}" --type yaml --format=json
+lando app:config get services.web.readiness --format=json
+```
+
+`--type yaml` parses one YAML 1.2 document and writes it back as block YAML. Inference without `--type` still reads your value as text first, so a field that accepts text keeps the text: the first command without `--type` would store the string `[:node-install-run, dev]`, not a list. [Write a structured value in any shell](../config/global-config.mdx#write-a-structured-value-in-any-shell) covers the quoting rules and the values Lando refuses.
+
 Before saving, Lando validates the candidate file on its own and the effective stack with the candidate in place of `.lando.yml`. A problem the file already had elsewhere doesn't stop you from repairing one key; a write is rejected if it introduces a problem or leaves the written key, or anything under it, invalid. Lando still has to read every layer, so an unreadable file or malformed YAML in another layer stops the command. `edit` opens the file in `$VISUAL` or `$EDITOR`, or the one you pass with `--editor`; it can repair malformed YAML and saves your buffer byte for byte, template directives included.
 
 ### Preview with `--dry-run`
@@ -447,6 +459,23 @@ lando info
       <Verify command="lando app:config set 'services.web.ports[x]' 1 --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\"services\\.web\\.ports\\[x\\]\"" } }} />
     </Step>
     <Step name="cleanup-selector-app">
+      <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="config-set-yaml-flow-values" render={false} reason="Regression coverage: --type yaml writes a flow list and mapping from one portable command">
+    <Step name="scaffold-flow-app">
+      <UseFixture name="selector-quoted-key" />
+    </Step>
+    <Step name="set-flow-values">
+      <Run command={`lando app:config set services.web.command "[:node-install-run, dev]" --type yaml --format=json`} />
+      <Run command={`lando app:config set services.web.readiness "{kind: http, url: http://localhost:3000/api/hello, retries: 30}" --type yaml --format=json`} />
+    </Step>
+    <Step name="read-flow-values">
+      <Verify command="lando app:config get services.web.command --format=json" expect={{ stdout: { regex: "\"value\":\\s*\\[\\s*\":node-install-run\",\\s*\"dev\"\\s*\\]" } }} />
+      <Verify command="lando app:config get services.web.readiness.url --format=json" expect={{ stdout: { regex: "\"value\":\\s*\"http://localhost:3000/api/hello\"" } }} />
+      <Verify command="lando app:config get services.web.readiness.retries --format=json" expect={{ stdout: { regex: "\"value\":\\s*30" } }} />
+    </Step>
+    <Step name="cleanup-flow-app">
       <Cleanup />
     </Step>
   </Scenario>

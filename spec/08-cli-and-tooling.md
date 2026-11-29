@@ -189,7 +189,7 @@ Installation config (§8.2.2), the app Landofile, and the global Landofile (§20
 |---|---|
 | default / `view` | Read `raw`, `merged`, or default `resolved`; supports `--path` and structured formats |
 | `get` | Read one key path |
-| `set` | Infer the value type by full-tree schema decoding, trying raw text first, then a non-string number, boolean, null, or JSON interpretation; `--type string\|number\|boolean\|json\|yaml` overrides inference |
+| `set` | Infer the value type by full-tree schema decoding, trying raw text first, then the non-string YAML document interpretation (one YAML 1.2 document: a number, boolean, null, or flow collection with plain scalars); `--type string\|number\|boolean\|json\|yaml` overrides inference |
 | `unset` | Remove a key |
 | `edit` | Open `$VISUAL`/`$EDITOR` for the canonical YAML source; `--dry-run` validates the returned buffer without writing |
 | `validate` | Validate merged Landofile (§7.8) |
@@ -197,6 +197,8 @@ Installation config (§8.2.2), the app Landofile, and the global Landofile (§20
 | `translate` | `--from`, `--to` default `lando4`, `--file`, `--detect`, `--list`, `--write` |
 | `explain` | Read-only recipe provenance; `--format json` |
 | `migrate` | Ordered migration proposals; `--yes`, `--dry-run`, `--format json` |
+
+A `--type yaml` value MUST be exactly one YAML 1.2 document, parsed by the same `Bun.YAML` parser the Landofile load decoders use, and the write stores its ordinary block YAML form. A value holding several documents, carrying a YAML tag (which the parser drops rather than applies), or holding a non-finite number MUST be refused with `LandofileWriteValidationError` before any candidate decode, naming the reason without echoing the value. `--type string`, `number`, `boolean`, and `json` keep their existing parses.
 
 Inspection exposes three stages without a second loader. Raw returns `{ source: "raw", layers: [{ layer, file, form, document }] }` in low-to-high order immediately after acquisition/render/parse or sandboxed TypeScript evaluation. It MUST NOT expand includes, evaluate load helpers, materialize expressions, or validate the effective schema. Merged returns `{ source: "merged", landofile }` after authored composition, including fragments, before recipe/env materialization, defaults, tooling assembly, or the final runtime decode. Resolved remains the default strict canonical `LandofileShape` with existing metadata. Final-schema-invalid documents remain inspectable through raw and merged; acquisition/composition failures still fail their respective stage. Source data uses recursive finite JSON values and the shared directive transport, including literal-envelope collision escaping.
 
