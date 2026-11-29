@@ -15,8 +15,10 @@ omitted. This page is generated from command metadata.
 
 Every command accepts `--format text`, `--format json`, and `--format yaml`.
 The equals forms, such as `--format=json`, work too. Text is the default.
-Commands offer `table` or `ndjson` only when they implement that format;
-check `lando <command> --help` for the formats that command supports.
+Commands that stream output, such as `lando exec` and `lando logs`, also accept
+`--format ndjson`: the same newline-delimited frames `--format json` emits.
+`lando doctor` accepts it for its per-check report. List commands accept
+`--format table`. Check `lando <command> --help` for the formats a command supports.
 
 These flags always work before the command name: `lando --format=json info`.
 Put them there for a command that hands the rest of the line to another
@@ -28,12 +30,13 @@ Use `--format=json` or `-j` to run a command and read its result as JSON.
 Bare `--json` instead lists selectable result keys without running the command
 body. Use `--json=key` to run the command and select a key inside `result`.
 Replace `key` with a name from that list. `--jq` applies a jq expression to the
-redacted result and prints the expression's output, not the original envelope.
+redacted result envelope and prints only the expression's output.
 
 Non-streaming JSON results use a `CommandResultEnvelope`: `ok: true` carries
 the typed `result`; `ok: false` carries the tagged `error`. The command's exit
 code is preserved. Streaming commands emit JSON frames and finish with a
-result frame instead of emitting one standalone envelope.
+result frame. With `--jq` or `--json=key`, they skip the event and data frames
+and write only the jq output or projected envelope.
 
 YAML normally emits the same result envelope as one document, including for
 streaming commands. Commands that export a product document, such as the
@@ -301,14 +304,19 @@ Open a resolved app URL in the host browser.
 
 Aliases: `lando open`
 
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `hostname` | Open this hostname through the route of this app that serves it, exact or wildcard. |
+
 Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--all` | Open every resolved route. |
+| `--all` | Open all eligible exact routes, or all eligible HTTP(S) publications if no route qualifies. |
 | `--print` | Print the resolved URL(s) instead of opening a browser. |
 | `--qr` | Print the resolved URL(s) and a QR instead of opening a browser. |
-| `--route` | Select an exact route hostname to open. |
 | `--service, -s` | Scope resolution to a single service's routes. |
 
 ## `lando app:pull`
@@ -367,6 +375,7 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
+| `--no-snapshot` | Skip restore points before in-place database upgrades. |
 | `--service, -s` | Rebuild a specific planned service and its prerequisites (repeatable). |
 | `--yes, -y` | Skip the confirmation prompt. |
 
@@ -473,6 +482,7 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
+| `--no-snapshot` | Skip restore points before in-place database upgrades. |
 | `--service, -s` | Restart a specific planned service without pulling in dependencies (repeatable). |
 
 ## `lando app:share`
@@ -569,6 +579,7 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
+| `--no-snapshot` | Skip restore points before in-place database upgrades. |
 | `--service, -s` | Service to start, with its prerequisites (repeatable). |
 
 ## `lando app:stop`
@@ -673,7 +684,7 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `id` | Scratch app id. |
+| `id` | Scratch app id or the --name it was started with. |
 
 Flags:
 
@@ -705,7 +716,7 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `id` | Scratch app id. |
+| `id` | Scratch app id or the --name it was started with. |
 
 ## `lando apps:scratch:list`
 
@@ -723,7 +734,7 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `id` | Scratch app id. |
+| `id` | Scratch app id or the --name it was started with. |
 
 Flags:
 
@@ -770,7 +781,7 @@ Flags:
 | `--answers` | Path to a JSON answers file. |
 | `--detach` | Return after acquiring the scratch app. |
 | `--exclude` | Exclude a path pattern from a fully isolated fork (repeatable). |
-| `--fork` | Use the current app as the scratch source. |
+| `--fork` | Fork an existing app. |
 | `--from` | Recipe reference to materialize as a scratch app. |
 | `--hostname` | Keep this exact planned route hostname unchanged (repeatable). |
 | `--interactive` | Force interactive prompting even when stdin or stderr is not a terminal. |
@@ -780,15 +791,16 @@ Flags:
 | `--name` | Base name for the generated scratch id. |
 | `--no-hostname-suffix` | Keep every planned route hostname unchanged. |
 | `--no-interactive` | Never prompt; recipe prompts must be satisfied by defaults or --answer. |
-| `--no-local-overrides` | Remove local and user Landofile overrides from a fully isolated fork. |
+| `--no-local-overrides` | Ignore local and user Landofile layers when forking an app. |
 | `--option` | Alias for --answer in key=value form (repeatable). |
 | `--run-post-init` | Run recipe post-init hooks after materialization. |
 | `--share-global-storage` | Join the shared cross-app network and expose the global app's storage scope. |
+| `--source` | Directory to discover the app to fork from. Requires --fork; defaults to the current directory. |
 | `--yes, -y` | Accept every recipe prompt's default without asking. |
 
 ## `lando apps:scratch:stop`
 
-Stop a scratch Lando app.
+Stop and destroy a scratch Lando app.
 
 Aliases: `lando scratch:stop`
 
@@ -796,7 +808,7 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `id` | Scratch app id. |
+| `id` | Scratch app id or the --name it was started with. |
 
 Flags:
 
@@ -893,6 +905,7 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
+| `--any-series` | Allow an unverified or different database series. Ownership and volume checks still apply. |
 | `--service` | Target database service. |
 | `--yes, -y` | Skip confirmation prompts. |
 
@@ -961,7 +974,7 @@ Flags:
 | `--from-path` | Explicit canonical source app root. |
 | `--keep-latest` | Number of newest snapshots to retain in the selected bucket. |
 | `--preview` | Show deletions without removing snapshots. |
-| `--recovery` | Select automatic recovery snapshots instead of manual ones. |
+| `--recovery` | Select recovery snapshots, including upgrade restore points, instead of manual snapshots. |
 | `--service` | Database service to prune. |
 | `--yes, -y` | Confirm snapshot deletion. |
 
@@ -1012,7 +1025,7 @@ Flags:
 | `--fix` | Re-run the setup step of each degraded subsystem whose recovery is safe to automate. |
 | `--limit` | Return at most this many checks (1 to 1000). |
 | `--provider` | Report what would be selected if `--provider=…` were used (e.g. lando, docker, podman). |
-| `--section` | Run only the selected diagnostic sections (repeatable); always report global config. (one of `global-config`, `provider`, `app-listeners`, `database-credentials`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `mcp`, `accelerated-starts`, `state-compatibility`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, `filesystem-watch`, `debugger-host`, `app-version-constraints`, `deprecations`, `app-config`) |
+| `--section` | Run only the selected diagnostic sections (repeatable); always report global config. (one of `global-config`, `provider`, `app-listeners`, `database-credentials`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `mcp`, `accelerated-starts`, `lando-roots`, `state-compatibility`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, `filesystem-watch`, `debugger-host`, `app-version-constraints`, `deprecations`, `app-config`) |
 | `--status` | Include checks with this status (repeatable). (one of `pass`, `warn`, `fail`) |
 
 ## `lando meta:events:follow`
@@ -1452,6 +1465,8 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
+| `--dry-run` | Show the host changes setup would make and the administrator access it would need, without changing anything. |
+| `--enable-linger` | Approve enabling systemd lingering when no systemd user manager runs for you; setup cannot finish without it when your session has no runtime directory. It stays enabled across logout and reboot; --yes does not approve it. |
 | `--no-interactive` | Do not prompt; fail or use documented non-interactive setup defaults. |
 | `--provider` | Choose a provider (e.g. lando, docker, podman). Overrides Landofile/env/config selection. |
 | `--runtime-bundle-sha256` | Pinned SHA-256 paired with --runtime-bundle-url for verifying a local bundle. |
@@ -1514,8 +1529,10 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--dry-run` | Print the uninstall plan without changing the system. |
+| `--forget-engine` | With --purge, record this engine as gone: drop Lando's records of its resources without removing anything there (repeatable; ids come from --dry-run). |
 | `--keep-data` | Remove the managed CLI while preserving app data, the managed VM, and runtime tools. |
 | `--purge` | Remove Lando-owned apps, the managed VM, runtime tools, and data roots after confirmation. |
+| `--undo` | With --purge, also undo this recorded host change, such as provider-lando:enable-linger (repeatable; `all` for every one). |
 | `--yes, -y` | Confirm destructive uninstall execution after reviewing the plan. |
 
 ## `lando meta:update`

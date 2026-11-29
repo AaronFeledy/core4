@@ -1,4 +1,5 @@
 import type { GuidePlatform } from "../../sdk/src/docs/guide-frontmatter.ts";
+import { scenarioDisposition } from "./disposition.ts";
 import type { GuideScenarioAst, GuideScenarioNode, GuideVariant } from "./model.ts";
 import { resolveScenario } from "./resolve.ts";
 import {
@@ -15,11 +16,11 @@ export const renderScenarioTest = (
   hostPlatform: GuidePlatform,
 ): string => {
   const resolved = resolveScenario(guide, scenario, requestedVariant);
+  const disposition = scenarioDisposition(guide, scenario, requestedVariant, hostPlatform);
   const variant = resolved.variant;
-  const scenarioLayer = scenario.layer ?? guide.frontmatter.defaultLayer ?? "scenario";
   const timeout = scenario.timeout ?? guide.frontmatter.timeout;
   const usesLibraryRuntime = resolved.runMode === "library";
-  const usesE2eRuntime = scenarioLayer === "e2e";
+  const usesE2eRuntime = disposition.layer === "e2e";
   const variableSetup = renderVariableSetup(resolved.variables);
   const finalizers = resolved.steps.map((step, index) =>
     renderCleanupFinalizer(step, guide.sourcePath, index),
@@ -50,17 +51,9 @@ export const renderScenarioTest = (
     variant === undefined
       ? "// @variant:"
       : `// @variant: ${variant.pairs.map((pair) => `${pair.axis}=${pair.value}`).join(" ")}`;
-  const effectiveTags = [
-    ...new Set([...(variant?.tags ?? guide.frontmatter.tags ?? []), ...(scenario.tags ?? [])]),
-  ];
+  const effectiveTags = disposition.tags;
   const effectivePlatforms = resolved.platforms;
-  const hostPlatforms = hostPlatform === "wsl" ? ["wsl", "linux"] : [hostPlatform];
-  const platformSkip =
-    effectivePlatforms !== undefined &&
-    effectivePlatforms.length > 0 &&
-    !hostPlatforms.some((p) => effectivePlatforms.some((allowed) => allowed === p))
-      ? `skipped on ${hostPlatform}: requires platform [${effectivePlatforms.join(",")}]`
-      : undefined;
+  const platformSkip = disposition.platformSkip;
   const annotationLines = [
     ...(effectiveTags.length === 0 ? [] : [`// @tags: ${effectiveTags.join(",")}`]),
     ...(usesE2eRuntime ? ["// @layer: e2e"] : []),
@@ -70,12 +63,12 @@ export const renderScenarioTest = (
   ];
   const variantAnnotations = annotationLines.length === 0 ? "" : `\n${annotationLines.join("\n")}`;
   const skips =
-    variant?.skip === undefined && !resolved.skipOnly
-      ? resolved.skips
+    disposition.variantSkip === undefined && disposition.authoredSkip === undefined
+      ? disposition.stepSkips
           .map((skip) => `// @skip: ${skip.reason}\ntest.skip(${JSON.stringify(skip.stepName)}, () => {});`)
           .join("\n")
       : "";
-  const forcedSkip = variant?.skip !== undefined || platformSkip !== undefined || resolved.skipOnly;
+  const forcedSkip = disposition.skip !== undefined;
   const label =
     variant === undefined || variant.pairs.length === 0
       ? ""
@@ -133,6 +126,11 @@ const decodeMachineFailure = Schema.decodeUnknownResult(Schema.fromJsonString(Sc
   errors: Schema.optionalKey(Schema.Array(machineError)),
   code: Schema.optionalKey(Schema.String),
 })));
+// A streaming command's machine output is a frame sequence that ends in one result frame.
+const decodeResultFrame = Schema.decodeUnknownResult(Schema.fromJsonString(Schema.Struct({
+  _tag: Schema.Literal("result"),
+  envelope: Schema.Struct({ error: Schema.optionalKey(machineError) }),
+})));
 const errorTagFromRun = (run: ScenarioRunResult | undefined): string | undefined => {
   if (run === undefined || run.exitCode === 0) return undefined;
   if (run._tag !== undefined) return run._tag;
@@ -142,6 +140,9 @@ const errorTagFromRun = (run: ScenarioRunResult | undefined): string | undefined
       const tag = decoded.success.error?._tag ?? decoded.success.errors?.[0]?.code ?? decoded.success.code;
       if (tag !== undefined) return tag;
     }
+    const frame = decodeResultFrame(output.trimEnd().split("\\n").at(-1) ?? "");
+    if (Result.isSuccess(frame) && frame.success.envelope.error?._tag !== undefined)
+      return frame.success.envelope.error._tag;
   }
   return /^code:[ \\t]*([A-Za-z0-9_]+)[ \\t]*$/m.exec(run.stderr)?.[1];
 };
@@ -210,7 +211,7 @@ ${
   try {
 `
 }  const exit = await Effect.runPromiseExit(
-    ${contextRunner}({ guideId: ${JSON.stringify(guide.frontmatter.id)}, scenarioId: ${JSON.stringify(scenario.id)}, render: ${scenario.render} }, (context) =>
+    ${contextRunner}({ guideId: ${JSON.stringify(guide.frontmatter.id)}, scenarioId: ${JSON.stringify(scenario.id)}, render: ${scenario.render}${scenario.faults === undefined ? "" : `, faults: ${JSON.stringify(scenario.faults)}`} }, (context) =>
       Effect.gen(function* () {
         let lastRun: ScenarioRunResult | undefined;
         // <Verify event> asserts on what the most recent CLI invocation published.

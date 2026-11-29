@@ -14,7 +14,12 @@ import {
   ServiceName,
   appIdentityKey,
 } from "@lando/sdk/schema";
-import type { ProviderRuntimeSnapshot, ServiceRuntimeInfo } from "@lando/sdk/services";
+import type {
+  BringDownOptions,
+  ContainerDisposition,
+  ProviderRuntimeSnapshot,
+  ServiceRuntimeInfo,
+} from "@lando/sdk/services";
 import {
   AppPlanner,
   ConfigService,
@@ -30,6 +35,7 @@ import { pendingStartBucketSpec } from "../../src/operations/accelerated-start-r
 import { PoweroffStopError, poweroff } from "../../src/operations/poweroff.ts";
 import { HostMaintenanceRegistry } from "../../src/runtime/host-maintenance.ts";
 import { globalPlanAt, globalTeardownHarness } from "../../src/testing/global-teardown.ts";
+import { seedScratchPlan, withDestroyFixture } from "../scratch-app/destroy-fixture.ts";
 import { layerTransactionGuard } from "../services/landofile-layer.ts";
 import { emptySnapshotsLayer } from "./data-mover-support.ts";
 
@@ -142,6 +148,7 @@ const makeHarness = async (input: {
   const provider = {
     ...TestRuntimeProvider,
     id: "lando",
+    engineIdentity: { endpoint: "unix:///current.sock", fingerprint: "current" },
     appliedPlans: Effect.succeed(snapshot.appliedPlans),
     getStatus: input.statusFailure
       ? Effect.fail(
@@ -155,17 +162,36 @@ const makeHarness = async (input: {
       : Effect.succeed({ state: input.idle === true ? ("idle" as const) : ("running" as const) }),
     list: () => Effect.succeed(globalServices),
     listVolumes: () => Effect.succeed([]),
-    removeObservedService: (service: ServiceRuntimeInfo) =>
+    bringDownObserved: (service: ServiceRuntimeInfo, containers: ContainerDisposition) =>
       Effect.sync(() => {
-        calls.push(`remove:${service.appRoot}`);
-        return { kind: "removed" as const };
+        calls.push(`${containers}:${service.appRoot}`);
+        return { service: service.service, action: containers === "stop" ? "stopped" : "removed" } as const;
       }),
-    destroy: (target: { readonly app: string; readonly plan?: AppPlan }) =>
+    bringDown: (target: { readonly app: string; readonly plan?: AppPlan }, options: BringDownOptions) =>
       Effect.gen(function* () {
-        calls.push(`destroy:${target.plan?.root ?? "global"}`);
+        const stop = options.containers === "stop";
+        calls.push(`${stop ? "stop" : "destroy"}:${target.plan?.root ?? "global"}`);
         const failure = target.plan === undefined ? undefined : failures.get(String(target.plan.root));
         if (failure !== undefined) return yield* Effect.fail(failure);
-        return { kind: "destroyed" as const, volumesRemoved: { data: 0, cache: 0 } };
+        if (!stop) return { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } };
+        // Stop answers for the app's observed containers, as a real provider does.
+        const observed = services.filter(
+          (service) => service.appRoot === target.plan?.root && service.app === target.app,
+        );
+        return {
+          kind: "stopped" as const,
+          containers:
+            observed.length > 0
+              ? observed.map((service) => ({
+                  service: service.service,
+                  ...(service.containerId === undefined ? {} : { containerId: service.containerId }),
+                  action: service.status === "exited" ? ("already-stopped" as const) : ("stopped" as const),
+                }))
+              : Object.values(target.plan?.services ?? {}).map((service) => ({
+                  service: service.name,
+                  action: "stopped" as const,
+                })),
+        };
       }),
   };
   const registry = makeTestRuntimeProviderRegistry({
@@ -281,6 +307,63 @@ const withRoots = async <A>(
 };
 
 describe("poweroff operation", () => {
+  test.each(["user", "global"] as const)(
+    "skips a %s app on another engine without blocking shutdown",
+    async (kind) => {
+      await withRoots(async ({ a, b, quiet }) => {
+        const other = { engineIdentity: { endpoint: "tcp://secret@old.example:2375", fingerprint: "old" } };
+        const user = { ...planAt(a, "first"), ...(kind === "user" ? other : {}) };
+        const global = { ...globalPlanAt(AbsolutePath.make(quiet)), ...(kind === "global" ? other : {}) };
+        const harness = await makeHarness({
+          roots: [
+            { root: a, plan: user, status: "running" },
+            { root: b, plan: planAt(b, "second"), status: "running" },
+          ],
+          globalPlans: [global],
+        });
+        const result = await Effect.runPromise(poweroff().pipe(Effect.provide(harness.layer)));
+        const skipped = result.apps.filter((app) => app.outcome === "skipped");
+        expect(skipped).toMatchObject([{ kind, appRoot: kind === "user" ? a : quiet, providerId }]);
+        const reason = skipped[0]?.reason;
+        expect(reason).toContain("tcp://old.example:2375");
+        expect(reason).toContain("unix:///current.sock");
+        expect(reason).not.toContain("secret");
+        expect(reason).toContain(`lando ${kind === "global" ? "global:" : ""}destroy --provider=lando --yes`);
+        expect(harness.calls).not.toContain(`stop:${kind === "user" ? a : quiet}`);
+        expect(harness.calls).toContain(`stop:${b}`);
+        if (kind === "user")
+          expect(result.apps.find((app) => app.kind === "global")?.outcome).toBe("stopped");
+        expect(harness.calls.at(-1)).toBe("runtime");
+        expect(result.runtimeServiceStopped).toBe(true);
+      });
+    },
+  );
+  test("skips a scratch on another engine and destroys the next scratch", () =>
+    withDestroyFixture({ appliedPlan: "other-engine" }, async (f) => {
+      const id = AppId.make("scratch-next-654321");
+      const instanceRoot = join(dirname(f.instanceRoot), id);
+      const root = AbsolutePath.make(join(instanceRoot, "root"));
+      await mkdir(root, { recursive: true });
+      await seedScratchPlan(instanceRoot, { ...f.plan, id, root });
+      f.entries.set(id, { ...f.entry, id, rootPath: root });
+      const harness = await makeHarness({ roots: [] });
+      const result = await Effect.runPromise(
+        Effect.flatMap(ScratchAppService, (scratch) =>
+          poweroff({ keepGlobal: true }).pipe(
+            Effect.provideService(ScratchAppService, scratch),
+            Effect.provide(harness.layer),
+          ),
+        ).pipe(Effect.provide(f.layer)),
+      );
+      expect(result.apps.filter((app) => app.kind === "scratch")).toMatchObject([
+        { appId: f.id, outcome: "skipped", reason: expect.stringContaining("tcp://old.example:2375") },
+        { appId: id, outcome: "destroyed" },
+      ]);
+      // Nothing was kept running here, so it does not hold the managed runtime up.
+      expect(result.keptScratchApps).toBe(0);
+      expect([...f.entries.keys()]).toEqual([f.id]);
+      expect(f.receipt()?.id).toBe(f.id);
+    }));
   test.each(["unreadable", "missing"] as const)(
     "stops labeled apps with an %s ownership inventory",
     async (state) => {
@@ -321,9 +404,9 @@ describe("poweroff operation", () => {
         } else {
           expect(Result.isSuccess(result)).toBe(true);
         }
-        expect(
-          harness.calls.filter((call) => call.startsWith("destroy:") && call !== "destroy:global"),
-        ).toEqual([`destroy:${a}`]);
+        expect(harness.calls.filter((call) => call.startsWith("stop:") && call !== "stop:global")).toEqual([
+          `stop:${a}`,
+        ]);
       });
     },
   );
@@ -340,8 +423,8 @@ describe("poweroff operation", () => {
       const users = result.apps.filter((app) => app.kind === "user");
       expect(users.map((app) => app.appRoot).sort()).toEqual([a, b].sort());
       expect(users.every((app) => app.outcome === "stopped")).toBe(true);
-      expect(harness.calls.filter((call) => call.startsWith("destroy:"))).toHaveLength(2);
-      expect(harness.calls).not.toContain(`destroy:${quiet}`);
+      expect(harness.calls.filter((call) => call.startsWith("stop:"))).toHaveLength(2);
+      expect(harness.calls).not.toContain(`stop:${quiet}`);
     });
   });
 
@@ -353,8 +436,8 @@ describe("poweroff operation", () => {
       });
       const result = await Effect.runPromise(poweroff().pipe(Effect.provide(harness.layer)));
       expect(result.apps.filter((app) => app.kind === "user").map((app) => app.appId)).toEqual(["twin"]);
-      expect(harness.calls).not.toContain(`destroy:${quiet}`);
-      expect(harness.calls.filter((call) => call.startsWith("destroy:"))).toEqual([`destroy:${a}`]);
+      expect(harness.calls).not.toContain(`stop:${quiet}`);
+      expect(harness.calls.filter((call) => call.startsWith("stop:"))).toEqual([`stop:${a}`]);
     });
   });
 

@@ -192,14 +192,14 @@ const runSelectedStop = (
         options.onList?.();
         return rows;
       }),
-    removeObservedService: (observed) =>
+    bringDownObserved: (observed) =>
       Effect.sync(() => {
         const current = containers.get(String(observed.service));
         if (observed.containerId === undefined || current?.containerId !== observed.containerId)
-          return { kind: "absent" as const };
+          return { service: observed.service, action: "absent" as const };
         containers.delete(String(observed.service));
         removed.push(String(observed.service));
-        return { kind: "removed" as const };
+        return { service: observed.service, action: "removed" as const };
       }),
   };
   const harness = makeHarness({
@@ -727,7 +727,12 @@ describe("selected app stop", () => {
 
   test("does not report or warn about a paused sibling as still running", async () => {
     const plannedApp = twoServicePlan();
-    const { health: _health, exitCode: _exitCode, ...webRuntime } = runtimeFor(plannedApp, web.name);
+    const {
+      health: _health,
+      healthCheckedAt: _healthCheckedAt,
+      exitCode: _exitCode,
+      ...webRuntime
+    } = runtimeFor(plannedApp, web.name);
     const containers = new Map<string, ServiceRuntimeInfo>([
       ["web", { ...webRuntime, status: "paused" }],
       ["redis", runtimeFor(plannedApp, redis.name)],

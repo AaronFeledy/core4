@@ -13,14 +13,19 @@ import {
   appIdentityKey,
   landoSharedCrossAppNetworkName,
 } from "@lando/sdk/schema";
+import { assertDestroyCommandsPairProviders } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect } from "effect";
+import { makeAppliedPlanStore } from "../src/applied-state.ts";
 import { type DataRootPurgeOptions, preflightDataRootPurge } from "../src/data-root-purge.ts";
 import type { EngineHttpApi, EngineHttpResponse } from "../src/engine-api.ts";
+import { dockerEngineIdentity } from "../src/engine-identity.ts";
 import { BUILT_ARTIFACT_STORE_LABEL } from "../src/image-build.ts";
 import { volumeSelectorValue } from "../src/podman/volume-prune.ts";
+import { preflightRecordedPurge } from "../src/purge-placement.ts";
 import { makeResourceOwnershipStore } from "../src/resource-ownership.ts";
+import { plan } from "./fixtures/environment-values.ts";
 
 const dataRoot = "/installation/a";
 const appRoot = "/project/web";
@@ -216,6 +221,91 @@ const withInventory = async (run: (opts: typeof options, pluginRoot: string) => 
   }
 };
 
+test("purge needs the recorded daemon, including when a different socket aliases it", () =>
+  withInventory(async (opts, pluginRoot) => {
+    const access = { enforce: async () => undefined, verify: async () => undefined };
+    const state = makePluginStateStore(
+      makeStateStore({ privateFileAccess: access }),
+      AbsolutePath.make(pluginRoot),
+      access,
+    );
+    const store = makeAppliedPlanStore({ providerId: "docker", layout: "per-app" });
+    const recorded = dockerEngineIdentity({ ID: "A" }, "unix:///recorded.sock");
+    if (!recorded) throw new Error("Expected a Docker identity");
+    const applied = { ...plan, engineIdentity: recorded };
+    await Effect.runPromise(store.persistAppliedPlan(state, applied));
+    const { api, actions } = fixture();
+    let daemon = "B";
+    const prepare = preflightRecordedPurge(
+      ctx,
+      opts,
+      { list: store.listAppliedPlans, remove: store.removeAppliedPlan },
+      {
+        api: { ...api, info: Effect.sync(() => ({ ID: daemon })) },
+        endpoint: "tcp://proxy:2375",
+        identify: dockerEngineIdentity,
+      },
+    );
+    // Another daemon answering at the same address leaves the recorded engine unverifiable.
+    const wrong = await Effect.runPromise(prepare);
+    if (wrong.kind !== "reachable") throw new Error("Expected a reachable proxy");
+    expect(wrong.unverifiedClaims?.map((claim) => claim.endpoint)).toEqual(["unix:///recorded.sock"]);
+    const skipped = await Effect.runPromise(
+      preflightRecordedPurge(
+        ctx,
+        opts,
+        { list: store.listAppliedPlans, remove: store.removeAppliedPlan },
+        {
+          kind: "skipped",
+          endpoint: "Docker context",
+          reason: "Unsupported transport",
+        },
+      ),
+    );
+    expect(skipped.unverifiedClaims?.map((claim) => claim.endpoint)).toEqual(["unix:///recorded.sock"]);
+    daemon = "A";
+    const found = await Effect.runPromise(prepare);
+    if (found.kind !== "reachable") throw new Error("Expected alias to reach the recorded daemon");
+    daemon = "B";
+    const blocked = await Effect.runPromise(found.sweep());
+    expect(blocked.retained).toHaveLength(1);
+    const refusal = blocked.retained[0] ?? "";
+    expect(refusal).toContain("unix:///recorded.sock");
+    // One sentence per engine, and a waiver command that can actually run.
+    expect(refusal).toContain("Purge cannot verify 1 recorded docker engine:");
+    expect(refusal).toContain("lando uninstall --purge --yes --forget-engine");
+    expect(refusal).not.toContain("..");
+    expect(refusal).not.toContain("  ");
+    expect(actions).toEqual([]);
+    expect((await Effect.runPromise(store.loadAppliedPlanStrict(state, plan.id)))?.engineIdentity).toEqual(
+      recorded,
+    );
+    const replacement = await Effect.runPromise(
+      preflightRecordedPurge(
+        ctx,
+        opts,
+        { list: store.listAppliedPlans, remove: store.removeAppliedPlan },
+        {
+          api: { ...api, info: Effect.succeed({ ID: "replacement" }) },
+          endpoint: recorded.endpoint,
+          identify: dockerEngineIdentity,
+        },
+      ),
+    );
+    if (replacement.kind !== "reachable") throw new Error("Expected reachable replacement");
+    // A replacement at the recorded address is a different engine: its sweep retains, and offers
+    // the waiver instead of treating the recorded engine's data as gone.
+    expect(replacement.unverifiedClaims?.map((claim) => claim.id)).toEqual([
+      recorded.fingerprint.slice(0, 12),
+    ]);
+    const replaced = await Effect.runPromise(replacement.sweep());
+    expect(replaced.retained).toHaveLength(1);
+    expect(replaced.retained[0]).toContain("--forget-engine");
+    expect((await Effect.runPromise(store.loadAppliedPlanStrict(state, plan.id)))?.engineIdentity).toEqual(
+      recorded,
+    );
+  }));
+
 test("purges exactly receipted legacy objects and leaves replacements and peer-labeled objects alone", () =>
   withInventory(async (opts, pluginRoot) => {
     const access = { enforce: async () => undefined, verify: async () => undefined };
@@ -305,3 +395,164 @@ test("reports an unreachable endpoint without listing or removing anything", asy
   expect(result).toEqual({ kind: "skipped", endpoint: options.endpoint, reason: "HTTP 503" });
   expect(actions).toEqual([]);
 });
+
+test("--forget-engine forgets only the named engine's group, even with identical records elsewhere", () =>
+  withInventory(async (opts, pluginRoot) => {
+    const access = { enforce: async () => undefined, verify: async () => undefined };
+    const state = makePluginStateStore(
+      makeStateStore({ privateFileAccess: access }),
+      AbsolutePath.make(pluginRoot),
+      access,
+    );
+    const engineA = dockerEngineIdentity({ ID: "A" }, "unix:///a.sock");
+    const engineB = dockerEngineIdentity({ ID: "B" }, "unix:///b.sock");
+    if (engineA === undefined || engineB === undefined) throw new Error("Expected Docker identities");
+    const applied = { ...plan, provider: ProviderId.make("docker") };
+    const storeFor = (engine: typeof engineA) => makeResourceOwnershipStore("docker", state, engine);
+    await Effect.runPromise(storeFor(engineA).prepare(applied));
+    await Effect.runPromise(storeFor(engineB).prepare(applied));
+
+    const { api, actions } = fixture();
+    const prepare = (forgetEngines?: readonly string[]) =>
+      preflightRecordedPurge(
+        ctx,
+        { ...opts, ...(forgetEngines === undefined ? {} : { forgetEngines }) },
+        {
+          list: makeAppliedPlanStore({ providerId: "docker", layout: "per-app" }).listAppliedPlans,
+          remove: makeAppliedPlanStore({ providerId: "docker", layout: "per-app" }).removeAppliedPlan,
+        },
+        {
+          api: { ...api, info: Effect.sync(() => ({ ID: "B" })) },
+          endpoint: engineB.endpoint,
+          identify: dockerEngineIdentity,
+        },
+      );
+
+    // Connected to B: A's identical records are a claim this run cannot verify.
+    const found = await Effect.runPromise(prepare());
+    if (found?.kind !== "reachable") throw new Error("Expected a reachable engine");
+    const claims = found.unverifiedClaims ?? [];
+    expect(claims.map((claim) => claim.endpoint)).toEqual([engineA.endpoint]);
+    expect(claims[0]?.kind).toBe("inventory");
+
+    // Without a waiver the sweep retains, and both groups are untouched.
+    const blocked = await Effect.runPromise(found.sweep());
+    expect(blocked.retained).toHaveLength(1);
+    expect(actions).toEqual([]);
+
+    // Waiving A drops only A's group; B's identical records stay.
+    const waiver = await Effect.runPromise(prepare([claims[0]?.id ?? ""]));
+    if (waiver?.kind !== "reachable") throw new Error("Expected a reachable engine");
+    const forgotten = await Effect.runPromise(waiver.sweep());
+    expect(forgotten.forgotten?.map((entry) => entry.endpoint)).toEqual([engineA.endpoint]);
+    expect(await storeFor(engineB).load(applied.identity?.appRoot ?? applied.root)).toBeDefined();
+    const mine = await Effect.runPromise(storeFor(engineA).load(applied.identity?.appRoot ?? applied.root));
+    expect(mine?.groups.map((group) => group.engine?.fingerprint)).toEqual([engineB?.fingerprint]);
+    expect(mine?.groups[0]?.resources.length).toBeGreaterThan(0);
+  }));
+
+/**
+ * A record that names no engine is outside every waiver. It must block a skipped sweep even when a
+ * named claim is waived, and it must be listed so the dry run never looks complete without it.
+ */
+test("a waived claim cannot sweep past a record that names no engine", () =>
+  withInventory(async (opts, pluginRoot) => {
+    const access = { enforce: async () => undefined, verify: async () => undefined };
+    const state = makePluginStateStore(
+      makeStateStore({ privateFileAccess: access }),
+      AbsolutePath.make(pluginRoot),
+      access,
+    );
+    const store = makeAppliedPlanStore({ providerId: "docker", layout: "per-app" });
+    const recorded = dockerEngineIdentity({ ID: "A" }, "unix:///recorded.sock");
+    if (recorded === undefined) throw new Error("Expected a Docker identity");
+    const claimed = { ...plan, engineIdentity: recorded, provider: ProviderId.make("docker") };
+    await Effect.runPromise(store.persistAppliedPlan(state, claimed));
+    // An applied plan persisted without an identity, as a failed identity probe leaves it.
+    await Effect.runPromise(
+      store.persistAppliedPlan(state, {
+        ...plan,
+        id: AppId.make("orphan"),
+        provider: ProviderId.make("docker"),
+      }),
+    );
+    const skipped = { kind: "skipped" as const, endpoint: "Podman socket", reason: "No engine answered" };
+    const prepare = (forgetEngines?: readonly string[]) =>
+      preflightRecordedPurge(
+        ctx,
+        { ...opts, ...(forgetEngines === undefined ? {} : { forgetEngines }) },
+        { list: store.listAppliedPlans, remove: store.removeAppliedPlan },
+        skipped,
+      );
+
+    const found = await Effect.runPromise(prepare());
+    if (found === undefined || found.kind !== "skipped") throw new Error("Expected a skipped preflight");
+    const claims = found.unverifiedClaims ?? [];
+    expect(claims).toHaveLength(1);
+    expect(found.unattributableRecords).toEqual([
+      { kind: "applied-plan", appRoots: [plan.root], resources: 1 },
+    ]);
+
+    // The one named engine is waived, so only the unattributable record can block the sweep.
+    const waived = await Effect.runPromise(prepare([claims[0]?.id ?? ""]));
+    if (waived === undefined || waived.kind !== "skipped" || waived.sweep === undefined)
+      throw new Error("Expected a skipped preflight with a sweep");
+    const result = await Effect.runPromise(waived.sweep());
+    expect(result.removed).toEqual([]);
+    expect(result.retained).toHaveLength(1);
+    expect(result.retained[0]).toContain("names no engine");
+    expect(result.retained[0]).toContain(`from ${plan.root}`);
+    // Both records survive: nothing was dropped with the data root.
+    expect(await Effect.runPromise(store.loadAppliedPlanStrict(state, plan.id))).toBeDefined();
+    expect(await Effect.runPromise(store.loadAppliedPlanStrict(state, AppId.make("orphan")))).toBeDefined();
+  }));
+
+/**
+ * Each purge refusal is built from one provider's records; a command for another provider's app
+ * folder would reach a live app the refusal never judged.
+ */
+test("every destroy command a purge refusal prints names a root its own provider records", () =>
+  withInventory(async (opts) => {
+    const ownership = [
+      { providerId: "docker" as const, roots: ["/apps/a"] },
+      { providerId: "podman" as const, roots: ["/apps/b"] },
+    ];
+    const reasons: string[] = [];
+    for (const entry of ownership) {
+      const appRoot = AbsolutePath.make(entry.roots[0] ?? "");
+      const provider = ProviderId.make(entry.providerId);
+      const pluginId = `@lando/provider-${entry.providerId}`;
+      const pluginRoot = makeLandoPaths({ userDataRoot: opts.dataRoot }).pluginStateDir(pluginId);
+      const access = { enforce: async () => undefined, verify: async () => undefined };
+      const state = makePluginStateStore(
+        makeStateStore({ privateFileAccess: access }),
+        AbsolutePath.make(pluginRoot),
+        access,
+      );
+      const store = makeAppliedPlanStore({ providerId: entry.providerId, layout: "per-app" });
+      // A plan persisted without an identity: purge cannot attribute it, so it refuses.
+      await Effect.runPromise(
+        store.persistAppliedPlan(state, {
+          ...plan,
+          id: AppId.make(`${entry.providerId}-app`),
+          root: appRoot,
+          identity: { appRoot, ownerKey: appIdentityKey("owner", appRoot) },
+          provider,
+        }),
+      );
+      const prepared = await Effect.runPromise(
+        preflightRecordedPurge(
+          { providerId: entry.providerId, remediation: "Start the engine and retry.", env: {} },
+          { ...opts, pluginId },
+          { list: store.listAppliedPlans, remove: store.removeAppliedPlan },
+          { kind: "skipped", endpoint: `${entry.providerId} socket`, reason: "No engine answered" },
+        ),
+      );
+      if (prepared === undefined || prepared.kind !== "skipped" || prepared.sweep === undefined)
+        throw new Error("Expected a skipped preflight with a sweep");
+      const result = await Effect.runPromise(prepared.sweep());
+      reasons.push(...result.retained);
+    }
+    expect(reasons).toHaveLength(2);
+    for (const text of reasons) assertDestroyCommandsPairProviders(text, ownership);
+  }));

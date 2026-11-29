@@ -10,7 +10,7 @@ import {
   planDataId,
   volumesRemovedAny,
 } from "@lando/sdk/schema";
-import { EventService, RouterService, RuntimeProviderRegistry } from "@lando/sdk/services";
+import { EventService, FileSystem, RouterService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { DateTime, Effect } from "effect";
 import { runAllAndMergeFailures } from "../lifecycle/failure-compensation.ts";
 import { routeOwnerFromPlan } from "../lifecycle/route-owner.ts";
@@ -71,10 +71,26 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
   const registry = yield* RuntimeProviderRegistry;
   const target = plan.target;
   const provider = target === undefined ? undefined : yield* registry.select(target.plan);
-  const cleanup = yield* prepareOwnedResourceCleanupFrom(plan.inventory, plan.root, {
-    volumes: plan.options.volumes === true,
-    purgeCaches: plan.options.purgeCaches === true,
-  });
+  // `--root` refuses when the folder exists, so a refusal for a user root names whichever form
+  // reaches this root now.
+  const fileSystem = yield* Effect.serviceOption(FileSystem);
+  const rootExists =
+    fileSystem._tag === "Some"
+      ? yield* fileSystem.value.exists(plan.root).pipe(Effect.catch(() => Effect.succeed(true)))
+      : undefined;
+  // An explicit provider turns "cleanup" into a decision about every engine's records for this app.
+  const cleanup = yield* prepareOwnedResourceCleanupFrom(
+    plan.inventory,
+    plan.root,
+    {
+      volumes: plan.options.volumes === true,
+      purgeCaches: plan.options.purgeCaches === true,
+    },
+    {
+      ...(rootExists === undefined ? {} : { rootExists }),
+      ...(plan.options.providerId === undefined ? {} : { forgetForeign: true }),
+    },
+  );
   for (const group of plan.groups) yield* registry.select(group.providerId);
   const fileSync =
     target === undefined || provider === undefined || plan.missingStart !== undefined
@@ -165,13 +181,14 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
             const outcome = yield* destroyPlannedProvider({ ...plan, target }, provider);
             observationSources.push(outcome.shutdownObservations);
             switch (outcome.kind) {
-              case "destroyed":
+              case "removed":
                 skipped = [...skipped, ...(outcome.skipped ?? [])];
                 for (const service of Object.values(target.plan.services).reverse())
                   services.add(String(service.name));
                 volumesRemoved = addVolumeRemovalCounts(volumesRemoved, outcome.volumesRemoved);
                 changed = true;
                 break;
+              case "stopped":
               case "no-op":
                 break;
               default: {

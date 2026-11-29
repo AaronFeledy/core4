@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pinnedAction } from "../../../scripts/action-pins.ts";
@@ -133,6 +133,7 @@ describe("ci workflow", () => {
       "rails-journey.yml",
       "release.yml",
       "runtime-bundle.yml",
+      "stock-artifact-age-canary.yml",
       "tomcat-bump.yml",
       "workflow-performance.yml",
       "xdebug-bump.yml",
@@ -236,7 +237,10 @@ describe("ci workflow", () => {
     expect(providerContracts).toContain('              docker pull "$image"');
     expect(providerContracts).toContain("      - name: Run structured provider acceptance cell");
     expect(providerContracts).toContain("        if: always()");
-    expect(providerContracts).toContain("      - name: Assert Docker latest exec creates 0644 files");
+    expect(providerContracts).toContain("      - name: Assert Docker latest feature checks passed");
+    expect(providerContracts).toContain(
+      '            for (const id of ["exec-umask-mode","health-start-interval","nginx-private-checkout"]) {',
+    );
     expect(providerContracts).toContain("        if: ${{ matrix.cell == 'docker-engine-linux-latest' }}");
     expect(providerContracts).toContain(
       "          bun run scripts/provider-matrix-acceptance.ts --cell '${{ matrix.cell }}' --report-dir provider-matrix-reports",
@@ -312,7 +316,7 @@ describe("ci workflow", () => {
     );
     expect(workflow).toContain("name: nightly");
     expect(providerLandoE2e).toContain("    runs-on: ubuntu-26.04");
-    expect(providerLandoE2e).toContain("    timeout-minutes: 90");
+    expect(providerLandoE2e).toContain("    timeout-minutes: 120");
     expect(providerLandoE2e).toContain("needs: [container-helper, runtime-bundle-linux-x64]");
     expect(providerLandoE2e).not.toContain("brew install podman");
     expect(providerLandoE2e).not.toContain("podman system service");
@@ -327,7 +331,7 @@ describe("ci workflow", () => {
     expect(providerLandoE2e).toContain("      - name: Build Linux x64 binary");
     expect(providerLandoE2e).toContain("      - name: Run e2e guide scenarios");
     expect(providerLandoE2e).toContain(
-      '          LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/** --max-concurrency=1 --test-name-pattern="\\[e2e\\]"',
+      '          bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/** --max-concurrency=1 --test-name-pattern="\\[e2e\\]"',
     );
     expect(providerLandoE2e).toContain('          LANDO_GUIDE_E2E: "1"');
     expect(providerLandoE2e).toContain('          LANDO_GUIDE_SCENARIO_LIVE_OUTPUT: "1"');
@@ -514,6 +518,18 @@ describe("ci workflow", () => {
     );
   });
 
+  test("cancels superseded pull request runs without grouping other events", async () => {
+    const workflow = await readWorkflow();
+    const concurrency = findIndentedBlock(workflow, "concurrency");
+
+    expect(concurrency).toContain("  group: ci-${{ github.event.pull_request.number || github.run_id }}");
+    expect(concurrency).toContain("  cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
+    // A cancelled run must not start the summary job: it would fail on cancelled needs and invite a rerun.
+    expect(findIndentedBlock(findIndentedBlock(workflow, "jobs"), "ci", 2)).toContain(
+      "    if: ${{ !cancelled() }}",
+    );
+  });
+
   test("runs static checks for pushes and pull requests to main", async () => {
     const workflow = await readWorkflow();
     const triggers = findIndentedBlock(workflow, "on");
@@ -579,12 +595,12 @@ describe("ci workflow", () => {
     expect(unitTestShards.indexOf("Download container helper")).toBeLessThan(
       unitTestShards.indexOf("Unit test shard"),
     );
-    expect(unitTestShards).toContain("        shard: [1, 2, 3]");
+    expect(unitTestShards).toContain("        shard: [1, 2, 3, 4]");
     expect(unitTestShards).toContain("        runs-on: [ubuntu-26.04]");
     expect(unitTestShards).toContain("    runs-on: ${{ matrix.runs-on }}");
     expect(unitTestShards).toContain("    timeout-minutes: 25");
     expect(unitTestShards).toContain("      - name: Unit test shard");
-    expect(unitTestShards).toContain("        run: bun run test:unit:shard ${{ matrix.shard }}/3");
+    expect(unitTestShards).toContain("        run: bun run test:unit:shard ${{ matrix.shard }}/4");
     expect(unitTests).toContain("    needs: [selection, unit-tests-linux-x64-shard]");
     expect(unitTests).toContain("always() && !cancelled()");
     expect(unitTests).toContain("run: bun run scripts/validate-ci.ts");
@@ -690,7 +706,7 @@ describe("ci workflow", () => {
           fetch-depth: 0`);
     expect(schemaSnapshot).toContain("      - name: Check schema compatibility");
     expect(schemaSnapshot).toContain(
-      "          LANDO_SCHEMA_COMPATIBILITY_BASE_REF: origin/${{ github.event_name == 'pull_request' && github.base_ref || 'main' }}",
+      "          LANDO_SCHEMA_COMPATIBILITY_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || 'origin/main' }}",
     );
     expect(findIndentedBlock(findIndentedBlock(workflow, "on"), "pull_request", 2)).not.toContain(
       "branches:",
@@ -1027,8 +1043,12 @@ describe("ci workflow", () => {
     );
     expect(guideScenariosRunner).toContain("          GH_TOKEN: ${{ github.token }}");
     expect(guideScenariosRunner).toContain(
-      '          GUIDE_DRIFT_PR_BODY="$(gh pr view ${{ github.event.pull_request.number }} --json body --jq .body)" bun run check:guide-drift',
+      '          GUIDE_DRIFT_PR_BODY="$(gh pr view ${{ github.event.pull_request.number }} --json body --jq .body)"',
     );
+    expect(guideScenariosRunner).toContain("          export GUIDE_DRIFT_PR_BODY");
+    expect(guideScenariosRunner).toContain("          bun run check:guide-drift");
+    // The assignment stands alone so bash -e stops on a failed PR-body lookup.
+    expect(guideScenariosRunner).not.toContain('--jq .body)" bun run check:guide-drift');
     expect(guideScenariosRunner).toContain(guideScenarioRunLine);
     expect(guideScenariosRunner).toContain(guideScenarioStepWithLiveOutput);
     expect(guideScenariosRunner).not.toContain("Run e2e smoke guide scenarios");
@@ -1262,7 +1282,7 @@ describe("ci workflow", () => {
     expect(providerIntegration).toContain(
       '          LANDO_PODMAN_ARGS=(--root "$LANDO_USER_DATA_ROOT/runtime/storage" --runroot "$LANDO_USER_DATA_ROOT/runtime/run" --config "$LANDO_USER_DATA_ROOT/runtime/config")',
     );
-    expect(providerIntegration).toContain("          pull_image docker.io/library/node:22-alpine");
+    expect(providerIntegration).toContain("            docker.io/library/node:22-alpine\n");
     expect(providerIntegration).not.toContain("podman system service");
     expect(providerIntegration).toContain(
       '          echo "LANDO_TEST_PODMAN_SOCKET=$LANDO_USER_DATA_ROOT/runtime/run/podman.sock" >> "$GITHUB_ENV"',
@@ -1296,19 +1316,19 @@ describe("ci workflow", () => {
     expect(providerIntegration).toContain("      - name: Pre-pull container images");
     expect(providerIntegration).toContain("          for attempt in 1 2 3; do");
     expect(providerIntegration).toContain(
-      "          # Every supported Node major is pre-pulled from the service-type table.",
+      "            # Every supported Node major is pre-pulled from the service-type table.",
     );
-    expect(providerIntegration).toContain("          pull_image docker.io/library/node:22");
-    expect(providerIntegration).toContain("          pull_image docker.io/library/node:24");
-    expect(providerIntegration).toContain("          pull_image docker.io/library/node:26");
-    expect(providerIntegration).toContain("          pull_image docker.io/library/node:22-alpine");
-    expect(providerIntegration).toContain("          pull_image docker.io/library/postgres:16");
-    expect(providerIntegration).toContain("          pull_image docker.io/library/postgres:16-alpine");
-    expect(providerIntegration).toContain("          pull_image docker.io/library/golang:1.22");
-    expect(providerIntegration).toContain("          pull_image docker.io/library/alpine:3.21");
-    expect(providerIntegration).toContain("          pull_image docker.io/axllent/mailpit:v1.30.1");
-    expect(providerIntegration).toContain("          pull_image docker.io/library/memcached:1.6");
-    expect(providerIntegration).toContain("          pull_image docker.io/valkey/valkey:8");
+    expect(providerIntegration).toContain("            docker.io/library/node:22\n");
+    expect(providerIntegration).toContain("            docker.io/library/node:24\n");
+    expect(providerIntegration).toContain("            docker.io/library/node:26\n");
+    expect(providerIntegration).toContain("            docker.io/library/node:22-alpine\n");
+    expect(providerIntegration).toContain("            docker.io/library/postgres:16\n");
+    expect(providerIntegration).toContain("            docker.io/library/postgres:16-alpine\n");
+    expect(providerIntegration).toContain("            docker.io/library/golang:1.22\n");
+    expect(providerIntegration).toContain("            docker.io/library/alpine:3.21\n");
+    expect(providerIntegration).toContain("            docker.io/axllent/mailpit:v1.30.1\n");
+    expect(providerIntegration).toContain("            docker.io/library/memcached:1.6\n");
+    expect(providerIntegration).toContain("            docker.io/valkey/valkey:8\n");
     expect(providerIntegration).toContain("          docker_pull_image docker.io/library/node:22-alpine");
 
     expect(providerIntegration).toContain("      - name: Teardown Lando runtime");
@@ -1362,16 +1382,22 @@ describe("ci workflow", () => {
       );
       const runBlock = step.split("        run: |\n")[1];
       if (runBlock === undefined) throw new Error("Missing integration command dispatcher");
-      const script = runBlock.replace(/^ {10}/gm, "");
       const root = await mkdtemp(join(tmpdir(), "lando-ci-provider-suites-"));
       try {
-        const runSuite = async (suite: string, bunExit = 0) => {
-          const receipt = join(root, `${suite}-${bunExit}.txt`);
-          const stream = join(root, `${suite}-${bunExit}-stream.txt`);
+        const script = runBlock.replace(/^ {10}/gm, "").replaceAll("/tmp/lando-provider-test-logs", root);
+        const runSuite = async (suite: string, bunExit = 0, privateNginxEvidence = true) => {
+          const receipt = join(root, `${suite}-${bunExit}-${privateNginxEvidence}.txt`);
+          const stream = join(root, `${suite}-${bunExit}-${privateNginxEvidence}-stream.txt`);
           const stubs = [
-            "mkdir() { :; }",
-            'tee() { cat >> "$TEST_STREAM"; }',
-            'bun() { printf "%s\\n" "$*" >> "$TEST_RECEIPT"; echo "simulated Bun stderr" >&2; return "${TEST_BUN_EXIT_CODE:-0}"; }',
+            'tee() { command tee "$@" >> "$TEST_STREAM"; }',
+            `bun() {
+              printf "%s\\n" "$*" >> "$TEST_RECEIPT"
+              echo "simulated Bun stderr" >&2
+              if [[ "$*" == "run test:selection providers-core-live" && "$TEST_PRIVATE_NGINX" == true ]]; then
+                echo 'NGINX_ROUTE_CLI_EVIDENCE {"privateFiles":true}'
+              fi
+              return "$TEST_BUN_EXIT_CODE"
+            }`,
           ].join("\n");
           const proc = Bun.spawn(["/bin/bash", "-e", "-o", "pipefail", "-c", `${stubs}\n${script}`], {
             cwd: root,
@@ -1381,6 +1407,7 @@ describe("ci workflow", () => {
               TEST_RECEIPT: receipt,
               TEST_STREAM: stream,
               TEST_BUN_EXIT_CODE: String(bunExit),
+              TEST_PRIVATE_NGINX: String(privateNginxEvidence),
             },
             stdout: "ignore",
             stderr: "pipe",
@@ -1416,6 +1443,7 @@ describe("ci workflow", () => {
           "run test:selection providers-sqlite-integrity",
           "run test:selection providers-sqlite-borrowed-mounts",
           "run test:selection providers-schedule",
+          "run test:selection setup-elevation-terminal",
         ]);
         const services = await runSuite("services");
         expect(services.status).toBe(0);
@@ -1424,6 +1452,8 @@ describe("ci workflow", () => {
         expect(failed.status).toBe(23);
         expect(failed.commands).toEqual(providerCommands);
         expect(failed.stream).toContain("simulated Bun stderr");
+        const missingEvidence = await runSuite("providers", 0, false);
+        expect(missingEvidence.status).toBe(1);
         const unknown = await runSuite("unknown");
         expect(unknown.status).toBe(1);
         expect(unknown.commands).toEqual([]);
@@ -1631,3 +1661,69 @@ describe("ci workflow", () => {
     expect(providerIntegration).not.toContain("win32-arm64");
   });
 });
+
+const driftStepScript = (workflow: string): string => {
+  const lines = workflow.split("\n");
+  const stepStart = lines.findIndex((line) => line.trim() === "- name: Check guide drift");
+  expect(stepStart).toBeGreaterThanOrEqual(0);
+  const runIndex = lines.findIndex((line, index) => index > stepStart && line.trim() === "run: |");
+  expect(runIndex).toBeGreaterThan(stepStart);
+  const runIndent = (lines[runIndex]?.match(/^\s*/) ?? [""])[0].length;
+  const body: string[] = [];
+  for (const line of lines.slice(runIndex + 1)) {
+    const indent = (line.match(/^\s*/) ?? [""])[0].length;
+    if (line.trim() !== "" && indent <= runIndent) break;
+    if (line.trim() === "") continue;
+    body.push(line.slice(runIndent + 2));
+  }
+  return body.join("\n");
+};
+
+test.skipIf(process.platform === "win32")(
+  "the drift step fails when the PR-body lookup fails and passes the body when it succeeds",
+  async () => {
+    const workflow = await readWorkflow();
+    const script = driftStepScript(workflow).replace("${{ github.event.pull_request.number }}", "1");
+    expect(script).toContain("gh pr view 1 --json body --jq .body");
+
+    const sandbox = await mkdtemp(join(tmpdir(), "lando-drift-step-"));
+    try {
+      const bin = join(sandbox, "bin");
+      await mkdir(bin, { recursive: true });
+      const record = join(sandbox, "record.txt");
+      const scriptPath = join(sandbox, "step.sh");
+      await writeFile(scriptPath, script);
+      await writeFile(join(bin, "bun"), '#!/bin/sh\nprintf "%s" "$GUIDE_DRIFT_PR_BODY" > "$RECORD"\n', {
+        mode: 0o755,
+      });
+      const runStep = async (ghBody: string | undefined) => {
+        await writeFile(
+          join(bin, "gh"),
+          ghBody === undefined ? "#!/bin/sh\nexit 1\n" : `#!/bin/sh\nprintf "%s\\n" "${ghBody}"\n`,
+          { mode: 0o755 },
+        );
+        await rm(record, { force: true });
+        const child = Bun.spawn(["bash", "--noprofile", "--norc", "-eo", "pipefail", scriptPath], {
+          cwd: sandbox,
+          env: { PATH: `${bin}:/usr/bin:/bin`, HOME: sandbox, RECORD: record },
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+        const recorded = (await Bun.file(record).exists()) ? await Bun.file(record).text() : undefined;
+        return { code, stderr, recorded };
+      };
+
+      const failed = await runStep(undefined);
+      expect(failed.code).not.toBe(0);
+      expect(failed.recorded).toBeUndefined();
+
+      const passed = await runStep("Reviewed body");
+      expect(passed.code).toBe(0);
+      expect(passed.recorded).toBe("Reviewed body");
+    } finally {
+      await rm(sandbox, { recursive: true, force: true });
+    }
+  },
+  20000,
+);

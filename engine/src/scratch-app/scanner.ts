@@ -3,17 +3,14 @@ import {
   adoptionReceiptsFromSummary,
   decideDataRootOwnership,
 } from "@lando/container-runtime/native-ownership";
-import { mapFailures } from "@lando/sdk/command-result";
+import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
 import { ScratchAppError } from "@lando/sdk/errors";
 import { type AbsolutePath, LANDO_DATA_ROOT_LABEL, ProviderId } from "@lando/sdk/schema";
 import { PathsService, RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
 import { Context, Effect, Layer, Option } from "effect";
 import { currentDataRoot } from "../operations/data-root-scope.ts";
 import { runtimeOnline } from "../providers/runtime-observation.ts";
-
-const CANONICAL_SCRATCH_ID = /^scratch-[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-f]{6}$/u;
-
-export const isCanonicalScratchId = (id: string): boolean => CANONICAL_SCRATCH_ID.test(id);
+import { isCanonicalScratchId } from "./identity.ts";
 
 const scratchIdFromLabels = (
   labels: Readonly<Record<string, string>> | undefined,
@@ -31,7 +28,9 @@ const scannerError = (operation: string, message: string, cause: unknown): Scrat
     operation,
     message,
     cause,
-    remediation: "Run `lando doctor`, fix the provider runtime, then retry scratch resource cleanup.",
+    remediation:
+      causeRemediation(cause) ??
+      "Run `lando doctor`, fix the provider runtime, then retry scratch resource cleanup.",
   });
 
 export interface ScratchResourceScannerService {
@@ -214,14 +213,14 @@ export class ScratchResourceScanner extends Context.Service<
                           service.app === id &&
                           services.some((candidate) => candidate.containerId === service.containerId),
                       ),
-                      (service) => provider.removeObservedService(service),
+                      (service) => provider.bringDownObserved(service, "remove"),
                       { concurrency: "unbounded" },
                     ),
                   ),
                 ),
           { concurrency: "unbounded" },
         ).pipe(
-          Effect.map((results) => results.flat().some((result) => result.kind === "removed")),
+          Effect.map((results) => results.flat().some((result) => result.action === "removed")),
           mapFailures((cause) =>
             scannerError("gc", `Unable to prune provider resources for scratch app ${id}.`, cause),
           ),

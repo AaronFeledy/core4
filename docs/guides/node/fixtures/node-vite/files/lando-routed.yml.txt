@@ -1,0 +1,15 @@
+name: node-vite
+services:
+  app:
+    type: "node:22"
+    primary: true
+    port: 5173
+    routes:
+      - hostname: vite.node-vite.test
+        scheme: both
+    command: [":node-install-run", "dev"]
+    readiness:
+      kind: http
+      url: http://localhost:5173/
+      intervalSeconds: 2
+      retries: 60

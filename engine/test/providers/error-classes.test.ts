@@ -10,9 +10,6 @@ import {
   ProviderCapabilityError,
   ProviderConfigError,
   ProviderInternalError,
-  ProviderSetupConsentDeniedError,
-  ProviderSetupPrivilegeUnavailableError,
-  ProviderSetupProvisioningError,
   ProviderSetupUnsupportedHostError,
   ProviderUnavailableError,
   SecretNotFoundError,
@@ -134,24 +131,6 @@ const cases = {
     ArtifactTransferError,
     new ArtifactTransferError({ ...errorFields, artifactRef: canary }),
   ),
-  ProviderSetupConsentDeniedError: errorCase(
-    ProviderSetupConsentDeniedError,
-    new ProviderSetupConsentDeniedError({ ...setupFields, change: "install-uidmap" }),
-  ),
-  ProviderSetupPrivilegeUnavailableError: errorCase(
-    ProviderSetupPrivilegeUnavailableError,
-    new ProviderSetupPrivilegeUnavailableError({ ...setupFields, change: "provision-subuid" }),
-  ),
-  ProviderSetupProvisioningError: errorCase(
-    ProviderSetupProvisioningError,
-    new ProviderSetupProvisioningError({
-      ...setupFields,
-      change: "provision-subgid",
-      stage: "install",
-      exitCode: 7,
-      stderr: canary,
-    }),
-  ),
   ProviderSetupUnsupportedHostError: errorCase(
     ProviderSetupUnsupportedHostError,
     new ProviderSetupUnsupportedHostError({
@@ -171,13 +150,13 @@ test.each(Object.entries(cases))(
   "%s reconstruction preserves its schema and yieldability",
   async (_tag, { original, encode }) => {
     // Given
-    const provider = { ...TestRuntimeProvider, start: () => Effect.fail(original) };
+    const provider = { ...TestRuntimeProvider, restart: () => Effect.fail(original) };
     // When
     const result = await Effect.runPromise(
       Effect.gen(function* () {
         yield* (yield* RedactionService).registerValues([canary]);
         const selected = yield* (yield* RuntimeProviderRegistry).select(plan);
-        return yield* Effect.result(selected.start(target));
+        return yield* Effect.result(selected.restart(target));
       }).pipe(Effect.provide(registryLayer(provider))),
     );
     // Then

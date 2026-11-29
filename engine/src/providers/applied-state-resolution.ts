@@ -1,7 +1,9 @@
 import { realpath } from "node:fs/promises";
 import { isAbsolute, relative } from "node:path";
 import { inventoryProtectsApp, protectedSlotError } from "@lando/container-runtime/applied-state";
+import { PROVIDER_LABEL } from "@lando/container-runtime/labels";
 import { adoptionReceiptsFromSummary } from "@lando/container-runtime/native-ownership";
+import type { ForeignRecordRelease, InventoryGroup } from "@lando/container-runtime/provider-assembly";
 import { AppResolveError, AppliedStateVersionError, ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -9,6 +11,7 @@ import {
   type AppPlan,
   type AppRef,
   type AppliedStateInventory,
+  type EngineIdentity,
   ProviderId,
   type ResourceOwnership,
   appIdentityKey,
@@ -25,7 +28,9 @@ import type {
 import { Effect, Result } from "effect";
 import { localAppliedRecord, scopeRuntimeSnapshot } from "../operations/data-root-scope.ts";
 import { matchesAppPlanIdentity } from "./app-plan-identity.ts";
+import { rootRecordEvidence, unclassifiedRecordEvidence } from "./engine-records.ts";
 import { refuseContradictoryOrphans } from "./orphan-ownership-refusal.ts";
+import { unrecordedWorkloadRefusal } from "./unrecorded-workloads.ts";
 
 export type AppliedStateProvider = Pick<
   RuntimeProviderShape,
@@ -40,6 +45,17 @@ export type AppliedStateProvider = Pick<
   readonly resourceOwnership?: (
     root: AbsolutePath,
   ) => Effect.Effect<ResourceOwnership | undefined, ProviderUnavailableError>;
+  /** Raw ownership groups, so a caller can attribute a record to the engine that wrote it. */
+  readonly ownershipGroups?: (
+    root: AbsolutePath,
+  ) => Effect.Effect<ReadonlyArray<InventoryGroup> | undefined, ProviderUnavailableError>;
+  /** Drops records another engine holds, under an explicit decision; never contacts the runtime. */
+  readonly forgetForeignRecords?: (
+    root: AbsolutePath,
+    appIds: ReadonlyArray<AppId>,
+  ) => Effect.Effect<ReadonlyArray<ForeignRecordRelease>, ProviderUnavailableError>;
+  /** The engine this provider is connected to, when it can prove one. */
+  readonly readEngineIdentity?: Effect.Effect<EngineIdentity | undefined, ProviderError>;
   readonly canCleanupOwnedResources?: Effect.Effect<boolean, ProviderError>;
   readonly runtimeOnline?: Effect.Effect<boolean, ProviderError>;
 };
@@ -61,13 +77,13 @@ const runtimeEvidence = (provider: AppliedStateProvider, filter: ListFilter, tea
   );
 };
 
-const orphanRefusal = new AppResolveError({
-  message: "Runtime resources remain without matching applied app state.",
-  reason: "mismatch",
-  detail: "provider-resources",
-  remediation:
-    "Restore the matching applied state or remove the orphaned provider resources before retrying teardown.",
-});
+const misattributedOwnershipRefusal = (providerId: string, root: AbsolutePath) =>
+  new AppResolveError({
+    message: `The ${providerId} ownership record for ${root} was written for a different app root or provider.`,
+    reason: "mismatch",
+    detail: "provider-resources",
+    remediation: `Remove resource-ownership/${appIdentityKey("owner", root)}.json from the ${providerId} provider's state directory in Lando's data root, then retry.`,
+  });
 
 /**
  * Groups every runtime resource recorded against `root` by the provider that holds it and the app
@@ -107,6 +123,9 @@ const groupOrphans = (
     }
     for (const volume of observed.volumes) {
       if (volume.identity?.ownerRoot !== root) continue;
+      // A runtime reachable through two providers reports its volumes to both; the labelled one owns them.
+      const labelled = volume.labels?.[PROVIDER_LABEL];
+      if (labelled !== undefined && labelled !== provider.id) continue;
       groupFor(provider.id, volume.ref.app).volumes.push(volume);
     }
   });
@@ -144,7 +163,7 @@ const gatherProviderInventory = (provider: AppliedStateProvider) =>
                 message: `Provider ${provider.id} supplied applied state attributed to ${plan.provider}.`,
                 reason: "mismatch",
                 detail: "applied-state-provider",
-                remediation: "Remove the mismatched applied state before retrying teardown.",
+                remediation: `Remove ${provider.id}'s applied state that names ${plan.provider}, then retry.`,
               }),
             ),
       ).pipe(Effect.map((plans) => ({ ...inventory, plans }))),
@@ -156,6 +175,25 @@ const isToleratedAppliedStateObservationFailure = (error: unknown): boolean =>
   (error.operation === "applied-state.read" ||
     error.operation === "applied-state.list" ||
     error.operation.startsWith("applied-state."));
+
+/** One provider's record evidence for a root; an unreadable record is unknown, never absence. */
+const providerRecordEvidence = (
+  provider: AppliedStateProvider,
+  root: AbsolutePath,
+  runtimeObserved: boolean,
+  plans: ReadonlyArray<AppPlan>,
+) =>
+  Effect.gen(function* () {
+    const current = yield* provider.readEngineIdentity ?? Effect.succeed(undefined);
+    const groups = yield* provider.ownershipGroups?.(root) ?? Effect.succeed(undefined);
+    return rootRecordEvidence({
+      root,
+      runtimeObserved,
+      current,
+      plans: plans.filter((plan) => plan.provider === provider.id && plan.identity?.appRoot === root),
+      groups: groups ?? [],
+    });
+  }).pipe(Effect.catch(() => Effect.succeed(unclassifiedRecordEvidence)));
 
 export const observeProviderRuntime = (
   providers: ReadonlyArray<AppliedStateProvider>,
@@ -190,7 +228,7 @@ const collectEvidence = Effect.fn("RuntimeProviderRegistry.collectEvidence")(fun
         message: "No runtime provider can confirm applied app state.",
         reason: "not-found",
         detail: "provider-evidence",
-        remediation: "Install or enable a runtime provider before retrying teardown.",
+        remediation: "Run lando setup to install a runtime provider, then retry.",
       }),
     );
   }
@@ -283,7 +321,9 @@ const collectEvidence = Effect.fn("RuntimeProviderRegistry.collectEvidence")(fun
         hints.ownerKey !== appIdentityKey("owner", lookupRoot) ||
         hints.providerId !== provider.id
       )
-        return yield* Effect.fail(orphanRefusal);
+        return yield* Effect.fail(
+          misattributedOwnershipRefusal(provider?.id ?? hints.providerId, lookupRoot),
+        );
     }
     const inventories = rawInventories.map((hints): ResourceOwnership | undefined => {
       if (hints === undefined) return undefined;
@@ -346,8 +386,8 @@ const collectEvidence = Effect.fn("RuntimeProviderRegistry.collectEvidence")(fun
     const observations = yield* Effect.forEach(observedProviders, (provider) =>
       runtimeEvidence(
         provider,
-        // Without a plan, runtime labels can be the only link between a protected slot and this root.
-        teardown || protectedProviders.has(provider.id) ? { includeUnplanned: true } : {},
+        // Without a plan, runtime labels are the only link between this root and its containers.
+        { includeUnplanned: true },
         teardown && selected === undefined && ownershipHints.some((hint) => hint.providerId === provider.id),
       ).pipe(
         Effect.map((snapshot) =>
@@ -382,6 +422,28 @@ const collectEvidence = Effect.fn("RuntimeProviderRegistry.collectEvidence")(fun
       isProtected,
     });
     const groups = candidates.filter((group) => !isProtected(group.providerId, group.appId));
+    if (!teardown) {
+      const placements = yield* Effect.forEach(observedProviders, (provider, index) =>
+        providerRecordEvidence(provider, lookupRoot, evidence[index]?.runtimeObserved === true, plans),
+      );
+      const refusal = unrecordedWorkloadRefusal({
+        root: lookupRoot,
+        app,
+        groups,
+        ownership: ownershipHints,
+        observed: new Set(
+          observedProviders
+            // A provider that still names another engine for this root has not proven its silence.
+            .filter((_, index) => {
+              const placement = placements[index];
+              return placement?.kind === "observed" && placement.foreign.length === 0;
+            })
+            .map((provider) => provider.id),
+        ),
+      });
+      if (refusal !== undefined) return yield* Effect.fail(refusal);
+      return { kind: "absent" as const };
+    }
     return groups.length > 0
       ? { kind: "orphans" as const, groups, ...owned }
       : ownershipHints.length > 0
@@ -405,9 +467,11 @@ export const resolveTeardownEvidence = (
   collectEvidence(root, providers, "exact", app, true, dataRoot);
 
 /**
- * Fail-closed applied-state resolution for every non-teardown caller: orphaned runtime resources
- * are a refusal, never a teardown target. `"ancestor"` answers a working directory inside an app;
- * `"exact"` answers only for the app root the caller already resolved.
+ * Applied-state resolution for every non-teardown caller. With no matching plan the root is not
+ * applied unless workloads may still run there (`unrecordedWorkloadRefusal`): a destroy that kept
+ * data volumes resolves like an app that never started. It never launches a runtime or writes.
+ * `"ancestor"` answers a working directory inside an app; `"exact"` answers only for the app root
+ * the caller already resolved.
  */
 export const resolveAppliedPlanEvidence = (
   root: AbsolutePath,
@@ -417,15 +481,15 @@ export const resolveAppliedPlanEvidence = (
   dataRoot?: string,
 ): Effect.Effect<AppPlan | undefined, AppResolveError | ProviderError> =>
   collectEvidence(root, providers, lookup, app, false, dataRoot).pipe(
-    Effect.flatMap((evidence) => {
+    Effect.map((evidence) => {
       switch (evidence.kind) {
         case "applied":
-          return Effect.succeed(evidence.plan);
+          return evidence.plan;
+        // Non-teardown collection has already refused every root with unrecorded workloads.
         case "orphans":
         case "owned":
-          return Effect.fail(orphanRefusal);
         case "absent":
-          return Effect.succeed(undefined);
+          return undefined;
         default: {
           const exhaustive: never = evidence;
           return exhaustive;

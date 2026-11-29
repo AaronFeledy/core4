@@ -10,6 +10,8 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type BringDownOutcome,
+  type ContainerDisposition,
   FileSyncSessionRef,
   PortablePath,
   ProviderId,
@@ -20,7 +22,13 @@ import {
   type VolumeRef,
   appIdentityKey,
 } from "@lando/sdk/schema";
-import type { AppliedOrphanGroup, DestroyOptions, ListFilter, ServiceRuntimeInfo } from "@lando/sdk/services";
+import type {
+  AppliedOrphanGroup,
+  BringDownOptions,
+  ListFilter,
+  OwnedResourcesCleanupOptions,
+  ServiceRuntimeInfo,
+} from "@lando/sdk/services";
 import {
   AppPlanner,
   EventService,
@@ -151,29 +159,40 @@ const makeHarness = (input: {
     }),
     list: (_filter: ListFilter) => Effect.succeed([]),
     listVolumes: () => Effect.sync(() => [...volumes.values()]),
-    destroy: (target: { readonly app: string; readonly plan?: AppPlan }, options: DestroyOptions) =>
-      Effect.sync(() => {
-        calls.push(`destroy(volumes:${options.volumes})`);
+    bringDown: (target: { readonly app: string; readonly plan?: AppPlan }, options: BringDownOptions) =>
+      Effect.sync((): BringDownOutcome => {
         if (target.plan !== undefined) destroyCalls.push(target.plan);
+        const observations =
+          input.shutdownObservation === undefined
+            ? {}
+            : { shutdownObservations: [input.shutdownObservation] };
+        if (options.containers === "stop") {
+          calls.push("stop");
+          return {
+            kind: "stopped",
+            containers: Object.keys(target.plan?.services ?? {}).map((service) => ({
+              service: ServiceName.make(service),
+              containerId: `container-${service}`,
+              action: "stopped" as const,
+            })),
+            ...observations,
+          };
+        }
+        calls.push(`destroy(volumes:${options.volumes})`);
         if (options.removeState) appliedPlan = undefined;
         if (options.volumes) volumes.clear();
-        return {
-          kind: "destroyed" as const,
-          volumesRemoved: { data: 0, cache: 0 },
-          ...(input.shutdownObservation === undefined
-            ? {}
-            : { shutdownObservations: [input.shutdownObservation] }),
-        };
+        return { kind: "removed", containers: [], volumesRemoved: { data: 0, cache: 0 }, ...observations };
       }),
-    removeObservedService: (service: ServiceRuntimeInfo) =>
+    bringDownObserved: (service: ServiceRuntimeInfo, containers: ContainerDisposition) =>
       Effect.sync(() => {
-        calls.push(`removeObservedService:${service.service}`);
+        calls.push(`${containers}ObservedService:${service.service}`);
         removalAttempts.push({
           service: String(service.service),
           containerId: service.containerId,
         });
         return {
-          kind: "removed" as const,
+          service: service.service,
+          action: containers === "stop" ? ("stopped" as const) : ("removed" as const),
           ...(input.shutdownObservation === undefined
             ? {}
             : { shutdownObservations: [input.shutdownObservation] }),
@@ -184,7 +203,7 @@ const makeHarness = (input: {
         volumes.delete(ref.store);
         removedVolumes.push(ref.store);
       }),
-    cleanupOwnedResources: (root: AbsolutePath, options: DestroyOptions) =>
+    cleanupOwnedResources: (root: AbsolutePath, options: OwnedResourcesCleanupOptions) =>
       Effect.sync(() => {
         calls.push(`cleanupOwnedResources(volumes:${options.volumes})`);
         if (options.volumes) volumes.clear();
@@ -224,8 +243,10 @@ const makeHarness = (input: {
             ? { kind: "applied" as const, plan: appliedPlan }
             : { kind: "absent" as const };
         }
-        const groups = (input.orphans ?? []).filter((group) =>
-          group.services.some((service) => service.appRoot === root),
+        const groups = (input.orphans ?? []).filter(
+          (group) =>
+            group.services.some((service) => service.appRoot === root) ||
+            group.volumes.some((volume) => volume.identity?.ownerRoot === root),
         );
         if (groups.length > 0) return { kind: "orphans" as const, groups };
         if (input.ownership !== undefined) return { kind: "owned" as const, ownership: input.ownership };
@@ -319,17 +340,21 @@ const withTempRoot = async <A>(use: (root: string) => Promise<A>): Promise<A> =>
 describe("stopAppAtRoot", () => {
   test("stops an applied plan at an existing root and withdraws its routes", async () => {
     await withTempRoot(async (root) => {
-      const applied = planAt(root);
+      const applied: AppPlan = { ...planAt(root), services: { [web.name]: web } };
       const harness = makeHarness({ appliedPlan: applied });
       const result = await Effect.runPromise(stopAppAtRoot(root).pipe(Effect.provide(harness.layer)));
       expect(result.outcome).toBe("stopped");
+      expect(result.containers).toEqual([
+        { service: web.name, containerId: "container-web", action: "stopped" },
+      ]);
+      expect(harness.calls).toContain("stop");
       expect(harness.destroyCalls).toEqual([applied]);
       expect(harness.routeRemovals).toEqual(["stop-at-root"]);
       expect(harness.statusReads).toEqual(["lando"]);
     });
   });
 
-  test("removes orphan containers at a missing root and keeps named volumes", async () => {
+  test("stops orphan containers at a missing root and keeps them and named volumes", async () => {
     await withTempRoot(async (parent) => {
       const root = join(parent, "gone");
       const harness = makeHarness({ orphans: [orphanGroup(root, ["appserver", "database"])] });
@@ -345,14 +370,64 @@ describe("stopAppAtRoot", () => {
     });
   });
 
-  test("cleans owned resources at a root with no applied plan", async () => {
+  test("leaves owned resources alone at a root with no applied plan", async () => {
     await withTempRoot(async (root) => {
       const harness = makeHarness({ ownership: [ownershipAt(root)] });
       const result = await Effect.runPromise(stopAppAtRoot(root).pipe(Effect.provide(harness.layer)));
-      expect(result).toMatchObject({ outcome: "stopped", servicesStopped: ["owned-web"] });
-      expect(harness.cleanupRoots).toEqual([root]);
+      expect(result).toMatchObject({ outcome: "unchanged", servicesStopped: [] });
+      expect(harness.cleanupRoots).toEqual([]);
       expect(harness.routeRemovals).toEqual(["owned-app"]);
       expect(harness.destroyCalls).toEqual([]);
+    });
+  });
+
+  test.each([
+    { name: "an ownership record", orphans: false },
+    { name: "an observed retained volume", orphans: true },
+  ])("selected stop treats a destroyed app with $name like one that never started", async ({ orphans }) => {
+    await withTempRoot(async (root) => {
+      const retained: VolumeInfo = {
+        ref: { app: AppId.make("owned-app"), store: "data" },
+        identity: {
+          coordinationKey: "lando:owned-app:data",
+          nativeName: "lando-owned-app--web--storage--data",
+          generation: "generation-1",
+          ownerRoot: AbsolutePath.make(root),
+          origin: "created",
+        },
+      };
+      const harness = makeHarness({
+        ownership: [ownershipAt(root)],
+        ...(orphans
+          ? { orphans: [{ providerId, appId: AppId.make("owned-app"), services: [], volumes: [retained] }] }
+          : {}),
+      });
+
+      const result = await Effect.runPromise(
+        stopAppAtRoot(root, { services: [web.name] }).pipe(Effect.provide(harness.layer)),
+      );
+
+      expect(result).toEqual({
+        app: "owned-app",
+        outcome: "unchanged",
+        servicesStopped: [],
+        servicesKeptRunning: [],
+      });
+      expect(harness.calls).toEqual([]);
+      expect(harness.removalAttempts).toEqual([]);
+    });
+  });
+
+  test("selected stop refuses containers that no applied state describes", async () => {
+    await withTempRoot(async (root) => {
+      const harness = makeHarness({ orphans: [orphanGroup(root, ["web"])] });
+
+      const result = await Effect.runPromise(
+        stopAppAtRoot(root, { services: [web.name] }).pipe(Effect.provide(harness.layer), Effect.flip),
+      );
+
+      expect(result).toMatchObject({ _tag: "AppResolveError", detail: "provider-resources" });
+      expect(harness.removalAttempts).toEqual([]);
     });
   });
 
@@ -427,9 +502,9 @@ describe("stopAppAtRoot", () => {
   });
 
   test.each([
-    { kind: "applied", writers: ["destroy(volumes:false)"], services: ["web"] },
-    { kind: "orphans", writers: ["removeObservedService:web", "cleanupAppWorkers"], services: ["web"] },
-    { kind: "owned", writers: ["cleanupOwnedResources(volumes:false)"], services: ["owned-web"] },
+    { kind: "applied", writers: ["stop"], services: ["web"] },
+    { kind: "orphans", writers: ["stopObservedService:web", "cleanupAppWorkers"], services: ["web"] },
+    { kind: "owned", writers: [], services: [] },
     { kind: "absent", writers: [], services: [] },
     { kind: "foreign-app", writers: [], services: [] },
     { kind: "foreign-provider", writers: [], services: [] },

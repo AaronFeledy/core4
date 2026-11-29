@@ -120,7 +120,7 @@ test.each([false, "false"])(
   "a literally disabled workflow step cannot bind a selection: %s",
   async (disabled) => {
     await using fixture = await createTestSelectionFixture();
-    await fixture.workflow("bun run test:selection live", [1, 2, 3], { if: disabled });
+    await fixture.workflow("bun run test:selection live", undefined, { if: disabled });
     const { issues } = await checkTestOwnership(fixture.options);
     expect(issues.map((issue) => [issue.code, issue.paths])).toEqual([
       ["UNBOUND_SELECTION", ["live", "ci.yml", "live"]],
@@ -128,11 +128,11 @@ test.each([false, "false"])(
   },
 );
 
-test.each(["", "1/3", "${{ matrix.shard }}", "${{ matrix.shard }}/4"])(
+test.each(["", "1/4", "${{ matrix.shard }}", "${{ matrix.shard }}/3"])(
   "unit binding requires the declared shard argument: %s",
   async (argument) => {
     await using fixture = await createTestSelectionFixture();
-    await fixture.workflow("bun run test:selection live", [1, 2, 3], {
+    await fixture.workflow("bun run test:selection live", undefined, {
       unitRun: `bun run test:unit:shard ${argument}`,
     });
     const { issues } = await checkTestOwnership(fixture.options);
@@ -252,6 +252,44 @@ test("checks the exact unit shard matrix and the Go builder without treating Go 
 });
 
 test("the real repository has no unowned tests or unexecuted declarations", async () => {
-  const result = await checkTestOwnership();
+  const [result, withoutPresets] = await Promise.all([
+    checkTestOwnership(),
+    collectTestInventory({ presets: [] }),
+  ]);
   expect(result.issues.map(formatOwnershipIssue)).toEqual([]);
+  expect(withoutPresets).toEqual(result.entries);
+});
+
+test("a preset checks every selector but cannot admit a test with live prerequisites", async () => {
+  await using fixture = await createTestSelectionFixture();
+  const { issues } = await checkTestOwnership({
+    ...fixture.options,
+    presets: [
+      {
+        kind: "preset",
+        id: "upgrade",
+        paths: ["pkg/test/", "pkg/test/missing.test.ts"],
+      },
+    ],
+  });
+  expect(issues.map((issue) => [issue.code, issue.paths])).toEqual([
+    ["PRESET_FILE", ["upgrade", "pkg/test/live.integration.test.ts"]],
+    ["STALE_SELECTOR", ["upgrade", "pkg/test/missing.test.ts"]],
+  ]);
+});
+
+test.each([
+  "CHECK=1 bun run test:selection 'upgrade'",
+  "bun test:selection upgrade",
+  "bun scripts/run-test-selection.ts upgrade",
+])("a contributor preset cannot run from a workflow: %s", async (command) => {
+  await using fixture = await createTestSelectionFixture();
+  await fixture.workflow(`bun run test:selection live\n${command}`);
+  const { issues } = await checkTestOwnership({
+    ...fixture.options,
+    presets: [{ kind: "preset", id: "upgrade", paths: ["pkg/test/unit.test.ts"] }],
+  });
+  expect(issues.map((issue) => [issue.code, issue.paths])).toEqual([
+    ["WORKFLOW_PRESET", ["upgrade", "ci.yml", "live"]],
+  ]);
 });

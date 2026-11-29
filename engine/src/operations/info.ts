@@ -27,7 +27,7 @@ import { Effect, Result, Schema } from "effect";
 import { resolveAgentEnvAudit } from "../config/agent-env-policy.ts";
 import { routerEnabled } from "../config/router-config.ts";
 import { type ResolvedAppTarget, loadUserLandofileAt, planDesiredApp } from "../landofile/app-resolution.ts";
-import { observedAppPlan } from "../providers/app-placement.ts";
+import { observedAppPlan, requireOwningEngine } from "../providers/app-placement.ts";
 import { hostProxyPlanExtension } from "../subsystems/host-proxy/plan-extension.ts";
 import { hostProxyEligibleServices } from "../subsystems/host-proxy/worker-service-plan.ts";
 import { collectObservedConnections, collectPlanObservations } from "./connection-collector.ts";
@@ -38,7 +38,7 @@ import { projectServiceObservation } from "./info-probes.ts";
 import { projectServiceMounts } from "./info-storage.ts";
 import { resolveInfoTarget } from "./info-target.ts";
 import { plannedServiceArtifact } from "./planned-service-artifact.ts";
-import { primaryRouteConnectionUrl } from "./route-connections.ts";
+import { primaryRouteUrl } from "./service-routes.ts";
 import { selectInfoPlan } from "./service-selection.ts";
 
 export type InfoAppError = SdkInfoAppError | ComposeKeyRejectedError | LandofileLoadExpressionError;
@@ -73,7 +73,7 @@ const serviceInfoMetadata = (
   plan: AppPlan,
   service: ServicePlan,
   capabilities: RuntimeProviderShape["capabilities"],
-): Omit<InfoAppService, "status" | "health" | "readiness" | "connections"> => {
+): Omit<InfoAppService, "status" | "health" | "readiness" | "connections" | "routes"> => {
   const logSources = infoLogSources(service, capabilities);
   const creds = credsFromService(service);
   const artifact = plannedServiceArtifact(service.artifact);
@@ -135,6 +135,7 @@ export const infoForPlan = Effect.fn("AppOperation.infoForPlan")(function* (
     options.kind ?? "user",
   );
   const provider = yield* registry.select(plan);
+  yield* requireOwningEngine(provider, options.kind ?? "user", [applied]);
   const observations = yield* collectPlanObservations(
     plan,
     completionPlan,
@@ -171,14 +172,15 @@ export const infoForPlan = Effect.fn("AppOperation.infoForPlan")(function* (
     const desiredOnly = options.desiredOnly?.has(row.name) === true;
     const mounts = desiredOnly ? undefined : projectServiceMounts(plan, service, observed.runtime);
     const appMount = serviceAppMount(service);
-    const url = desiredOnly ? undefined : primaryRouteConnectionUrl(urlRoutes, row.name, row.connections);
+    const url = desiredOnly ? undefined : primaryRouteUrl(urlRoutes, row.name, row.routes);
     return ServiceInfoConsistent.make({
       ...serviceInfoMetadata(plan, service, provider.capabilities),
-      ...projectServiceObservation(service, observed),
+      ...projectServiceObservation(service, observed, provider.capabilities.serviceHealth),
       ...(desiredOnly && observed.state === "stopped" && observed.runtime.status !== "absent"
         ? { status: "unknown" as const }
         : {}),
       connections: desiredOnly ? [] : row.connections,
+      routes: desiredOnly ? [] : row.routes,
       ...(url === undefined ? {} : { url }),
       ...(mounts === undefined ? {} : { mounts }),
       ...(appMount === undefined ? {} : { appMount }),

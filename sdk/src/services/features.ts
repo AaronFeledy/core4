@@ -31,6 +31,7 @@ import type {
   PortablePath,
   ProviderCapabilities,
   ServiceConfig,
+  ServiceDataVersion,
   ServiceFeatureValidationResult,
   TmpfsMountPlan,
   VolumeMountPlan,
@@ -186,6 +187,13 @@ export interface ServiceFeatureContext {
   serviceStoreName(role: string): string;
   /** Add or overwrite an environment variable on the draft. */
   addEnv(name: string, value: EnvironmentValue): void;
+  /**
+   * Default an environment variable from this service's own primary published
+   * hostname. Planning fills the value once it resolves the service's routes,
+   * and only when the author set no value (an authored empty string opts out).
+   * Omitted when routing is disabled or the service publishes no concrete route.
+   */
+  defaultEnvFromPrimaryRouteHostname(name: string): void;
   /** Add a mount (without a realization decision). */
   addMount(mount: ServiceMountIntent): void;
   /** Set the app-source mount (without a realization decision). */
@@ -215,11 +223,12 @@ export interface ServiceFeatureContext {
   setReadiness(readiness: HealthcheckPlan): void;
   /** Set structured listener ownership and configuration advice, not an observed failure cause. */
   setListenerAuthority(authority: ListenerAuthority): void;
+  setDataVersion(contract: ServiceDataVersion): void;
   /** Set the service certificate plan. */
   setCerts(certs: CertificatePlan): void;
   /** Set the service entrypoint. */
   setEntrypoint(entrypoint: CommandSpec): void;
-  /** An argv launcher can opt into appending materialized extraArgs. */
+  /** Set the command and declare which launcher defaults it supports. */
   setCommand(command: CommandSpec, options?: LauncherCommandOptions): void;
   /** Set native container init intent. Authored init takes precedence. */
   setInit(init: boolean): void;
@@ -233,9 +242,11 @@ export interface ServiceFeatureContext {
 
 export interface LauncherCommandOptions {
   /** Pure validation of the authored suffix. Return the first reserved argument, if any. */
-  readonly extraArgs: (
+  readonly extraArgs?: (
     args: readonly string[],
   ) => { readonly index: number; readonly remediation: string } | undefined;
+  /** This command uses the catalog project account with the image's own entrypoint. */
+  readonly projectUser?: true;
 }
 
 /**

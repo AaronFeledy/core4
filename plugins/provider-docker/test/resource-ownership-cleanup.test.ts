@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { volumeCreationLabels } from "@lando/container-runtime/data-plane";
+import { inventoryResources } from "@lando/container-runtime/provider-assembly";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { AppId, landoNetworkingPlan, planAppIdentity } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
@@ -20,7 +21,7 @@ test("bridge inventory identity keeps its historical digest without a role", asy
     await Effect.runPromise(store.prepare(plan));
     const inventory = await Effect.runPromise(store.load(root));
     // Then
-    expect(inventory?.resources).toEqual([
+    expect(inventoryResources(inventory)).toEqual([
       { ...identity, identityDigest: sha256Hex(canonicalJson(identity)) },
     ]);
   });
@@ -39,7 +40,7 @@ test("failed scratch apply inventory cleans bridge and authored networks by obse
       }),
     };
     await Effect.runPromise(store.prepare(scratch));
-    const resources = (await Effect.runPromise(store.load(root)))?.resources;
+    const resources = inventoryResources(await Effect.runPromise(store.load(root)));
     expect(resources?.map((item) => item.nativeName)).toEqual(["lando-owned", "lando-owned_extra"]);
     expect(resources?.map((item) => (item.kind === "network" ? item.scratchId : undefined))).toEqual([
       plan.id,
@@ -82,7 +83,7 @@ test.each(["old-four", "wrong-id", "empty"] as const)(
         Result.isFailure(await Effect.runPromise(cleanup(root, { volumes: false }).pipe(Effect.result))),
       ).toBe(true);
       expect(calls.some((call) => call.method === "DELETE")).toBe(false);
-      expect((await Effect.runPromise(store.load(root)))?.resources).toHaveLength(1);
+      expect(inventoryResources(await Effect.runPromise(store.load(root)))).toHaveLength(1);
     });
   },
 );
@@ -118,7 +119,7 @@ test.each([{ Labels: {} }, { Labels: null }, {}])(
           operation: "resource-ownership",
         });
       expect(calls.some((call) => call.method === "DELETE")).toBe(false);
-      expect((await Effect.runPromise(store.load(root)))?.resources).toEqual([
+      expect(inventoryResources(await Effect.runPromise(store.load(root)))).toEqual([
         expect.objectContaining({ nativeName: "lando-owned_extra", role: "authored" }),
       ]);
     });
@@ -145,7 +146,7 @@ test.each(["previous plan", "failed attempt"])(
       if (source === "failed attempt") await Effect.runPromise(store.prepare(previous));
       await Effect.runPromise(store.prepare(plan, source === "previous plan" ? previous : undefined));
       expect(
-        (await Effect.runPromise(store.load(root)))?.resources.map((resource) => resource.nativeName),
+        inventoryResources(await Effect.runPromise(store.load(root))).map((resource) => resource.nativeName),
       ).toEqual(["lando-owned", "lando-owned_extra"]);
       for (const name of ["lando-owned", "lando-owned_extra"])
         observations.set(`/networks/${name}`, { ...network(), Id: `id-${name}` });
@@ -205,7 +206,7 @@ for (const selection of [
         selection.removed.map((name): `/${string}` => `/volumes/${name}`),
       );
       expect(
-        (await Effect.runPromise(store.load(root)))?.resources
+        inventoryResources(await Effect.runPromise(store.load(root)))
           .filter((resource) => resource.kind === "volume")
           .map((resource) => resource.nativeName),
       ).toEqual(

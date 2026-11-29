@@ -8,7 +8,7 @@ import {
   type ServiceName,
   noVolumesRemoved,
 } from "@lando/sdk/schema";
-import { type DestroyOptions, EventService, type ProviderError } from "@lando/sdk/services";
+import { EventService, type OwnedResourcesCleanupOptions, type ProviderError } from "@lando/sdk/services";
 import { DateTime, Effect, Option, Schema } from "effect";
 import { removeRuntimeContainer } from "./container-removal.ts";
 import { dataRootRefusal, decideDataRootOwnership } from "./data-root-ownership.ts";
@@ -20,13 +20,10 @@ import {
   privateNetworkLabels,
   serviceContainerOwnershipProblem,
 } from "./native-ownership.ts";
-import { type makeResourceOwnershipStore, ownershipFailure } from "./resource-ownership.ts";
-import {
-  PlanfulVolumeCoverage,
-  type SkippedVolume,
-  deleteVolumeSnapshot,
-  protectedSkip,
-} from "./teardown-volumes.ts";
+import { checkCleanupPlacement } from "./resource-cleanup-placement.ts";
+import type { makeResourceOwnershipStore } from "./resource-ownership.ts";
+import { ownershipFailure } from "./resource-ownership-inventory.ts";
+import { PlanfulVolumeCoverage, deleteVolumeSnapshot, protectedSkip } from "./teardown-volumes.ts";
 
 export { privateNetworkLabels } from "./native-ownership.ts";
 
@@ -42,11 +39,23 @@ export const makeOwnedResourcesCleanup = (input: {
   readonly endpointNamespace?: string;
   readonly userDataRoot?: string | undefined;
 }) =>
-  Effect.fn("RuntimeProvider.cleanupOwnedResources")(function* (root: AbsolutePath, options: DestroyOptions) {
-    const inventory = yield* input.store.load(root);
-    const receipts = inventory?.adoptions?.flatMap((batch) => batch.receipts) ?? [];
+  Effect.fn("RuntimeProvider.cleanupOwnedResources")(function* (
+    root: AbsolutePath,
+    options: OwnedResourcesCleanupOptions,
+  ) {
+    const inventory = yield* input.store.loadOwned(root);
+    const foreign = yield* input.store.loadForeign(root);
+    const receipts = inventory?.adoptions.flatMap((batch) => batch.receipts) ?? [];
+    const skipped = checkCleanupPlacement({
+      root,
+      providerId: input.ctx.providerId,
+      current: input.store.identity,
+      appIds: options.appIds,
+      owned: inventory?.resources ?? [],
+      foreign,
+    });
+    if (skipped instanceof ProviderUnavailableError) return yield* skipped;
     const servicesRemoved: ServiceName[] = [];
-    const skipped: SkippedVolume[] = [];
     const events = yield* Effect.serviceOption(EventService);
     let networksRemoved = 0;
     const coverage = yield* PlanfulVolumeCoverage;

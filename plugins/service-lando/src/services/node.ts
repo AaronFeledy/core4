@@ -40,6 +40,7 @@ export {
   NODE_PACKAGE_CACHE_PREPARE,
   NODE_PACKAGE_CACHE_STEP_ID,
   NODE_PACKAGE_CACHE_TARGET,
+  VITE_ALLOWED_HOSTS_ENV,
   nodePackageCacheEnvironment,
   nodePackageCachePaths,
   nodePackageCacheUid,

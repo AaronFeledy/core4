@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
+import { mergeFailure } from "@lando/sdk/command-result";
 import { GlobalAppError, ServiceStartError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -11,6 +12,7 @@ import {
   DEBUGGER_HOST_ALIAS,
   GlobalConfig,
   HOST_GATEWAY_TARGET,
+  PortablePath,
   ProviderId,
   ServiceName,
   type ServicePlan,
@@ -146,6 +148,55 @@ const build = (plan: AppPlan) =>
     ),
   });
 
+test("a recreated global data volume warns against the unfiltered record", async () => {
+  const mount = {
+    type: "volume" as const,
+    store: "mail-data",
+    target: PortablePath.make("/var/lib/mail"),
+    origin: "service" as const,
+    readOnly: false,
+  };
+  const mail = { ...service("mail"), mounts: [mount] };
+  const stores = [{ name: "mail-data", scope: "app" as const, kind: "data" as const }];
+  const plan = { ...planWith([mail]), stores };
+  // A stopped or missing container keeps the service out of the observation-filtered record.
+  const recordedPlan = planWith([]);
+  const volumeBaseline = {
+    ...planWith([mail]),
+    identity: { appRoot: root, ownerKey: "owner" },
+    stores,
+  };
+  const warnings = makeCommandWarnings(false);
+
+  await Effect.runPromise(
+    applyGlobalServiceGroups(
+      plan,
+      {
+        services: [mail],
+        recordedPlan,
+        volumeBaseline,
+        options: { reconcile: false },
+        provider: {
+          ...TestRuntimeProvider,
+          apply: () =>
+            Effect.succeed({
+              changed: true,
+              createdVolumes: [{ nativeName: "mail-data", generation: "second", ownerRoot: root }],
+            }),
+        },
+      },
+      build,
+    ).pipe(Effect.provideService(CommandWarnings, CommandWarnings.of(warnings))),
+  );
+
+  expect(await Effect.runPromise(warnings.list)).toMatchObject([
+    {
+      code: "LANDO_DATA_VOLUME_RECREATED",
+      context: { service: "mail", volume: "mail-data" },
+    },
+  ]);
+});
+
 test.each([false, true])(
   "bound sibling removals require a successful group build (failure: %s)",
   async (failBuild) => {
@@ -174,11 +225,11 @@ test.each([false, true])(
           removals: [{ observation: removed, binding: ["idle", "selected"] }],
           provider: {
             ...TestRuntimeProvider,
-            removeObservedService: (observation) =>
+            bringDownObserved: (observation) =>
               Effect.sync(() => {
                 expect(observation.containerId).toBe("idle-container");
                 timeline.push("remove");
-                return { kind: "removed" as const };
+                return { service: observation.service, action: "removed" as const };
               }),
             apply: (built) =>
               Effect.gen(function* () {
@@ -285,15 +336,11 @@ describe("global service groups", () => {
           if (group.services[ServiceName.make("broken")] !== undefined) return yield* Effect.fail(error);
           return { changed: true };
         }),
-      destroy: (target) =>
+      bringDown: (target) =>
         Effect.sync(() => {
           cleanup.push(String(target.app));
           created.clear();
-          return { kind: "destroyed" as const, volumesRemoved: { data: 0, cache: 0 } };
-        }),
-      stop: (target) =>
-        Effect.sync(() => {
-          cleanup.push(String(target.service));
+          return { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } };
         }),
     };
     const outcome = await Effect.runPromise(
@@ -465,10 +512,16 @@ describe("global service groups", () => {
     ["apply", "interruption"],
     ["build", "defect"],
     ["apply", "defect"],
+    ["apply", "failure-and-interruption"],
   ] as const)("%s %s propagates without attempting later groups", async (stage, kind) => {
     // Given a first group that interrupts or defects at the selected stage.
     const plan = planWith([service("first"), service("second")]);
-    const fatal = kind === "interruption" ? Effect.interrupt : Effect.die(new Error("group defect"));
+    const fatal =
+      kind === "failure-and-interruption"
+        ? Effect.failCause(mergeFailure(Cause.fail(failure("first")), Cause.interrupt(42), "cleanup"))
+        : kind === "interruption"
+          ? Effect.interrupt
+          : Effect.die(new Error("group defect"));
     const attempts: string[][] = [];
     const provider: RuntimeProviderShape = {
       ...TestRuntimeProvider,
@@ -492,7 +545,11 @@ describe("global service groups", () => {
     // Then the fatal cause retains its class and later groups are not started.
     expect(
       Exit.isFailure(exit) &&
-        (kind === "interruption" ? Cause.hasInterruptsOnly(exit.cause) : Cause.hasDies(exit.cause)),
+        (kind === "failure-and-interruption"
+          ? Cause.hasInterrupts(exit.cause) && Cause.hasFails(exit.cause)
+          : kind === "interruption"
+            ? Cause.hasInterruptsOnly(exit.cause)
+            : Cause.hasDies(exit.cause)),
     ).toBe(true);
     expect(attempts).toEqual([["first"]]);
   });

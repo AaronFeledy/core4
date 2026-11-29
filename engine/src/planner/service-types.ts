@@ -214,6 +214,7 @@ export const resolvedServiceCacheInput = (entry: ResolvedService) => ({
     id: feature.id,
     index: feature.index,
     priority: feature.definition.priority,
+    // Generated feature config also carries service-owned contracts, such as data-version evidence.
     originalConfig: feature.originalRawConfig,
     applicationConfig: entry.applicationConfigs.get(feature.index) ?? { _tag: "Original" },
   })),
@@ -225,6 +226,9 @@ export const resolvedServiceCacheInput = (entry: ResolvedService) => ({
   })),
   metadata: entry.resolution.metadata ?? {},
   configSourceInputs: entry.configSourceInputs,
+  ...(entry.serviceType.identity?.projectUserDefault === undefined
+    ? {}
+    : { launcherScopedIdentity: entry.serviceType.identity }),
   ...(entry.resolvedArtifactTag === undefined ? {} : { resolvedArtifactTag: entry.resolvedArtifactTag }),
 });
 
@@ -237,7 +241,13 @@ export type AuthoredStorageInfo = {
 export type PlannedServiceDraft = {
   readonly name: string;
   readonly extraArgsProcess?: Pick<ServicePlan, "command" | "entrypoint">;
+  readonly dataVersionProcess?: import("../services/draft.ts").DataVersionProcess;
   readonly dependencyEnvironments?: readonly import("@lando/sdk/schema").DependencyEnvironmentIntent[];
+  /**
+   * Environment variable names a service feature left for the planner to fill
+   * from this service's own primary concrete route hostname.
+   */
+  readonly routeHostnameEnv?: readonly string[];
   readonly authoredStorage: ServiceConfig["storage"];
   readonly hostnames: ReadonlyArray<string>;
   readonly authoredArtifact: ServicePlan["artifact"];

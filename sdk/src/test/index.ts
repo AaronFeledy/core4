@@ -9,6 +9,7 @@ export * from "./ca-pem-fixture.ts";
 export * from "./certificate-authority-contract.ts";
 export * from "./certificate-fixtures.ts";
 export * from "./config-translator-route-filter.ts";
+export * from "./destroy-commands.ts";
 export * from "./doctor-tooling-plugin-source.ts";
 export * from "./downloader-contract.ts";
 export * from "./file-sync-contract.ts";
@@ -39,6 +40,7 @@ export * from "./network-service-fixtures.ts";
  * - templateEngines: static template-engine map keyed by contributed engine id.
  */
 export { type PluginContractInput, TestPluginManifest, runPluginContract } from "./plugin-contract.ts";
+export { type TestPrivilegeServiceOptions, makeTestPrivilegeService } from "./privilege-service.ts";
 export {
   type ContractMatrixCell,
   type ContractMatrixCellResult,

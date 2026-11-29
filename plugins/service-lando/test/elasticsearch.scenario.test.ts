@@ -112,8 +112,6 @@ const makeProvider = (
     removeArtifact: () => Effect.succeed({ kind: "absent" as const }),
     listArtifacts: () => Effect.succeed([]),
     apply: () => Effect.succeed({ changed: false }),
-    start: () => Effect.void,
-    stop: () => Effect.void,
     restart: () => Effect.void,
     waitForExit: () => Effect.succeed({ exitCode: 0 }),
     exec: (target, spec) => {
@@ -211,7 +209,7 @@ describe("elasticsearch service type — scenario: Elasticsearch + lando es-cli 
     expect(search.type).toBe("elasticsearch");
     expect(search.artifact).toEqual({
       kind: "ref",
-      ref: "docker.elastic.co/elasticsearch/elasticsearch:8.17.0",
+      ref: "docker.elastic.co/elasticsearch/elasticsearch:8.19.25",
     });
     expect(search.endpoints).toEqual([
       { kind: "internal", port: 9200, protocol: "tcp", name: "search", primary: true },

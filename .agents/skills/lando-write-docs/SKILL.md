@@ -209,6 +209,7 @@ A guide has to document and demonstrate. Every step and claim on the page must r
 A feature's home guide owns every test that drives Lando through its CLI or library API for that feature, including edge cases and regressions the page never mentions. Put an edge case of a flow the page shows in a `<Hidden>` step of that scenario, and a flow the page does not teach, such as a regression for a reported bug, in a `render={false}` scenario. A hidden step must not change what the visible steps show: a reader who runs only the visible steps gets the result the page describes. Each feature has one home guide; other pages that teach it link there instead of repeating its tests. Hidden steps and test-only scenarios are tests, not content: never trim them to tighten a page. Tests that call internal modules directly stay in the owning package's `test/` tree.
 
 Fixtures: `docs/guides/<guide-id>/fixtures/<name>/`. Every dir must be referenced by `<UseFixture>`.
+When a fixture file mirrors a code block on the page, mark the fence with `fixture="<name>/<path-inside-fixture>"` so lint keeps them identical.
 Do not override the recipe or service configuration under test in a fixture, including disabling routes, unless the override is the subject of the scenario.
 New fixture dir: record it in the golden corpus with `UPDATE_GOLDEN=1 bun test landofile/test/pipeline/golden-corpus.test.ts` and commit the digest change; guide gates do not run that test. A deliberately invalid fixture also carries `# lando-lint: expect-invalid <reason>` on line 1; no test keeps a hand-edited list. Steps: `docs/contributing/guide-authoring.md#register-a-new-fixture`.
 
@@ -220,7 +221,7 @@ See the illustrative [executable guide shape](examples.md#executable-guide-shape
 
 ## Coverage
 
-1. PRD `## Guide Coverage` when a PRD owns it.
+1. When the guide is a feature's home, an entry in `scripts/guides/home-guides.ts` naming the guide and the source paths it covers. Add the entry only after a scenario in the guide exercises those sources; a page that only mentions the feature in prose is not its home.
 2. `Shipped` row in `docs/guides/INDEX.md`.
 3. `bun run check:guide-coverage`.
 
@@ -233,9 +234,12 @@ Passing structural lint or a test-provider scenario does not verify the install.
 ```bash
 bun run lint:guides
 bun run dev:guides docs/guides/<path>.mdx --once
+bun run test:affected
 bun run check:guide-coverage
 bun run check:public-transcripts
 ```
+
+`bun run test:affected` lists the home guides your change selects and whether each scenario variant will run; add `--run` to run them.
 
 If static tests string-match guide phrases, update the test or restore the required phrase.
 

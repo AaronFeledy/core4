@@ -1,24 +1,22 @@
+import { destroyCommand, enginePlacementMismatch } from "@lando/sdk/engine-placement";
 import { AppPlacementError, AppResolveError } from "@lando/sdk/errors";
-import { AbsolutePath, AppId, type AppPlan, type AppRef, type ProviderId } from "@lando/sdk/schema";
-import { RuntimeProviderRegistry } from "@lando/sdk/services";
+import {
+  AbsolutePath,
+  AppId,
+  type AppPlan,
+  type AppRef,
+  type AppliedAppPlan,
+  type ProviderId,
+} from "@lando/sdk/schema";
+import { RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
 import { Context, Effect } from "effect";
 import { canonicalMissingAppRoot } from "../operations/app-mutation-lock.ts";
+import { SCRATCH_EXTENSION_KEY } from "../scratch-app/identity.ts";
 import { matchesAppPlanIdentity } from "./app-plan-identity.ts";
 
 export const TeardownProvider = Context.Reference<ProviderId | undefined>("@lando/engine/TeardownProvider", {
   defaultValue: () => undefined,
 });
-
-const destroyCommand = (app: AppRef, provider: ProviderId): string => {
-  switch (app.kind) {
-    case "global":
-      return `lando global:destroy --provider=${provider} --yes`;
-    case "scratch":
-      return `lando scratch:destroy ${app.id} --keep-volumes --yes`;
-    case "user":
-      return `lando destroy --provider=${provider} --yes`;
-  }
-};
 
 /** Applied plans claim placement; inventories alone do not. This never contacts a runtime. */
 export const resolveAppPlacement = Effect.fn("AppPlacement.resolve")(function* (
@@ -87,6 +85,37 @@ export const ensureAppPlacement = Effect.fn("AppPlacement.ensure")(function* (
 ) {
   return (yield* ensureAppPlacementState(app, desired)).desired;
 });
+
+export class EngineMismatchError extends AppPlacementError {}
+
+export const requireOwningEngine = (
+  provider: RuntimeProviderShape,
+  kind: AppRef["kind"],
+  plans: readonly (Pick<AppliedAppPlan, "id" | "provider" | "root" | "engineIdentity"> | undefined)[],
+): Effect.Effect<void, AppPlacementError> => {
+  const mismatch = enginePlacementMismatch({ provider, kind, records: plans });
+  if (mismatch === undefined) return Effect.void;
+  return Effect.fail(
+    new EngineMismatchError({
+      app: mismatch.app,
+      desiredProviderId: mismatch.desiredProviderId,
+      realizedProviderId: mismatch.realizedProviderId,
+      message: mismatch.message,
+      remediation: mismatch.remediation,
+    }),
+  );
+};
+
+export const admitRecordedApp = (
+  provider: RuntimeProviderShape,
+  kind: AppRef["kind"],
+  records: readonly (Pick<AppliedAppPlan, "id" | "provider" | "root" | "engineIdentity"> | undefined)[],
+): Effect.Effect<RuntimeProviderShape, AppPlacementError> =>
+  requireOwningEngine(provider, kind, records).pipe(Effect.as(provider));
+
+/** The app kind a plan realizes, for wording a refusal's retirement command. */
+export const planAppKind = (plan: Pick<AppPlan, "extensions">): "scratch" | "user" =>
+  Object.hasOwn(plan.extensions, SCRATCH_EXTENSION_KEY) ? "scratch" : "user";
 
 export const observedAppPlan = Effect.fn("AppPlacement.observedPlan")(function* (
   plan: AppPlan,

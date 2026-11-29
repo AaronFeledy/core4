@@ -3,7 +3,6 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runAppEvent } from "@lando/engine/operations/events";
-import { StreamFrameSink } from "@lando/engine/operations/stream-frame-sink";
 import { withProjectEvents } from "@lando/engine/planner/effective-events";
 import { attachEffectiveTooling } from "@lando/engine/planner/effective-tooling";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
@@ -22,12 +21,14 @@ import {
   EnvironmentValueResolver,
   EventService,
   type EventServiceShape,
+  InteractionService,
   type LandoEvent,
   ProcessRunner,
   type ProcessSpawnOptions,
   Renderer,
   RuntimeProviderRegistry,
   ShellRunner,
+  StreamFrameSink,
   ToolingEngine,
   type ToolingInvocation,
 } from "@lando/sdk/services";
@@ -625,6 +626,52 @@ describe("EventCommandExecutorLayer.layer", () => {
     expect(process.cwd()).toBe(processCwd);
   });
 
+  test.each([
+    [{}, false],
+    [{ interactive: true }, true],
+  ] as const)(
+    "a dispatched command with flags %j sees the host terminal as interactive=%j",
+    async (flags, expected) => {
+      // Given a host whose own InteractionService has real terminals and would prompt.
+      const harness = makeHarness();
+      const confirmModes: unknown[] = [];
+      const hostInteraction = InteractionService.of({
+        id: "host",
+        isInteractive: Effect.succeed(true),
+        prompt: () => Effect.die("unused"),
+        promptAll: () => Effect.die("unused"),
+        confirm: (spec) =>
+          Effect.sync(() => {
+            confirmModes.push(spec.mode);
+            return true;
+          }),
+        select: () => Effect.die("unused"),
+        secret: () => Effect.die("unused"),
+      });
+      const observed: boolean[] = [];
+      const spec = testSpec(() =>
+        Effect.gen(function* () {
+          const interaction = yield* InteractionService;
+          observed.push(yield* interaction.isInteractive);
+          yield* Effect.scoped(interaction.confirm({ message: "Continue?" }));
+        }),
+      );
+      const executor = makeEventCommandExecutor(
+        Context.add(harness.context, InteractionService, hostInteraction),
+        [entryFor(spec, { flags: { interactive: Flags.boolean({ description: "Prompt." }) } })],
+      );
+
+      // When
+      await Effect.runPromise(
+        executor.run({ command: "meta:test:event-command", flags, args: {}, argv: [], cwd: process.cwd() }),
+      );
+
+      // Then a non-interactive dispatch never reports or uses the host's terminal.
+      expect(observed).toEqual([expected]);
+      expect(confirmModes).toEqual([expected ? undefined : "non-interactive"]);
+    },
+  );
+
   test("runs nested app commands inside the resolved app root", async () => {
     // Given
     const harness = makeHarness();
@@ -885,6 +932,57 @@ describe("EventCommandExecutorLayer.layer", () => {
       "cli-meta:example:hello-init",
       "cli-meta:example:hello-run",
     ]);
+  });
+
+  test("streams a live plugin command's output during an event step", async () => {
+    // Given: a plugin command that declares live output and emits through the sink.
+    const harness = makeHarness();
+    let sawSink = false;
+    const spec: ExecutableCommandSpec = {
+      id: "meta:example:stream",
+      summary: "Stream from a plugin.",
+      namespace: "meta",
+      bootstrap: "plugins",
+      streamingMode: "live",
+      resultSchema: Schema.Unknown,
+      run: () =>
+        Effect.gen(function* () {
+          const sink = yield* Effect.serviceOption(StreamFrameSink);
+          sawSink = sink._tag === "Some";
+          if (sink._tag === "Some")
+            yield* sink.value.emit({ _tag: "stderr", kind: "bytes", chunk: "working\n" });
+        }),
+    };
+    const context = Context.add(harness.context, PluginContributionGraph, {
+      plugins: [],
+      globalPlugins: [],
+      certificateAuthorities: [],
+      commands: [
+        {
+          id: spec.id,
+          pluginName: "@example/streams",
+          descriptor: { id: spec.id, summary: "Stream from a plugin." },
+          source: "explicit",
+          load: async () => spec,
+        },
+      ],
+      hostContext: Context.empty(),
+    });
+
+    // When
+    await Effect.runPromise(
+      makeEventCommandExecutor(context).run({
+        command: spec.id,
+        flags: {},
+        args: {},
+        argv: [],
+        cwd: process.cwd(),
+      }),
+    );
+
+    // Then: the step got the live sink and its output reached the renderer.
+    expect(sawSink).toBe(true);
+    expect(harness.presentation).toContain("stderr:working\n");
   });
 
   test("executes an effective tooling canonical id and redacts host secrets in returned output", async () => {

@@ -4,7 +4,7 @@ import { DependencyEnvironmentIntent, landoServiceStoreName, normalizeAppSlug } 
 import type { ServiceFeatureContext, ServiceFeatureDefinition } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { AUTHORED_BUILD_STEP_PREFIX, isAuthoredBuildStep } from "../planner/authored-build-step.ts";
-
+import { finalizeDataVersion } from "./data-version.ts";
 import { type BaseSeed, type DraftServicePlan, makeDraft } from "./draft.ts";
 import { endpointValidationError, normalizeEndpoints } from "./endpoint-normalizer.ts";
 import { type ExtraArgsLauncher, captureExtraArgsLauncher } from "./extra-args-launcher.ts";
@@ -46,6 +46,7 @@ const makeContext = (
   draft: DraftServicePlan,
   config: Readonly<Record<string, unknown>>,
   dependencyEnvironments: DependencyEnvironmentIntent[],
+  routeHostnameEnv: string[],
   setCommand: ServiceFeatureContext["setCommand"],
 ): ServiceFeatureContext => ({
   serviceName: draft.name,
@@ -71,6 +72,9 @@ const makeContext = (
     ),
   addEnv: (name, value) => {
     draft.environment[name] = value;
+  },
+  defaultEnvFromPrimaryRouteHostname: (name) => {
+    routeHostnameEnv.push(name);
   },
   addMount: (mount) => {
     draft.mounts.push({ ...mount });
@@ -109,6 +113,15 @@ const makeContext = (
   setListenerAuthority: (authority) => {
     draft.listenerAuthority = authority;
   },
+  setDataVersion: (contract) => {
+    draft.dataVersion = contract;
+    draft.dataVersionProcess = {
+      artifactRef: draft.artifact?.kind === "ref" ? draft.artifact.ref : undefined,
+      command: draft.command,
+      entrypoint: draft.entrypoint,
+      pgdata: draft.environment.PGDATA,
+    };
+  },
   setCerts: (certs) => {
     draft.certs = { ...certs };
   },
@@ -142,7 +155,10 @@ export const applyPreparedService = Effect.fn("ServiceFeature.applyPreparedServi
     readonly endpointContributions: readonly EndpointPlan[];
     readonly featureIds: readonly string[];
     readonly dependencyEnvironments: readonly DependencyEnvironmentIntent[];
+    readonly routeHostnameEnv: readonly string[];
     readonly extraArgsLauncher: ExtraArgsLauncher | undefined;
+    readonly launcherProjectUser: DraftServicePlan["launcherProjectUser"];
+    readonly dataVersionProcess: DraftServicePlan["dataVersionProcess"];
   },
   ServiceFeatureError
 > {
@@ -152,6 +168,7 @@ export const applyPreparedService = Effect.fn("ServiceFeature.applyPreparedServi
   };
   const draft = makeDraft({ ...facts.base, defaultFeatures: [] });
   const dependencyEnvironments: DependencyEnvironmentIntent[] = [];
+  const routeHostnameEnv: string[] = [];
   const launcher = captureExtraArgsLauncher(draft, input.launcherFeatures);
   if (facts.baseKind === "lando") draft.init = true;
   const orderedFeatures = input.prepared.features;
@@ -170,7 +187,9 @@ export const applyPreparedService = Effect.fn("ServiceFeature.applyPreparedServi
         const firstStep = draft.buildSteps.length;
         const firstIntent = dependencyEnvironments.length;
         yield* launcher.capture(feature.id, (setCommand) =>
-          feature.definition.apply(makeContext(facts, draft, config, dependencyEnvironments, setCommand)),
+          feature.definition.apply(
+            makeContext(facts, draft, config, dependencyEnvironments, routeHostnameEnv, setCommand),
+          ),
         );
         if (
           dependencyEnvironments
@@ -205,7 +224,10 @@ export const applyPreparedService = Effect.fn("ServiceFeature.applyPreparedServi
     endpointContributions,
     featureIds: draft.featureIds,
     dependencyEnvironments,
+    routeHostnameEnv,
     extraArgsLauncher: launcher.current,
+    launcherProjectUser: draft.launcherProjectUser,
+    dataVersionProcess: draft.dataVersionProcess,
   };
 });
 
@@ -238,7 +260,7 @@ export const composeServiceWithContributions = Effect.fn("ServiceFeature.compose
 export const composeService = Effect.fn("ServiceFeature.composeService")(function* (
   input: ComposeServiceInput,
 ): Effect.fn.Return<ServicePlan, ServiceFeatureError> {
-  const { plan, endpointContributions } = yield* composeServiceWithContributions(input);
+  const { plan, endpointContributions, dataVersionProcess } = yield* composeServiceWithContributions(input);
   const endpoints = normalizeEndpoints(endpointContributions, input.normalizedConfig);
   const endpointError = endpointValidationError(endpoints, {
     appRoot: input.appRoot,
@@ -254,5 +276,5 @@ export const composeService = Effect.fn("ServiceFeature.composeService")(functio
       }),
     );
   }
-  return { ...plan, endpoints };
+  return finalizeDataVersion({ ...plan, endpoints }, dataVersionProcess);
 });

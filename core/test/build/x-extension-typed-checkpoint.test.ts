@@ -19,7 +19,7 @@ import { evolveHistoricalEndpointKind } from "./x-extension-endpoint-kind-proof.
 import { evolveHistoricalEndpointMetadata } from "./x-extension-endpoint-metadata-proof.ts";
 import {
   evolveHistoricalEnvironment,
-  evolveHistoricalRouteMember,
+  evolveHistoricalRouteMembers,
   evolveHistoricalRouteText,
 } from "./x-extension-environment-proof.ts";
 import { evolveHistoricalExtraArgs } from "./x-extension-extra-args-proof.ts";
@@ -199,7 +199,7 @@ test.each(mutations)(
       "$.context.services",
     );
     const evolved = evolveHistoricalPackageCache(
-      evolveHistoricalRouteMember(evolveSchemaParity(expected, "services"), "authoring"),
+      evolveHistoricalRouteMembers(evolveSchemaParity(expected, "services"), "authoring"),
     );
     expect(jsonEquals(evolved, current)).toBe(true);
     const changed = mutateFirst(current, change);

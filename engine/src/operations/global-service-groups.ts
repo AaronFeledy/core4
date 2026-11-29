@@ -1,10 +1,11 @@
+import { causeRemediation } from "@lando/sdk/command-result";
 import { GlobalAppError } from "@lando/sdk/errors";
 import type { AppPlan, ServiceContainerChange, ServicePlan } from "@lando/sdk/schema";
 import { type ApplyOptions, EnvironmentValueResolver } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
 import { applyActivation } from "../lifecycle/activation-apply.ts";
+import { settleOrdinaryFailure } from "../lifecycle/failure-compensation.ts";
 import { prepareServiceCertificates } from "../lifecycle/service-certificates.ts";
-import { taggedErrorRemediation } from "../providers/managed.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import {
   type PreparedDebuggerOverlay,
@@ -61,6 +62,9 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
     readonly replacement?: AppPlan;
     readonly options: Pick<ApplyOptions, "complete" | "reconcile" | "signal">;
     readonly recordedPlan?: AppPlan;
+    readonly previousPlan?: AppPlan;
+    /** The unfiltered record a recreated data volume is judged against. */
+    readonly volumeBaseline?: AppPlan;
     readonly recordedDisabledIds?: ReadonlyArray<string>;
     readonly bindings?: ReadonlyArray<ReadonlyArray<string>>;
     readonly removals?: ReadonlyArray<GlobalSiblingRemoval>;
@@ -91,7 +95,7 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
         const removals = (apply.removals ?? []).filter((removal) =>
           removal.binding.some((id) => names.has(id)),
         );
-        const result = yield* Effect.result(
+        const result = yield* settleOrdinaryFailure(
           Effect.gen(function* () {
             const { plan: builtPlan, certificates } = yield* prepareServiceCertificates(
               yield* build({
@@ -119,7 +123,9 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
               applyActivation({
                 provider: apply.provider,
                 plan: runtimePlan,
-                previousPlan: apply.recordedPlan === undefined ? undefined : recordedPlan,
+                credentialPlan: plan,
+                previousPlan: apply.previousPlan,
+                ...(apply.volumeBaseline === undefined ? {} : { volumeBaseline: apply.volumeBaseline }),
                 certificates,
                 ...apply.options,
                 environment: session,
@@ -132,7 +138,7 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
                   if (apply.replacement !== undefined)
                     yield* retireGlobalReplacement(apply.provider, apply.replacement, builtPlan);
                   for (const removal of removals)
-                    yield* apply.provider.removeObservedService(removal.observation);
+                    yield* apply.provider.bringDownObserved(removal.observation, "remove");
                 }),
               }),
               [...(apply.exclusive ?? []).filter((id) => names.has(id)), ...removalIds],
@@ -178,7 +184,7 @@ export const globalServiceGroupError = <E>(
     operation,
     message: `Global ${failed.length === 1 ? "service" : "services"} ${failed.join(", ")} failed to ${operation}; ${running.join(", ")} ${running.length === 1 ? "is" : "are"} running.`,
     remediation:
-      taggedErrorRemediation(firstFailure.error) ??
+      causeRemediation(firstFailure.error) ??
       (operation === "start"
         ? "Fix the error above, then run `lando global:start` to retry the global services. Run `lando doctor` if the failure persists."
         : "Fix the error above, then run `lando global:rebuild`. Run `lando doctor` if the failure persists."),

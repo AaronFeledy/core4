@@ -755,7 +755,7 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
     }),
     projectUser: Schema.optionalKey(Schema.Union([Schema.Literal(false), Schema.String])).annotate({
       description:
-        'In-container identity that owns files written to the app mount. Accepts false, a numeric "<uid>:<gid>" pair, or the project user name the service type declares. Omitted, a numeric or matching authored user is used, then the service type default.',
+        'In-container identity mapped to the host user for the app mount. Set false to opt out, or request a non-root numeric "<uid>:<gid>" pair or the project user name declared by the service type. If omitted, an authored root process user is not mapped; an authored non-root numeric pair takes precedence over the catalog default. A launcher-scoped catalog default requires the matching stock image, an opted-in launcher using the image entrypoint, no authored command or entrypoint, and a process user that is unset or equals the catalog account name. For a service eligible for mapping, an explicit request that cannot be mapped fails planning.',
     }),
     working_dir: Schema.optionalKey(PortablePath).annotate({
       description: "Container working directory for service processes.",
@@ -1162,6 +1162,9 @@ export type ToolingDefaultsShape = typeof ToolingDefaultsShape.Type;
  * - `desc:` / `description:` / `summary:` — short help text. `desc` is
  *   accepted as an alias for `description` by script-backed tooling.
  * - `flags:` / `args:` / `disabled:` — shared tooling input declarations and visibility.
+ * - `env:` — literal environment values for the script process, plus public
+ *   route facts such as `{{ services.web.url }}` that Lando resolves when the
+ *   script runs. Names cannot be `LANDO` or start with `LANDO_`.
  *
  * Unsupported fields (`aliases`, `topLevelAlias`, `bootstrap`,
  * `passThrough`, `sources`, `generates`, `status`,
@@ -1179,6 +1182,10 @@ export const BunShellScriptFrontMatter = Schema.Struct({
   description: Schema.optionalKey(Schema.String),
   summary: Schema.optionalKey(Schema.String),
   ...ToolingAuthoredInputFields,
+  env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)).annotateKey({
+    description:
+      "Environment values for the script process: literal text, or a public service route fact such as {{ services.web.url }} that Lando resolves when the script runs.",
+  }),
   disabled: Schema.optionalKey(Schema.Boolean),
 });
 export type BunShellScriptFrontMatter = typeof BunShellScriptFrontMatter.Type;

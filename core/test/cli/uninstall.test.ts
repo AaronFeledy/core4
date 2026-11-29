@@ -76,20 +76,17 @@ const makeRoots = () => {
     root,
     userDataRoot,
     userCacheRoot,
-    cgroupsDelegatePath: join(root, "delegate.conf"),
     shellProfilePath: join(root, ".profile"),
   };
 };
 
 const sandboxCliExtras = (root: string) => ({
   _userConfRoot: join(root, "conf"),
-  _cgroupsDelegatePath: join(root, "delegate.conf"),
   _shellProfilePath: join(root, ".profile"),
 });
 
 const sandboxUninstallIo = (root: string) => ({
   userConfRoot: join(root, "conf"),
-  cgroupsDelegatePath: join(root, "delegate.conf"),
   shellProfilePath: join(root, ".profile"),
   listDiscoveredApps: async () => [],
 });
@@ -217,20 +214,23 @@ describe("meta:uninstall", () => {
       keepData: false,
       purge: true,
     });
+    expect(uninstallOptionsFromInput({ flags: { purge: true } })).not.toHaveProperty("undo");
+    expect(
+      uninstallOptionsFromInput({ flags: { purge: true, undo: ["provider-lando:enable-linger", "all"] } })
+        .undo,
+    ).toEqual(["provider-lando:enable-linger", "all"]);
     const readText = (path: string) => `text:${path}`;
     const writeText = async () => {};
     const terminateRuntimeBinProcesses = async () => {};
     expect(
       uninstallOptionsFromInput({
         flags: { yes: true },
-        _cgroupsDelegatePath: "/tmp/sandbox/delegate.conf",
         _shellProfilePath: "/tmp/sandbox/.profile",
         _readText: readText,
         _writeText: writeText,
         _terminateRuntimeBinProcesses: terminateRuntimeBinProcesses,
       }),
     ).toMatchObject({
-      cgroupsDelegatePath: "/tmp/sandbox/delegate.conf",
       shellProfilePath: "/tmp/sandbox/.profile",
       readText,
       writeText,
@@ -262,18 +262,17 @@ describe("meta:uninstall", () => {
       expect(output).toContain("managed provider machines");
       expect(output).toContain("Mutagen binary");
       expect(output).toContain("Mutagen agents");
-      expect(output).toContain("CA trust-store changes");
       expect(output).toContain("global app state");
       expect(output).toContain("caches");
       expect(output).toContain("installed binary");
-      expect(output).toContain("cgroups delegation drop-in");
+      // Host-global changes such as the cgroups drop-in are their plugins' steps, not built-ins.
+      expect(result.steps.some((step) => step.id === "cgroups-delegate")).toBe(false);
       expect(output).toContain("shell entries");
       expect(output).toContain("user data root");
       expect(output).toContain("user cache root");
       expect(result.steps.find((step) => step.id === "installed-binary")?.status).toBe("skipped");
       expect(output).toContain("Preserved by --keep-data");
 
-      expect(output).toContain("manual remediation");
       expect(result.steps.find((step) => step.id === "managed-provider-runtime")).toMatchObject({
         status: "skipped",
       });
@@ -587,7 +586,8 @@ describe("meta:uninstall", () => {
       const output = formatUninstallResult(result);
       expect(result.refused).toBe(true);
       expect(output).toContain("uninstall refused");
-      expect(output).toContain("Rerun `lando uninstall --yes` after reviewing this plan.");
+      // The next step names the plan's own mode, so it executes what was reviewed.
+      expect(output).toContain("Rerun `lando uninstall --keep-data --yes` after reviewing this plan.");
       expect(output).toContain("uninstall plan");
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -627,7 +627,6 @@ describe("meta:uninstall", () => {
         flags: { "dry-run": true },
         _userDataRoot: String.raw`C:\Users\me\AppData\Local\lando`,
         _userCacheRoot: String.raw`C:\Users\me\AppData\Local\lando-cache`,
-        _cgroupsDelegatePath: String.raw`C:\Users\me\AppData\Local\lando\delegate.conf`,
         _shellProfilePath: String.raw`C:\Users\me\AppData\Local\lando\.profile`,
         _exists: () => true,
       }),
@@ -942,7 +941,9 @@ describe("meta:uninstall", () => {
       const refused = await runCli(["meta:uninstall"], env);
       expect(refused.exitCode).toBe(1);
       expect(refused.stdout).toContain("uninstall refused");
-      expect(refused.stdout).toContain("Rerun `lando uninstall --yes` after reviewing this plan.");
+      expect(refused.stdout).toContain(
+        "Rerun `lando uninstall --keep-data --yes` after reviewing this plan.",
+      );
 
       // Execute through the same sandboxed extras as the other confirm tests.
       // Live CLI uses the real /etc/systemd/.../delegate.conf default and must
@@ -1420,7 +1421,6 @@ describe("meta:uninstall", () => {
           _userDataRoot: userDataRoot,
           _userCacheRoot: userCacheRoot,
           _userConfRoot: join(root, "conf"),
-          _cgroupsDelegatePath: join(root, "delegate.conf"),
           _listDiscoveredApps: async () => [],
           _exists: (path: string) => (path === root || path.startsWith(`${root}/`)) && existsSync(path),
         }),

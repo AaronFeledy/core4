@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isAddressedRoute } from "@lando/engine/operations/service-connections";
+import type { StartedService } from "@lando/sdk/schema";
 import { Schema } from "effect";
 
 import {
@@ -10,6 +12,7 @@ import {
   decodeStart,
   infoEnvelope,
   liveProvider,
+  managedLinuxMapsProjectUser,
   mkcertRootCertificatePath,
   prerequisite,
   run,
@@ -81,10 +84,12 @@ describe.serial("compiled CLI managed PHP routing", () => {
           global.services.find((service) => service.service === "traefik"),
           `The inherited roots must contain the installed managed global Traefik app; this test never runs setup. Provider: ${liveProvider}.`,
         ).toMatchObject({ provider: "lando" });
-        await chmod(root, 0o755);
-        await mkdir(join(root, "sub"), { mode: 0o755 });
-        await mkdir(join(root, "appdir"), { mode: 0o755 });
-        await mkdir(join(root, "force"), { mode: 0o755 });
+        const privateFiles = liveProvider === "lando" && (await managedLinuxMapsProjectUser());
+        const directoryMode = privateFiles ? 0o700 : 0o755;
+        if (!privateFiles && process.platform !== "win32") await chmod(root, directoryMode);
+        await mkdir(join(root, "sub"), { mode: directoryMode });
+        await mkdir(join(root, "appdir"), { mode: directoryMode });
+        await mkdir(join(root, "force"), { mode: directoryMode });
         const schemePhp = [
           "<?php",
           "header('Content-Type: application/json');",
@@ -120,6 +125,7 @@ describe.serial("compiled CLI managed PHP routing", () => {
         ].join("\n");
         const files = {
           "scheme.php": schemePhp,
+          "sub/asset.txt": name,
           ".htaccess": htaccess,
           "force/.htaccess": forceHtaccess,
           "force/scheme.php": schemePhp,
@@ -154,32 +160,18 @@ describe.serial("compiled CLI managed PHP routing", () => {
         };
         for (const [path, bytes] of Object.entries(files)) {
           await Bun.write(join(root, path), bytes);
-          await chmod(join(root, path), 0o644);
+          if (process.platform !== "win32") await chmod(join(root, path), privateFiles ? 0o600 : 0o644);
         }
         const routeUrl = (
-          service:
-            | {
-                readonly connections: ReadonlyArray<{
-                  source: string;
-                  binding: string;
-                  host?: string;
-                  url?: string;
-                }>;
-              }
-            | undefined,
+          service: Pick<StartedService, "routes"> | undefined,
           scheme: "http" | "https",
           hostname: string,
         ) => {
-          const connection = service?.connections.find(
-            (connection) =>
-              connection.source === "route" &&
-              connection.binding === "assigned" &&
-              connection.host === hostname &&
-              connection.url?.startsWith(`${scheme}://`),
-          );
-          if (connection?.url === undefined)
-            throw new Error(`start published no ${scheme} route for ${hostname}`);
-          return new URL(connection.url);
+          const route = service?.routes
+            .filter(isAddressedRoute)
+            .find((route) => route.host === hostname && route.protocol === scheme);
+          if (route === undefined) throw new Error(`start published no ${scheme} route for ${hostname}`);
+          return new URL(route.url);
         };
         try {
           // When: the real compiled CLI plans and starts both generated server configurations.
@@ -250,6 +242,11 @@ describe.serial("compiled CLI managed PHP routing", () => {
               redirect,
             });
             if (serviceName === "edge") {
+              const asset = await request(root, new URL("/sub/asset.txt", httpsUrl), { caPath });
+              expect(asset).toMatchObject({ status: 200, body: name });
+              const missingScript = await request(root, new URL("/missing.php", httpsUrl), { caPath });
+              expect(missingScript.status).toBe(404);
+              evidence.push({ assetStatus: asset.status, missingScriptStatus: missingScript.status });
               // Router ingress replaces a spoofed client protocol header.
               const spoofed = await request(root, new URL("/scheme.php", httpUrl), {
                 caPath,
@@ -299,7 +296,7 @@ describe.serial("compiled CLI managed PHP routing", () => {
           }
           console.log(
             "PHP_ROUTE_CLI_EVIDENCE",
-            JSON.stringify({ name, root, binary, startMs, routes: evidence }),
+            JSON.stringify({ name, root, binary, privateFiles, startMs, routes: evidence }),
           );
         } finally {
           await cli(root, ["destroy", "--volumes", "--yes"], 90_000);

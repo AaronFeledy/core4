@@ -116,7 +116,7 @@ export interface PlanAppInput {
 function* assemblePlan(
   input: PlanAppInput,
 ): Effect.fn.Return<CurrentExecutableAppPlan, AppPlannerError, PluginRegistry | FileSyncPolicy> {
-  const { landofile: authoredLandofile, providerCapabilities, appRoot: knownAppRoot, kind } = input;
+  const { landofile: authoredLandofile, providerCapabilities, appRoot: knownAppRoot, kind, mode } = input;
   const pluginRegistry = yield* PluginRegistry;
   const contributionGraph = Option.getOrUndefined(yield* Effect.serviceOption(PluginContributionGraph));
   const plugins = loadedPluginImplementations(contributionGraph);
@@ -201,7 +201,6 @@ function* assemblePlan(
       }),
   });
   const globalCas = yield* loadGlobalSecurityCas(appRoot, networkPlan.caCertPaths);
-  const fileSyncCandidates = policyOwner.candidates;
   const fileSyncPolicy = {
     platform: policyOwner.platform,
     bindMountPerformance:
@@ -223,7 +222,7 @@ function* assemblePlan(
     yield* selectFileSyncEngine;
   const cacheRoot = pathsService?.roots.userCacheRoot ?? resolveUserCacheRoot();
   const sourceFingerprint =
-    input.mode === "validate"
+    mode === "validate"
       ? undefined
       : yield* readAppPlanSourceFingerprint(appRoot, landofileProvenance).pipe(
           Effect.catch(() => Effect.succeed(undefined)),
@@ -385,7 +384,7 @@ function* assemblePlan(
     versionConstraints,
     serviceInputs: {
       router: router.selected ?? null,
-      fileSyncPolicy: fileSyncCacheInput(fileSyncPolicy, providerCapabilities, fileSyncCandidates),
+      fileSyncPolicy: fileSyncCacheInput(fileSyncPolicy, providerCapabilities, policyOwner.candidates),
       pendingSites: authoredLandofile.pendingSites,
       environment: environmentCacheInput(authoredLandofile),
       invocationSites: executableSites,
@@ -408,8 +407,8 @@ function* assemblePlan(
       },
     },
   });
-  // Validation never touches the persisted plan; neither does a plan built from unknown plugin code.
-  const planCache = input.mode !== "validate" && plugins.cacheable ? cacheService : undefined;
+  // Validation, unknown plugin code, and scratches (their plan.bin is the cache) skip the app plan cache.
+  const planCache = mode !== "validate" && plugins.cacheable && kind !== "scratch" ? cacheService : undefined;
   const routeUrlContext = { filePath: landofilePath, enabled: routerEnabled, global: kind === "global" };
   if (planCache !== undefined) {
     const cached = yield* readCachedAppPlan({
@@ -484,6 +483,7 @@ function* assemblePlan(
     appId,
     appRoot,
     appKind: input.kind ?? "user",
+    routerEnabled,
     appSlug,
     appName,
     dataSlug: nativeDataSlug,
@@ -537,7 +537,7 @@ function* assemblePlan(
         valueModel: 1,
         name: appName,
         slug: appSlug,
-        root: AbsolutePath.make(appRoot),
+        root: input.identity?.appRoot ?? AbsolutePath.make(appRoot),
         ...(input.identity === undefined ? {} : { identity: input.identity }),
         provider,
         router: router.field(finalized.routes.length),

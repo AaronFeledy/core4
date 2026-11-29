@@ -24,7 +24,7 @@ const providerId = ProviderId.make("docker");
 const appId = AppId.make("lifecycle-app");
 const serviceName = ServiceName.make("web");
 const containerName = "lando-lifecycle-app--web";
-const lifecycleActions = ["start", "stop", "restart"] as const;
+const lifecycleActions = ["restart"] as const;
 const metadata = {
   resolvedAt: DateTime.makeUnsafe("2026-08-22T00:00:00Z"),
   source: "provider-docker/service-lifecycle.test.ts",
@@ -78,7 +78,7 @@ const makeFakeApi = (response: DockerHttpResponse) => {
 
 const makeProvider = async (api: DockerApiClient, appliedPlan?: AppPlan) => {
   if (appliedPlan === undefined) {
-    return Effect.runPromise(makeRuntimeProvider({ platform: "linux", dockerApi: api }));
+    return Effect.runPromise(makeRuntimeProvider({ platform: "linux", env: {}, dockerApi: api }));
   }
   const appliedPlanState = makePluginStateStore(
     makeTestStateStore().service,
@@ -86,7 +86,9 @@ const makeProvider = async (api: DockerApiClient, appliedPlan?: AppPlan) => {
     ownerOnlyFileAccess,
   );
   await Effect.runPromise(persistAppliedPlan(appliedPlanState, appliedPlan));
-  return Effect.runPromise(makeRuntimeProvider({ platform: "linux", dockerApi: api, appliedPlanState }));
+  return Effect.runPromise(
+    makeRuntimeProvider({ platform: "linux", env: {}, dockerApi: api, appliedPlanState }),
+  );
 };
 
 const hasStringTag = (value: object): value is { readonly _tag: string } =>

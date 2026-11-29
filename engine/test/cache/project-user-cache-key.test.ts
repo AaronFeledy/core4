@@ -12,6 +12,7 @@ import {
 const capabilities = (overrides: Partial<ProviderCapabilities> = {}): ProviderCapabilities => ({
   ...buildProviderCapabilities({
     bindMounts: true,
+    serviceHealth: "native",
     bindMountPerformance: "native",
     tlsCertificates: "lando",
     rootless: true,
@@ -37,8 +38,8 @@ const base = (overrides: Partial<AppPlanCacheKeyInput> = {}): AppPlanCacheKeyInp
 });
 
 describe("deriveAppPlanCacheKey project-user facts", () => {
-  test("bumps the schema version for the new plan fields", () => {
-    expect(APP_PLAN_CACHE_SCHEMA_VERSION).toBe(70n);
+  test("invalidates app plans from before generated nginx worker mapping", () => {
+    expect(APP_PLAN_CACHE_SCHEMA_VERSION).toBe(73n);
   });
 
   test("mapping support changes the key", () => {

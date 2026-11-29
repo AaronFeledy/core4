@@ -4,6 +4,7 @@ import { PostGlobalDestroyEvent, PreGlobalDestroyEvent } from "@lando/sdk/events
 import {
   AbsolutePath,
   AppId,
+  type ContainerBringDownReceipt,
   type ServiceShutdownObservation,
   isActiveRunStatus,
   noVolumesRemoved,
@@ -19,14 +20,14 @@ import {
   settleRoutesTask,
   withdrawOwnerRoutes,
 } from "../lifecycle/route-withdrawal.ts";
-import { TeardownProvider } from "../providers/app-placement.ts";
+import { TeardownProvider, requireOwningEngine } from "../providers/app-placement.ts";
 import { type AppliedStateProvider, resolveTeardownEvidence } from "../providers/applied-state-resolution.ts";
 import { observeRuntime, prepareTeardownOwners, runtimeOnline } from "../providers/runtime-observation.ts";
 import { canonicalMissingAppRoot } from "./app-mutation-lock.ts";
 import { missingRootAppliedTarget } from "./applied-state-target.ts";
 import { currentDataRoot, serviceInDataRoot } from "./data-root-scope.ts";
 import { withDestroyProgress } from "./destroy-progress.ts";
-import { removeGlobalResources } from "./global-teardown-resources.ts";
+import { removeGlobalResources, stopGlobalResources } from "./global-teardown-resources.ts";
 import { withShutdownObservations } from "./shutdown-observations.ts";
 import { stopIdleApp } from "./stop-idle.ts";
 import { preflightStopApp } from "./stop-internal.ts";
@@ -45,6 +46,7 @@ export const resolveGlobalTeardown = Effect.fn("GlobalApp.resolveTeardown")(func
   const plans =
     recorded !== undefined && (recorded.identity?.appRoot ?? recorded.root) === root ? [recorded] : [];
   const provider = yield* registry.select(providerId);
+  if (intent !== "destroy" || explicit === undefined) yield* requireOwningEngine(provider, "global", plans);
   const resourceOwnership = registry.resourceOwnership;
   const ownership = yield* resourceOwnership?.(providerId, root) ?? Effect.succeed(undefined);
   if (intent === "destroy" && (ownership !== undefined || plans.length > 0))
@@ -74,7 +76,7 @@ export const resolveGlobalTeardown = Effect.fn("GlobalApp.resolveTeardown")(func
   if (evidence.kind === "applied") yield* missingRootAppliedTarget(evidence.plan, root);
   const fileSystem = yield* FileSystem;
   const materialized = yield* fileSystem.exists(paths.distLandofile);
-  return { paths: { ...paths, root }, provider, evidence, materialized };
+  return { paths: { ...paths, root }, provider, evidence, materialized, explicit: explicit !== undefined };
 });
 
 export type GlobalTeardown = Effect.Success<ReturnType<typeof resolveGlobalTeardown>>;
@@ -198,18 +200,22 @@ export const executeGlobalStopSelection = Effect.fn("GlobalApp.stopSelection")(f
   selection: Effect.Success<ReturnType<typeof resolveGlobalStopSelection>>,
 ) {
   const services: string[] = [];
+  const containers: ContainerBringDownReceipt[] = [];
   const observationSources: Array<readonly ServiceShutdownObservation[] | undefined> = [];
   for (const service of selection.services) {
-    const result = yield* resolved.provider.removeObservedService(service);
-    observationSources.push(result.shutdownObservations);
-    switch (result.kind) {
+    const { shutdownObservations, ...result } = yield* resolved.provider.bringDownObserved(service, "stop");
+    observationSources.push(shutdownObservations);
+    containers.push(result);
+    switch (result.action) {
       case "removed":
+      case "stopped":
         services.push(String(service.service));
         break;
+      case "already-stopped":
       case "absent":
         break;
       default: {
-        const unreachable: never = result;
+        const unreachable: never = result.action;
         return unreachable;
       }
     }
@@ -225,6 +231,7 @@ export const executeGlobalStopSelection = Effect.fn("GlobalApp.stopSelection")(f
     {
       changed: services.length > 0,
       services,
+      containers,
     },
     ...observationSources,
   );
@@ -238,12 +245,15 @@ export const globalTeardownAppRef = (resolved: GlobalTeardown) => ({
 
 export const executeGlobalTeardown = Effect.fn("GlobalApp.teardown")(function* (
   resolved: GlobalTeardown,
-  options: {
-    readonly intent: "stop" | "destroy";
-    readonly volumes: boolean;
-    readonly removeState: boolean;
-    readonly purge?: boolean;
-  },
+  // Stop keeps every resource, so only destroy chooses what to remove.
+  options:
+    | { readonly intent: "stop" | "halt" }
+    | {
+        readonly intent: "destroy";
+        readonly volumes: boolean;
+        readonly removeState: boolean;
+        readonly purge?: boolean;
+      },
 ) {
   const evidence = resolved.evidence.kind;
   if (evidence === "absent")
@@ -251,15 +261,15 @@ export const executeGlobalTeardown = Effect.fn("GlobalApp.teardown")(function* (
       changed: false,
       services: [],
       volumesRemoved: { ...noVolumesRemoved },
-      cleanup: "routes" as const,
+      containers: [],
     });
-  if (options.intent === "stop" && (yield* resolved.provider.getStatus).state === "idle") {
+  if (options.intent !== "destroy" && (yield* resolved.provider.getStatus).state === "idle") {
     if (resolved.evidence.kind !== "applied")
       return withShutdownObservations({
         changed: false,
         services: [],
         volumesRemoved: { ...noVolumesRemoved },
-        cleanup: "routes" as const,
+        containers: [],
       });
     const target = {
       plan: resolved.evidence.plan,
@@ -267,27 +277,31 @@ export const executeGlobalTeardown = Effect.fn("GlobalApp.teardown")(function* (
       app: globalTeardownAppRef(resolved),
     };
     yield* stopIdleApp(target, yield* preflightStopApp(target, "idle"));
-    const withdrawal = yield* withdrawOwnerRoutes(routeOwnerFromPlan(resolved.evidence.plan));
+    const routes =
+      options.intent === "stop"
+        ? (yield* withdrawOwnerRoutes(routeOwnerFromPlan(resolved.evidence.plan))).kind
+        : undefined;
     return withShutdownObservations({
       changed: true,
       services: [],
       volumesRemoved: { ...noVolumesRemoved },
-      cleanup: "routes" as const,
-      routes: withdrawal.kind,
+      containers: [],
+      ...(routes === undefined ? {} : { routes }),
     });
+  }
+  switch (options.intent) {
+    case "halt":
+    case "stop":
+      return yield* stopGlobalResources(resolved);
+    case "destroy":
+      break;
+    default:
+      return options satisfies never;
   }
   const work = removeGlobalResources(resolved, {
     volumes: options.volumes,
     removeState: options.removeState,
   });
-  switch (options.intent) {
-    case "stop":
-      return yield* work;
-    case "destroy":
-      break;
-    default:
-      return options.intent satisfies never;
-  }
   const events = yield* EventService;
   const app = globalTeardownAppRef(resolved);
   const payload = {

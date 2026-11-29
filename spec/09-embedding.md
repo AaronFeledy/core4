@@ -63,9 +63,10 @@ Required behavior:
 - Bootstrap MUST follow §3.2 through the selected level and emit the same lifecycle events as the CLI.
 - The outer `Scope` owns all runtime resources and teardown.
 - Host overrides MAY replace only §4 pluggable abstractions and take precedence over defaults.
+- Scratch bootstrap MUST construct scratch services against the already acquired host overrides. A routed scratch MUST use the same selected `RouterService` instance for global-consumer admission, publication, and withdrawal on destroy or failed acquisition. The runtime MUST NOT reacquire the host router layer for the scratch tier.
 - Library defaults are `bootstrap: app`, `silent` logging, `json` rendering, non-interactive prompts, host-provided plugins only, telemetry enabled unless disabled, and no signal handlers. App bootstrap requires an authoritative cwd. Unanswered non-interactive prompts fail fast (§8.10.3).
 
-`openLandoRuntime(options)` acquires one runtime in the caller’s scope and returns retained methods `app`, `scratch`, and `run`. It MUST NOT reacquire the runtime per call.
+`openLandoRuntime(options)` acquires one runtime in the caller’s scope and returns retained methods `app`, `scratch`, and `run`. It MUST NOT reacquire the runtime per call. Scratch acquisition, whether configured through the `scratch` option or requested through `runtime.scratch`, MUST use the runtime's captured cwd, never a later ambient `process.cwd()`, for default fork Landofile discovery and for cwd-derived scratch mounts. The retained `run` provides `ScratchAppService`, and its requirement type discharges that service along with the runtime services.
 
 Construction and requirement types MUST reflect the requested tier (§22.2). Hosts invoke `openExecutionSession` through `runtime.run`, whose existing Effect-provision meaning is unchanged.
 
@@ -169,7 +170,8 @@ The optional `invokeOperation` helper from `@lando/core/cli/operations` returns 
 | `waitForEvent` | Typed composable wrapper over `EventService.waitFor`. |
 | `TestInteractionService` | Supplies seeded answers, records prompts, and never reads stdin. |
 | `recordedEvents` | Returns captured redacted lifecycle events. |
-| `ScenarioContext` | Runtime for executable guides and generated scenarios (§19.4). |
+| `ScenarioContext` | Guide runtime with foreground `runCli` and scoped child `startCli` (§19.4). |
+| `ScenarioProcessError`, `ScenarioStartOptions`, `ScenarioCliProcess` | Tagged failure, launch options, and scoped child handle used by `ScenarioContext.startCli`. |
 | `TestClock`, `TestRandom` | Effect test primitives wired through the runtime. |
 
 `TestRuntime` MUST NOT touch the host filesystem without an explicit override and MUST NOT make network calls. Every export MUST carry API documentation. `@lando/core/testing` is API-stable wherever it is published; its publication status is tracked in the ROADMAP (§13.7).
@@ -181,7 +183,7 @@ The optional `invokeOperation` helper from `@lando/core/cli/operations` returns 
 - Manifest plugins are compatibility-checked through `requires."@lando/core"`; hosts supplying raw Layers own compatibility.
 - Persisted schemas and caches carry version discriminators; hosts retaining caches across versions MUST honor §12.2.
 - Docs component/redaction entry points are unstable; the core runtime, services, schema, errors, events, paths, landofile, and CLI entry points are semver-stable within a major.
-- Unreleased endpoint and route-filter discriminators use `kind` on authored, plan, and applied surfaces (`EndpointPlan.kind`, `RouteFilter.kind`, `RouteFilterKind`); plugin `declareEndpoints` returns encoded `EndpointDeclaration` wire values. Applied-state v7 migrates to v8 on read; the current app-plan cache revision (§12.1) and scratch plan envelope 2 discard older frames. There is no live dual-key API (§18.1, §5.5.2, §12.1).
+- Unreleased endpoint and route-filter discriminators use `kind` on authored, plan, and applied surfaces (`EndpointPlan.kind`, `RouteFilter.kind`, `RouteFilterKind`); plugin `declareEndpoints` returns encoded `EndpointDeclaration` wire values. Applied-state v7 migrates to v8 on read; the current app-plan cache revision and the current scratch desired-plan envelope (§12.1) discard older frames. There is no live dual-key API (§18.1, §5.5.2, §12.1).
 
 ### 16.10 Non-goals
 
