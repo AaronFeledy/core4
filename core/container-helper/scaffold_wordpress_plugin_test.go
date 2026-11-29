@@ -10,6 +10,7 @@ import (
 
 const wordpressPluginTestURL = "https://example.lndo.site"
 const wordpressPluginTestPassword = "test-admin-password"
+const wordpressPluginTestIdentity = "mariadb:11.4"
 
 func newWordpressPluginFixture(t *testing.T) *scaffoldFixture {
 	t.Helper()
@@ -19,6 +20,7 @@ func newWordpressPluginFixture(t *testing.T) *scaffoldFixture {
 		"WORDPRESS_DB_USER":                   "wordpress",
 		"WORDPRESS_DB_PASSWORD":               "wordpress",
 		"WORDPRESS_DB_HOST":                   "database:3306",
+		"WORDPRESS_DB_IDENTITY":               wordpressPluginTestIdentity,
 		"LANDO_APP_NAME":                      "example",
 		"LANDO_TEST_WORDPRESS_ADMIN_PASSWORD": wordpressPluginTestPassword,
 	})
@@ -112,6 +114,16 @@ func TestWordpressPluginRejectsInvalidArgs(t *testing.T) {
 			t.Fatalf("%s %q exited %d: %s, want %q", wordpressPluginSyncCommand, tc.args, code, f.stderr.String(), tc.message)
 		}
 	}
+	f.env["WORDPRESS_DB_IDENTITY"] = ""
+	if code := runWordpressPluginSyncArgs(t, f, "plugin", "example", "latest"); code != 1 ||
+		!strings.Contains(f.stderr.String(), "WORDPRESS_DB_IDENTITY") {
+		t.Fatalf("missing identity exited %d: %s", code, f.stderr.String())
+	}
+	f.env["WORDPRESS_DB_IDENTITY"] = "mysql"
+	if code := runWordpressPluginSyncArgs(t, f, "plugin", "example", "latest"); code != 1 ||
+		!strings.Contains(f.stderr.String(), "type and version") {
+		t.Fatalf("invalid identity exited %d: %s", code, f.stderr.String())
+	}
 	assertWordpressPluginCalls(t, f)
 }
 
@@ -172,7 +184,8 @@ func TestWordpressPluginSyncInstallsAroundMount(t *testing.T) {
 	}
 	record := loadWordpressPluginSyncRecord(wordpressPluginMarker(f))
 	if !record.valid() || record.WordPress != "latest" || record.URL != wordpressPluginTestURL ||
-		record.Admin.Password != wordpressPluginTestPassword || record.Database.Name != "wordpress" {
+		record.Admin.Password != wordpressPluginTestPassword || record.Database.Name != "wordpress" ||
+		record.Database.Identity != wordpressPluginTestIdentity {
 		t.Fatalf("record should contain applied site inputs: %+v", record)
 	}
 
@@ -282,8 +295,118 @@ func TestWordpressPluginSyncReinstallsWhenDatabaseChanges(t *testing.T) {
 		t.Fatalf("database reinstall did not reprint the stored password: %s", f.stdout.String())
 	}
 	record := loadWordpressPluginSyncRecord(wordpressPluginMarker(f))
-	if record.Database.Name != "other" || record.Admin.Password != wordpressPluginTestPassword {
+	if record.Database.Name != "other" || record.Database.Identity != wordpressPluginTestIdentity ||
+		record.Admin.Password != wordpressPluginTestPassword {
 		t.Fatalf("database change should reuse the stored admin password: %+v", record)
+	}
+}
+
+func TestWordpressPluginSyncReinstallsWhenDatabaseIdentityChanges(t *testing.T) {
+	f := newWordpressPluginFixture(t)
+	wordpressPluginTestMount(t, f, "plugin", "example", "example.php", "<?php\n/** Plugin Name: Example */\n")
+	if code := runWordpressPluginSyncArgs(t, f, "plugin", "example", "latest"); code != 0 {
+		t.Fatalf("sync exited %d: %s", code, f.stderr.String())
+	}
+	if err := os.Remove(filepath.Join(f.appRoot, ".lando-wp-installed")); err != nil {
+		t.Fatal(err)
+	}
+	clearWordpressPluginCalls(t, f)
+	f.env["WORDPRESS_DB_IDENTITY"] = "mysql:8.0"
+	if code := runWordpressPluginSyncArgs(t, f, "plugin", "example", "latest"); code != 0 {
+		t.Fatalf("identity sync exited %d: %s", code, f.stderr.String())
+	}
+	path := "--path=" + f.appRoot
+	assertWordpressPluginCalls(t, f,
+		[]string{"config", "create", "--dbname=wordpress", "--dbuser=wordpress", "--dbpass=wordpress", "--dbhost=database:3306", "--skip-check", "--force", path},
+		[]string{"core", "is-installed", path},
+		[]string{"core", "install", "--url=" + wordpressPluginTestURL, "--title=example", "--admin_user=admin", "--admin_password=" + wordpressPluginTestPassword, "--admin_email=admin@example.lndo.site", "--skip-email", path},
+		[]string{"plugin", "activate", "example", path},
+	)
+	if !strings.Contains(f.stdout.String(), "Admin password: "+wordpressPluginTestPassword) {
+		t.Fatalf("identity reinstall did not reprint the stored password: %s", f.stdout.String())
+	}
+	record := loadWordpressPluginSyncRecord(wordpressPluginMarker(f))
+	if record.Database.Identity != "mysql:8.0" || record.Database.Name != "wordpress" ||
+		record.Admin.Password != wordpressPluginTestPassword {
+		t.Fatalf("identity change should record mysql:8.0 and reuse the stored admin password: %+v", record)
+	}
+}
+
+func TestWordpressPluginSyncMigratesRecordWithoutDatabaseIdentity(t *testing.T) {
+	f := newWordpressPluginFixture(t)
+	wordpressPluginTestMount(t, f, "plugin", "example", "example.php", "<?php\n/** Plugin Name: Example */\n")
+	if code := runWordpressPluginSyncArgs(t, f, "plugin", "example", "latest"); code != 0 {
+		t.Fatalf("sync exited %d: %s", code, f.stderr.String())
+	}
+	writeWordpressPluginLegacyRecord(t, f)
+	clearWordpressPluginCalls(t, f)
+	if code := runWordpressPluginSyncArgs(t, f, "plugin", "example", "latest"); code != 0 {
+		t.Fatalf("legacy sync exited %d: %s", code, f.stderr.String())
+	}
+	path := "--path=" + f.appRoot
+	assertWordpressPluginCalls(t, f,
+		[]string{"core", "is-installed", path},
+		[]string{"plugin", "activate", "example", path},
+	)
+	if strings.Contains(f.stdout.String(), "Admin password:") {
+		t.Fatalf("legacy identity migrate reinstalled WordPress: %s", f.stdout.String())
+	}
+	record := loadWordpressPluginSyncRecord(wordpressPluginMarker(f))
+	if !record.valid() || record.Database.Identity != wordpressPluginTestIdentity {
+		t.Fatalf("legacy record should gain the current database identity: %+v", record)
+	}
+
+	if err := os.Remove(filepath.Join(f.appRoot, ".lando-wp-installed")); err != nil {
+		t.Fatal(err)
+	}
+	writeWordpressPluginLegacyRecord(t, f)
+	clearWordpressPluginCalls(t, f)
+	if code := runWordpressPluginSyncArgs(t, f, "plugin", "example", "latest"); code != 0 {
+		t.Fatalf("legacy empty-volume sync exited %d: %s", code, f.stderr.String())
+	}
+	assertWordpressPluginCalls(t, f,
+		[]string{"core", "is-installed", path},
+		[]string{"core", "install", "--url=" + wordpressPluginTestURL, "--title=example", "--admin_user=admin", "--admin_password=" + wordpressPluginTestPassword, "--admin_email=admin@example.lndo.site", "--skip-email", path},
+		[]string{"plugin", "activate", "example", path},
+	)
+	record = loadWordpressPluginSyncRecord(wordpressPluginMarker(f))
+	if !record.valid() || record.Database.Identity != wordpressPluginTestIdentity {
+		t.Fatalf("legacy empty volume should reinstall and record identity: %+v", record)
+	}
+}
+
+func writeWordpressPluginLegacyRecord(t *testing.T, f *scaffoldFixture) {
+	t.Helper()
+	record := loadWordpressPluginSyncRecord(wordpressPluginMarker(f))
+	if !record.valid() {
+		t.Fatalf("expected a current record to strip: %+v", record)
+	}
+	legacy := map[string]any{
+		"version":   record.Version,
+		"wordpress": record.WordPress,
+		"url":       record.URL,
+		"database": map[string]string{
+			"name":     record.Database.Name,
+			"user":     record.Database.User,
+			"password": record.Database.Password,
+			"host":     record.Database.Host,
+		},
+		"admin": map[string]string{
+			"user":     record.Admin.User,
+			"email":    record.Admin.Email,
+			"password": record.Admin.Password,
+		},
+	}
+	if record.ComposerDigest != "" {
+		legacy["composerDigest"] = record.ComposerDigest
+	}
+	data, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeContribTestFile(t, wordpressPluginMarker(f), string(data)+"\n")
+	if loaded := loadWordpressPluginSyncRecord(wordpressPluginMarker(f)); loaded.valid() {
+		t.Fatal("stripped identity must not count as a current record")
 	}
 }
 

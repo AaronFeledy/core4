@@ -17,24 +17,26 @@ const wordpressPluginOutputs = "wp-config.php, wp-load.php, and wp-includes"
 const wordpressPluginAdminUser = "admin"
 
 var (
-	wordpressPluginSlugPattern    = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
-	wordpressPluginVersionPattern = regexp.MustCompile(`^(latest|[0-9]+(?:\.[0-9]+){0,2})$`)
-	wordpressPluginHeader         = regexp.MustCompile("(?i)(?:^|\n)[ \\t/*#@]*Plugin Name:\\s*\\S")
-	wordpressThemeHeader          = regexp.MustCompile("(?i)(?:^|\n)[ \\t/*#@]*Theme Name:\\s*\\S")
+	wordpressPluginSlugPattern     = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
+	wordpressPluginVersionPattern  = regexp.MustCompile(`^(latest|[0-9]+(?:\.[0-9]+){0,2})$`)
+	wordpressPluginIdentityPattern = regexp.MustCompile(`^[a-z][a-z0-9-]*:[0-9]+(?:\.[0-9]+)*$`)
+	wordpressPluginHeader          = regexp.MustCompile("(?i)(?:^|\n)[ \\t/*#@]*Plugin Name:\\s*\\S")
+	wordpressThemeHeader           = regexp.MustCompile("(?i)(?:^|\n)[ \\t/*#@]*Theme Name:\\s*\\S")
 )
 
 type wordpressPluginOptions struct {
-	appRoot  string
-	kind     string
-	slug     string
-	version  string
-	siteURL  string
-	dbName   string
-	dbUser   string
-	dbPass   string
-	dbHost   string
-	appName  string
-	password string
+	appRoot    string
+	kind       string
+	slug       string
+	version    string
+	siteURL    string
+	dbName     string
+	dbUser     string
+	dbPass     string
+	dbHost     string
+	dbIdentity string
+	appName    string
+	password   string
 }
 
 func parseWordpressPluginArgs(command string, args []string, env map[string]string) (wordpressPluginOptions, error) {
@@ -66,19 +68,23 @@ func parseWordpressPluginArgs(command string, args []string, env map[string]stri
 		return wordpressPluginOptions{}, err
 	}
 	o := wordpressPluginOptions{
-		appRoot: root,
-		kind:    args[0],
-		slug:    args[1],
-		version: args[2],
-		siteURL: strings.TrimRight(envValue(env, "LANDO_SITE_URL"), "/"),
-		dbName:  envValue(env, "WORDPRESS_DB_NAME"),
-		dbUser:  envValue(env, "WORDPRESS_DB_USER"),
-		dbPass:  envValue(env, "WORDPRESS_DB_PASSWORD"),
-		dbHost:  envValue(env, "WORDPRESS_DB_HOST"),
-		appName: envValue(env, "LANDO_APP_NAME"),
+		appRoot:    root,
+		kind:       args[0],
+		slug:       args[1],
+		version:    args[2],
+		siteURL:    strings.TrimRight(envValue(env, "LANDO_SITE_URL"), "/"),
+		dbName:     envValue(env, "WORDPRESS_DB_NAME"),
+		dbUser:     envValue(env, "WORDPRESS_DB_USER"),
+		dbPass:     envValue(env, "WORDPRESS_DB_PASSWORD"),
+		dbHost:     envValue(env, "WORDPRESS_DB_HOST"),
+		dbIdentity: envValue(env, "WORDPRESS_DB_IDENTITY"),
+		appName:    envValue(env, "LANDO_APP_NAME"),
 	}
-	if o.siteURL == "" || o.dbName == "" || o.dbUser == "" || o.dbHost == "" {
-		return wordpressPluginOptions{}, errors.New("WordPress plugin sync needs LANDO_SITE_URL, WORDPRESS_DB_NAME, WORDPRESS_DB_USER, and WORDPRESS_DB_HOST in the appserver environment.")
+	if o.siteURL == "" || o.dbName == "" || o.dbUser == "" || o.dbHost == "" || o.dbIdentity == "" {
+		return wordpressPluginOptions{}, errors.New("WordPress plugin sync needs LANDO_SITE_URL, WORDPRESS_DB_NAME, WORDPRESS_DB_USER, WORDPRESS_DB_HOST, and WORDPRESS_DB_IDENTITY in the appserver environment.")
+	}
+	if !wordpressPluginIdentityPattern.MatchString(o.dbIdentity) {
+		return wordpressPluginOptions{}, errors.New("WordPress database identity must be a type and version such as mariadb:11.4.")
 	}
 	if _, err := url.ParseRequestURI(o.siteURL); err != nil {
 		return wordpressPluginOptions{}, fmt.Errorf("WordPress plugin sync URL is invalid: %s.", o.siteURL)

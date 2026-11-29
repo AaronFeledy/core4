@@ -4,8 +4,10 @@ Run a local WordPress site around your plugin or theme checkout. Init writes a
 Landofile into that checkout, and the first start installs WordPress into the
 `/app` volume.
 
-You need Lando installed and provider setup complete. Run init from the plugin
-or theme root so `.lando.yml` lands next to the plugin PHP file or `style.css`:
+You need Lando installed, provider setup complete, and the router enabled:
+this recipe cannot plan with the router disabled because it needs
+`services.appserver.url`. Run init from the plugin or theme root so
+`.lando.yml` lands next to the plugin PHP file or `style.css`:
 
 ```sh
 lando init . --recipe wordpress-plugin --name=example --yes --answer=slug=example
@@ -28,7 +30,9 @@ holds only the plugin or theme.
 The first sync prints the generated admin username `admin`, email
 `admin@<hostname>`, and password. That password is shown only in the
 `lando wordpress-plugin-sync` output for an install or reinstall. Reset it later
-with `lando wp user update admin --user_pass=NEWPASSWORD`.
+with `lando wp user update admin --user_pass=NEWPASSWORD`. After that, the
+password stored in the sync record is stale, and a reinstall restores the
+stored one.
 
 Run PHPUnit from the plugin root so `phpunit.xml.dist` applies:
 
@@ -39,8 +43,11 @@ lando wp plugin list
 
 Every `lando start` brings the site in line with `recipe.options.wordpress` and
 the published URL; run `lando wordpress-plugin-sync` to do it without
-restarting. The plugin's `composer.json` is installed in place and never
-edited.
+restarting. It reinstalls when database credentials or the database type/version
+(`recipe.options.database`, such as `mariadb:11.4` or `mysql:8.0`) change. The
+plugin's `composer.json` is installed in place and never edited. With no
+`composer.lock`, that install writes `composer.lock` and `vendor/` into the
+checkout.
 
 ## Choose stack options
 

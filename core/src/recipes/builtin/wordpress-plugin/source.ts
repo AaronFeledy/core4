@@ -25,6 +25,7 @@ const pluginAppserver = {
     WORDPRESS_DB_USER: "{{ services.database.creds.user }}",
     WORDPRESS_DB_PASSWORD: "{{ services.database.creds.password }}",
     WORDPRESS_DB_HOST: "database:{{ services.database.port }}",
+    WORDPRESS_DB_IDENTITY: "{{ recipe.database }}",
   },
 };
 

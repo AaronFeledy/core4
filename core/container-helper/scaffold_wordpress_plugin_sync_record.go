@@ -28,6 +28,7 @@ type wordpressPluginDatabaseRecord struct {
 	User     string `json:"user"`
 	Password string `json:"password"`
 	Host     string `json:"host"`
+	Identity string `json:"identity"`
 }
 
 type wordpressPluginAdminRecord struct {
@@ -43,6 +44,7 @@ func (record wordpressPluginSyncRecord) valid() bool {
 		record.Database.Name != "" &&
 		record.Database.User != "" &&
 		record.Database.Host != "" &&
+		record.Database.Identity != "" &&
 		record.Admin.User != "" &&
 		record.Admin.Email != "" &&
 		record.Admin.Password != ""
@@ -53,7 +55,13 @@ func (record wordpressPluginSyncRecord) sameDatabase(other wordpressPluginDataba
 }
 
 func (o wordpressPluginOptions) desiredDatabase() wordpressPluginDatabaseRecord {
-	return wordpressPluginDatabaseRecord{Name: o.dbName, User: o.dbUser, Password: o.dbPass, Host: o.dbHost}
+	return wordpressPluginDatabaseRecord{
+		Name:     o.dbName,
+		User:     o.dbUser,
+		Password: o.dbPass,
+		Host:     o.dbHost,
+		Identity: o.dbIdentity,
+	}
 }
 
 func (o wordpressPluginOptions) desiredAdmin(previous wordpressPluginSyncRecord) (wordpressPluginAdminRecord, error) {
