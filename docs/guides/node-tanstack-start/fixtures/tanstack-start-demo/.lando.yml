@@ -25,8 +25,6 @@ tooling:
     dir: /app
   dev:
     cmd: [npm, run, dev]
-    description: Run the dev script with the published hostname allowed in Vite.
+    description: Run the dev script.
     service: web
     dir: /app
-    env:
-      __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS: "{{ services.web.hostname }}"

@@ -29,11 +29,9 @@ services:
     type: "node:22"
     primary: true
     port: 3000
-    environment:
-      __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS: "{{ service.hostname }}"
 ```
 
-Nuxt's dev server runs on Vite, which refuses requests for hostnames it doesn't know. `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS` adds one hostname to Vite's allow-list, and `{{ service.hostname }}` is the hostname Lando publishes for `web`. The value follows the app's routes, so nothing in your Nuxt project has to name it.
+Nuxt's dev server runs on Vite, which refuses requests for hostnames it doesn't know. Lando sets Vite's `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS` to the hostname of `web`'s own URL, so nothing in your Nuxt project has to name it. [Add Node](./node.mdx#run-a-vite-dev-server) covers that default and how to change or opt out of it.
 
 ```sh
 lando start
@@ -67,7 +65,7 @@ export default defineNuxtConfig({
 })
 ```
 
-This keeps the scaffold's settings and adds `devServer.host`, which makes the dev server listen on every interface so Lando's proxy can reach it from outside the container. Nuxt reads the `PORT` variable Lando sets from `port: 3000`. You don't list the Lando hostname here, because the Landofile already gave it to Vite.
+This keeps the scaffold's settings and adds `devServer.host`, which makes the dev server listen on every interface so Lando's proxy can reach it from outside the container. Nuxt reads the `PORT` variable Lando sets from `port: 3000`. You don't list the Lando hostname here, because Lando already gave it to Vite.
 
 Then add a server route, which Nitro serves under `/api`. Create `server/api/hello.get.ts`:
 
@@ -86,8 +84,6 @@ services:
     type: "node:22"
     primary: true
     port: 3000
-    environment:
-      __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS: "{{ service.hostname }}"
     command: [":node-install-run", "dev"]
     readiness:
       kind: http
@@ -121,7 +117,7 @@ lando exec web -- printenv __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS
 
 If you changed `web`'s routes since its last start, run `lando start` so the service gets the new hostname.
 
-`{{ service.hostname }}` covers only the hostname in `web`'s URL. To serve another one, such as a second route's hostname, list it in Vite's `server.allowedHosts`. Vite's message names `vite.config.js`, but Nuxt takes Vite options under its `vite` key in `nuxt.config.ts`. This example allows `second.example.test`; put your own hostname there:
+Lando's default covers only the hostname in `web`'s URL. To serve another one, such as a second route's hostname, list it in Vite's `server.allowedHosts`. An authored `environment` value wins instead of the default, and setting it to `""` turns the default off. Vite's message names `vite.config.js`, but Nuxt takes Vite options under its `vite` key in `nuxt.config.ts`. This example allows `second.example.test`; put your own hostname there:
 
 ```ts fixture="nuxt-demo/files/nuxt.config.second-host.ts.txt"
 // https://nuxt.com/docs/api/configuration/nuxt-config
@@ -135,7 +131,7 @@ export default defineNuxtConfig({
 })
 ```
 
-Nuxt restarts its dev server when you save `nuxt.config.ts`. The hostname from the Landofile stays allowed next to the ones you list. Don't set `allowedHosts: true`, which lets any hostname reach the dev server.
+Nuxt restarts its dev server when you save `nuxt.config.ts`. The hostname Lando sets stays allowed next to the ones you list. Don't set `allowedHosts: true`, which lets any hostname reach the dev server.
 
 ## Test the route with Vitest
 
@@ -184,7 +180,6 @@ The build writes `.output`. The second command starts that server on port `3100`
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"web\":\\s*\\{[^}]*\"type\":\\s*\"node:22\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"port\":\\s*3000" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"environment\":\\s*\\{\\s*\"__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS\":\\s*\"\\{\\{ service\\.hostname \\}\\}\"" } }} />
       <Verify command="lando help npm --format=json" expect={{ stdout: { regex: "\"source\":\"tooling\"[\\s\\S]*\"targets\":\\[\\{\"kind\":\"service\",\"name\":\"web\"\\}\\][\\s\\S]*\"program\":\"npm\"" } }} />
       <Verify command="lando help npx --format=json" expect={{ stdout: { regex: "\"source\":\"tooling\"[\\s\\S]*\"targets\":\\[\\{\"kind\":\"service\",\"name\":\"web\"\\}\\][\\s\\S]*\"program\":\"npx\"" } }} />
     </Step>
@@ -199,8 +194,7 @@ lastRun = yield* context.runCli("lando app:config:lint --format=json");
 expect(lastRun.stdout).toMatch(/"valid":\s*true/);
 lastRun = yield* context.runCli("lando app:config --format=json");
 expect(lastRun.stdout).toMatch(/"command":\s*\[\s*":node-install-run",\s*"dev"\s*\]/);
-expect(lastRun.stdout).toMatch(/"readiness":\s*\{[^}]*"kind":\s*"http"[^}]*"url":\s*"http:\/\/localhost:3000\/api\/hello"/);
-expect(lastRun.stdout).toMatch(/"__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS":\s*"\{\{ service\.hostname \}\}"/);`} />
+expect(lastRun.stdout).toMatch(/"readiness":\s*\{[^}]*"kind":\s*"http"[^}]*"url":\s*"http:\/\/localhost:3000\/api\/hello"/);`} />
     </Step>
   </Scenario>
 
