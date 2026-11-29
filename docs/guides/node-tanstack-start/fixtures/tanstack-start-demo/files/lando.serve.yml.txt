@@ -4,7 +4,13 @@ services:
     type: "node:22"
     primary: true
     port: 3000
-    command: [npm, run, dev]
+    command: [":node-install-run", "dev"]
+    readiness:
+      kind: http
+      url: http://localhost:3000/ready
+      intervalSeconds: 2
+      timeoutSeconds: 10
+      retries: 90
     environment:
       DATABASE_URL: "postgresql://{{ services.database.creds.user }}:{{ services.database.creds.password }}@database:5432/{{ services.database.creds.database }}"
     depends_on:
@@ -12,20 +18,3 @@ services:
         condition: service_healthy
   database:
     type: "postgres:18"
-tooling:
-  npm:
-    cmd: [npm]
-    description: Run npm in /app inside the web service.
-    wrapper: true
-    service: web
-    dir: /app
-  npx:
-    cmd: [npx]
-    description: Run npx inside the web service.
-    service: web
-    dir: /app
-  dev:
-    cmd: [npm, run, dev]
-    description: Run the dev script.
-    service: web
-    dir: /app

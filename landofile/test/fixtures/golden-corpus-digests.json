@@ -1123,11 +1123,7 @@
     },
     {
       "fixture": "docs/guides/node-tanstack-start/fixtures/tanstack-start-demo",
-      "digest": "7c101817f89135b2b9fda9aaa9fef61d7132be4079b35c1138b085868451d867"
-    },
-    {
-      "fixture": "docs/guides/node-tanstack-start/fixtures/tanstack-start-serve",
-      "digest": "34afb2897f669bde787e3711a9fdfb5209f605ea1661b52c57402de58bb3117d"
+      "digest": "4b1598ddb2a3dd10abe54c087341af868ae5609bc3a0559bb1adf223d8457bfa"
     },
     {
       "fixture": "docs/guides/node-theme-assets/fixtures/php-theme-child",
