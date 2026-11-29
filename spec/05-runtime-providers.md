@@ -305,7 +305,7 @@ The frozen, schema-validated plan is the sole source of truth for portable inten
 | `dependsOn` | Planned service dependencies. |
 | `healthcheck`, `readiness`, `readinessSource`, `certs`, `hostAliases` | Independent native health and lifecycle readiness, readiness provenance, certificate, and supported host-reachability intent. |
 | `metadata` | Provider-neutral planning metadata. |
-| `extensions` | Namespaced preserved provider intent. |
+| `extensions` | Namespaced extension data, including preserved provider intent and engine-owned planning or applied metadata. |
 
 | `AppPlan` field | Meaning |
 |---|---|
