@@ -3429,5 +3429,194 @@
       }
     ],
     "justification": "Unreleased. A Bun Shell script's cached load diagnostic now carries located, bounded, redacted front-matter issues so CLI help and MCP can name the key to fix; the help descriptor's tooling loadError union gains that arm. Existing arms are unchanged."
+  },
+  {
+    "fingerprint": "sha256:fc2e727e137fc175d241065aa9280b4728651197900beae3c9a1bb1d83ac7e68",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:app:config",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:app:config:edit",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:app:config:set",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:app:config:unset",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:app:config:validate",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache. Omitted keeps the cache. Every previously accepted document remains accepted. The field is authoring-only and is not persisted in a store."
+  },
+  {
+    "fingerprint": "sha256:252bc45d9eb0b099de6193fecb24dd6e52dc9cd1e0d57f048192b210a718bc31",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:meta:global:config",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:meta:global:config:edit",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:meta:global:config:set",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:meta:global:config:unset",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:meta:global:config:validate",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache. Omitted keeps the cache. Every previously accepted document remains accepted. The field is authoring-only and is not persisted in a store."
+  },
+  {
+    "fingerprint": "sha256:38473fd9cce1000c459466cc2e077585cf7609d8903c04c5a640d9a35cd6dcc6",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:CompiledLandofile",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache. Omitted keeps the cache. Every previously accepted document remains accepted. The field is authoring-only and is not persisted in a store."
+  },
+  {
+    "fingerprint": "sha256:3a5b07887d02cf6cda02941a3c3844baf3f714e12b62a8b56a1e602eefc698df",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ConfigTranslateDocumentSetInput",
+        "path": "$.currentLowerV4Fragments.items.fragment.anyOf"
+      },
+      {
+        "surface": "schema:ConfigTranslateEncodeInput",
+        "path": "$.fragment.anyOf"
+      },
+      {
+        "surface": "schema:ConfigTranslateLayerFragment",
+        "path": "$.fragment.anyOf"
+      },
+      {
+        "surface": "schema:ConfigTranslateOutput",
+        "path": "$.fragment.anyOf"
+      },
+      {
+        "surface": "schema:ConfigTranslateResult",
+        "path": "$.outputs.items.fragment.anyOf"
+      },
+      {
+        "surface": "schema:RecipeDecomposeResult",
+        "path": "$.fragment.anyOf"
+      }
+    ],
+    "justification": "ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache. Omitted keeps the cache. Every previously accepted document remains accepted. The field is authoring-only and is not persisted in a store."
+  },
+  {
+    "fingerprint": "sha256:b99e7e1cad7ef26276622fb09b8861b635afe0b3ea38d5173d629ee7521130d3",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ConfigTranslateEncodeInput",
+        "path": "$.context.services.anyOf"
+      }
+    ],
+    "justification": "ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache. Omitted keeps the cache. Every previously accepted document remains accepted. The field is authoring-only and is not persisted in a store."
+  },
+  {
+    "fingerprint": "sha256:5c864f7b6205491ea3305da5f83788c3faa850d8272515cd00381171f0409a86",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ConfigTranslateInput",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache. Omitted keeps the cache. Every previously accepted document remains accepted. The field is authoring-only and is not persisted in a store."
+  },
+  {
+    "fingerprint": "sha256:d298599287874699f8e241c129b1e846904f11d782eedd9a174894fcdb21891c",
+    "changeKind": "unsupported-keyword",
+    "locations": [
+      {
+        "surface": "schema:IdentityScopedLandofile",
+        "path": "$.document.services.patternProperties"
+      },
+      {
+        "surface": "schema:LandofileShape",
+        "path": "$.services.patternProperties"
+      },
+      {
+        "surface": "schema:LoadScopedLandofile",
+        "path": "$.document.services.patternProperties"
+      },
+      {
+        "surface": "schema:ServiceScopedLandofile",
+        "path": "$.document.services.patternProperties"
+      },
+      {
+        "surface": "schema:TemplateRenderContext",
+        "path": "$.landofile.services.patternProperties"
+      }
+    ],
+    "justification": "ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache. Omitted keeps the cache. Every previously accepted document remains accepted. The field is authoring-only and is not persisted in a store."
+  },
+  {
+    "fingerprint": "sha256:56f525573ab6df1382a2b999b532069e1744bd6e96cd971bc87cb406e2847e4f",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandofileAuthoringFragment",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache. Omitted keeps the cache. Every previously accepted document remains accepted. The field is authoring-only and is not persisted in a store."
+  },
+  {
+    "fingerprint": "sha256:b2229ec0e2a2398605339e61f11c4df15cf107b87d393bc84af385044e834229",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandofileAuthoringFragmentWire",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache. Omitted keeps the cache. Every previously accepted document remains accepted. The field is authoring-only and is not persisted in a store."
+  },
+  {
+    "fingerprint": "sha256:adaa743d8637b2283d81986bec2feb10eb0dcdda1f4c037f370f178edb4b867b",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandofileAuthoringShape",
+        "path": "$.services.anyOf"
+      }
+    ],
+    "justification": "ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache. Omitted keeps the cache. Every previously accepted document remains accepted. The field is authoring-only and is not persisted in a store."
+  },
+  {
+    "fingerprint": "sha256:b77525bc8cba3a29f8772bf249c3a6ef698b83db9609b1c9ff7359796262a6f2",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandofileAuthoringShapeWire",
+        "path": "$.services.anyOf"
+      }
+    ],
+    "justification": "ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache. Omitted keeps the cache. Every previously accepted document remains accepted. The field is authoring-only and is not persisted in a store."
   }
 ]
