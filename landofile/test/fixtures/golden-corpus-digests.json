@@ -1037,6 +1037,10 @@
       "digest": "40607115b1266d77e18f358e03a5cb6095e7e93f281de59a63c50697f7fa8c1f"
     },
     {
+      "fixture": "docs/guides/mount-and-share-flags/fixtures/scratch-fork-node",
+      "digest": "afd7e8e0bd46f20ed7d0e2786c07517e11a44623f3cc00a503a726263b014106"
+    },
+    {
       "fixture": "docs/guides/mount-and-share-flags/fixtures/scratch-fork-web",
       "digest": "9d31b7fed27f306ddf2922949da5ac65197b99c3b7f9a142ded23e7e4e6026ee"
     },
@@ -1107,7 +1111,7 @@
     },
     {
       "fixture": "docs/guides/node-nuxt/fixtures/nuxt-demo",
-      "digest": "c88aa65a59f08647de8a28632b95f443541cab74c03061f7c320ddcd1bef4ee9"
+      "digest": "a6f0df4d3a9ec6729225ff9196fa91403f0a2d460a663a711e7dcb8b27d9eb2e"
     },
     {
       "fixture": "docs/guides/node-playwright/fixtures/playwright-demo",
@@ -1119,11 +1123,7 @@
     },
     {
       "fixture": "docs/guides/node-tanstack-start/fixtures/tanstack-start-demo",
-      "digest": "d8de5ef818900ae4127d01725e5e0d436e269793914d45aef8ecb74967fa6b6b"
-    },
-    {
-      "fixture": "docs/guides/node-tanstack-start/fixtures/tanstack-start-serve",
-      "digest": "40ac068f48510799f1f1a33b950cd5e80e1d1c4e2d39a05d7d4563a8b2d46da7"
+      "digest": "4b1598ddb2a3dd10abe54c087341af868ae5609bc3a0559bb1adf223d8457bfa"
     },
     {
       "fixture": "docs/guides/node-theme-assets/fixtures/php-theme-child",
@@ -1195,6 +1195,10 @@
     {
       "fixture": "docs/guides/node/fixtures/node-port",
       "digest": "a46c69af113f682cd3e3bc9d35e0798c4118f96b40310286ad2fb85632210963"
+    },
+    {
+      "fixture": "docs/guides/node/fixtures/node-vite",
+      "digest": "f4cd4dcff15d76d43b7e7f5fb252961976f36f5814f2b01fe2eac7bb67c29b72"
     },
     {
       "fixture": "docs/guides/offline-dev/fixtures/offline-dev-demo",

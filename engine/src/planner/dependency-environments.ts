@@ -7,6 +7,7 @@ import {
   DEPENDENCY_ENVIRONMENT_EXTENSION_KEY,
   type DependencyEnvironmentIntent,
   DependencyEnvironmentJob,
+  type EnvironmentValue,
   PortablePath,
   type ProviderCapabilities,
   ServiceName,
@@ -22,6 +23,7 @@ import {
 import { Predicate, Schema } from "effect";
 import { dnsNameClaims } from "./dns-name-validation.ts";
 import { SERVICE_FEATURES_EXTENSION_KEY, serviceFeatureBuildSteps } from "./extensions.ts";
+import { routeHostnameEnvKeys } from "./route-hostname-env.ts";
 import type { PlannedServiceDraft } from "./service-types.ts";
 
 type Store = {
@@ -185,7 +187,13 @@ export const createDependencyEnvironments = (input: {
       for (const value of claims) claimed.set(value.toLowerCase(), first);
       const { excludes: _excludes, includes: _includes, mountKey: _mountKey, ...bind } = app;
       const jobMounts = [{ ...bind, realization: "passthrough" as const }, mount];
-      const environment = { ...representative.environment };
+      // A prepare job publishes no route, so a hostname the planner filled for
+      // the consumer's own URL would name an address this job never serves.
+      // Authored environment values stay.
+      const routeHostnameKeys = new Set(routeHostnameEnvKeys(representative.extensions));
+      const environment: Record<string, EnvironmentValue> = Object.fromEntries(
+        Object.entries(representative.environment).filter(([key]) => !routeHostnameKeys.has(key)),
+      );
       if (intent.cache !== undefined) {
         const cache = landoCacheStoreName(intent.cache.name);
         stores.set(cache, { name: cache, scope: "global", kind: "cache" });

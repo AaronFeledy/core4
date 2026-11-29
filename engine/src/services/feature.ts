@@ -46,6 +46,7 @@ const makeContext = (
   draft: DraftServicePlan,
   config: Readonly<Record<string, unknown>>,
   dependencyEnvironments: DependencyEnvironmentIntent[],
+  routeHostnameEnv: string[],
   setCommand: ServiceFeatureContext["setCommand"],
 ): ServiceFeatureContext => ({
   serviceName: draft.name,
@@ -71,6 +72,9 @@ const makeContext = (
     ),
   addEnv: (name, value) => {
     draft.environment[name] = value;
+  },
+  defaultEnvFromPrimaryRouteHostname: (name) => {
+    routeHostnameEnv.push(name);
   },
   addMount: (mount) => {
     draft.mounts.push({ ...mount });
@@ -151,6 +155,7 @@ export const applyPreparedService = Effect.fn("ServiceFeature.applyPreparedServi
     readonly endpointContributions: readonly EndpointPlan[];
     readonly featureIds: readonly string[];
     readonly dependencyEnvironments: readonly DependencyEnvironmentIntent[];
+    readonly routeHostnameEnv: readonly string[];
     readonly extraArgsLauncher: ExtraArgsLauncher | undefined;
     readonly launcherProjectUser: DraftServicePlan["launcherProjectUser"];
     readonly dataVersionProcess: DraftServicePlan["dataVersionProcess"];
@@ -163,6 +168,7 @@ export const applyPreparedService = Effect.fn("ServiceFeature.applyPreparedServi
   };
   const draft = makeDraft({ ...facts.base, defaultFeatures: [] });
   const dependencyEnvironments: DependencyEnvironmentIntent[] = [];
+  const routeHostnameEnv: string[] = [];
   const launcher = captureExtraArgsLauncher(draft, input.launcherFeatures);
   if (facts.baseKind === "lando") draft.init = true;
   const orderedFeatures = input.prepared.features;
@@ -181,7 +187,9 @@ export const applyPreparedService = Effect.fn("ServiceFeature.applyPreparedServi
         const firstStep = draft.buildSteps.length;
         const firstIntent = dependencyEnvironments.length;
         yield* launcher.capture(feature.id, (setCommand) =>
-          feature.definition.apply(makeContext(facts, draft, config, dependencyEnvironments, setCommand)),
+          feature.definition.apply(
+            makeContext(facts, draft, config, dependencyEnvironments, routeHostnameEnv, setCommand),
+          ),
         );
         if (
           dependencyEnvironments
@@ -216,6 +224,7 @@ export const applyPreparedService = Effect.fn("ServiceFeature.applyPreparedServi
     endpointContributions,
     featureIds: draft.featureIds,
     dependencyEnvironments,
+    routeHostnameEnv,
     extraArgsLauncher: launcher.current,
     launcherProjectUser: draft.launcherProjectUser,
     dataVersionProcess: draft.dataVersionProcess,

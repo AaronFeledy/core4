@@ -4,6 +4,7 @@ import { type AppPlan, type RoutePlan, isWildcardHostname } from "@lando/sdk/sch
 import type { ScratchAcquireInput } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { resolveProxyDefaultDomain } from "../config/proxy-default-domain.ts";
+import { refreshRouteHostnameEnv } from "../planner/route-hostname-env.ts";
 
 const DNS_LABEL_LIMIT = 63;
 const DNS_HOSTNAME_LIMIT = 253;
@@ -69,5 +70,5 @@ export const applyScratchHostnames = Effect.fnUntraced(function* (
     sources.set(hostname.toLowerCase(), original.toLowerCase());
     routes.push({ ...route, hostname });
   }
-  return { ...plan, routes };
+  return { ...plan, routes, services: refreshRouteHostnameEnv({ services: plan.services, routes }) };
 });
