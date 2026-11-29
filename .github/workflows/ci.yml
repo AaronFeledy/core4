@@ -985,7 +985,7 @@ jobs:
           pull_image docker.io/library/nginx:1.30-alpine
           pull_image docker.io/opensearchproject/opensearch:2
           pull_image docker.io/library/solr:9
-          pull_image docker.io/library/traefik:v3.3
+          pull_image docker.io/library/traefik:v3.8
           pull_image docker.io/valkey/valkey:8
           docker_pull_image docker.io/library/node:22-alpine
           docker_pull_image docker.io/library/node:22
@@ -2361,7 +2361,7 @@ jobs:
             docker.io/library/nginx:1.30-alpine
             docker.io/opensearchproject/opensearch:2
             docker.io/library/solr:9
-            docker.io/library/traefik:v3.3
+            docker.io/library/traefik:v3.8
             docker.io/valkey/valkey:8
           )
           pull_images "${podman_images[@]}" || exit 1

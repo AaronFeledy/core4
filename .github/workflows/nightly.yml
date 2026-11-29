@@ -494,7 +494,7 @@ jobs:
           pull_image docker.io/library/nginx:1.30-alpine
           pull_image docker.io/opensearchproject/opensearch:2
           pull_image docker.io/library/solr:9
-          pull_image docker.io/library/traefik:v3.3
+          pull_image docker.io/library/traefik:v3.8
           pull_image docker.io/valkey/valkey:8
           # Version-change guides that do not run in the PR smoke lane.
           pull_image docker.io/library/mariadb:10.3
@@ -757,7 +757,7 @@ jobs:
           pull_image docker.io/library/nginx:1.30-alpine
           pull_image docker.io/opensearchproject/opensearch:2
           pull_image docker.io/library/solr:9
-          pull_image docker.io/library/traefik:v3.3
+          pull_image docker.io/library/traefik:v3.8
           pull_image docker.io/valkey/valkey:8
           docker_pull_image docker.io/library/node:22-alpine
           docker_pull_image docker.io/library/node:22
@@ -999,7 +999,7 @@ jobs:
           pull_image docker.io/library/nginx:1.30-alpine
           pull_image docker.io/opensearchproject/opensearch:2
           pull_image docker.io/library/solr:9
-          pull_image docker.io/library/traefik:v3.3
+          pull_image docker.io/library/traefik:v3.8
           pull_image docker.io/valkey/valkey:8
           docker_pull_image docker.io/library/node:22-alpine
           docker_pull_image docker.io/library/node:22

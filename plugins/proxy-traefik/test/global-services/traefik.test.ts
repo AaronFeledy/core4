@@ -33,7 +33,8 @@ describe("traefik global service ServiceConfig", () => {
   test("uses a pinned Traefik v3 image", async () => {
     const config = await decodeConfig();
     expect(config.image).toBe(TRAEFIK_IMAGE);
-    expect(TRAEFIK_IMAGE.startsWith("traefik:v3")).toBe(true);
+    expect(TRAEFIK_IMAGE).toMatch(/^traefik:v3\.\d+$/);
+    expect(TRAEFIK_IMAGE).not.toBe("traefik:v3");
   });
 
   test("opts out of the per-app source mount", async () => {
@@ -94,6 +95,7 @@ describe("traefik global service ServiceConfig", () => {
     expect(text).toContain("--entrypoints.traefik.address=:8080");
     // Routing must NOT depend on the provider-specific Docker provider.
     expect(text).not.toContain("--providers.docker");
+    expect(text).not.toContain("compress");
   });
 
   test("starts without overwriting router-owned dashboard configuration", async () => {
