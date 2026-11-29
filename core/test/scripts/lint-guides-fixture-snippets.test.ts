@@ -35,9 +35,15 @@ const cases: readonly SnippetCase[] = [
     files: { [local]: `${body}\n` },
   },
   {
-    name: "falls back to a shared file when absent locally",
+    name: "reads a shared fixture when the guide has no local fixture of that name",
+    meta: mirror,
+    files: { [shared]: body },
+  },
+  {
+    name: "does not read a shared file the local fixture directory shadows",
     meta: mirror,
     files: { [local.replace("config.ts.txt", "other.txt")]: "", [shared]: body },
+    code: "guide.fixture.snippet-missing",
   },
   {
     name: "uses the frontmatter id for recipe fixtures",

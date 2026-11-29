@@ -59,26 +59,26 @@ const findSnippetFile = async (
   snippet: FixtureSnippet,
   fixtures: readonly GuideFixtureInventoryEntry[],
 ): Promise<string | undefined> => {
-  for (const entry of fixtures) {
-    if (entry.name !== snippet.fixture) continue;
-    if (entry.kind !== "directory") return undefined;
-    const path = `${entry.sourcePath}/${snippet.file}`;
-    const candidate = resolve(root, path);
-    try {
-      const canonical = await realpath(candidate);
-      // Reject symlinks in the file or any ancestor below the checkout, not just the final entry.
-      if (relative(root, canonical) !== relative(root, candidate) || !(await lstat(canonical)).isFile())
-        return undefined;
-      return path;
-    } catch (error) {
-      if (error instanceof Error && "code" in error) {
-        if (error.code === "ENOENT" || error.code === "ENOTDIR") continue;
-        if (error.code === "ELOOP") return undefined;
-      }
-      throw error;
-    }
+  // <UseFixture> copies the first fixture directory with this name, local before shared, and never merges them.
+  const entry = fixtures.find((candidate) => candidate.name === snippet.fixture);
+  if (entry?.kind !== "directory") return undefined;
+  const path = `${entry.sourcePath}/${snippet.file}`;
+  const candidate = resolve(root, path);
+  try {
+    const canonical = await realpath(candidate);
+    // Reject symlinks in the file or any ancestor below the checkout, not just the final entry.
+    if (relative(root, canonical) !== relative(root, candidate) || !(await lstat(canonical)).isFile())
+      return undefined;
+    return path;
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      ["ENOENT", "ENOTDIR", "ELOOP"].includes(String(error.code))
+    )
+      return undefined;
+    throw error;
   }
-  return undefined;
 };
 
 export const lintFixtureSnippets = async (
