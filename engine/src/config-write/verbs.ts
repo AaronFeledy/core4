@@ -33,7 +33,7 @@ type WritePathPolicy = (path: ValidationIssuePath) => LandofileWriteValidationEr
 const interpretationLabel = (value: unknown): string => {
   if (typeof value === "string") return "text";
   if (value === null) return "null";
-  if (typeof value === "object") return "JSON";
+  if (typeof value === "object") return "yaml";
   return typeof value;
 };
 
