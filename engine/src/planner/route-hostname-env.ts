@@ -11,7 +11,12 @@ import { sortRecord } from "../services/draft.ts";
  */
 export const ROUTE_HOSTNAME_ENV_EXTENSION_KEY = "@lando/core/route-hostname-env";
 
-const recordedKeys = (extensions: ServicePlan["extensions"]): ReadonlyArray<string> => {
+/**
+ * The route-hostname keys the planner filled for an already-planned service.
+ * Empty for an authored value, a service without a concrete route, and every
+ * historical plan written before the extension existed.
+ */
+export const routeHostnameEnvKeys = (extensions: ServicePlan["extensions"]): ReadonlyArray<string> => {
   const extension = extensions[ROUTE_HOSTNAME_ENV_EXTENSION_KEY];
   if (!Predicate.isObject(extension) || !Array.isArray(extension.keys)) return [];
   return extension.keys.filter((key): key is string => typeof key === "string");
@@ -40,7 +45,9 @@ export const withRouteHostnameEnv = (input: RouteHostnameEnvInput): ServicePlan 
   const environment: Record<string, EnvironmentValue> = { ...input.service.environment };
   const filled: string[] = [];
   for (const key of input.keys) {
-    if (environment[key] !== undefined) continue;
+    // Own keys only: an inherited name such as `constructor` is not an authored
+    // value, so it must not suppress the default.
+    if (Object.hasOwn(environment, key)) continue;
     environment[key] = hostname;
     filled.push(key);
   }
@@ -66,7 +73,7 @@ export const refreshRouteHostnameEnv = (input: {
 }): Readonly<Record<string, ServicePlan>> => {
   const services: Record<string, ServicePlan> = {};
   for (const [name, service] of Object.entries(input.services)) {
-    const keys = recordedKeys(service.extensions);
+    const keys = routeHostnameEnvKeys(service.extensions);
     if (keys.length === 0) {
       services[name] = service;
       continue;
