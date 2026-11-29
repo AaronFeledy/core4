@@ -82,7 +82,7 @@ import os
 CELERY_BROKER_URL = os.environ["REDIS_URL"]
 ```
 
-The worker runs `celery -A config worker --loglevel=info` and retries on its own until the app and packages are ready. Check `lando logs --service=worker` for `ready`. After changing code or dependencies, run `lando restart -s worker` to reload the worker without restarting the database or web service.
+The worker runs `celery -A config worker --loglevel=info` and retries until the app and packages are ready. Check `lando logs --service=worker` for `ready`. After changing code or dependencies, run `lando restart -s worker` to reload the worker without restarting the database or web service. [Set the stop grace period](../services/stop-cleanly.mdx#set-the-signal-and-grace-period) if Celery tasks need more time to finish.
 
 ## Connect Django to Postgres and Redis
 

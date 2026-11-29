@@ -43,7 +43,7 @@ services:
 
 Keep any `environment` keys those services already have. `{{ services.appserver.url }}` is the URL the router publishes for `appserver`, the same one `lando info` prints, port included when the router isn't on 443. Lando fills it in when it creates the container, so `APP_URL` never needs editing by hand.
 
-Horizon supervises its own queue workers; don't run a second `queue:work` process. `unless-stopped` restarts it after `horizon:terminate`, and the health gates wait for Redis and MariaDB on cold starts. Apache needs `mod_rewrite` for Laravel's front controller, including `/horizon`.
+Horizon supervises its own queue workers; don't run a second `queue:work` process. When `lando stop` signals Horizon, Horizon can finish in-flight jobs within the [stop grace period](../services/stop-cleanly.mdx#set-the-signal-and-grace-period). `unless-stopped` restarts it after `horizon:terminate`, and the health gates wait for Redis and MariaDB on cold starts. Apache needs `mod_rewrite` for Laravel's front controller, including `/horizon`.
 
 Check the config and start the app:
 

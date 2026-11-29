@@ -1556,6 +1556,26 @@
       "digest": "802eac09e8bb6b718e699734419905d47507fe5acc480fde50bb684fd6ba090a"
     },
     {
+      "fixture": "docs/guides/service-stop-signals/fixtures/node-stop-cleanly",
+      "digest": "6ea875a0995c6032c56cfcfadceba76682f2de5945bbec9afe5ba70b27f022a5"
+    },
+    {
+      "fixture": "docs/guides/service-stop-signals/fixtures/node-stop-install",
+      "digest": "53f39d5d7bf80c4d3391a9e9a264c65751a1d6703042671a722d259aeb9ac73c"
+    },
+    {
+      "fixture": "docs/guides/service-stop-signals/fixtures/node-stop-matrix",
+      "digest": "27693d76c22a4400efbe504ab518cc72a1ca424f7f81af0f00d053ac77059e6d"
+    },
+    {
+      "fixture": "docs/guides/service-stop-signals/fixtures/node-stop-pnpm",
+      "digest": "1b881a2ba9d52b62cb69a1727ba83e523a70168409c5e3f5267378b36491849d"
+    },
+    {
+      "fixture": "docs/guides/service-stop-signals/fixtures/node-stop-yarn",
+      "digest": "4e13e5b495dd5a1d9037e1c0bfb176508f30afa35755ae57c29d62bf7811573e"
+    },
+    {
       "fixture": "docs/guides/share-target/fixtures/share-target-demo",
       "digest": "75b80e5a92fca57b7e42ea5d9921433e11a0486e97b66a59b1a80649f2ca74dc"
     },

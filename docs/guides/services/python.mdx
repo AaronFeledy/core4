@@ -55,6 +55,8 @@ tooling:
 
 The `django` preset sets `DJANGO_SETTINGS_MODULE=config.settings`, and `flask` sets `FLASK_APP=app`. Without a framework, the service stays plain Python.
 
+If a Python worker needs to finish its current job before exiting, [handle the stop signal](./stop-cleanly.mdx#handle-the-stop-signal).
+
 ## Pass `port:` to your Python server
 
 Lando derives the port variables from the internal HTTP endpoint, and an explicit `port:` replaces the framework default. See the [Python listener reference](../../reference/service-listeners.mdx#python) for each framework's variables, default port, and host defaults.

@@ -37,7 +37,7 @@ services:
         condition: service_healthy
 ```
 
-Both services mount your project at `/app`, `vendor` included. `lando composer` runs inside `appserver`, not on your host, and the worker sees the packages it installs. The worker gets the same `DATABASE_URL` the recipe gives `appserver`, built from the database's resolved credentials. `--time-limit=3600` asks the consumer to exit after an hour, once its current work finishes, and `unless-stopped` starts a fresh one.
+Both services mount your project at `/app`, `vendor` included. `lando composer` runs inside `appserver`, not on your host, and the worker sees the packages it installs. The worker gets the same `DATABASE_URL` the recipe gives `appserver`, built from the database's resolved credentials. `--time-limit=3600` asks the consumer to exit after an hour, once its current work finishes, and `unless-stopped` starts a fresh one. When you run `lando stop`, the consumer has until the end of the [stop grace period](../services/stop-cleanly.mdx#set-the-signal-and-grace-period) to finish its current message.
 
 Check the config and start the app:
 

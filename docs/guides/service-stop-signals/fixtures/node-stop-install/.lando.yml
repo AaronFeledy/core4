@@ -1,0 +1,6 @@
+name: node-stop-install
+services:
+  app:
+    type: node:22
+    primary: true
+    command: [":node-install-run", "start"]
