@@ -1,11 +1,15 @@
-import { collectPublicCredentialValues } from "@lando/redaction/service";
 import { isLandofileOverride, isLandofileReset, isPlainRecord, valueOriginAt } from "@lando/sdk/landofile";
 import {
   type ConfigLintViolation,
   type ValidationIssuePath,
   formatValidationIssuePath,
 } from "@lando/sdk/schema";
-import { isPublicDefaultCredential, isSecretStructuralName } from "@lando/sdk/secrets";
+import {
+  collectPublicCredentialValues,
+  hasPublicNameSegment,
+  isPublicDefaultCredential,
+  isSecretStructuralName,
+} from "@lando/sdk/secrets";
 import { isAuthoredSensitiveLiteral, sensitiveLandofileOccurrences } from "./authored-literal.ts";
 import { type LoadUnavailableSite, overlapsUnavailable } from "./lint-diagnostic.ts";
 import { attributeLintIssue } from "./lint-source.ts";
@@ -81,11 +85,15 @@ export const secretLiteralWarnings = (
     if (unavailable?.length && overlapsUnavailable(path, unavailable)) continue;
     if (!isSecretLiteralEnvSite(path)) continue;
     const key = occurrenceKey(merged, path, value);
-    if (key === undefined || !isSecretStructuralName(key)) continue;
+    if (key === undefined || !isSecretStructuralName(key) || hasPublicNameSegment(key)) continue;
     if (value.trim().length === 0) continue;
     if (isPublicDefaultCredential(value) || publicCredentialValuesAround(merged, path).has(value)) continue;
     if (!isAuthoredSensitiveLiteral(merged, document.provenance, path, value)) continue;
     const source = valueOriginAt(document.provenance.origins, path).source;
+    const authored = document.provenance.documents.find(
+      ({ file, layer }) => file === source.file && layer === source.layer,
+    );
+    if (authored?.origin === "remote") continue;
     findings.push(
       attributeLintIssue(
         {

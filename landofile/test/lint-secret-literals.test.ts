@@ -43,6 +43,7 @@ const warningsFor = async (input: {
   readonly form?: SourceDocument["form"];
   readonly content?: string;
   readonly file?: string;
+  readonly origin?: SourceDocument["origin"];
 }) => {
   const file = input.file ?? "/app/.lando.yml";
   const content = input.content ?? "";
@@ -54,6 +55,7 @@ const warningsFor = async (input: {
       document: input.document,
       content,
       digest: sha256Hex(content),
+      ...(input.origin === undefined ? {} : { origin: input.origin }),
     }),
   );
   return secretLiteralWarnings(prepared);
@@ -86,6 +88,23 @@ test.each([...FIRE_KEYS])("warns for committed secret-named env key %s", async (
 test.each([...QUIET_KEYS])("stays quiet for non-structural env key %s", async (key) => {
   const findings = await warningsFor({ document: serviceEnv({ [key]: CANARY }) });
   expect(findings).toEqual([]);
+});
+
+test.each(["NEXT_PUBLIC_API_TOKEN", "VITE_PUBLIC_API_TOKEN", "STRIPE_PUBLISHABLE_TOKEN"] as const)(
+  "stays quiet for public or publishable env key %s",
+  async (key) => {
+    const findings = await warningsFor({ document: serviceEnv({ [key]: CANARY }) });
+    expect(findings).toEqual([]);
+  },
+);
+
+test("stays quiet for remote or cached include sources", async () => {
+  expect(
+    await warningsFor({
+      document: serviceEnv({ STRIPE_SECRET_KEY: CANARY }),
+      origin: "remote",
+    }),
+  ).toEqual([]);
 });
 
 test.each(["base", "dist", "upstream", "canonical"] as const)(
@@ -249,6 +268,20 @@ describe("app config lint wiring", () => {
       }),
     ]);
     expect(JSON.stringify(result.violations)).not.toContain(CANARY);
+  });
+
+  test("stays quiet when a committed literal is overridden by .lando.local.yml", async () => {
+    await write(
+      ".lando.yml",
+      `name: secret-lint\nservices:\n  web:\n    type: compose\n    image: alpine\n    home: false\n    environment:\n      STRIPE_SECRET_KEY: ${CANARY}\n`,
+    );
+    await write(
+      ".lando.local.yml",
+      "services:\n  web:\n    environment:\n      STRIPE_SECRET_KEY: '${secret:STRIPE_SECRET_KEY}'\n",
+    );
+    const { result } = await lint();
+    expect(result.valid).toBe(true);
+    expect(secretFindings(result.violations)).toEqual([]);
   });
 
   test("stays quiet when the literal lives only in .lando.local.yml", async () => {
