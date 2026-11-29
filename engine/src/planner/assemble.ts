@@ -201,7 +201,6 @@ function* assemblePlan(
       }),
   });
   const globalCas = yield* loadGlobalSecurityCas(appRoot, networkPlan.caCertPaths);
-  const fileSyncCandidates = policyOwner.candidates;
   const fileSyncPolicy = {
     platform: policyOwner.platform,
     bindMountPerformance:
@@ -385,7 +384,7 @@ function* assemblePlan(
     versionConstraints,
     serviceInputs: {
       router: router.selected ?? null,
-      fileSyncPolicy: fileSyncCacheInput(fileSyncPolicy, providerCapabilities, fileSyncCandidates),
+      fileSyncPolicy: fileSyncCacheInput(fileSyncPolicy, providerCapabilities, policyOwner.candidates),
       pendingSites: authoredLandofile.pendingSites,
       environment: environmentCacheInput(authoredLandofile),
       invocationSites: executableSites,
@@ -484,6 +483,7 @@ function* assemblePlan(
     appId,
     appRoot,
     appKind: input.kind ?? "user",
+    routerEnabled,
     appSlug,
     appName,
     dataSlug: nativeDataSlug,

@@ -231,6 +231,9 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
       ...(extraArgsProcess === undefined ? {} : { extraArgsProcess }),
       ...(dataVersionProcess === undefined ? {} : { dataVersionProcess }),
       dependencyEnvironments: composition.dependencyEnvironments,
+      ...(composition.routeHostnameEnv.length === 0
+        ? {}
+        : { routeHostnameEnv: composition.routeHostnameEnv }),
       authoredStorage: service.storage,
       hostnames: service.hostnames ?? [],
       authoredArtifact,

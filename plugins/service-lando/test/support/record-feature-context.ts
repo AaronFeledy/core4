@@ -19,6 +19,7 @@ export const recordFeatureContext = (
     ...input,
     serviceStoreName: (role) => landoServiceStoreName("myapp", "web", role),
     addEnv: record("addEnv"),
+    defaultEnvFromPrimaryRouteHostname: record("defaultEnvFromPrimaryRouteHostname"),
     addMount: record("addMount"),
     setAppMount: record("setAppMount"),
     addBuildStep: record("addBuildStep"),

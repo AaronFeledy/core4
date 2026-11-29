@@ -106,6 +106,7 @@
     "readonly connection?: DatabaseConnection | undefined",
     "readonly config: Readonly<Record<string, unknown>>",
     "addEnv(name: string, value: EnvironmentValue): void",
+    "defaultEnvFromPrimaryRouteHostname(name: string): void",
     "addMount(mount: ServiceMountIntent): void",
     "setAppMount(mount: ServiceAppMountIntent): void",
     "addBuildStep(step: ServiceBuildStepIntent): void",
