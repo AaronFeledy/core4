@@ -180,6 +180,8 @@ The default `router.bindAddress` is `127.0.0.1`. To share the proxy on your LAN,
 
 `0.0.0.0` and `::` bind on every interface, subject to the host firewall. `lando doctor` warns about those wildcard binds. A specific non-loopback IP is reported as intentional LAN sharing.
 
+On a rootless Podman machine on macOS, ports 80 and 443 also need this wildcard bind, plus a sysctl inside the machine. See [Use ports 80 and 443](../setup/provider-podman-macos.mdx#use-ports-80-and-443). That path does not apply to Linux rootless Podman or to Docker Desktop.
+
 On Linux and WSL, any bind other than `127.0.0.1` bypasses the loopback socket helper. Lando publishes Traefik directly on the selected address and tries the configured fallback ports if it cannot bind the preferred ports. An installed helper does not provide LAN-facing ports 80 and 443.
 
 After changing the global bind, run these commands from an app directory that uses the router:
