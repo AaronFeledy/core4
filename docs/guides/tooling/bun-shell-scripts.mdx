@@ -443,7 +443,7 @@ A script can fetch the app through its public URL. Declare the address in the fr
 #     required: true
 #     description: Path to fetch, such as version.txt
 # ---
-curl -sf "$SITE_URL/$LANDO_ARG_PATH"
+curl -fsS "$SITE_URL/$LANDO_ARG_PATH"
 ```
 
 Start the app, then run the script:
@@ -457,7 +457,7 @@ Lando fills in `SITE_URL` each time the script runs, including a port such as `:
 
 An `env` value takes literal text and those route facts, nothing else, and Lando passes it as data rather than expanding it again. A computed service name, another scope such as `{{ env.HOME }}`, a `${NAME}` shell parameter, or a `LANDO` or `LANDO_*` key refuses with `BunShellScriptFrontMatterError`, and `lando app:config:lint` reports it before you run the script. `LANDO` and `LANDO_*` are reserved whatever their case. Quote values that YAML would otherwise read as numbers or booleans, such as `'443'` or `'false'`. A refused expression suggests doubling the opening braces to `{{{{`; quoting a value does not turn off interpolation. Lint reports every independent front-matter finding in one pass, and each carries a stable `reason` such as `other-scope` or `non-route-fact`. A script that reads no route fact never reads applied state or the router. A route fact does not register a redaction value; normal redaction still applies to the child environment.
 
-That prints the stamped SHA. Ask for a path that does not exist and `curl -f` exits `22`, so `lando smoke` exits `22` too. You can use that exit code in a git hook.
+That prints the stamped SHA. Ask for a path that does not exist and `curl -f` exits `22`, so `lando smoke` exits `22` too. You can use that exit code in a git hook. For HTTPS, host `curl` must trust the [local CA](../subsystems/certificates-mkcert.mdx#skip-host-trust). If you chose not to install it into your trust store, set `CURL_CA_BUNDLE` to the public CA PEM for this command.
 
 ## Call `lando` from a script
 
