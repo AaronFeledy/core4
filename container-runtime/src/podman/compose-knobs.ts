@@ -201,7 +201,10 @@ interface RealizePodmanComposeKnobsOptions {
 
 const decodeComposeKnobs = Schema.decodeUnknownResult(PodmanComposeKnobs);
 
-const serviceKnobValues = (service: ServicePlan, fail: InvalidKnob): PodmanComposeKnobValues => {
+const serviceKnobValues = (
+  service: Pick<ServicePlan, "name" | "extensions">,
+  fail: InvalidKnob,
+): PodmanComposeKnobValues => {
   const compose = service.extensions.compose;
   if (compose === undefined) return {};
 
@@ -221,15 +224,58 @@ const KNOB_TYPE_AST = Schema.toType(PodmanComposeKnobs).ast;
 
 /**
  * Provider-neutral knob intent as container identity, independent of the engine dialect that
- * later realizes it: inert `x-*` extension metadata does not participate.
+ * later realizes it: inert `x-*` extension metadata does not participate. `omit` drops a
+ * knob another identity term owns, so two spellings of one intent cannot drift.
  */
-export const composeKnobIdentity = (service: ServicePlan, onInvalid: InvalidKnob): unknown =>
-  withoutInertExtensions(
-    KNOB_TYPE_AST,
-    serviceKnobValues(service, (message, details) =>
-      onInvalid(message, { service: service.name, ...details }),
-    ),
+export const composeKnobIdentity = (
+  service: ServicePlan,
+  onInvalid: InvalidKnob,
+  omit: ReadonlyArray<keyof PodmanComposeKnobValues> = [],
+): unknown => {
+  const values = serviceKnobValues(service, (message, details) =>
+    onInvalid(message, { service: service.name, ...details }),
   );
+  for (const key of omit) delete values[key];
+  return withoutInertExtensions(KNOB_TYPE_AST, values);
+};
+
+interface ComposeStopKnobRead {
+  /** Authored `stop_signal` as written; canonicalization belongs to its consumer. */
+  readonly signal?: string;
+  /** Authored `stop_grace_period` in whole seconds. */
+  readonly timeoutSeconds?: number;
+  /** The first stop knob that could not be read, with its declared knob name. */
+  readonly invalid?: { readonly message: string; readonly details: Record<string, unknown> };
+}
+
+class StopKnobInvalid extends Error {
+  constructor(
+    message: string,
+    readonly details: Record<string, unknown>,
+  ) {
+    super(message);
+  }
+}
+
+// Use the create knob decoder and truncation for the helper's stop contract.
+export const readComposeStopKnobs = (
+  service: Pick<ServicePlan, "name" | "extensions">,
+): ComposeStopKnobRead => {
+  const fail: InvalidKnob = (message, details) => {
+    throw new StopKnobInvalid(message, details);
+  };
+  try {
+    const knobs = serviceKnobValues(service, fail);
+    const timeoutSeconds = wholeSeconds("stop_grace_period", knobs.stop_grace_period, fail);
+    return {
+      ...(knobs.stop_signal === undefined ? {} : { signal: knobs.stop_signal }),
+      ...(timeoutSeconds === undefined ? {} : { timeoutSeconds }),
+    };
+  } catch (cause) {
+    if (!(cause instanceof StopKnobInvalid)) throw cause;
+    return { invalid: { message: cause.message, details: cause.details } };
+  }
+};
 
 export const realizePodmanComposeKnobs = (
   service: ServicePlan,

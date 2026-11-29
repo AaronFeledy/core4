@@ -230,6 +230,9 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
       name,
       ...(extraArgsProcess === undefined ? {} : { extraArgsProcess }),
       ...(dataVersionProcess === undefined ? {} : { dataVersionProcess }),
+      // Recorded before composition is finalized: the author's command, not a
+      // catalog default, and not whatever a feature writes afterwards.
+      ...(service.command === undefined ? {} : { authoredCommand: resolution.normalizedConfig.command }),
       dependencyEnvironments: composition.dependencyEnvironments,
       authoredStorage: service.storage,
       hostnames: service.hostnames ?? [],

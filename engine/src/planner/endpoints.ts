@@ -31,7 +31,6 @@ import {
 } from "@lando/sdk/schema";
 import type { FileSystem, ServiceTypeHostFacts } from "@lando/sdk/services";
 import { type Context, Effect, Predicate, Schema } from "effect";
-
 import {
   type SelectedFileSyncPolicy,
   recordFileSyncPolicy,
@@ -44,6 +43,7 @@ import { endpointValidationError, normalizeEndpointFacts } from "../services/end
 import { redirectLogSourceBuildSteps, runtimeFollowLogSources } from "../services/redirect-log-sources.ts";
 import { applyHostReachability } from "../subsystems/networking.ts";
 import { isAuthoredBuildStep } from "./authored-build-step.ts";
+import { stampCommandSupervision } from "./command-supervision.ts";
 import { dataTreeOwnershipStep, projectUserVolumeTrees, resolveDataTreeOwnership } from "./data-tree.ts";
 import { createDependencyEnvironments } from "./dependency-environments.ts";
 import { endpointsForRoutes, resolveRoute } from "./endpoint-routes.ts";
@@ -238,16 +238,18 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
         ? {}
         : { projectUserExplanation: projectUserResolution.explanation }),
     };
+    const projectUserMapping =
+      projectUserResolution.projectUser !== undefined &&
+      input.providerCapabilities.projectUserMapping === "image-renumber"
+        ? { [PROJECT_USER_MAPPING_EXTENSION_KEY]: "image-renumber" }
+        : {};
     const withEnvironment = environments.prepare(
       {
         ...artifactIntent,
         ...projectUserFields,
         extensions: {
           ...artifactIntent.extensions,
-          ...(projectUserResolution.projectUser !== undefined &&
-          input.providerCapabilities.projectUserMapping === "image-renumber"
-            ? { [PROJECT_USER_MAPPING_EXTENSION_KEY]: "image-renumber" }
-            : {}),
+          ...projectUserMapping,
         },
       },
       entry,
@@ -265,13 +267,16 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       ...projectUserFields,
       mounts: projectUserTmpfsMounts(planWithShadows.mounts, projectUserResolution.projectUser),
     };
-    const renumberedProjectUser =
-      projectUserResolution.projectUser !== undefined &&
-      input.providerCapabilities.projectUserMapping === "image-renumber";
-    const extensionsForService: ServicePlan["extensions"] = {
-      ...extensionsForPlan,
-      ...(renumberedProjectUser ? { [PROJECT_USER_MAPPING_EXTENSION_KEY]: "image-renumber" } : {}),
-    };
+    const extensionsForService = stampCommandSupervision({
+      appRoot: input.appRoot,
+      name: draft.name,
+      base: draft.base,
+      init: draft.init,
+      authoredCommand: entry.authoredCommand,
+      command: draft.command,
+      extensions: { ...extensionsForPlan, ...projectUserMapping },
+    });
+    if (extensionsForService instanceof LandofileValidationError) return yield* extensionsForService;
     const engine =
       appMount !== undefined &&
       input.providerCapabilities.bindMountPerformance === "slow" &&

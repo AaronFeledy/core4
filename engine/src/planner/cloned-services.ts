@@ -221,6 +221,8 @@ const clonePlannedDraft = (
     extraArgsProcess: "drop",
     dataVersionProcess: "drop",
     authoredStorage: "inherit",
+    // The clone's argv is the requested command, never the parent's authored one.
+    authoredCommand: "drop",
     hostnames: { replace: [] },
     authoredArtifact: "inherit",
     pullPolicy: "inherit",

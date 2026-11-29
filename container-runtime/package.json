@@ -21,6 +21,7 @@
     "./data-root-purge": "./src/data-root-purge.ts",
     ".": "./src/index.ts",
     "./command-output": "./src/command-output.ts",
+    "./command-supervision": "./src/command-supervision.ts",
     "./transport": "./src/transport.ts",
     "./streams": "./src/streams.ts",
     "./tar": "./src/tar.ts",

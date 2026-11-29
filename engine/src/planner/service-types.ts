@@ -244,6 +244,12 @@ export type PlannedServiceDraft = {
   readonly dataVersionProcess?: import("../services/draft.ts").DataVersionProcess;
   readonly dependencyEnvironments?: readonly import("@lando/sdk/schema").DependencyEnvironmentIntent[];
   readonly authoredStorage: ServiceConfig["storage"];
+  /**
+   * The author's Landofile `command:` after type normalization and launcher
+   * lowering, recorded only when the Landofile sets one. Supervision compares
+   * the planned command against it.
+   */
+  readonly authoredCommand?: ServicePlan["command"];
   readonly hostnames: ReadonlyArray<string>;
   readonly authoredArtifact: ServicePlan["artifact"];
   readonly pullPolicy: ServicePlan["pullPolicy"];
