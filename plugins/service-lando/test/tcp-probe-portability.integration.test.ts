@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { tcpProbe } from "../src/services/_tcp-probe.ts";
+import { SUPPORTED_PHP_VERSIONS, phpImageFor } from "../src/services/default-images.ts";
 import { TOMCAT_CATALOG } from "../src/services/generated/tomcat-catalog.ts";
-import { SUPPORTED_PHP_VERSIONS, phpImageFor } from "../src/services/php-via.ts";
 
 const images = [
   { image: "mongo:7", port: 27017, command: [] },
@@ -19,7 +19,7 @@ const images = [
     { image: phpImageFor(version, "apache"), port: 80, command: [] },
     { image: phpImageFor(version, "fpm"), port: 9000, command: [] },
   ]),
-  { image: "nginx:1.26-alpine", port: 80, command: [] },
+  { image: "nginx:1.30-alpine", port: 80, command: [] },
   { image: "httpd:2.4-alpine", port: 80, command: [] },
   {
     image: "caddy:2-alpine",

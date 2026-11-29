@@ -37,6 +37,7 @@ import {
   recordFileSyncPolicy,
   serviceFileSyncPolicy,
 } from "../plugins/file-sync-policy.ts";
+import { finalizeDataVersion } from "../services/data-version.ts";
 import { validateServiceDependencies } from "../services/dependency-validation.ts";
 import { sortRecord } from "../services/draft.ts";
 import { endpointValidationError, normalizeEndpointFacts } from "../services/endpoint-normalizer.ts";
@@ -49,7 +50,7 @@ import { endpointsForRoutes, resolveRoute } from "./endpoint-routes.ts";
 import { LOG_SOURCES_EXTENSION_KEY, servicePlanFromDraft } from "./extensions.ts";
 import { collectFileSyncEntries } from "./file-sync.ts";
 import { type GitHostCheck, readGitDirectories, worktreeGitMounts } from "./git-host-checks.ts";
-import { applyServiceHome } from "./home.ts";
+import { applyServiceHome, homeIntentForArtifact } from "./home.ts";
 import { deriveMountOverlays, prepareServiceMounts, realizeServiceMounts } from "./mounts.ts";
 import { encodeServicePlan } from "./plan-decode.ts";
 import {
@@ -134,7 +135,6 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       authored,
       authoredStorage,
       draft,
-      homeIntent,
       logSources,
       routes: authoredRoutes,
       extensions,
@@ -194,6 +194,10 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
     const storageOwnership = (draft.storageOwnership ?? []).filter((tree) => volumeTargets.has(tree.target));
     const redirectSteps = redirectLogSourceBuildSteps({ logSources, base: draft.base });
     const appMount = serviceAppMount(preparedMounts.servicePlan);
+    const artifactIntent = resolveServiceArtifact(preparedMounts.servicePlan, entry, input.manifests);
+    if (artifactIntent instanceof ServiceTypeError)
+      return yield* servicePlanError({ appRoot: input.appRoot, serviceName: name, cause: artifactIntent });
+    const homeIntent = homeIntentForArtifact(entry.homeIntent, artifactIntent.artifact);
     // A clone is a companion of its parent and shares its namespace mapping:
     // the mapping is independent of the clone's own process user and home
     // decision, so reuse the parent's resolution instead of re-deriving one
@@ -210,6 +214,12 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
         capabilities: input.providerCapabilities,
         authored: draft.normalizedConfig.projectUser,
         authoredUser: draft.normalizedConfig.user,
+        stockLauncher:
+          draft.launcherProjectUser === true &&
+          draft.entrypoint === undefined &&
+          draft.normalizedConfig.command === undefined &&
+          draft.normalizedConfig.entrypoint === undefined,
+        processUser: draft.user,
         appSourceMounted: appMount !== undefined,
         identity: homeIntent.identity,
         host: input.host,
@@ -228,9 +238,6 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
         ? {}
         : { projectUserExplanation: projectUserResolution.explanation }),
     };
-    const artifactIntent = resolveServiceArtifact(preparedMounts.servicePlan, entry, input.manifests);
-    if (artifactIntent instanceof ServiceTypeError)
-      return yield* servicePlanError({ appRoot: input.appRoot, serviceName: name, cause: artifactIntent });
     const withEnvironment = environments.prepare(
       {
         ...artifactIntent,
@@ -435,7 +442,11 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       persistentStorage: withArtifact.mounts.some((mount) => mount.type === "volume"),
     }))
       yield* Effect.fail(error);
-    const servicePlanWithHome = realizeServiceMounts(withArtifact, input.providerCapabilities, accelerate);
+    const servicePlanWithHome = realizeServiceMounts(
+      finalizeDataVersion(withArtifact, entry.dataVersionProcess),
+      input.providerCapabilities,
+      accelerate,
+    );
 
     const generatedCertificate = draft.normalizedConfig.certs === true;
     const tls = { certificate: draft.certs, generated: generatedCertificate };

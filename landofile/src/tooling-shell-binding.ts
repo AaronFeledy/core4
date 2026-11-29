@@ -8,6 +8,7 @@ import {
 import {
   type Environment,
   LandofileLayer,
+  PUBLIC_ROUTE_FACTS,
   SecretRef,
   type ValidationIssueSource,
   formatValidationIssuePath,
@@ -198,9 +199,8 @@ export const bindToolingShellSite = (
     if (typeof result === "object" && result !== null && "_tag" in result && result._tag === "RouteText")
       throw new ToolingCompileError({
         tool: "<tooling-task>",
-        message: `Public URL bindings are not supported at ${formatValidationIssuePath(site.source.path)}.`,
-        remediation:
-          "Put the expression in the service's environment map and have the command read the variable.",
+        message: `Public route fact bindings are not supported at ${formatValidationIssuePath(site.source.path)}.`,
+        remediation: `Read one service's route fact with {{ services.<name>.<fact> }} (${PUBLIC_ROUTE_FACTS.join(", ")}), naming the service literally.`,
       });
     const value =
       segment.kind === "LiteralSegment" && trimNextLiteral

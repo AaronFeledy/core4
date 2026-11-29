@@ -14,10 +14,12 @@ import { type PendingStart, digest } from "./accelerated-start-record.ts";
 import { appRootIdentityKey } from "./app-root-identity.ts";
 import { currentDataRoot, localAppliedRecord, scopeRuntimeSnapshot } from "./data-root-scope.ts";
 import type { MissingRootScan } from "./missing-app-root-schema.ts";
+import { type PlacementLookup, classifyMissingRoot } from "./missing-root-placement.ts";
 
 /** Groups observed and recorded leftovers by the app root whose folder no longer exists. */
 export const collectMissingAppRoots = Effect.fnUntraced(function* (
   snapshots: readonly ProviderRuntimeSnapshot[],
+  placement?: PlacementLookup,
 ) {
   const fs = yield* FileSystem;
   const groups = new Map<
@@ -167,6 +169,10 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
     [...groups.entries()].sort(([a], [b]) => a.localeCompare(b)),
     Effect.fnUntraced(function* ([root, group]) {
       if (yield* fs.exists(root).pipe(Effect.catch(() => Effect.succeed(true)))) return [];
+      const evidence =
+        placement === undefined
+          ? undefined
+          : yield* classifyMissingRoot({ root, providers: group.providers, placement });
       const providers = yield* Effect.forEach(
         [
           ...new Set(
@@ -202,12 +208,19 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
           apps: [...group.apps].sort(),
           providers: [...group.providers].sort(),
           appliedState: group.appliedState,
-          runtimeObserved: group.runtimeObserved,
+          runtimeObserved: group.runtimeObserved && (evidence?.observed ?? true),
           fileSyncCopiesRemovable: providers.every(Boolean),
           services: [...group.services].sort(),
           dataVolumes: [...group.dataVolumes].sort(),
           cacheVolumes: [...group.cacheVolumes].sort(),
           journals: group.journals,
+          ...(evidence === undefined || evidence.foreignEngines.length === 0
+            ? {}
+            : { foreignEngines: evidence.foreignEngines }),
+          ...(evidence?.foreignOnly === true ? { foreignOnly: true } : {}),
+          ...(evidence === undefined || evidence.unverifiedProviders.length === 0
+            ? {}
+            : { unverifiedProviders: evidence.unverifiedProviders }),
         },
       ];
     }),

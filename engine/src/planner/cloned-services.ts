@@ -150,6 +150,7 @@ const clonePlannedDraft = (
     // The requested argv is the clone's whole process, so the parent's command
     // does not carry over.
     command: "drop",
+    launcherProjectUser: "drop",
     // An entrypoint without a command replaces the image ENTRYPOINT and
     // suppresses its CMD instead of appending to the parent's entrypoint.
     entrypoint:
@@ -192,6 +193,8 @@ const clonePlannedDraft = (
     readiness: "drop",
     readinessSource: "drop",
     listenerAuthority: "drop",
+    dataVersion: "drop",
+    dataVersionProcess: "drop",
     certs: "drop",
     hostAliases: { replace: parentDraft.hostAliases.map((alias) => ({ ...alias })) },
     provenance: {
@@ -216,6 +219,7 @@ const clonePlannedDraft = (
     name: { replace: name },
     dependencyEnvironments: "inherit",
     extraArgsProcess: "drop",
+    dataVersionProcess: "drop",
     authoredStorage: "inherit",
     hostnames: { replace: [] },
     authoredArtifact: "inherit",

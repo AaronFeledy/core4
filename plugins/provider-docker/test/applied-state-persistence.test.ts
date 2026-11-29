@@ -233,6 +233,7 @@ describe("provider-docker applied state persistence", () => {
           const provider = await Effect.runPromise(
             makeRuntimeProvider({
               platform: "linux",
+              env: {},
               appliedPlanState: state,
               appliedPlanStateDir: stateDir,
               dockerApi: {
@@ -245,7 +246,7 @@ describe("provider-docker applied state persistence", () => {
               },
             }),
           );
-          await Effect.runPromise(provider.start({ app: plan.id, service: web.name, plan }));
+          await Effect.runPromise(provider.restart({ app: plan.id, service: web.name, plan }));
           requests.length = 0;
           const encoded = Schema.encodeSync(AppPlan)(plan);
           const bytes =
@@ -280,14 +281,14 @@ describe("provider-docker applied state persistence", () => {
             operation === "apply" || operation === "reconcile"
               ? provider.apply(plan, { reconcile: operation === "reconcile" })
               : operation === "stop"
-                ? provider.stop(target)
+                ? provider.bringDown({ app: plan.id }, { containers: "stop" })
                 : operation === "stop-supplied"
-                  ? provider.stop({ ...target, plan })
+                  ? provider.bringDown({ app: plan.id, plan }, { containers: "stop" })
                   : operation === "restart"
                     ? provider.restart({ ...target, plan })
-                    : provider.destroy(
+                    : provider.bringDown(
                         { app: plan.id, ...(operation === "destroy-supplied" ? { plan } : {}) },
-                        { volumes: true },
+                        { containers: "remove", volumes: true },
                       );
           const failure = await Effect.runPromise(action.pipe(Effect.flip, Effect.scoped));
           expect(failure).toBeInstanceOf(ProviderUnavailableError);
@@ -312,6 +313,7 @@ describe("provider-docker applied state persistence", () => {
         const provider = await Effect.runPromise(
           makeRuntimeProvider({
             platform: "linux",
+            env: {},
             appliedPlanState: state,
             appliedPlanStateDir: stateDir,
             dockerApi: {

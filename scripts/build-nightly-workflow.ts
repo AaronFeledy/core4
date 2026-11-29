@@ -17,8 +17,8 @@ import {
   landoManagedPodmanTeardownCommands,
   landoRootlessPrereqSteps,
   landoRuntimeSocketPath,
-  linuxGuideE2eProviderSetupSteps,
   linuxRuntimeBundleJob,
+  nightlyGuideE2eProviderSetupSteps,
 } from "./build-ci-workflow.ts";
 import {
   CI_PLATFORMS,
@@ -73,7 +73,7 @@ ${regenerateDerivedSourcesStep}
           bun run scripts/sanitize-compiled-binary.ts ./dist/lando
           ./dist/lando --version
 
-${linuxGuideE2eProviderSetupSteps}
+${nightlyGuideE2eProviderSetupSteps}
 
       - name: Run e2e guide scenarios
         run: |
@@ -88,6 +88,10 @@ ${linuxGuideE2eProviderSetupSteps}
           LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" ${testSelectionCommand("nightly-provider-e2e")}
         env:
           LANDO_CONFIG__default_provider_id: lando
+
+      - name: Run Homebrew CA trust suite
+        run: |
+          LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" ${testSelectionCommand("ca-mkcert-homebrew-trust-live")}
 
       - name: Teardown Lando runtime
         if: always()

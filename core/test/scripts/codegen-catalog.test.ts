@@ -225,6 +225,12 @@ const expectedCatalogRows = [
   ["drupal-journey-workflow", "committed-workflow", "build-drupal-journey-workflow.ts", "repo"],
   ["rails-journey-workflow", "committed-workflow", "build-rails-journey-workflow.ts", "repo"],
   ["workflow-performance-workflow", "committed-workflow", "build-workflow-performance-workflow.ts", "repo"],
+  [
+    "stock-artifact-age-canary-workflow",
+    "committed-workflow",
+    "build-stock-artifact-age-canary-workflow.ts",
+    "repo",
+  ],
 ] as const;
 
 describe("codegen catalog", () => {
@@ -351,6 +357,27 @@ describe("codegen catalog", () => {
     }
   });
 
+  test("workflow generators can run before the core-service-env catalog has been written", async () => {
+    const waves = groupCodegenWaves(catalog);
+    const writerWave = waves.findIndex((wave) => wave.some(({ id }) => id === "core-service-env-catalog"));
+    expect(writerWave).toBeGreaterThanOrEqual(0);
+    const entrypoints = waves
+      .slice(0, writerWave + 1)
+      .flat()
+      .filter(({ ownership }) => ownership === "committed-workflow")
+      .map(({ script }) => resolve(repositoryRoot, "scripts", script));
+
+    const result = await Bun.build({ entrypoints, target: "bun", metafile: true });
+
+    expect(result.success).toBe(true);
+    expect(result.metafile).toBeDefined();
+    const generatedModule = resolve(repositoryRoot, "sdk/src/schema/generated/core-service-env.ts");
+    const generatedInputs = Object.keys(result.metafile?.inputs ?? {}).filter(
+      (input) => resolve(input) === generatedModule,
+    );
+    expect(generatedInputs).toEqual([]);
+  });
+
   test("generates command graph prerequisites before schema artifacts", () => {
     // Given: schema generation imports the complete command and plugin graph.
     const prerequisiteIds = [
@@ -397,24 +424,20 @@ describe("codegen catalog", () => {
       "drupal-journey-workflow",
       "rails-journey-workflow",
       "workflow-performance-workflow",
+      "stock-artifact-age-canary-workflow",
     ];
 
     // When
     const ids = catalog.map((entry) => entry.id);
-    const ownerships = catalog.map((entry) => entry.ownership);
     const scripts = catalog.map((entry) => entry.script);
     const existingScripts = await Promise.all(
       catalog.map((entry) => Bun.file(resolve(repositoryRoot, "scripts", entry.script)).exists()),
     );
 
     // Then
-    expect(catalog).toHaveLength(45);
     expect(new Set(ids).size).toBe(catalog.length);
     expect(new Set(scripts).size).toBe(catalog.length);
     expect(existingScripts).toEqual(catalog.map(() => true));
-    expect(ownerships.filter((ownership) => ownership === "committed-pin")).toHaveLength(4);
-    expect(ownerships.filter((ownership) => ownership === "committed-workflow")).toHaveLength(16);
-    expect(ownerships.filter((ownership) => ownership === "derived")).toHaveLength(25);
     expect(
       catalog.every((entry) => (entry.ownership === "committed-workflow") === entry.id.endsWith("-workflow")),
     ).toBe(true);

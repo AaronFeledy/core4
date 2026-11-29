@@ -8,7 +8,9 @@ import { createRedactor, isSecretEnvName } from "@lando/sdk/secrets";
 import { Effect, Option } from "effect";
 import { toolingSourceResolverForPlan } from "../planner/effective-tooling.ts";
 import { registerPlanRedaction } from "../services/plan-redaction.ts";
+import { preserveInvocationRefusal } from "../tooling/event-errors.ts";
 import { resolveToolingTaskShape } from "../tooling/step-runner.ts";
+import { resolveInvocationServiceUrls } from "./invocation-service-urls.ts";
 import { type CompileToolingInput, compileToolingInvocations } from "./tooling-compile.ts";
 import { makeDynamicToolingVarResolver } from "./tooling-dynamic-vars.ts";
 import { admitToolingTask } from "./tooling-input-admission.ts";
@@ -45,18 +47,30 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
     if (Option.isSome(redaction)) yield* redaction.value.registerValues([token]);
   });
   for (const [name, value] of Object.entries(input.context?.vars ?? {})) yield* register(name, value);
+  const callerVars = input.context?.vars ?? {};
+  const sites = input.sites.filter(
+    (site) => site.path[0] !== "vars" || !Object.hasOwn(callerVars, String(site.path[1])),
+  );
   const admitted = yield* admitToolingTask({
     ...input.options,
     name: input.options.lookupKey,
     sites: input.sites,
+    placementSites: sites,
     source: normalizationSource,
   });
   redactionTokens.push(...admitted.redactionTokens);
   return yield* Effect.gen(function* () {
     const preparedInput = { ...admitted, redactionTokens };
     const name = input.options.lookupKey;
+    const serviceUrls = yield* resolveInvocationServiceUrls({
+      plan: input.plan,
+      tool: name,
+      sites,
+      effectivePath: (site) => ["tooling", name, ...site.path],
+    });
     const context = {
       ...input.context,
+      ...(serviceUrls === undefined ? {} : { services: { ...input.context?.services, ...serviceUrls } }),
       flags: admitted.values.flags,
       args: admitted.values.args,
       raw:
@@ -70,7 +84,7 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
         canonicalId: `app:${name}`,
       },
     };
-    const resolved = yield* resolveToolingTaskShape(input.options.task, context, input.sites, {
+    const resolved = yield* resolveToolingTaskShape(input.options.task, context, sites, {
       name: input.options.lookupKey,
       evaluate: makeDynamicToolingVarResolver({
         plan: input.plan,
@@ -102,7 +116,10 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
         return yield* Effect.failCause(
           mapFailureCause(cause, (error) =>
             error._tag === "ToolingCompileError"
-              ? new ToolingCompileError(projectToolingDiagnostic(error, redactor))
+              ? preserveInvocationRefusal(
+                  error,
+                  new ToolingCompileError(projectToolingDiagnostic(error, redactor)),
+                )
               : error,
           ),
         );

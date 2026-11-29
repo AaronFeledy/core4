@@ -38,7 +38,7 @@ import {
   rememberGlobalEnsure,
 } from "../global-app/ensure-cache.ts";
 import { type GlobalMutationServices, withGlobalMutation } from "../global-app/mutation.ts";
-import { globalCreateProviderId } from "../global-app/placement.ts";
+import { selectGlobalCreateProvider } from "../global-app/placement.ts";
 import { type GlobalResolution, readGlobalResolution } from "../global-app/resolution.ts";
 import { captureGlobalStartupAdmission } from "../global-app/startup-admission.ts";
 import { applyActivation } from "../lifecycle/activation-apply.ts";
@@ -61,6 +61,7 @@ import {
   reconcileGlobalSiblings,
   retireGlobalReplacement,
 } from "./global-retained-plan.ts";
+import { publishStartWarnings } from "./start-warnings.ts";
 
 const now = () => DateTime.nowUnsafe();
 
@@ -169,7 +170,7 @@ export const ensureGlobalServicesRunning = Effect.fnUntraced(
     const cached = globalEnsureRecord(registry, root);
     if (cached !== undefined) {
       yield* registry.readAppliedPlanStrict(cached.plan);
-      const provider = yield* registry.select(yield* globalCreateProviderId());
+      const { provider } = yield* selectGlobalCreateProvider();
       const inputs = yield* captureGlobalEnsureInputs(cached.plan, cached.landofile, provider);
       const names = Object.values(cached.plan.services);
       const selected = includeAvailableDependencies(requested, names);
@@ -300,9 +301,9 @@ export const ensureGlobalServicesRunning = Effect.fnUntraced(
     const beforeStartup = yield* captureGlobalEnsureInputs(plan, loaded.landofile, provider);
     const builds = yield* BuildOrchestrator;
     // Managed global service configuration is generated locally and has no sync session lifecycle.
-    const { plan: realizedPlan, certificates } = yield* prepareServiceCertificates(
-      withOrdinaryMounts(planToApply),
-    );
+    const ordinaryPlan = withOrdinaryMounts(planToApply);
+    yield* publishStartWarnings(ordinaryPlan);
+    const { plan: realizedPlan, certificates } = yield* prepareServiceCertificates(ordinaryPlan);
     const preparedOverlays = yield* prepareDebuggerOverlay(realizedPlan);
     const builtPlan = yield* withBuildProvider(builds.build(realizedPlan), provider);
     const runtimePlan = projectDebuggerOverlay(builtPlan, preparedOverlays);
@@ -323,7 +324,9 @@ export const ensureGlobalServicesRunning = Effect.fnUntraced(
       applyActivation({
         provider,
         plan: runtimePlan,
+        credentialPlan: desiredFinalPlan,
         previousPlan: retained.recordedPlan,
+        ...(retained.strictPlan === undefined ? {} : { volumeBaseline: retained.strictPlan }),
         certificates,
         reconcile: false,
         recordedPlan: finalPlan,
@@ -332,7 +335,8 @@ export const ensureGlobalServicesRunning = Effect.fnUntraced(
           yield* verifyAdmission;
           if (retained.replacement !== undefined)
             yield* retireGlobalReplacement(provider, retained.replacement, builtPlan);
-          for (const removal of retained.removals) yield* provider.removeObservedService(removal.observation);
+          for (const removal of retained.removals)
+            yield* provider.bringDownObserved(removal.observation, "remove");
         }),
       }),
       [...retained.joinedIds, ...removalIds],

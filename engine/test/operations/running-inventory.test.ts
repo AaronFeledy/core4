@@ -97,3 +97,84 @@ test("poweroff inventory keeps only the native container proved by an adoption r
     String(appRoot),
   ]);
 });
+
+const observedApp = (provider: string, containerId: string): ServiceRuntimeInfo => ({
+  app: AppId.make("app"),
+  appRoot: AbsolutePath.make("/running/app"),
+  service: ServiceName.make("web"),
+  providerId: ProviderId.make(provider),
+  status: "running",
+  containerId,
+  publications: { status: "unknown" as const },
+});
+
+const appliedApp = (provider: string): AppPlan => {
+  const appRoot = AbsolutePath.make("/running/app");
+  return {
+    id: AppId.make("app"),
+    name: "app",
+    slug: "app",
+    root: appRoot,
+    identity: { appRoot, ownerKey: "owner", dataRoot: AbsolutePath.make("/running/data") },
+    provider: ProviderId.make(provider),
+    services: {},
+    routes: [],
+    stores: [],
+    fileSync: [],
+    extensions: {},
+    metadata: { resolvedAt: DateTime.makeUnsafe("2026-09-16T00:00:00Z"), source: "test", runtime: 4 },
+  };
+};
+
+test("an app two providers see on one engine has one target, for the provider that holds its plan", () => {
+  const docker = ProviderId.make("docker");
+  const podman = ProviderId.make("podman");
+  const result = deriveRunningTargets(
+    [
+      {
+        providerId: docker,
+        runtimeObserved: true,
+        appliedPlans: [],
+        services: [observedApp("docker", "shared-web")],
+        volumes: [],
+      },
+      {
+        providerId: podman,
+        runtimeObserved: true,
+        appliedPlans: [appliedApp("podman")],
+        services: [observedApp("podman", "shared-web")],
+        volumes: [],
+      },
+    ],
+    [],
+  );
+  expect([...result.userTargets.values()]).toEqual([
+    { providerId: podman, appRoot: AbsolutePath.make("/running/app"), appId: AppId.make("app") },
+  ]);
+});
+
+test("an app at one root on two engines keeps a target per engine", () => {
+  const result = deriveRunningTargets(
+    [
+      {
+        providerId: ProviderId.make("docker"),
+        runtimeObserved: true,
+        appliedPlans: [],
+        services: [observedApp("docker", "docker-web")],
+        volumes: [],
+      },
+      {
+        providerId: ProviderId.make("podman"),
+        runtimeObserved: true,
+        appliedPlans: [appliedApp("podman")],
+        services: [observedApp("podman", "podman-web")],
+        volumes: [],
+      },
+    ],
+    [],
+  );
+  expect([...result.userTargets.values()].map((target) => String(target.providerId))).toEqual([
+    "docker",
+    "podman",
+  ]);
+});

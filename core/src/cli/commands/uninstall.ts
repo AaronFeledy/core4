@@ -1,3 +1,8 @@
+import {
+  describeEngineClaim,
+  forgetCommand,
+  groupClaimsByEngine,
+} from "@lando/container-runtime/purge-placement";
 import type { UninstallResult, UninstallStepStatus } from "@lando/engine/operations/uninstall";
 import { type SummaryDocument, type SummaryTone, formatSummary } from "@lando/renderer/summary";
 import { type RenderContext, summaryPaintOptions } from "../renderer-boundary";
@@ -30,14 +35,68 @@ const uninstallSubtitle = (result: UninstallResult): string => {
   return `complete · ${result.mode}`;
 };
 
+type UnattributableRecord = NonNullable<UninstallResult["unattributableRecords"]>[number];
+
+/** A record that names no engine: no waiver reaches it, so name the commands that do. */
+const describeUnattributableRecord = (record: UnattributableRecord): string => {
+  const roots = record.appRoots.join(", ");
+  const resource = record.resources === 1 ? "resource" : "resources";
+  return `${record.providerId}: a recorded ${record.kind.replace("-", " ")} for ${roots} (${record.resources} ${resource}) names no engine, so purge cannot verify it and \`--forget-engine\` cannot waive it`;
+};
+
+const unattributableNextStep = (result: UninstallResult): string | undefined => {
+  const records = result.unattributableRecords ?? [];
+  if (records.length === 0) return undefined;
+  const commands = [
+    ...new Set(
+      records.flatMap((record) =>
+        record.appRoots.map(
+          (root) =>
+            `from ${root} run \`lando destroy --provider=${record.providerId} --yes\`, or \`lando destroy --root ${root} --provider=${record.providerId} --yes\` if that folder is gone`,
+        ),
+      ),
+    ),
+  ];
+  return `To drop ${records.length === 1 ? "that record" : "those records"}, ${commands.join("; ")}; then rerun the purge.`;
+};
+
+const forgetNextStep = (result: UninstallResult): string | undefined => {
+  const groups = groupClaimsByEngine(result.unverifiedEngines ?? []);
+  if (groups.length === 0) return undefined;
+  const endpoints = [...new Set(groups.map((group) => group.endpoint))].join(", ");
+  const command = forgetCommand(groups.map((group) => group.id));
+  return `Reconnect to ${endpoints} and retry, or forget those records with \`${command}\`; Lando then removes nothing from that engine.`;
+};
+
+const executeCommand = (result: UninstallResult): string => {
+  if (result.mode !== "purge") return "lando uninstall --keep-data --yes";
+  const ids = (result.unverifiedEngines ?? []).map((claim) => claim.id);
+  return ids.length === 0 ? "lando uninstall --purge --yes" : forgetCommand(ids);
+};
+
 const uninstallNextSteps = (result: UninstallResult): ReadonlyArray<string> => {
-  if (result.refused) return ["Rerun `lando uninstall --yes` after reviewing this plan."];
-  if (result.dryRun) return ["No changes were made."];
-  if (result.failed)
+  if (result.refused) {
+    const forget = forgetNextStep(result);
     return [
-      `Partial failure report: ${result.reportPath ?? "unavailable"}. Rerun the same uninstall command after remediation.`,
+      `Rerun \`${executeCommand(result)}\` after reviewing this plan.`,
+      ...(forget === undefined ? [] : [forget]),
     ];
-  return ["Removed allowed Lando-owned uninstall targets."];
+  }
+  if (result.dryRun || result.failed) {
+    const forget = forgetNextStep(result);
+    const unattributable = unattributableNextStep(result);
+    const steps = [
+      ...(forget === undefined ? [] : [forget]),
+      ...(unattributable === undefined ? [] : [unattributable]),
+    ];
+    return result.dryRun
+      ? ["No changes were made.", ...steps]
+      : [
+          ...steps,
+          `Partial failure report: ${result.reportPath ?? "unavailable"}. Rerun the same uninstall command after remediation.`,
+        ];
+  }
+  return ["removed allowed Lando-owned uninstall targets."];
 };
 
 export const buildUninstallSummary = (result: UninstallResult): SummaryDocument => ({
@@ -49,7 +108,8 @@ export const buildUninstallSummary = (result: UninstallResult): SummaryDocument 
       title: "targets",
       rows: result.steps.map((step) => {
         const outcome = step.outcome === undefined ? "" : ` [${step.outcome}]`;
-        const detail = step.error === undefined ? step.detail : `${step.detail} Error: ${step.error}.`;
+        const detail =
+          step.error === undefined ? step.detail : `${step.detail} Error: ${step.error.replace(/\.$/u, "")}.`;
         return {
           label: step.label,
           tone: uninstallStepTone(step),
@@ -59,6 +119,32 @@ export const buildUninstallSummary = (result: UninstallResult): SummaryDocument 
         };
       }),
     },
+    ...(result.unverifiedEngines === undefined || result.unverifiedEngines.length === 0
+      ? []
+      : [
+          {
+            title: "unverified engines",
+            rows: groupClaimsByEngine(result.unverifiedEngines).map((group) => ({
+              label: group.id,
+              tone: "warn" as const,
+              value: group.endpoint,
+              detail: `${describeEngineClaim(group)}. Lando leaves those records untouched.`,
+            })),
+          },
+        ]),
+    ...(result.unattributableRecords === undefined || result.unattributableRecords.length === 0
+      ? []
+      : [
+          {
+            title: "records with no engine",
+            rows: result.unattributableRecords.map((record) => ({
+              label: record.providerId,
+              tone: "warn" as const,
+              value: record.kind,
+              detail: describeUnattributableRecord(record),
+            })),
+          },
+        ]),
   ],
   nextSteps: [...uninstallNextSteps(result)],
   footer: `${result.steps.length} targets · mode ${result.mode}`,
@@ -75,19 +161,16 @@ export const formatUninstallResult = (result: UninstallResult): string => {
   const lines = result.steps.map((step) => {
     const action = step.destructive ? "destructive" : "non-destructive";
     const outcome = step.outcome === undefined ? "" : ` [${step.outcome}]`;
-    const error = step.error === undefined ? "" : ` Error: ${step.error}.`;
+    const error = step.error === undefined ? "" : ` Error: ${step.error.replace(/\.$/u, "")}.`;
     return `- ${step.label}: ${statusLabel(step.status)}${outcome} (${action}) — ${step.target}. ${step.detail}${error}`;
   });
-  const trailer = result.refused
-    ? ["Rerun `lando uninstall --yes` after reviewing this plan."]
-    : result.dryRun
-      ? ["No changes were made."]
-      : result.failed
-        ? [
-            `Partial failure report: ${result.reportPath ?? "unavailable"}. Rerun the same uninstall command after remediation.`,
-          ]
-        : ["removed allowed Lando-owned uninstall targets."];
-  return [heading, ...lines, ...trailer].join("\n");
+  const engines = groupClaimsByEngine(result.unverifiedEngines ?? []).map(
+    (group) => `- ${describeEngineClaim(group)}. Lando leaves those records untouched.`,
+  );
+  const unattributable = (result.unattributableRecords ?? []).map(
+    (record) => `- ${describeUnattributableRecord(record)}.`,
+  );
+  return [heading, ...lines, ...engines, ...unattributable, ...uninstallNextSteps(result)].join("\n");
 };
 
 export const renderUninstallResult = (

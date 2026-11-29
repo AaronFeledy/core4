@@ -5,6 +5,7 @@ import {
   mapDefectCause,
   mapFailures,
   mergeFailure,
+  unscopedFailureReason,
   withDeadline,
 } from "@lando/sdk/command-result";
 import {
@@ -17,7 +18,6 @@ import {
   type ServiceStartLogTail,
 } from "@lando/sdk/errors";
 import { PostServiceStartEvent, PreServiceStartEvent } from "@lando/sdk/events";
-import type { ListenerObservation, VolumeCreationFact } from "@lando/sdk/schema";
 import {
   type AppPlan,
   type AppRef,
@@ -27,11 +27,15 @@ import {
   type HostPlatform,
   LANDO_DATA_ROOT_LABEL,
   LANDO_SHARED_CROSS_APP_NETWORK,
+  type ListenerObservation,
   ProviderId,
   type ServiceContainerChange,
+  type ServiceDataVersionFinding,
   ServiceName,
   type ServiceNetworkAttachment,
   type ServicePlan,
+  type VolumeCreationFact,
+  classifyDataVersionRefusal,
   landoAppNetworkName,
   landoExternalNetworkNames,
   landoServiceNetworkAttachments,
@@ -40,11 +44,19 @@ import type { ApplyOptions, ApplyResult, EventService, ProviderError } from "@la
 import { Cause, Context, DateTime, Duration, Effect, Exit, Option, Schema, Stream } from "effect";
 import { prepareContainerHelperMounts } from "../container-helper-mount.ts";
 import { removeRuntimeContainer } from "../container-removal.ts";
+import { nativeStartIntervalNs } from "../create-values.ts";
 import { sharedNetworkLabels } from "../data-root-labels.ts";
 import { type AdoptionReceipt, dataRootRefusal, decideDataRootOwnership } from "../data-root-ownership.ts";
+import {
+  dataVersionRemediation,
+  startupFailureLogLines,
+  startupFailureLogLookback,
+  startupLogsCommand,
+} from "../data-version-diagnostic.ts";
 import { completionIntentServices } from "../dependency-gates.ts";
 import { type LifecycleDialect, libpodLifecycleDialect } from "../dialect.ts";
 import type {
+  DockerFeatureApiVersion,
   EngineHttpApi,
   EngineHttpRequest,
   EngineHttpResponse,
@@ -119,8 +131,8 @@ import { realizePodmanComposeKnobs } from "./compose-knobs.ts";
 import { type ExecOptions, exec, execStream } from "./exec.ts";
 import { containerConsoleLogs } from "./logs.ts";
 import {
+  bringDownStaleServiceContainers,
   listLabeledServiceContainers,
-  removeStaleServiceContainers,
   selectStaleServiceContainers,
 } from "./stale-service-containers.ts";
 import { startObservation } from "./start-observation.ts";
@@ -183,9 +195,15 @@ interface StartResult {
   readonly changed: boolean;
   readonly startedIdentity?: string;
   readonly dependencyUnavailable?: { readonly reason: DependencyUnavailableReason };
+  readonly continuationFailure?: {
+    readonly dependency: ServiceName;
+    readonly error: ServiceStartError;
+  };
+  readonly continuationCause?: Cause.Cause<ProviderError>;
   readonly startFailure?: {
     readonly status: "exited" | "dead" | "not-running";
     readonly exitCode?: number;
+    readonly since?: string;
   };
 }
 
@@ -204,10 +222,12 @@ export type StartFailureRemediation = (input: {
 export interface BringUpOptions {
   readonly adoptionReceipts?: readonly AdoptionReceipt[];
   readonly executeReadinessAttempt?: ApplyOptions["executeReadinessAttempt"];
+  readonly continueHealthyDependency?: ApplyOptions["continueHealthyDependency"];
   readonly api?: EngineHttpApi;
   readonly ctx: ProviderErrorContext;
   readonly resolveContainerHelper?: ExecOptions["resolveContainerHelper"];
   readonly helperTarget?: ExecOptions["helperTarget"];
+  readonly crunExecDenied?: ExecOptions["crunExecDenied"];
   readonly dialect?: LifecycleDialect;
   readonly ensureImage?: (input: {
     readonly service: ServicePlan;
@@ -277,6 +297,7 @@ interface StartFailureInput {
   readonly cause?: unknown;
   readonly logTail?: ServiceStartLogTail;
   readonly listener?: ListenerObservation;
+  readonly dataVersion?: ServiceDataVersionFinding;
   readonly remediation?: string;
 }
 
@@ -297,15 +318,16 @@ const containerRunning = (body: object): boolean => {
 const podmanFailure = (deps: BringUpDeps, input: StartFailureInput) => {
   const redactor = deps.redactor;
   const message = withApiReason(input.message, input.details, redactor);
-  const remediation =
-    deps.options.startFailureRemediation?.({
-      service: String(input.service.name),
-      operation: input.operation,
-      message,
-      ...(input.details === undefined ? {} : { details: input.details }),
-    }) ??
-    input.remediation ??
-    deps.remediation;
+  const providerRemediation =
+    input.dataVersion === undefined
+      ? deps.options.startFailureRemediation?.({
+          service: String(input.service.name),
+          operation: input.operation,
+          message,
+          ...(input.details === undefined ? {} : { details: input.details }),
+        })
+      : undefined;
+  const remediation = providerRemediation ?? input.remediation ?? deps.remediation;
   return new ServiceStartError({
     providerId: input.service.provider,
     operation: input.operation,
@@ -316,6 +338,7 @@ const podmanFailure = (deps: BringUpDeps, input: StartFailureInput) => {
     ...(input.cause === undefined ? {} : { cause: input.cause }),
     ...(input.logTail === undefined ? {} : { logTail: input.logTail }),
     ...(input.listener === undefined ? {} : { listener: input.listener }),
+    ...(input.dataVersion === undefined ? {} : { dataVersion: input.dataVersion }),
   });
 };
 
@@ -441,10 +464,14 @@ const createContainerRequest = (
   };
   const searchParams = new URLSearchParams({ name, ...knobs.query });
   const path: EngineHttpRequest["path"] = `/containers/create?${searchParams.toString()}`;
+  const minimumApiVersions: ReadonlyArray<DockerFeatureApiVersion> = [
+    ...(gatewayPriority ? (["1.48"] as const) : []),
+    ...(nativeStartIntervalNs(service) === undefined ? [] : (["1.44"] as const)),
+  ];
   return {
     body,
     path,
-    ...(gatewayPriority ? { minimumApiVersion: "1.48" as const } : {}),
+    ...(minimumApiVersions.length === 0 ? {} : { minimumApiVersions }),
   };
 };
 
@@ -1005,7 +1032,10 @@ const startService = Effect.fnUntraced(function* (
   deps: BringUpDeps,
   plan: AppPlan,
   service: ServicePlan,
-  inspectedBeforeSchedule?: InspectResult,
+  beforeStart: {
+    readonly inspected: InspectResult | undefined;
+    readonly continueDependencies: Effect.Effect<StartResult["continuationFailure"], ProviderError>;
+  },
 ): Effect.fn.Return<StartResult, BringUpError> {
   const name = containerName(plan, service);
   const providerId = ProviderId.make(deps.options.ctx.providerId);
@@ -1021,18 +1051,7 @@ const startService = Effect.fnUntraced(function* (
     );
   }
 
-  yield* publish(
-    deps,
-    PreServiceStartEvent.make({
-      eventName: "pre-service-start",
-      appRef: appRef(plan),
-      serviceName: service.name,
-      providerId,
-      timestamp: yield* DateTime.now,
-    }),
-  );
-
-  const inspected = inspectedBeforeSchedule ?? (yield* inspectContainer(deps, name));
+  const inspected = beforeStart.inspected ?? (yield* inspectContainer(deps, name));
   const existingId = inspected.exists
     ? yield* verifiedNativeId(
         JSON.stringify(inspected.body),
@@ -1057,14 +1076,28 @@ const startService = Effect.fnUntraced(function* (
     inspected.publishFingerprint !== plannedFingerprint;
   const existedBefore = inspected.exists;
   const recreateReasons = existedBefore ? bringUpRecreateReasons(plan, service, inspected) : [];
+  const replacing =
+    existedBefore && (needsDataRootLabel || deps.options.reconcile === true || recreateReasons.length > 0);
+  if (!inspected.running || replacing) {
+    const continuation = yield* Effect.exit(beforeStart.continueDependencies);
+    if (Exit.isFailure(continuation)) return { changed: false, continuationCause: continuation.cause };
+    if (continuation.value !== undefined) return { changed: false, continuationFailure: continuation.value };
+  }
+  yield* publish(
+    deps,
+    PreServiceStartEvent.make({
+      eventName: "pre-service-start",
+      appRef: appRef(plan),
+      serviceName: service.name,
+      providerId,
+      timestamp: yield* DateTime.now,
+    }),
+  );
   let replacedReason: ServiceContainerChange["reason"];
   let anonymousVolumes: readonly string[] = [];
   let before = inspected;
   let startedIdentity: string | undefined = before.exists ? existingId : undefined;
-  if (
-    before.exists &&
-    (needsDataRootLabel || deps.options.reconcile === true || recreateReasons.length > 0)
-  ) {
+  if (replacing) {
     yield* prepareCreationEnvironment(deps, plan, service);
     if (existingId !== undefined) {
       yield* stopContainerSilent(deps, existingId);
@@ -1254,6 +1287,7 @@ const startService = Effect.fnUntraced(function* (
           ...("exitCode" in observed && observed.exitCode !== undefined
             ? { exitCode: observed.exitCode }
             : {}),
+          ...("since" in observed && observed.since !== undefined ? { since: observed.since } : {}),
         },
       };
     }
@@ -1367,11 +1401,12 @@ const terminalDependency = (
     }) !== "not-expected"
   )
     return undefined;
+  const incarnation = { containerId, ...(state.since === undefined ? {} : { since: state.since }) };
   return state.status === "dead"
-    ? { status: "dead", containerId }
+    ? { status: "dead", ...incarnation }
     : {
         status: "exited",
-        containerId,
+        ...incarnation,
         ...(state.exitCode === undefined ? {} : { exitCode: state.exitCode }),
       };
 };
@@ -1412,28 +1447,69 @@ const captureServiceLogTail = Effect.fnUntraced(
     deps: BringUpDeps,
     plan: AppPlan,
     service: ServicePlan,
-    extras?: { readonly containerId?: string; readonly exitCode?: number; readonly timedOut?: boolean },
-  ): Effect.fn.Return<ServiceStartLogTail | undefined, ProviderError> {
+    extras?: {
+      readonly exit?: DependencyExit;
+      readonly exitCode?: number;
+      readonly timedOut?: boolean;
+    },
+  ): Effect.fn.Return<
+    | {
+        readonly logTail: ServiceStartLogTail;
+        readonly dataVersion?: NonNullable<ReturnType<typeof classifyDataVersionRefusal>>;
+      }
+    | undefined,
+    ProviderError
+  > {
+    const exit = extras?.exit;
+    const since = service.dataVersion === undefined ? undefined : exit?.since;
+    const contract = since === undefined ? undefined : service.dataVersion;
+    const tail = startupFailureLogLookback(contract);
     const collected = yield* Stream.runCollect(
       containerConsoleLogs(
         deps.api,
         deps.options.ctx,
-        extras?.containerId ?? containerName(plan, service),
+        exit?.containerId ?? containerName(plan, service),
         service.name,
-        { follow: false, tail: SERVICE_START_LOG_TAIL_LINES, sources: [] },
+        { follow: false, tail, sources: [], ...(since === undefined ? {} : { since }) },
       ),
     );
     if (collected.length === 0) return undefined;
     const provided = yield* Effect.serviceOption(StartFailureLogRedactor);
     const redactor = Option.isSome(provided) ? provided.value : deps.redactor;
-    const redacted = redactor.redactString(collected.map((chunk) => chunk.line).join("\n"));
+    const raw = collected.map((chunk) => chunk.line).join("\n");
+    const dataVersion =
+      contract !== undefined && since !== undefined
+        ? classifyDataVersionRefusal(contract, {
+            exitCode: extras?.exitCode,
+            lines: startupFailureLogLines(
+              collected,
+              DateTime.toEpochMillis(DateTime.makeUnsafe(since)),
+              tail,
+            ),
+          })
+        : undefined;
+    const current =
+      dataVersion === undefined || exit === undefined
+        ? undefined
+        : yield* inspectStartedContainer(deps, { plan, service, nativeId: exit.containerId }).pipe(
+            Effect.catch(() => Effect.succeed(undefined)),
+          );
+    const sameIncarnation =
+      current?._tag === "Observed" &&
+      current.state.status === exit?.status &&
+      current.state.since === since &&
+      current.state.exitCode === exit.exitCode;
+    const redacted = redactor.redactString(raw);
     const { lines, truncated } = capRedactedLogLines(redacted.split("\n"));
     return {
-      service: String(service.name),
-      lines,
-      truncated,
-      ...(extras?.exitCode === undefined ? {} : { exitCode: extras.exitCode }),
-      ...(extras?.timedOut === true ? { timedOut: true } : {}),
+      logTail: {
+        service: String(service.name),
+        lines,
+        truncated,
+        ...(extras?.exitCode === undefined ? {} : { exitCode: extras.exitCode }),
+        ...(extras?.timedOut === true ? { timedOut: true } : {}),
+      },
+      ...(dataVersion === undefined || !sameIncarnation ? {} : { dataVersion }),
     };
   },
   (effect) =>
@@ -1467,6 +1543,7 @@ export const withServiceStartLogTail = (
         ...(error.cause === undefined ? {} : { cause: error.cause }),
         logTail,
         ...(error.listener === undefined ? {} : { listener: error.listener }),
+        ...(error.dataVersion === undefined ? {} : { dataVersion: error.dataVersion }),
       });
 
 const captureStartFailure = (
@@ -1482,10 +1559,12 @@ const captureStartFailure = (
   const capture = named === undefined ? Effect.succeed(undefined) : captureServiceLogTail(deps, plan, named);
   return capture.pipe(
     Effect.catchCause((cause) => Effect.failCause(mergeFailure(Cause.fail(error), cause, "cleanup"))),
-    Effect.flatMap((logTail) =>
+    Effect.flatMap((captured) =>
       deps.options.signal?.aborted === true
         ? Effect.interrupt
-        : Effect.fail(error instanceof ServiceStartError ? withServiceStartLogTail(error, logTail) : error),
+        : Effect.fail(
+            error instanceof ServiceStartError ? withServiceStartLogTail(error, captured?.logTail) : error,
+          ),
     ),
   );
 };
@@ -1538,7 +1617,10 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
     containers,
     options.adoptionReceipts,
   );
-  const staleNameChanged = (yield* removeStaleServiceContainers(api, options.ctx, plan, stales)).changed;
+  const staleNameChanged = (yield* bringDownStaleServiceContainers(api, options.ctx, plan, {
+    containers: stales,
+    disposition: "remove",
+  })).changed;
 
   for (const service of Object.values(plan.services)) {
     const inspected = yield* inspectContainer(deps, containerName(plan, service));
@@ -1624,19 +1706,47 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
             ? error.message
             : "Readiness attempt infrastructure failure.",
       ),
-    startService: Effect.fnUntraced(function* (service) {
+    startService: Effect.fnUntraced(function* (service, greenDependencies) {
       if (options.signal?.aborted === true) {
         return yield* Effect.interrupt;
       }
-      const started = yield* startService(
-        deps,
-        plan,
-        plan.services[service.name] ?? service,
-        inspectedConsumers.get(service.name),
-      ).pipe(
+      const started = yield* startService(deps, plan, plan.services[service.name] ?? service, {
+        inspected: inspectedConsumers.get(service.name),
+        continueDependencies: interruptOnAbort(
+          Effect.gen(function* () {
+            const continuation = options.continueHealthyDependency;
+            if (continuation === undefined) return undefined;
+            for (const edge of greenDependencies) {
+              const containerId = startedIds.get(edge.service);
+              if (containerId === undefined) {
+                if (!edge.required) continue;
+                return yield* new ProviderInternalError({
+                  providerId: options.ctx.providerId,
+                  operation: "bringUp.continueHealthyDependency",
+                  message: `Could not prove the native identity of ${edge.service} before starting ${service.name}.`,
+                  remediation:
+                    "Inspect the provider state, then retry the same command with the same selection.",
+                });
+              }
+              const error = yield* continuation({
+                consumer: service.name,
+                dependency: edge.service,
+                containerId,
+                createdVolumes,
+              });
+              if (error !== undefined && edge.required) return { dependency: edge.service, error };
+            }
+          }),
+          options.signal,
+        ),
+      }).pipe(
         Effect.catch((error) => (options.signal?.aborted === true ? Effect.interrupt : Effect.fail(error))),
       );
       if (started.startedIdentity !== undefined) startedIds.set(service.name, started.startedIdentity);
+      if (started.continuationCause !== undefined)
+        return { changed: started.changed, continuationCause: started.continuationCause };
+      if (started.continuationFailure !== undefined)
+        return { changed: started.changed, continuationFailure: started.continuationFailure };
       if (started.dependencyUnavailable !== undefined)
         return { changed: started.changed, dependencyUnavailable: started.dependencyUnavailable };
       const failure = started.startFailure;
@@ -1644,12 +1754,13 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
       const containerId = started.startedIdentity;
       if (containerId === undefined || failure.status === "not-running")
         return { changed: started.changed, dependencyUnavailable: { reason: "unverified" as const } };
+      const incarnation = { containerId, ...(failure.since === undefined ? {} : { since: failure.since }) };
       const terminalExit: DependencyExit =
         failure.status === "dead"
-          ? { status: "dead", containerId }
+          ? { status: "dead", ...incarnation }
           : {
               status: "exited",
-              containerId,
+              ...incarnation,
               ...(failure.exitCode === undefined ? {} : { exitCode: failure.exitCode }),
             };
       return { changed: started.changed, terminalExit };
@@ -1723,6 +1834,9 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
                         ctx: options.ctx,
                         resolveContainerHelper: options.resolveContainerHelper,
                         helperTarget: options.helperTarget,
+                        ...(options.crunExecDenied === undefined
+                          ? {}
+                          : { crunExecDenied: options.crunExecDenied }),
                       },
                     ),
               ),
@@ -1758,8 +1872,9 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
       );
       if (inspected._tag === "Unavailable") return { dependencyUnavailable: { reason: inspected.reason } };
       const observed = inspected.state;
+      const since = "since" in observed && observed.since !== undefined ? { since: observed.since } : {};
       if (observed.status === "dead") {
-        return { dependencyExit: { status: "dead", containerId: nativeId } };
+        return { dependencyExit: { status: "dead", containerId: nativeId, ...since } };
       }
       if (observed.status === "exited") {
         const exitCode = observed.exitCode;
@@ -1771,6 +1886,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
           dependencyExit: {
             status: "exited",
             containerId: nativeId,
+            ...since,
             ...(exitCode === undefined ? {} : { exitCode }),
           },
         };
@@ -1779,8 +1895,8 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
     }),
   }).pipe(
     Effect.catchCause((cause) => {
-      const [reason] = cause.reasons;
-      return cause.reasons.length === 1 && reason?._tag === "Fail"
+      const reason = unscopedFailureReason(cause);
+      return reason?._tag === "Fail"
         ? captureStartFailure(deps, plan, reason.error)
         : Effect.failCause(cause);
     }),
@@ -1797,6 +1913,13 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
       }),
     );
   }
+  const continuationError = result.blocked.find(
+    (service) => service.continuationError !== undefined,
+  )?.continuationError;
+  if (continuationError !== undefined)
+    return yield* options.signal?.aborted === true
+      ? Effect.interrupt
+      : Effect.fail(redactProviderError(continuationError, deps.redactor));
   const [blocked] = result.blocked;
   if (blocked !== undefined) {
     const aborted = options.signal?.aborted === true;
@@ -1812,7 +1935,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
       aborted || dependency === undefined || blocked.dependencyUnavailable !== undefined
         ? Effect.succeed(undefined)
         : captureServiceLogTail(deps, plan, dependency, {
-            ...(exit === undefined ? {} : { containerId: exit.containerId }),
+            ...(exit === undefined ? {} : { exit }),
             ...(exitCode === undefined ? {} : { exitCode }),
             ...(blocked.timedOut === true ? { timedOut: true } : {}),
           });
@@ -1823,6 +1946,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
             execStream(plan, { app: plan.id, service: dependency.name, plan }, command, {
               api,
               ctx: options.ctx,
+              ...(options.crunExecDenied === undefined ? {} : { crunExecDenied: options.crunExecDenied }),
             }),
           );
     return yield* Effect.all([Effect.exit(capture), observation], { concurrency: "unbounded" }).pipe(
@@ -1852,7 +1976,8 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
               ? ""
               : `Dependency ${blocked.dependency} was ${unavailable.reason}. `
             : `Dependency ${blocked.dependency} ${exit.status === "dead" ? "is dead" : "exited"}${exit.exitCode === undefined ? "" : ` with code ${exit.exitCode}`}. `;
-        const logTail = Exit.isSuccess(captured) ? captured.value : undefined;
+        const evidence = Exit.isSuccess(captured) ? captured.value : undefined;
+        const { dataVersion, logTail } = evidence ?? {};
         const details =
           exit !== undefined
             ? dependencyExitDetails(blocked.dependency, blocked.unmetGate, exit)
@@ -1871,7 +1996,13 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
           service,
           operation: "bringUp.schedule",
           message: `${exitMessage}${diagnostic === undefined ? "" : `Dependency ${blocked.dependency}: ${diagnostic.finding}. `}Service ${blocked.service} could not start because dependency gate ${blocked.unmetGate} was not satisfied.`,
-          remediation: `${action === undefined ? "" : `${deps.redactor.redactString(action)}\n`}${diagnostic?.authority === undefined ? "" : `${deps.redactor.redactString(diagnostic.authority)}\n`}${dependencyGateRemediation(plan, blocked.dependency)}`,
+          remediation:
+            dataVersion !== undefined && dependency !== undefined
+              ? deps.redactor.redactString(
+                  `Run \`${startupLogsCommand(plan, dependency.name)}\` to inspect the failure. ${dataVersionRemediation(plan, dependency, dataVersion)}`,
+                )
+              : `${action === undefined ? "" : `${deps.redactor.redactString(action)}\n`}${diagnostic?.authority === undefined ? "" : `${deps.redactor.redactString(diagnostic.authority)}\n`}${dependencyGateRemediation(plan, blocked.dependency)}`,
+          ...(dataVersion === undefined ? {} : { dataVersion: dataVersion.finding }),
           ...(listener === undefined ? {} : { listener }),
           ...(details === undefined ? {} : { details }),
           ...(logTail === undefined ? {} : { logTail }),

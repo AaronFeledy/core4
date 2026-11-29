@@ -6,10 +6,17 @@ import {
   type RoutePlan,
   type ServicePlan,
   encodeUriComponent,
+  routeUrlPartFact,
 } from "@lando/sdk/schema";
 import type { RouterServiceShape } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
-import { primaryRouteCandidates, routeUrl } from "../operations/connection-url.ts";
+import {
+  type RouteFacts,
+  primaryConcreteRoute,
+  routeAddress,
+  routeFacts,
+  routeUrlScheme,
+} from "../operations/connection-url.ts";
 import { routeUrlConsumers } from "../planner/route-url-validation.ts";
 
 const preparedRouteUrls = Symbol("PreparedRouteUrls");
@@ -17,7 +24,8 @@ export interface PreparedRouteUrls {
   readonly [preparedRouteUrls]: true;
   readonly routes: readonly RoutePlan[];
   readonly authorities: ReadonlyMap<string, ProxyAuthority>;
-  readonly urls: ReadonlyMap<string, string>;
+  /** Each target service's public route facts, projected from its route and prepared authority. */
+  readonly facts: ReadonlyMap<string, RouteFacts>;
 }
 
 export const routeUrlRouterError = (plan: AppPlan, router: RouterServiceShape | undefined) => {
@@ -44,6 +52,21 @@ const unsupported = (service: string) =>
     remediation: "Select a router that reports its published authorities and run `lando start`.",
   });
 
+/** The facts a router authority gives an exact route, if it reports an authority for it. */
+export const authorizedRouteFacts = (
+  route: RoutePlan,
+  authorities: readonly ProxyAuthority[],
+): { readonly authority: ProxyAuthority; readonly facts: RouteFacts } | undefined => {
+  const scheme = routeUrlScheme(route);
+  const authority = authorities.find(
+    (candidate) =>
+      candidate.scheme === scheme && candidate.hostname.toLowerCase() === route.hostname.toLowerCase(),
+  );
+  if (authority === undefined) return undefined;
+  const address = routeAddress(route, scheme, authority.port);
+  return address.hostMatch === "exact" ? { authority, facts: routeFacts(address) } : undefined;
+};
+
 export const prepareRouteUrlBindings = Effect.fn("Activation.prepareRouteUrlBindings")(function* (input: {
   readonly plan: AppPlan;
   readonly routes: readonly RoutePlan[];
@@ -62,35 +85,27 @@ export const prepareRouteUrlBindings = Effect.fn("Activation.prepareRouteUrlBind
   const { router } = input;
   if (router?.routeAuthorities === undefined) return yield* unsupported(first);
   const available = yield* router.routeAuthorities(input.routes);
-  const services = new Map([
-    ...Object.entries(input.appliedPlan?.services ?? {}),
-    ...Object.entries(input.plan.services),
+  const known = new Set([
+    ...Object.keys(input.appliedPlan?.services ?? {}),
+    ...Object.keys(input.plan.services),
   ]);
   const authorities = new Map<string, ProxyAuthority>();
-  const urls = new Map<string, string>();
+  const facts = new Map<string, RouteFacts>();
   for (const service of targets) {
-    const target = services.get(service);
-    const route =
-      target === undefined
-        ? undefined
-        : primaryRouteCandidates(input.routes, target, { concreteOnly: true })[0];
+    const route = known.has(service) ? primaryConcreteRoute(input.routes, service) : undefined;
     if (route === undefined) {
       if (input.retainedTargets?.has(service)) continue;
       return yield* noRoute(service);
     }
-    const scheme = route.scheme === "http" ? "http" : "https";
-    const authority = available.find(
-      (candidate) =>
-        candidate.scheme === scheme && candidate.hostname.toLowerCase() === route.hostname.toLowerCase(),
-    );
-    if (authority === undefined) {
+    const authorized = authorizedRouteFacts(route, available);
+    if (authorized === undefined) {
       if (input.retainedTargets?.has(service)) continue;
       return yield* unsupported(service);
     }
-    authorities.set(service, authority);
-    urls.set(service, routeUrl(route, scheme, authority.port));
+    authorities.set(service, authorized.authority);
+    facts.set(service, authorized.facts);
   }
-  return { [preparedRouteUrls]: true, routes: input.routes, authorities, urls } satisfies PreparedRouteUrls;
+  return { [preparedRouteUrls]: true, routes: input.routes, authorities, facts } satisfies PreparedRouteUrls;
 });
 
 export const lowerRouteUrls = (
@@ -113,9 +128,10 @@ export const lowerRouteUrls = (
       for (const part of value.parts) {
         if (typeof part === "string") parts.push(part);
         else {
-          const url = proof.urls.get(part.service);
-          if (url === undefined) return Result.fail(unsupported(part.service));
-          parts.push(part.encoding === "raw" ? url : encodeUriComponent(url));
+          const facts = proof.facts.get(part.service);
+          if (facts === undefined) return Result.fail(unsupported(part.service));
+          const text = facts[routeUrlPartFact(part)];
+          parts.push(part.encoding === "raw" ? text : encodeUriComponent(text));
         }
       }
       environment[key] = parts.join("");
@@ -144,7 +160,7 @@ export const verifyPublishedRouteUrls = Effect.fn("Activation.verifyPublishedRou
         service,
         message: `The published router authority for ${service} changed during activation.`,
         remediation:
-          "The router moved to another port while this command ran. Run the same command again; Lando recreates the services that read the URL.",
+          "The published router authority changed during activation. Rerun the same command; Lando recreates services whose bound environment values changed.",
       });
   }
 });

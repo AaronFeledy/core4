@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdir } from "node:fs/promises";
 import { resolve } from "node:path";
+import { unitShardCommands } from "../../../scripts/test-shards.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
 const runbookPath = resolve(repoRoot, "docs/contributing/ci.md");
@@ -62,8 +63,7 @@ describe("ci runbook", () => {
     expect(runbook).toContain("bun run scripts/check-boundaries.ts <rule-id>");
     expect(runbook).toContain("scripts/boundary/rules/");
     expect(runbook).toContain("bun run test:unit");
-    expect(runbook).toContain("bun run test:unit:shard 1/3");
-    expect(runbook).toContain("bun --no-orphans test --shard=i/3 --timings=.bun-test-timings.json");
+    expect(unitShardCommands()).toEqual(runbook.match(/^bun run test:unit:shard \d+\/\d+$/gm) ?? []);
     expect(runbook).toContain("`--parallel --no-isolate` was tried on the shard runtime and rejected");
     expect(runbook).toContain("bun run scripts/update-test-timings.ts");
     expect(runbook).toContain("refresh-test-timings-linux-x64");
@@ -127,7 +127,9 @@ describe("ci runbook", () => {
     expect(runbook).toContain("automatically after the runtime-bundle publisher");
     expect(runbook).toContain("provider-contracts-docker-latest");
     expect(runbook).toContain("regenerates derived sources before acceptance");
-    expect(runbook).toContain("asserts that `exec-umask-mode` passed");
+    expect(runbook).toContain(
+      "asserts that its feature checks `exec-umask-mode` and `health-start-interval` passed",
+    );
     expect(runbook).toContain("release-blocking cells fail the workflow when they fail or skip");
     expect(runbook).toContain("Docker Desktop, Docker Engine, Podman Desktop, Podman, Lima, and OrbStack");
     expect(runbook).toContain("provider-matrix-diagnostics-<cell>");

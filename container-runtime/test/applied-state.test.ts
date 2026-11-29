@@ -123,6 +123,25 @@ describe("applied plan state layouts", () => {
     expect(migrated).toBeDefined();
     expect(migrated?.plannedPort).toBeUndefined();
   });
+  test.each([
+    { version: 12, part: {}, fact: "the URL" },
+    { version: 13, part: { member: "origin" }, fact: "the origin" },
+    { version: 14, part: { member: "origin" }, fact: "the origin" },
+  ] as const)("reads a v$version route-text part as $fact it named", ({ version, part }) => {
+    const encoded = Schema.encodeSync(AppPlan)(legacyPlan());
+    const [name, service] = Object.entries(encoded.services)[0] ?? [];
+    if (name === undefined || service === undefined)
+      throw new Error("The historical plan fixture must contain a service.");
+    const route = {
+      _tag: "RouteText",
+      parts: [{ service: name, ...part, encoding: "raw" }, "/api"],
+    } as const;
+    const raw = { ...encoded, services: { [name]: { ...service, environment: { APP_URL: route } } } };
+    // When
+    const migrated = migrateAppliedPlan(raw, version)?.services[ServiceName.make(name)];
+    // Then
+    expect(migrated?.environment.APP_URL).toEqual(route);
+  });
   test("v10 historical events cannot block recovery of the realized plan", () => {
     const plan = legacyPlan();
     const raw = {
@@ -610,9 +629,18 @@ describe("applied plan records", () => {
       layout === "per-app"
         ? Schema.decodeUnknownSync(AppliedPlan)(raw)
         : Schema.decodeUnknownSync(AppliedPlans)(raw)[plan.id];
-    expect(APPLIED_STATE_VERSION).toBe(12);
+    expect(APPLIED_STATE_VERSION).toBe(15);
     expect(decoded).toEqual(Schema.decodeUnknownSync(AppliedAppPlan)(historicalWriterValue));
     expect(decoded).toEqual(record);
+  });
+
+  test.each(["per-app", "record"] as const)("migrates v13 %s without a data version contract", (layout) => {
+    const encoded = Schema.encodeSync(AppPlan)(record);
+    const migrated =
+      layout === "per-app"
+        ? migrateAppliedPlan(encoded, 13)
+        : migrateAppliedPlansRecordWithCoordinate({ [plan.id]: encoded }, 13);
+    expect(migrated).toEqual(layout === "per-app" ? record : { [plan.id]: record });
   });
   const writingStateStore = (written: unknown[]): PluginStateStore => ({
     open: <A, I>(_spec: PluginStateBucketSpec<A, I>): Effect.Effect<StateBucket<A>, StateStoreError> =>

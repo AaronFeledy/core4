@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { podmanVolumeCreationLabels } from "@lando/container-runtime/podman/bring-up";
+import { inventoryResources } from "@lando/container-runtime/provider-assembly";
 import { AppId, appIdentityKey } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { webFor, withInventory } from "./resource-ownership-support.ts";
@@ -19,10 +20,12 @@ test("inventory cleanup removes original data volumes after an app rename", asyn
     if (inventory === undefined) throw new Error("Expected prepared inventory");
     expect(inventory.appIds.toSorted()).toEqual([AppId.make("owned"), AppId.make("renamed")]);
     expect(
-      inventory.resources.filter((resource) => resource.kind === "volume").map((resource) => resource.appId),
+      inventoryResources(inventory)
+        .filter((resource) => resource.kind === "volume")
+        .map((resource) => resource.appId),
     ).toEqual([AppId.make("owned")]);
     expect(
-      inventory.resources
+      inventoryResources(inventory)
         .filter((resource) => resource.kind === "container")
         .map((resource) => resource.appId)
         .toSorted(),

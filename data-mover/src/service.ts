@@ -8,8 +8,10 @@ import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import { isPathWithin } from "@lando/paths";
 import { isProviderError } from "@lando/redaction/provider-error";
 import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
+import { tryPromiseSettled } from "@lando/sdk/abortable-promise";
 import { mapFailures, mapStreamFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
+import { enginePlacementMismatch } from "@lando/sdk/engine-placement";
 import {
   ArchiveFormatError,
   ArtifactTransferError,
@@ -47,6 +49,7 @@ import {
   type VolumeSnapshotRef,
   planDataId,
   snapshotHandle,
+  snapshotInPruneBucket,
 } from "@lando/sdk/schema";
 import {
   DataMover,
@@ -54,6 +57,7 @@ import {
   PathsService,
   RuntimeProvider,
   RuntimeProviderRegistry,
+  type RuntimeProviderShape,
   StateStore,
 } from "@lando/sdk/services";
 import {
@@ -85,6 +89,7 @@ import {
   encodeArchiveStream,
   encodeCompressionStream,
 } from "./archive-stream.ts";
+import { HostTreeCopyGuard } from "./host-tree-copy-guard.ts";
 import { legacySnapshotReferences, orphanedSnapshotMethods } from "./orphaned-snapshots.ts";
 import { providerFailure } from "./provider-failure.ts";
 import { checkedServiceCommand, serviceCommandStdout } from "./service-command-redaction.ts";
@@ -508,25 +513,34 @@ const directorySizeBytes = async (root: string): Promise<number> => {
 const copyHostTree = (
   source: string,
   destination: string,
-): Effect.Effect<DataTransferResult, DataTransferError> =>
-  Effect.tryPromise({
+): Effect.Effect<DataTransferResult, DataTransferError> => {
+  const copyFailure = (cause: unknown) =>
+    new DataTransferError({
+      message: "Failed to copy host directory tree.",
+      fromEndpoint: `hostPath:${source}`,
+      toEndpoint: `hostPath:${destination}`,
+      operation: "copy-host-tree",
+      cause,
+      remediation: "Verify the source path is readable and the destination is writable, then retry.",
+    });
+  // An interrupted caller can remove the destination once pending filesystem writes have settled.
+  return tryPromiseSettled({
     try: async () => {
       await mkdir(destination, { recursive: true });
       if (!(await reflinkCopyTree(source, destination))) {
-        await cp(source, destination, { recursive: true, dereference: false, force: true });
+        await cp(source, destination, { recursive: true, verbatimSymlinks: true, force: true });
       }
-      return { accelerated: true, sizeBytes: await directorySizeBytes(destination) };
     },
-    catch: (cause) =>
-      new DataTransferError({
-        message: "Failed to copy host directory tree.",
-        fromEndpoint: `hostPath:${source}`,
-        toEndpoint: `hostPath:${destination}`,
-        operation: "copy-host-tree",
-        cause,
-        remediation: "Verify the source path is readable and the destination is writable, then retry.",
+    catch: copyFailure,
+  }).pipe(
+    Effect.andThen(
+      Effect.tryPromise({
+        try: async () => ({ accelerated: true, sizeBytes: await directorySizeBytes(destination) }),
+        catch: copyFailure,
       }),
-  });
+    ),
+  );
+};
 
 const hostSourceIsDirectory = (path: string): Effect.Effect<boolean, DataTransferError> =>
   Effect.tryPromise({
@@ -1106,10 +1120,15 @@ export const makeDataMoverService = (
             "artifact endpoints carry engine image archives, not volume tree archives",
           );
         }
-        yield* validateHostEndpoints(spec, persistence.paths.scratchDir);
         const hostToHost = spec.from._tag === "hostPath" && spec.to._tag === "hostPath";
-        const treeCopy = hostToHost ? yield* hostSourceIsDirectory(spec.from.path) : false;
+        const scope = hostToHost ? yield* HostTreeCopyGuard : undefined;
+        const guard = scope?.transfer === spec ? scope : undefined;
+        if (guard !== undefined) yield* guard.verify;
+        yield* validateHostEndpoints(spec, persistence.paths.scratchDir);
+        const treeCopy =
+          hostToHost && (guard !== undefined || (yield* hostSourceIsDirectory(spec.from.path)));
         if (treeCopy && spec.from._tag === "hostPath" && spec.to._tag === "hostPath") {
+          if (guard !== undefined) yield* guard.verify;
           const treeResult = yield* copyHostTree(spec.from.path, spec.to.path);
           yield* events.publish(
             DataTransferProgressEvent.make({
@@ -1306,7 +1325,7 @@ export const makeDataMoverService = (
           );
         }),
       ),
-    snapshot: Effect.fn("DataMover.snapshot")(function* (store, opts) {
+    snapshot: Effect.fn("DataMover.snapshot")(function* (store, opts, onCommit) {
       const provider = yield* selectedProvider;
       if (opts?.volumeSnapshot === "native" && provider.capabilities.volumeSnapshot !== "native") {
         return yield* Effect.fail(
@@ -1449,7 +1468,8 @@ export const makeDataMoverService = (
             ...(opts?.metadata === undefined ? {} : { metadata: opts.metadata }),
             ...(sourceGeneration === undefined ? {} : { sourceVolumeGeneration: sourceGeneration }),
           };
-          const bucket = yield* openSnapshot(persistence, snapshotHandle(info));
+          const handle = snapshotHandle(info);
+          const bucket = yield* openSnapshot(persistence, handle);
           // The sidecar is the commit point. The write runs uninterruptibly so its outcome is
           // observable; after a failure, the sidecar's presence decides whether data was committed
           // (keep the artifact) or not (roll it back). An unknown answer keeps the artifact.
@@ -1458,6 +1478,7 @@ export const makeDataMoverService = (
               Effect.tap(() =>
                 Effect.sync(() => {
                   sidecarCommitted = true;
+                  onCommit?.(handle);
                 }),
               ),
               Effect.tapError(() =>
@@ -1481,7 +1502,7 @@ export const makeDataMoverService = (
               timestamp: yield* DateTime.now,
             }),
           );
-          return snapshotHandle(info);
+          return handle;
         }),
       ).pipe(
         Effect.tapCause(
@@ -1744,11 +1765,7 @@ export const makeDataMoverService = (
           }
           const retained = new Set(policy.retainSnapshotIds?.map(String));
           return [...infos]
-            .filter((info) => {
-              const manual =
-                info.metadata?.recoveryReason === undefined || info.metadata.recoveryReason === "manual";
-              return policy.recovery === true ? !manual : manual;
-            })
+            .filter((info) => snapshotInPruneBucket(info, policy.recovery === true, policy.includeUpgrade))
             .sort(
               (left, right) =>
                 Number(retained.has(String(right.id))) - Number(retained.has(String(left.id))) ||
@@ -1788,6 +1805,10 @@ export const layerWithPrivateFileAccess: Layer.Layer<
       const redaction = yield* Effect.serviceOption(RedactionService);
       const events = yield* makeEvents(eventService, redaction);
       const persistence = { paths, stateStore, providerRegistry, privateFileAccess };
+      const refuseForeignEngine = (provider: RuntimeProviderShape, record: AppPlan | undefined) => {
+        const mismatch = enginePlacementMismatch({ provider, kind: "user", records: [record] });
+        return mismatch === undefined ? Effect.void : Effect.fail(mismatch);
+      };
       const service = (target?: DataEndpoint | VolumeRef, providerId?: ProviderId) => {
         const app =
           target === undefined ? undefined : "_tag" in target ? appFromEndpoint(target) : target.app;
@@ -1799,7 +1820,11 @@ export const layerWithPrivateFileAccess: Layer.Layer<
           const bound = Option.isSome(supplied) && supplied.value.id !== "stub" ? supplied.value : undefined;
           if (app === undefined) return bound ?? (yield* providerRegistry.select(providerId));
           if (bound !== undefined && !volume) {
-            yield* providerRegistry.readAppliedPlanStrict({ id: app, provider: ProviderId.make(bound.id) });
+            const recorded = yield* providerRegistry.readAppliedPlanStrict({
+              id: app,
+              provider: ProviderId.make(bound.id),
+            });
+            yield* refuseForeignEngine(bound, recorded);
             return bound;
           }
           const inspectAppliedPlans = providerRegistry.appliedStateInventory;
@@ -1821,8 +1846,11 @@ export const layerWithPrivateFileAccess: Layer.Layer<
                 recorded !== undefined &&
                 recorded.provider === id &&
                 (volume ? planDataId(recorded) : recorded.id) === app
-              )
-                return bound ?? (yield* providerRegistry.select(recorded));
+              ) {
+                const provider = bound ?? (yield* providerRegistry.select(recorded));
+                yield* refuseForeignEngine(provider, recorded);
+                return provider;
+              }
             }
             // A protected receipt can't reveal whether a renamed app still owns this data ID.
             const issue =
@@ -1862,7 +1890,7 @@ export const layerWithPrivateFileAccess: Layer.Layer<
         transferStream: (spec) =>
           service(appFromEndpoint(spec.from) === undefined ? spec.to : spec.from).transferStream(spec),
         read: (from) => service(from).read(from),
-        snapshot: (store, opts) => service(store).snapshot(store, opts),
+        snapshot: (store, opts, onCommit) => service(store).snapshot(store, opts, onCommit),
         restore: (handle, store, opts) => service(store).restore(handle, store, opts),
         listSnapshots: (filter) => service().listSnapshots(filter),
         resolveSnapshot: (reference, scope) => service().resolveSnapshot(reference, scope),

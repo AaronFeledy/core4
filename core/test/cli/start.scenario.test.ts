@@ -354,9 +354,9 @@ const expectRetainedHostProxyWorker = async (runDir: string): Promise<void> => {
     appRoot: plan.root,
     providerId: plan.provider,
     transport: "unix-socket",
-    socketPath: join(runDir, "host-proxy.sock"),
+    socketPath: join(runDir, "container", "sock"),
   });
-  expect((await stat(join(runDir, "host-proxy.sock"))).isSocket()).toBe(true);
+  expect((await stat(join(runDir, "container", "sock"))).isSocket()).toBe(true);
   expect((await stat(record.shimPath)).isFile()).toBe(true);
   expect(await Effect.runPromise(probeWorker(record, { requireSessionIdentity: true }))).toBe("live");
 };
@@ -629,20 +629,18 @@ const makeStartLayer = (
           }),
         ),
       ),
-    start: () => Effect.void,
-    stop: () => Effect.void,
     restart: () => Effect.void,
     waitForExit: () => Effect.succeed({ exitCode: 0 }),
-    destroy: (target, destroyOptions) =>
+    bringDown: (target, destroyOptions) =>
       Effect.sync(() => {
         destroyCalls.push({
           app: String(target.app),
-          volumes: destroyOptions.volumes,
+          volumes: destroyOptions.volumes === true,
           removeState: destroyOptions.removeState ?? false,
         });
       }).pipe(
         Effect.andThen(options.destroyEffect ?? Effect.void),
-        Effect.as({ kind: "destroyed" as const, volumesRemoved: { data: 0, cache: 0 } }),
+        Effect.as({ kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } }),
       ),
     exec: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
     execStream: () => Stream.die("not used"),
@@ -980,8 +978,6 @@ const makeAutoStartLayer = async (options: {
           }),
         ),
       ),
-    start: () => Effect.void,
-    stop: () => Effect.void,
     restart: () => Effect.void,
     waitForExit: () => Effect.succeed({ exitCode: 0 }),
     exec: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
@@ -1280,7 +1276,8 @@ describe("lando start", () => {
     // Then
     expect(failureOf(exit)).toMatchObject({
       _tag: "LandofileEventStepFailedError",
-      outputTail: "Unknown event tooling task missing-task.",
+      message: "Event pre-start step 1 did not run: Unknown event tooling task missing-task.",
+      outputTail: "",
     });
   });
 
@@ -1392,13 +1389,13 @@ describe("lando start", () => {
     ]);
     expect(harness.buildOrder.slice(10)).toContain("inspect:web");
     expect(harness.buildOrder.slice(10)).toContain("inspect:database");
-    expect(
-      result.servicesStarted
-        .find((service) => service.name === "web")
-        ?.connections.flatMap((connection) =>
-          connection.scope === "host" && connection.binding === "assigned" ? [connection.url] : [],
-        ),
-    ).toEqual(["https://web.test-start.lndo.site:4443"]);
+    expect(result.servicesStarted.find((service) => service.name === "web")?.routes).toMatchObject([
+      {
+        hostMatch: "exact",
+        binding: "assigned",
+        url: "https://web.test-start.lndo.site:4443",
+      },
+    ]);
   });
 
   test("retains applied resources and routes with only the primary post-app-start publication failure", async () => {
@@ -1533,7 +1530,10 @@ describe("lando start", () => {
 
     const treeStart = harness.taskEvents.find((event) => event._tag === "task.tree.start");
     expect(treeStart).toBeDefined();
-    expect((treeStart?.children ?? []) as ReadonlyArray<string>).toEqual(["web", "database"]);
+    expect(treeStart?.children).toEqual([
+      { id: "web", label: "Apply service web" },
+      { id: "database", label: "Apply service database" },
+    ]);
 
     const taskStarts = harness.taskEvents.filter((event) => event._tag === "task.start");
     expect(taskStarts.map((event) => event.taskId as string).sort()).toEqual(["database", "web"]);
@@ -1561,15 +1561,15 @@ describe("lando start", () => {
 
       const appliedWeb = harness.applyPlans[0]?.services[ServiceName.make("web")];
       const appliedDatabase = harness.applyPlans[0]?.services[ServiceName.make("database")];
-      expect(appliedWeb?.environment.LANDO_HOST_PROXY_SOCKET).toBe("/run/lando/host-proxy.sock");
+      expect(appliedWeb?.environment.LANDO_HOST_PROXY_SOCKET).toBe("/run/lando/host-proxy/sock");
       expect(appliedWeb?.environment.LANDO_HOST_PROXY_TOKEN).toBeUndefined();
       expect(appliedWeb?.environment.LANDO_HOST_PROXY_SESSION).toBeUndefined();
       expect(appliedWeb?.environment.LANDO_HOST_PROXY_APP).toBeUndefined();
       expect(appliedWeb?.mounts).toContainEqual(
-        expect.objectContaining({ target: "/run/lando/host-proxy/credentials", readOnly: true }),
+        expect.objectContaining({ target: "/run/lando/host-proxy", readOnly: true }),
       );
-      expect(appliedWeb?.mounts).toContainEqual(
-        expect.objectContaining({ target: "/run/lando/host-proxy.sock", readOnly: true }),
+      expect(appliedWeb?.mounts).not.toContainEqual(
+        expect.objectContaining({ target: "/run/lando/host-proxy.sock" }),
       );
       expect(appliedWeb?.mounts).not.toContainEqual(
         expect.objectContaining({ target: "/usr/local/lib/lando/host-proxy-client" }),
@@ -1584,7 +1584,7 @@ describe("lando start", () => {
         harness.taskEvents.find(
           (event) => event._tag === "task.tree.start" && event.parentId === hostProxyParent,
         ),
-      ).toMatchObject({ children: [hostProxyTask] });
+      ).toMatchObject({ children: [{ id: hostProxyTask, label: "Start host-proxy session" }] });
       expect(
         harness.taskEvents.some((event) => event._tag === "task.start" && event.taskId === hostProxyTask),
       ).toBe(true);
@@ -1743,7 +1743,7 @@ describe("lando start", () => {
       expect(appliedWeb?.environment.LANDO_HOST_PROXY_SOCKET).toBeUndefined();
       expect(appliedWeb?.environment.LANDO_HOST_PROXY_TOKEN).toBeUndefined();
       expect(appliedWeb?.mounts).not.toContainEqual(
-        expect.objectContaining({ target: "/run/lando/host-proxy.sock" }),
+        expect.objectContaining({ target: "/run/lando/host-proxy" }),
       );
     });
   });
@@ -1801,7 +1801,7 @@ describe("lando start", () => {
       expect(appliedWeb?.environment.LANDO_HOST_PROXY_TOKEN).toBeUndefined();
       expect(appliedWeb?.environment.LANDO_HOST_PROXY_SESSION).toBeUndefined();
       expect(appliedWeb?.mounts).not.toContainEqual(
-        expect.objectContaining({ target: "/run/lando/host-proxy.sock" }),
+        expect.objectContaining({ target: "/run/lando/host-proxy" }),
       );
       expect(appliedWeb?.mounts).not.toContainEqual(
         expect.objectContaining({ target: "/usr/local/bin/lando" }),
@@ -1837,7 +1837,7 @@ describe("lando start", () => {
       expect(appliedWeb?.environment.LANDO_HOST_PROXY_URL).toStartWith("http://host.containers.internal:");
       expect(appliedWeb?.environment.LANDO_HOST_PROXY_TOKEN).toBeUndefined();
       expect(appliedWeb?.mounts).toContainEqual(
-        expect.objectContaining({ target: "/run/lando/host-proxy/credentials", readOnly: true }),
+        expect.objectContaining({ target: "/run/lando/host-proxy", readOnly: true }),
       );
       expect(appliedWeb?.environment.LANDO_HOST_PROXY_SOCKET).toBeUndefined();
       expect(appliedWeb?.mounts).not.toContainEqual(
@@ -1876,8 +1876,8 @@ describe("lando start", () => {
       expect(persistedPlanJson).not.toContain("host-proxy.sock");
       expect(persistedPlanJson).not.toContain("/usr/local/bin/lando");
       expect(appliedPlanJson).not.toContain("LANDO_HOST_PROXY_TOKEN");
-      expect(appliedPlanJson).toContain("/run/lando/host-proxy/credentials");
-      expect(persistedPlanJson).not.toContain("/run/lando/host-proxy/credentials");
+      expect(appliedPlanJson).toContain('"/run/lando/host-proxy"');
+      expect(persistedPlanJson).not.toContain("/run/lando/host-proxy");
     });
   });
 
@@ -1899,7 +1899,7 @@ describe("lando start", () => {
       await Effect.runPromise(startApp().pipe(Effect.provide(harness.layer)));
 
       const appliedWeb = harness.applyPlans[0]?.services[ServiceName.make("web")];
-      expect(appliedWeb?.environment.LANDO_HOST_PROXY_SOCKET).toBe("/run/lando/host-proxy.sock");
+      expect(appliedWeb?.environment.LANDO_HOST_PROXY_SOCKET).toBe("/run/lando/host-proxy/sock");
       expect(appliedWeb?.mounts).toContainEqual(
         expect.objectContaining({ target: "/usr/local/bin/lando", readOnly: true }),
       );
@@ -1919,7 +1919,7 @@ describe("lando start", () => {
       const appliedWeb = harness.applyPlans[0]?.services[ServiceName.make("web")];
       expect(appliedWeb?.environment.LANDO_HOST_PROXY_SOCKET).toBeUndefined();
       expect(appliedWeb?.mounts).not.toContainEqual(
-        expect.objectContaining({ target: "/run/lando/host-proxy.sock" }),
+        expect.objectContaining({ target: "/run/lando/host-proxy" }),
       );
     });
   });
@@ -2100,6 +2100,7 @@ describe("lando start", () => {
         {
           name: "web",
           state: "completed",
+          routes: [],
           connections: [
             {
               scope: "host",
@@ -2130,6 +2131,7 @@ describe("lando start", () => {
         {
           name: "database",
           state: "running",
+          routes: [],
           connections: [
             {
               scope: "host",
@@ -2175,6 +2177,7 @@ describe("lando start", () => {
         {
           name: "web",
           state: "ready",
+          routes: [],
           connections: [
             {
               scope: "host",
@@ -2205,6 +2208,7 @@ describe("lando start", () => {
         {
           name: "database",
           state: "running",
+          routes: [],
           connections: [
             {
               scope: "host",
@@ -2300,7 +2304,7 @@ describe("lando start", () => {
         const globalParent = `start-global-${String(userPlan.id)}`;
         expect(
           harness.events.find((event) => event._tag === "task.tree.start" && event.parentId === globalParent),
-        ).toMatchObject({ children: [`${globalParent}:traefik`] });
+        ).toMatchObject({ children: [{ id: `${globalParent}:traefik`, label: "Start global traefik" }] });
         const globalCompleteAt = harness.events.findIndex(
           (event) => event._tag === "task.tree.complete" && event.parentId === globalParent,
         );
@@ -2518,8 +2522,6 @@ describe("lando start", () => {
           order.push("apply");
           return { changed: true };
         }),
-      start: () => Effect.void,
-      stop: () => Effect.void,
       restart: () => Effect.void,
       waitForExit: () => Effect.succeed({ exitCode: 0 }),
       exec: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
@@ -2684,8 +2686,6 @@ describe("lando start", () => {
       removeArtifact: () => Effect.succeed({ kind: "absent" as const }),
       listArtifacts: () => Effect.succeed([]),
       apply: () => Effect.succeed({ changed: true }),
-      start: () => Effect.void,
-      stop: () => Effect.void,
       restart: () => Effect.void,
       waitForExit: () => Effect.succeed({ exitCode: 0 }),
       exec: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
@@ -2840,8 +2840,6 @@ describe("lando start", () => {
       removeArtifact: () => Effect.succeed({ kind: "absent" as const }),
       listArtifacts: () => Effect.succeed([]),
       apply: () => Effect.succeed({ changed: true }),
-      start: () => Effect.void,
-      stop: () => Effect.void,
       restart: () => Effect.void,
       waitForExit: () => Effect.succeed({ exitCode: 0 }),
       exec: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
@@ -3000,14 +2998,12 @@ describe("lando start", () => {
       removeArtifact: () => Effect.succeed({ kind: "absent" as const }),
       listArtifacts: () => Effect.succeed([]),
       apply: () => Effect.succeed({ changed: true }),
-      start: () => Effect.void,
-      stop: () => Effect.void,
       restart: () => Effect.void,
       waitForExit: () => Effect.succeed({ exitCode: 0 }),
-      destroy: (_target, options) =>
+      bringDown: (_target, options) =>
         Effect.sync(() => {
           destroyCalls.push(`${options.volumes}:${options.removeState ?? false}`);
-          return { kind: "destroyed" as const, volumesRemoved: { data: 0, cache: 0 } };
+          return { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } };
         }),
       exec: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
       execStream: () => Stream.die("not used"),
@@ -3174,14 +3170,12 @@ describe("lando start", () => {
       removeArtifact: () => Effect.succeed({ kind: "absent" as const }),
       listArtifacts: () => Effect.succeed([]),
       apply: () => Effect.succeed({ changed: true }),
-      start: () => Effect.void,
-      stop: () => Effect.void,
       restart: () => Effect.void,
       waitForExit: () => Effect.succeed({ exitCode: 0 }),
-      destroy: (_target, options) =>
+      bringDown: (_target, options) =>
         Effect.sync(() => {
           destroyCalls.push(`${options.volumes}:${options.removeState ?? false}`);
-          return { kind: "destroyed" as const, volumesRemoved: { data: 0, cache: 0 } };
+          return { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } };
         }),
       exec: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
       execStream: () => Stream.die("not used"),
@@ -3381,11 +3375,9 @@ describe("lando start", () => {
       removeArtifact: () => Effect.succeed({ kind: "absent" as const }),
       listArtifacts: () => Effect.succeed([]),
       apply: () => Effect.succeed({ changed: true }),
-      start: () => Effect.void,
-      stop: () => Effect.void,
       restart: () => Effect.void,
       waitForExit: () => Effect.succeed({ exitCode: 0 }),
-      destroy: Effect.fnUntraced(function* (_target, options) {
+      bringDown: Effect.fnUntraced(function* (_target, options) {
         callLog.push(`destroy:${options.volumes}:${options.removeState ?? false}`);
         return yield* Effect.fail(
           new ProviderUnavailableError({
@@ -3576,14 +3568,12 @@ describe("lando start", () => {
       removeArtifact: () => Effect.succeed({ kind: "absent" as const }),
       listArtifacts: () => Effect.succeed([]),
       apply: () => Effect.succeed({ changed: true }),
-      start: () => Effect.void,
-      stop: () => Effect.void,
       restart: () => Effect.void,
       waitForExit: () => Effect.succeed({ exitCode: 0 }),
-      destroy: (_target, options) =>
+      bringDown: (_target, options) =>
         Effect.sync(() => {
           callLog.push(`destroy:${options.volumes}:${options.removeState ?? false}`);
-          return { kind: "destroyed" as const, volumesRemoved: { data: 0, cache: 0 } };
+          return { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } };
         }),
       exec: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
       execStream: () => Stream.die("not used"),

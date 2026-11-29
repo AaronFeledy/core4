@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeTestDownloader, makeTestInteractionService } from "@lando/core/testing";
 import { GlobalConfigSources } from "@lando/engine/services/config";
+import * as BunFileSystem from "@lando/engine/services/file-system";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport";
 import { layerWith as httpClientLayerWith } from "@lando/http-client/live";
 import { makeLandoPaths } from "@lando/paths";
@@ -93,6 +94,7 @@ const makeSetupLayer = async (sink: EventSink, stateDir: string) => {
   });
   return Layer.mergeAll(
     Layer.succeed(PathsService, makeLandoPaths()),
+    BunFileSystem.layer,
     Layer.succeed(RuntimeProviderRegistry, registry),
     makeEventServiceLayer(sink),
     makeConfigServiceLayer(),
@@ -161,7 +163,12 @@ describe("meta:setup task tree progress", () => {
       if (treeStart?._tag !== "task.tree.start") {
         throw new Error("expected task.tree.start as first event");
       }
-      expect(treeStart.children).toEqual(["bundle", "podman", "socket", "state"]);
+      expect(treeStart.children).toEqual([
+        { id: "bundle", label: "Verify runtime bundle" },
+        { id: "podman", label: "Detect Podman" },
+        { id: "socket", label: "Probe Podman API" },
+        { id: "state", label: "Persist setup state" },
+      ]);
 
       const childTaskStarts = sink.events.filter((event) => event._tag === "task.start");
       const childTaskIds = childTaskStarts.map((event) =>
@@ -232,6 +239,7 @@ describe("meta:setup task tree progress", () => {
       });
       const layer = Layer.mergeAll(
         Layer.succeed(PathsService, makeLandoPaths()),
+        BunFileSystem.layer,
         Layer.succeed(RuntimeProviderRegistry, registry),
         makeEventServiceLayer(sink),
         makeConfigServiceLayer(),

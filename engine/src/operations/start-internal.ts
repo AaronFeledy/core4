@@ -2,6 +2,7 @@ import { observeTcpListener } from "@lando/container-runtime/listener-observatio
 import { adoptionReceiptsFromSummary } from "@lando/container-runtime/native-ownership";
 import type { RedactionService } from "@lando/redaction/service";
 import type { StartAppError as SdkStartAppError, StartAppOptions, StartAppResult } from "@lando/sdk/app";
+import { causeRemediation } from "@lando/sdk/command-result";
 import {
   AppPlacementError,
   type ComposeKeyRejectedError,
@@ -41,10 +42,13 @@ import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
 import { applyActivation, openDatabaseCredentialSession } from "../lifecycle/activation-apply.ts";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
 import { type PreparedRouteUrls, prepareRouteUrlBindings } from "../lifecycle/route-url-bindings.ts";
-import { type PreparedCertificates, prepareServiceCertificates } from "../lifecycle/service-certificates.ts";
+import {
+  type PreparedCertificates,
+  prepareServiceCertificates,
+  stampPreparedCertificates,
+} from "../lifecycle/service-certificates.ts";
 import { completeStartup } from "../lifecycle/startup-completion.ts";
 import { verifyActiveVolumeCoordination } from "../lifecycle/volume-coordination.ts";
-import { taggedErrorRemediation } from "../providers/managed.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import { withBuildProvider } from "../services/build-orchestrator.ts";
 import { readPendingAcceleratedStart } from "./accelerated-start-journal.ts";
@@ -66,7 +70,6 @@ import { fileSyncBundle } from "./file-sync-bundle.ts";
 import { resolveFileSyncMountPlan } from "./file-sync-plan.ts";
 import { withGlobalConsumerAdmission } from "./global-consumer-admission.ts";
 import { verifyGlobalConsumerAdmission } from "./global-consumer-lease.ts";
-import { publishLowPortWarnings } from "./low-port-warning.ts";
 import { runPostStartScan, startupScanUrls } from "./post-start-scan.ts";
 import { prepareAcceleratedStart } from "./prepare-accelerated-start.ts";
 import { selectRebuildPlan } from "./service-selection.ts";
@@ -78,6 +81,7 @@ import { markStartMutation } from "./start-incomplete-notice.ts";
 import { projectDebuggerOverlay, withAcquiredStartOverlays } from "./start-overlays.ts";
 import { withApplyProgress, withGlobalStartProgress } from "./start-progress-phases.ts";
 import { retireUnusedSshAgentWorker } from "./start-ssh-agent.ts";
+import { publishStartWarnings } from "./start-warnings.ts";
 import type { StopAppPreflight } from "./stop-internal.ts";
 
 export type StartAppError = SdkStartAppError | ComposeKeyRejectedError | LandofileLoadExpressionError;
@@ -187,12 +191,18 @@ export const launchAdmittedApp = Effect.fnUntraced(function* (
     readonly buildOptions?: BuildOptions;
     readonly forceAppBuild?: boolean;
     readonly preparedTargets?: readonly PreparedFileSyncTarget[];
-    /** Ordinary start announces replacements; a halt-and-relaunch recreates everything by design. */
+    /** Start and restart announce replacements; rebuild recreates every container by design. */
     readonly announceApplyOutcome?: boolean;
+    readonly certificates?: PreparedCertificates;
   },
 ): Effect.fn.Return<StartAppResult, StartAppError, BoundStartAppServices> {
   const resolvedOptions = options ?? {};
-  const { plan, certificates } = yield* preflightAppLaunch(admitted.target, admitted.provider);
+  const { plan, certificates } = yield* preflightAppLaunch(
+    admitted.target,
+    admitted.provider,
+    undefined,
+    execution.certificates,
+  );
   yield* announceAppLaunch({ target: admitted.target, plan, options: resolvedOptions });
   return yield* activateAppLaunch({
     admitted,
@@ -211,6 +221,7 @@ export const preflightAppLaunch = Effect.fnUntraced(function* (
   target: ResolvedAppTarget,
   provider: PreparedRuntimeProvider,
   services?: readonly ServiceName[],
+  certificates?: PreparedCertificates,
 ) {
   const bundle = yield* fileSyncBundle(target.plan);
   const inspectAppliedFileSync = provider.inspectAppliedFileSync;
@@ -255,7 +266,10 @@ export const preflightAppLaunch = Effect.fnUntraced(function* (
       }),
     );
   // Prepare before hooks; the activation applier requires this proof to stamp the plan it applies.
-  const prepared = yield* prepareServiceCertificates(resolvedPlan);
+  const prepared =
+    certificates === undefined
+      ? yield* prepareServiceCertificates(resolvedPlan)
+      : { plan: yield* stampPreparedCertificates(resolvedPlan, certificates), certificates };
   if (bundle.kind === "accelerated" && inspectPrior !== undefined) {
     const prior = yield* inspectPrior();
     if (prior.status === "accelerated" && prior.engineId !== bundle.id) {
@@ -282,7 +296,7 @@ export const announceAppLaunch = Effect.fnUntraced(function* (input: {
   const proxy = yield* RouterService;
   const ref = target.app;
 
-  yield* publishLowPortWarnings(plan);
+  yield* publishStartWarnings(plan);
   yield* events.publish(
     PreAppStartEvent.make({
       eventName: "pre-app-start",
@@ -326,7 +340,7 @@ export const announceAppLaunch = Effect.fnUntraced(function* (input: {
               app: plan.name,
               services: [...neededGlobalServices],
               remediation:
-                taggedErrorRemediation(cause) ??
+                causeRemediation(cause) ??
                 "Lando tried to install and start the required global services automatically. Fix the underlying error, then retry `lando start`.",
               cause,
             }),
@@ -390,7 +404,7 @@ const applyAppLaunch = Effect.fnUntraced(function* (input: {
           complete: true,
           ...(environment === undefined ? {} : { environment }),
           ...(options.signal === undefined ? {} : { signal: options.signal }),
-          beforeApply: verifyGlobalConsumerAdmission,
+          beforeApply: verifyGlobalConsumerAdmission.pipe(Effect.andThen(admitted.prepareUpgrade)),
         }),
         ...(pendingStart === undefined ? {} : { afterApply: pendingStart.complete }),
         prepareGpgHome: input.prepareGpgHome,
@@ -399,7 +413,7 @@ const applyAppLaunch = Effect.fnUntraced(function* (input: {
           // keeps every worker the still-running app may still use.
           yield* retireUnusedSshAgentWorker(plan, target.app);
           yield* retireUnusedGpgAgentWorker(plan, target.app, overlays.gpgIntent);
-          yield* retireUnusedHostProxyWorker(plan, target.app, provider.capabilities);
+          yield* retireUnusedHostProxyWorker(plan, target.app, provider.capabilities, "retire");
         }),
         provider,
         plan: runtimePlan,

@@ -29,7 +29,9 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import * as StateStoreLayer from "@lando/state-store/service";
 import * as TelemetryLayer from "@lando/telemetry/service";
 import { Context, Layer } from "effect";
+import { suspendCommandProgress } from "../../cli/command-progress.ts";
 import { makeProcessShellReplIO } from "../../cli/host-shell-terminal.ts";
+import { hostHasPromptTerminal } from "../../cli/prompt-terminal.ts";
 import * as InteractionServiceLayer from "../../interaction/service.ts";
 import { makeNoneBootstrapLayer } from "./none.ts";
 
@@ -84,7 +86,10 @@ export const makeMinimalBootstrapLayer = (inputs: BootstrapLayerInputs) => {
     BunShellRunner.layerWithPrivateFileAccess(makeProcessShellReplIO).pipe(
       Layer.provide(Layer.mergeAll(privateFileAccessLayer, BunProcessRunner.layer)),
     ),
-    HostPrivilegeService.layer,
+    HostPrivilegeService.layer({
+      handoff: { suspend: suspendCommandProgress },
+      hasTerminal: hostHasPromptTerminal,
+    }).pipe(Layer.provide(BunProcessRunner.layer)),
     secretStoreLayer,
     StateStoreLayer.layerWithPrivateFileAccessOptions({ writer: CORE_VERSION }).pipe(
       Layer.provide(Layer.mergeAll(privateFileAccessLayer, configLayer)),
@@ -113,7 +118,7 @@ export type MinimalBootstrapServices = Layer.Success<ReturnType<typeof makeMinim
  * an app contribution generation builds its plugin-dependent tiers over the host's event bus,
  * config, and redaction services instead of constructing a second set.
  */
-export interface MinimalBootstrapLayerInputs extends BootstrapLayerInputs {
+export interface MinimalBootstrapLayerInputs<R = unknown> extends BootstrapLayerInputs<R> {
   readonly minimalContext?: Context.Context<MinimalBootstrapServices> | undefined;
 }
 

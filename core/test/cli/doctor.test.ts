@@ -25,9 +25,9 @@ import { metaDoctorSpec } from "../../src/cli/command-specs/meta/doctor.ts";
 import type { DoctorSectionResult } from "../../src/cli/commands/doctor.ts";
 import { type DoctorOptions, doctor } from "../../src/cli/commands/doctor.ts";
 import { type DoctorCheck, DoctorNdjsonResultSchema } from "../../src/cli/commands/doctor-contract.ts";
-import { renderDoctorReportAsNdjson } from "../../src/cli/commands/doctor-render-ndjson.ts";
 import { renderDoctorReport } from "../../src/cli/commands/doctor-render-text.ts";
 import { makeDoctorReport } from "../../src/cli/commands/doctor-report.ts";
+import { renderDoctorReportAsNdjson } from "./doctor-report-fixture";
 
 const asReport = (result: DoctorSectionResult) =>
   makeDoctorReport({
@@ -181,6 +181,39 @@ describe("meta:doctor command", () => {
 
     expect(text).toContain("providerKind: user-installed");
     expect(result.provider?.kind).toBe("user-installed");
+  });
+
+  test("reports a provider advisory as a warning whose context cannot replace its message or code", async () => {
+    const advisory = {
+      code: "LANDO_TEST_ENGINE_ADVISORY",
+      message: "This engine cannot run commands in containers.",
+      remediation: "Upgrade the engine.",
+      context: { engineVersion: "1.0.0", message: "spoofed", code: "LANDO_SPOOFED" },
+    };
+    const provider = {
+      ...TestRuntimeProvider,
+      id: "podman",
+      advisories: [advisory],
+    };
+    const result = await Effect.runPromise(
+      doctorWithoutPluginChecks().pipe(Effect.provide(buildLayers(provider))),
+    );
+
+    expect(result.checks.filter((check) => check.name === "provider-advisory")).toEqual([
+      {
+        name: "provider-advisory",
+        subject: advisory.code,
+        status: "warn",
+        severity: "warn",
+        context: {
+          message: advisory.message,
+          engineVersion: "1.0.0",
+          code: advisory.code,
+        },
+        solutions: [{ kind: "manual", description: advisory.remediation }],
+      },
+    ]);
+    expect(renderDoctorReport(asReport(result))).toContain(advisory.message);
   });
 
   test("renders providerKind: user-installed for provider-docker", async () => {

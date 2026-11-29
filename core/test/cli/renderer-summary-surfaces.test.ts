@@ -60,9 +60,9 @@ describe("uninstall summary", () => {
         detail: "Remove Lando-managed runtime bundles when present.",
       },
       {
-        id: "ca-trust",
-        label: "CA trust-store changes",
-        target: "Lando local CA trust entry",
+        id: "local-ca:trust",
+        label: "local CA trust",
+        target: "/home/user/.local/share/mkcert",
         destructive: false,
         status: "manual",
         detail: "Review entries; proxy token=[redacted] preserved.",
@@ -95,6 +95,7 @@ describe("app:info summary", () => {
         provider: "lando",
         primary: true,
         status: "running",
+        routes: [],
         connections: [
           ...connections(["postgresql://lando@localhost:5432/postgres"]),
           ...connections(["tcp://你好世界-database-service:5432"], "app"),
@@ -109,6 +110,7 @@ describe("app:info summary", () => {
         primary: false,
         status: "stopped",
         connections: [],
+        routes: [],
       },
     ],
   };
@@ -252,6 +254,7 @@ describe("global status summary", () => {
             desired: "enabled",
             pending: [],
             connections: connections(["http://localhost:80"]),
+            routes: [],
           },
         ],
       }),
@@ -278,6 +281,7 @@ describe("global status summary", () => {
           desired: "disabled",
           pending: [],
           connections: [],
+          routes: [],
         },
       ],
     });
@@ -645,6 +649,8 @@ describe("setup summary via spec render", () => {
   test("decorates setup completion in lando TTY mode", () => {
     const out = setupSpec.render?.(
       {
+        dryRun: false,
+        hostChanges: [],
         providerId: "podman",
         installDir: LONG_PATH,
         fileSyncStatus: "deferred",
@@ -661,6 +667,8 @@ describe("setup summary via spec render", () => {
   test("shows the CA injection note inside the decorated frame", () => {
     const out = setupSpec.render?.(
       {
+        dryRun: false,
+        hostChanges: [],
         providerId: "podman",
         installDir: "/opt/lando",
         fileSyncStatus: "satisfied",
@@ -678,6 +686,8 @@ describe("setup summary via spec render", () => {
   test("omits the CA injection note from the decorated frame when injection is unconfigured", () => {
     const out = setupSpec.render?.(
       {
+        dryRun: false,
+        hostChanges: [],
         providerId: "podman",
         installDir: "/opt/lando",
         fileSyncStatus: "satisfied",
@@ -696,6 +706,8 @@ describe("setup summary via spec render", () => {
   test("stays a plain line when not decorated", () => {
     const out = setupSpec.render?.(
       {
+        dryRun: false,
+        hostChanges: [],
         providerId: "podman",
         installDir: "/opt/lando",
         fileSyncStatus: "installed",

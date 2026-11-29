@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { isAddressedRoute } from "@lando/engine/operations/service-connections";
 import { InfoAppResult } from "@lando/sdk/schema";
 import { Schema } from "effect";
 
@@ -204,7 +205,6 @@ describe.serial("two Lando data roots on one host", () => {
         const secondRuntimeDir = runtimeDirOf(second);
         const secondPause = pausePid(secondRuntimeDir);
         await mkdir(join(app, "public"), { recursive: true });
-        await chmod(app, 0o755);
         await Bun.write(join(app, "public/index.html"), body);
         await Bun.write(
           join(app, ".lando.yml"),
@@ -214,10 +214,8 @@ describe.serial("two Lando data roots on one host", () => {
         const info = Schema.decodeUnknownSync(InfoEnvelope)(await lando(second, app, ["info"]));
         const route = info.result.services
           .find((service) => service.service === "web")
-          ?.connections.find(
-            (connection) => connection.source === "route" && connection.binding === "assigned",
-          );
-        if (route === undefined || !("url" in route) || route.url === undefined) {
+          ?.routes.find(isAddressedRoute);
+        if (route === undefined) {
           throw new Error(`info published no assigned route for ${name}`);
         }
         const url = new URL(route.url);

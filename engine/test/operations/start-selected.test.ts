@@ -98,6 +98,7 @@ const runtimeFor = (
   extras: Partial<ServiceRuntimeFields> = {},
 ): Extract<ServiceRuntimeInfo, { status: "running" }> => ({
   app: plannedApp.id,
+  appRoot: plannedApp.identity?.appRoot ?? plannedApp.root,
   service,
   providerId: plannedApp.provider,
   status: "running",
@@ -153,10 +154,6 @@ const runStart = (
       }
       options.afterApply?.(applied, applyOptions);
     },
-    onStop: (target) => {
-      stopCalls.push(target.service);
-      options.onStop?.(target);
-    },
     inspect:
       options.inspect ??
       ((target) => {
@@ -168,10 +165,15 @@ const runStart = (
     providerOverrides: {
       list: (filter: ListFilter) =>
         Effect.succeed(containers.filter((entry) => filter.app === undefined || entry.app === filter.app)),
-      removeObservedService: (observation) =>
+      bringDownObserved: (observation, disposition) =>
         Effect.sync(() => {
+          if (disposition === "stop") {
+            stopCalls.push(observation.service);
+            options.onStop?.(observation);
+            return { service: observation.service, action: "stopped" as const };
+          }
           removed.push(String(observation.service));
-          return { kind: "removed" as const };
+          return { service: observation.service, action: "removed" as const };
         }),
       ...options.providerOverrides,
     },
@@ -223,17 +225,26 @@ describe("selected service start route URLs", () => {
     );
   });
 
-  test("refuses before apply when a running unselected consumer would see a different URL", async () => {
+  test.each([
+    { member: undefined, prior: "http://web.test:8080", hostname: "web-new.test", refuses: true },
+    { member: "publicPort", prior: "http://web.test:9080", hostname: "web.test", refuses: true },
+    { member: "scheme", prior: "http://web.test:9080", hostname: "web.test", refuses: false },
+  ] as const)("checks retained route facts before apply ($member, $prior)", async (row) => {
     const consumer = {
       ...redis,
       extensions: {
         ...redis.extensions,
-        "@lando/engine/realized-route-urls": { web: "http://web.test:8080" },
+        "@lando/engine/realized-route-urls": { web: row.prior },
       },
-      environment: publicUrl,
+      environment: {
+        PUBLIC_URL: {
+          _tag: "RouteText",
+          parts: [{ service: web.name, ...(row.member ? { member: row.member } : {}), encoding: "raw" }],
+        },
+      },
     } satisfies ServicePlan;
     const applied = appliedApp(consumer);
-    const desired: AppPlan = { ...applied, routes: [{ ...route, hostname: "web-new.test" }] };
+    const desired: AppPlan = { ...applied, routes: [{ ...route, hostname: row.hostname }] };
     const selected = runStart(desired, {
       services: [web.name],
       router: publicUrlRouter(),
@@ -241,6 +252,11 @@ describe("selected service start route URLs", () => {
       resolveAppliedPlan: () => Effect.succeed(applied),
     });
     const result = await Effect.runPromise(selected.operation.pipe(Effect.result));
+    if (!row.refuses) {
+      expect(result._tag).toBe("Success");
+      expect(Object.keys(selected.applyCalls[0]?.plan.services ?? {})).toEqual([web.name]);
+      return;
+    }
     expect(result).toMatchObject({
       _tag: "Failure",
       failure: {

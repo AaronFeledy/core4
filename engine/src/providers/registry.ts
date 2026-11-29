@@ -1,5 +1,8 @@
 import { inventoryProtectsApp, protectedSlotError } from "@lando/container-runtime/applied-state";
-import { hasResourceOwnershipRecords } from "@lando/container-runtime/provider-assembly";
+import {
+  hasResourceOwnershipRecords,
+  listResourceOwnershipRecords,
+} from "@lando/container-runtime/provider-assembly";
 import { redactProviderError } from "@lando/redaction/provider-error";
 import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
@@ -48,6 +51,7 @@ import {
   resolveAppliedPlanEvidence,
   resolveTeardownEvidence,
 } from "./applied-state-resolution.ts";
+import { EngineRecords, makeEngineRecords } from "./engine-records.ts";
 import { hostProviderId } from "./host-provider.ts";
 import { makeProviderFactory } from "./make-provider.ts";
 import { makeAppliedStateProvider } from "./registry-evidence.ts";
@@ -73,8 +77,7 @@ export const makeRuntimeProviderRegistry = (
 ) => {
   const capabilityIndex = makePluginCapabilityIndex(modules);
 
-  return Layer.effect(
-    RuntimeProviderRegistry,
+  return Layer.unwrap(
     Effect.gen(function* () {
       const configService = yield* ConfigService;
       const captured = yield* Effect.serviceOption(GlobalConfigSources);
@@ -299,7 +302,7 @@ export const makeRuntimeProviderRegistry = (
         );
       });
 
-      return RuntimeProviderRegistry.of({
+      const registry = RuntimeProviderRegistry.of({
         appliedStateInventory: Effect.fn("RuntimeProviderRegistry.appliedStateInventory")(function* (
           providerId: ProviderId,
         ) {
@@ -322,6 +325,15 @@ export const makeRuntimeProviderRegistry = (
           contributionFor(id).pipe(
             Effect.flatMap(({ pluginStateRoot }) =>
               hasResourceOwnershipRecords(id, pluginStateRoot).pipe(mapFailures(redactFailure)),
+            ),
+          ),
+        ),
+        listResourceOwnership: Effect.fn("RuntimeProviderRegistry.listResourceOwnership")((id: ProviderId) =>
+          contributionFor(id).pipe(
+            Effect.flatMap(({ context, pluginStateRoot }) =>
+              listResourceOwnershipRecords(id, pluginStateRoot, context.stateStore).pipe(
+                mapFailures(redactFailure),
+              ),
             ),
           ),
         ),
@@ -387,6 +399,15 @@ export const makeRuntimeProviderRegistry = (
         resolveTeardownEvidence: resolveTeardown,
         observeRuntime: appliedStateProviders.pipe(Effect.flatMap(observeProviderRuntime)),
       });
+      // The records service shares this closure so one layer build evaluates each provider once.
+      const engineRecords = makeEngineRecords({
+        providers: appliedStateProviders,
+        observeProviders: appliedStateProviders.pipe(Effect.flatMap(observeProviderRuntime)),
+      });
+      return Layer.mergeAll(
+        Layer.succeed(RuntimeProviderRegistry, registry),
+        Layer.succeed(EngineRecords, engineRecords),
+      );
     }),
   );
 };

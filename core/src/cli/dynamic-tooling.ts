@@ -37,7 +37,7 @@ import {
 } from "./compiled-runtime";
 import { escapeDiagnosticText } from "./diagnostic-text";
 import { attachToolingHostIo, toolingHostStdin } from "./exec-host-io";
-import { isEnvelopeResultFormat } from "./format-flags";
+import { isMachineResultFormat } from "./format-flags";
 import type { LandoFlagMatch } from "./lando-flags";
 import { rejectUnsupportedResultFormat } from "./result-format-guard";
 import { renderPreCommandFailure } from "./spec/command-boundary";
@@ -67,7 +67,7 @@ const withKeyboardHandoff = <A, E, R>(
 
 /** Live sinks only for human formats; envelope formats collect into the result document. */
 const dynamicToolingStreaming = (): { readonly streamingMode?: "live" } =>
-  isEnvelopeResultFormat(activeResultFormat) ? {} : { streamingMode: "live" };
+  isMachineResultFormat(activeResultFormat) ? {} : { streamingMode: "live" };
 
 const assertNever = (value: never): never => value;
 
@@ -98,7 +98,7 @@ export const runDynamicTooling = async (
           ...(context.io.stdin === undefined ? {} : { stdinStream: context.io.stdin }),
           restore: () => {},
         }
-      : attachToolingHostIo(!isEnvelopeResultFormat(activeResultFormat) && activeRendererMode !== "json");
+      : attachToolingHostIo(!isMachineResultFormat(activeResultFormat) && activeRendererMode !== "json");
   const interactive = hostIo.tty === true;
   return runWithProcessAbortSignal(
     (signal) =>
@@ -155,10 +155,13 @@ const runDynamicBunShellTooling = async (
   if (await emitJsonListModeIfRequested(ToolingResult, context)) return;
   const mode =
     context === undefined || isStdioRendererIO(context.io)
-      ? toolingHostStdin(!isEnvelopeResultFormat(activeResultFormat) && activeRendererMode !== "json")
+      ? toolingHostStdin(!isMachineResultFormat(activeResultFormat) && activeRendererMode !== "json")
       : context.io.stdin === undefined
         ? "none"
         : "piped";
+  // A script that reads a route fact needs the applied plan and router, so only it boots the app
+  // tier; every other script keeps the provider-free minimal path.
+  const readsRouteFacts = route.availability._tag === "Ready" && route.availability.readsRouteFacts === true;
   return runWithProcessAbortSignal(
     (signal) => {
       const effect = withKeyboardHandoff(
@@ -191,12 +194,9 @@ const runDynamicBunShellTooling = async (
       );
       return runCompiledCommand(
         effect,
-        makeLandoRuntime(
-          cliRuntimeOptions({
-            bootstrap: "minimal",
-            plugins: { policy: "discovery" },
-          }),
-        ),
+        readsRouteFacts
+          ? makeLandoRuntime(cliRuntimeOptions({ bootstrap: "app", plugins: { policy: "discovery" } }))
+          : makeLandoRuntime(cliRuntimeOptions({ bootstrap: "minimal", plugins: { policy: "discovery" } })),
         renderRunToolingResult,
         {
           ...dynamicToolingOptions,

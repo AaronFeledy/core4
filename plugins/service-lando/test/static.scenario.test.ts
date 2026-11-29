@@ -114,8 +114,6 @@ const makeProvider = (
     removeArtifact: () => Effect.succeed({ kind: "absent" as const }),
     listArtifacts: () => Effect.succeed([]),
     apply: () => Effect.succeed({ changed: false }),
-    start: () => Effect.void,
-    stop: () => Effect.void,
     restart: () => Effect.void,
     waitForExit: () => Effect.succeed({ exitCode: 0 }),
     exec: (target, spec) => {
@@ -211,7 +209,7 @@ describe("static service type — scenario: nginx-backed dist/ serve + lando cur
     if (web === undefined) throw new Error("web service missing from static plan");
 
     expect(web.type).toBe("static:nginx");
-    expect(web.artifact).toEqual({ kind: "ref", ref: "nginx:1.26-alpine" });
+    expect(web.artifact).toEqual({ kind: "ref", ref: "nginx:1.30-alpine" });
     expect(web.endpoints).toEqual([
       {
         kind: "internal",
