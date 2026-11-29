@@ -373,6 +373,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/cli/command-specs/app/config/lint.ts"],
   },
   {
+    feature: "secret-literal-lint",
+    guide: "docs/guides/config/secret-stores.mdx",
+    sources: ["landofile/src/lint-secret-literals.ts"],
+  },
+  {
     feature: "cli-config-translate",
     guide: "docs/guides/landofile/config-translate.mdx",
     sources: ["core/src/cli/command-specs/app/config/translate.ts"],

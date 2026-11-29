@@ -17,6 +17,7 @@ import { fragmentIssues, isToolingRefusal, unreportedToolingRefusals } from "./l
 import { healthcheckWarnings } from "./lint-healthcheck.ts";
 import { loadFailureViolation } from "./lint-load-failure.ts";
 import { routerBindWarnings } from "./lint-router.ts";
+import { secretLiteralWarnings } from "./lint-secret-literals.ts";
 import { blockedLoadSkip, unavailableEntrySkips } from "./lint-skips.ts";
 
 export { unavailableEntrySkips } from "./lint-skips.ts";
@@ -172,6 +173,7 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
       violations.push(
         ...healthcheckWarnings(merged, unavailable),
         ...routerBindWarnings(merged).filter((finding) => !overlapsUnavailable(finding.path, unavailable)),
+        ...secretLiteralWarnings(merged, unavailable),
       );
     for (const [name, service] of Object.entries(available?.document.services ?? {})) {
       for (const role of ["healthcheck", "readiness"] as const) {

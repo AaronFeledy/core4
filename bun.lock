@@ -144,6 +144,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@lando/paths": "workspace:*",
+        "@lando/redaction": "workspace:*",
         "@lando/sdk": "workspace:*",
         "@lando/source-acquisition": "workspace:*",
         "@lando/state-store": "workspace:*",

@@ -383,6 +383,23 @@ describe("lando app:config:lint (source dispatch)", () => {
     });
   });
 
+  test("committed secret-named env literals warn without failing lint", async () => {
+    await withTempCwd(async (dir) => {
+      await writeFile(
+        join(dir, ".lando.yml"),
+        "name: secret-lint\nservices:\n  web:\n    type: compose\n    image: alpine\n    home: false\n    environment:\n      STRIPE_SECRET_KEY: canary-secret-value\n",
+      );
+      const result = await runCli(["app:config:lint", "--format=json"], dir);
+      expect(result.exitCode).toBe(0);
+      const parsed = parseEnvelopeResult<ConfigLintResult>(result.stdout);
+      expect(parsed.valid).toBe(true);
+      expect(parsed.violations).toMatchObject([
+        { rule: "env.committed-secret-literal", severity: "warning" },
+      ]);
+      expect(result.stdout).not.toContain("canary-secret-value");
+    });
+  });
+
   test.each(["text", "json"])("env-file warnings exit successfully in %s output", async (format) => {
     await withTempCwd(async (dir) => {
       await writeFile(
