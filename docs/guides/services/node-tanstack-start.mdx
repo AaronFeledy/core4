@@ -306,7 +306,6 @@ expect(lastRun.stdout).toMatch(/"readiness":\s*\{[^}]*"kind":\s*"http"[^}]*"url"
         <Run command="lando exec web -- cp /app/files/index.tsx.txt /app/src/routes/index.tsx" />
         <Run command="lando exec web -- cp /app/files/ready.ts.txt /app/src/routes/ready.ts" />
         <Run command="lando exec web -- cp /app/files/vite.config.ts.txt /app/vite.config.ts" />
-        <Run command="lando exec web -- rm -f /app/src/routeTree.gen.ts" />
         <Run command="lando exec web -- cp /app/files/lando.serve.yml.txt /app/.lando.yml" />
       </Step>
     </Hidden>
@@ -335,6 +334,7 @@ expect(lastRun.stdout).toMatch(/"readiness":\s*\{[^}]*"kind":\s*"http"[^}]*"url"
     </Step>
     <Hidden reason="Recreate the empty module volume and database of a fresh clone">
       <Step name="reset">
+        <Run command="lando exec web -- rm -f /app/src/routeTree.gen.ts" />
         <Run command="lando stop" />
         <Run command="lando destroy -y --volumes" />
       </Step>

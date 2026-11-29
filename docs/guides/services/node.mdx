@@ -172,7 +172,7 @@ Vite does not read `PORT`. For `port: 5173`, use `vite --host 0.0.0.0 --port 517
 
 Vite refuses a request whose `Host` header it doesn't know, and Lando's proxy sends your `lndo.site` hostname. A bundled Node service therefore gets Vite's `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS` variable set by Lando itself, so Nuxt, SvelteKit, TanStack Start, React Router, and a plain Vite app answer through the proxy with no `environment:` line.
 
-The value is one hostname, with no scheme or port, such as `app.my-app.lndo.site`. Lando reads it from the service's primary route: the first `https` or `both` route, otherwise the first `http` route. Change the route and the next `lando start` recreates the service with the new value. Lando omits the variable when routing is disabled, when the service has no routes, and when every route is a wildcard.
+The value is one hostname, with no scheme or port, such as `app.my-app.lndo.site`. Lando reads it from the service's primary concrete route: the first `https` or `both` route, otherwise the first `http` route, and a wildcard hostname never qualifies. When the selected hostname changes, the next `lando start` recreates the service with the new value. Lando omits the variable when routing is disabled, when the service has no routes, and when every route is a wildcard.
 
 Start the dev server on the service's port and bind it to every interface:
 
