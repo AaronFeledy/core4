@@ -51,11 +51,14 @@ The second command should print `net.ipv4.ip_unprivileged_port_start = 80`. Recr
 
 A rootful machine is the alternative to the sysctl, not to the wildcard bind. Point Lando at that machine with `LANDO_PODMAN_MACHINE` as shown above, and still set `router.bindAddress` to `0.0.0.0`.
 
-Then apply the bind from an app that uses the router:
+Then, from an app that uses the router, run `lando setup` so the router rescans host ports, and check the URLs with `lando info`:
 
 ```sh
-lando start
+lando setup
+lando info
 ```
+
+`lando start` is not enough when only the sysctl changed. Start keeps the fallback ports it already owns unless the bind address or the preferred ports changed.
 
 If `lando info` still shows `:8080` or `:8443`, the router could not take 80 and 443. Check the doctor warning and the sysctl output, then see [Set the shared router bind](../subsystems/proxy-traefik.mdx#set-the-shared-router-bind).
 
