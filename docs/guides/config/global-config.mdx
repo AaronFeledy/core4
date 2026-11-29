@@ -248,7 +248,7 @@ lando config set serviceDefaults.labels "{com.example.owner: platform, com.examp
 lando config get notify.commands --format=json
 ```
 
-`--type yaml` parses one YAML 1.2 document and writes the result back as block YAML. It refuses a value that holds several documents, a value with a YAML tag such as `!reset`, and a number that is not finite. Put a YAML string that needs quoting in single quotes inside the double-quoted value, for example `{authorization: 'Bearer token'}`; that also keeps a `#`, or a leading `!` that would otherwise read as a tag, literal. The same rules apply to `lando app:config set`.
+`--type yaml` parses one YAML 1.2 document and writes the result back as block YAML. It refuses a value containing a `---` or `...` document marker, a value with a YAML tag such as `!reset`, and a number that is not finite. Put a YAML string that needs quoting in single quotes inside the double-quoted value, for example `{authorization: 'Bearer token'}`; that also keeps a `#`, or a leading `!` that would otherwise read as a tag, literal. The same rules apply to `lando app:config set`.
 
   <Scenario id="portable-yaml-flow-values" render>
     <Step name="set-flow-list-and-map">
@@ -280,7 +280,7 @@ try {
   ));
   expect(failure._tag).toBe("LandofileWriteValidationError");
   if (failure._tag !== "LandofileWriteValidationError") throw failure;
-  expect(failure.message).toContain("single YAML document");
+  expect(failure.message).toContain("one YAML document");
   expect(failure.message).not.toContain("app:stop");
 } finally {
   yield* Effect.promise(() => fs.rm(root, { recursive: true, force: true }));

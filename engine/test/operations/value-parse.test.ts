@@ -56,34 +56,46 @@ test("rejects a non-finite number nested in a collection", () => {
   expect(message).toContain("Infinity is not a finite number");
 });
 
-test.each([["a: 1\n---\nb: 2"], ["[a]\n...\n[b]"], ["a: 1\n---"]])(
-  "rejects several YAML documents for %s",
-  (raw) => {
-    // Given: CLI YAML holding more than one document, which Bun.YAML merges into an array.
-    // When
-    const message = failureMessage(raw);
-    // Then
-    expect(message).toContain("single YAML document");
-  },
-);
-
-test.each([["!override [a, b]"], ["a: !load other.yml"], ["[!reset, b]"]])(
-  "rejects a YAML tag for %s",
-  (raw) => {
-    // Given: a tag Bun.YAML drops without applying it, so the stored value would differ.
-    // When
-    const message = failureMessage(raw);
-    // Then
-    expect(message).toContain("cannot carry a YAML tag");
-  },
-);
-
-test("keeps a tag that is quoted text", () => {
-  // Given: the tag indicator inside a quoted scalar is plain text.
+test.each([["---\n[a]"], ["[a]\n---\n[b]"], ["[a]\n..."]])("rejects a document marker for %s", (raw) => {
+  // Given: a `---` or `...` line, which is always a YAML document marker.
   // When
-  const result = parse("{cmd: 'echo !important'}");
+  const message = failureMessage(raw);
   // Then
-  expect(result).toEqual(Result.succeed({ cmd: "echo !important" }));
+  expect(message).toContain("without `---` or `...` markers");
+});
+
+test.each([
+  ["{msg: don't panic, x: !reset}"],
+  ["a: 1\n!!str b: 2"],
+  ["&a !!str x"],
+  ["!override [a, b]"],
+  ["a: !load other.yml"],
+  ["[a, !!int '42']"],
+])("rejects a YAML tag for %s", (raw) => {
+  // Given: a tag Bun.YAML drops without applying it, so the stored value would differ.
+  // When
+  const message = failureMessage(raw);
+  // Then
+  expect(message).toContain("cannot carry a YAML tag");
+});
+
+test.each([
+  ["[echo, hi!]", ["echo", "hi!"]],
+  ['{msg: "don\'t !reset"}', { msg: "don't !reset" }],
+  ['"hi!"', "hi!"],
+  ["run: |\n  echo: !important\n", { run: "echo: !important\n" }],
+  ["{msg: don't panic}", { msg: "don't panic" }],
+  ["[a, b]", ["a", "b"]],
+  [
+    "{kind: http, url: http://localhost:3000/api/hello}",
+    { kind: "http", url: "http://localhost:3000/api/hello" },
+  ],
+])("keeps a ! that is text rather than a tag for %s", (raw, expected) => {
+  // Given: the ! is inside a plain, quoted, or block scalar, so it changes nothing.
+  // When
+  const result = parse(raw);
+  // Then
+  expect(result).toEqual(Result.succeed(expected));
 });
 
 test("rejects malformed YAML with the parser detail", () => {

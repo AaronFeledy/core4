@@ -6,7 +6,7 @@
  * the Landofile load decoders use, so a flow value such as `[a, b]` or
  * `{kind: http, url: http://localhost:3000}` typed on the command line needs
  * no inner double quotes and writes as ordinary block YAML. Anything a YAML
- * document can hold that a config file cannot store (several documents, tags,
+ * document can hold that a config file cannot store (document markers, tags,
  * non-finite numbers) is refused instead of written.
  */
 
@@ -24,74 +24,76 @@ export interface ValueParseFailure {
 const fail = (type: ValueType, raw: string, message: string): Result.Result<never, ValueParseFailure> =>
   Result.fail({ type, raw, message });
 
-const DOCUMENT_START = /^---(?:[ \t].*)?$/;
-const DOCUMENT_END = /^\.\.\.(?:[ \t].*)?$/;
+// A line starting with `---` or `...` followed by whitespace or the end of the
+// line is always a YAML document marker; it cannot appear inside any scalar.
+const DOCUMENT_MARKER = /^(?:---|\.\.\.)(?:[ \t]|$)/;
 
-/**
- * A config value is one document. `Bun.YAML.parse` merges several documents
- * into an array, which a single list document also produces, so count the
- * boundaries in the text instead. Directives (`%YAML`, `%TAG`), blank lines,
- * and comment lines are not content.
- */
-const hasSeveralYamlDocuments = (raw: string): boolean => {
-  let documents = 0;
-  let endedByMarker = false;
-  for (const line of raw.split(/\r?\n/)) {
-    if (DOCUMENT_START.test(line)) {
-      documents += 1;
-      endedByMarker = false;
-      continue;
-    }
-    if (DOCUMENT_END.test(line)) {
-      documents = Math.max(documents, 1);
-      endedByMarker = true;
-      continue;
-    }
-    const text = line.trim();
-    if (text === "" || text.startsWith("#") || text.startsWith("%")) continue;
-    if (documents === 0 || endedByMarker) documents += 1;
-    endedByMarker = false;
+const hasDocumentMarker = (raw: string): boolean =>
+  raw.split(/\r?\n/).some((line) => DOCUMENT_MARKER.test(line));
+
+const PRIVATE_USE_START = 0xe000;
+const PRIVATE_USE_END = 0xf8ff;
+
+/** A string `raw` does not contain, so substituting it for `!` cannot collide with text. */
+const tagSentinel = (raw: string): string => {
+  for (let code = PRIVATE_USE_START; code <= PRIVATE_USE_END; code += 1) {
+    const candidate = String.fromCodePoint(code);
+    if (!raw.includes(candidate)) return candidate;
   }
-  return documents > 1;
+  let candidate = String.fromCodePoint(PRIVATE_USE_START);
+  while (raw.includes(candidate)) candidate += String.fromCodePoint(PRIVATE_USE_START);
+  return candidate;
 };
 
-// A tag is `!` starting a node: the first token of the value or of an entry
-// after `[`, `{`, `,`, `:`, or `-`. Bun.YAML drops the tag instead of acting on
-// it, so `!override [a, b]` would store a plain list and `!!int '42'` a string.
-// Quoted scalars and comments are skipped: a tag inside them is plain text.
-const TAG_STARTS_NODE = new Set(["", "[", "{", ",", ":", "-"]);
+const restoreTagSentinel = (value: unknown, sentinel: string): unknown => {
+  if (typeof value === "string") return value.replaceAll(sentinel, "!");
+  if (Array.isArray(value)) return value.map((entry) => restoreTagSentinel(entry, sentinel));
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [
+      key.replaceAll(sentinel, "!"),
+      restoreTagSentinel(entry, sentinel),
+    ]),
+  );
+};
 
-const hasYamlTag = (raw: string): boolean => {
-  let quote: '"' | "'" | undefined;
-  let previous = "";
-  for (let index = 0; index < raw.length; index += 1) {
-    const char = raw.charAt(index);
-    if (quote === '"') {
-      if (char === "\\") index += 1;
-      else if (char === quote) quote = undefined;
-      continue;
-    }
-    if (quote === "'") {
-      if (char === "'" && raw.charAt(index + 1) === "'") index += 1;
-      else if (char === quote) quote = undefined;
-      continue;
-    }
-    if (char === '"' || char === "'") {
-      quote = char;
-      previous = char;
-      continue;
-    }
-    if (/\s/.test(char)) continue;
-    if (char === "#" && (index === 0 || /\s/.test(raw.charAt(index - 1)))) {
-      const newline = raw.indexOf("\n", index);
-      if (newline < 0) return false;
-      index = newline;
-      continue;
-    }
-    if (char === "!" && TAG_STARTS_NODE.has(previous)) return true;
-    previous = char;
+const yamlDataEqual = (left: unknown, right: unknown): boolean => {
+  if (Object.is(left, right)) return true;
+  if (Array.isArray(left))
+    return (
+      Array.isArray(right) &&
+      left.length === right.length &&
+      left.every((entry, index) => yamlDataEqual(entry, right[index]))
+    );
+  if (left === null || typeof left !== "object" || right === null || typeof right !== "object") return false;
+  if (Array.isArray(right)) return false;
+  const entries = Object.entries(left);
+  const rightRecord = right as Record<string, unknown>;
+  return (
+    entries.length === Object.keys(rightRecord).length &&
+    entries.every(([key, entry]) => Object.hasOwn(rightRecord, key) && yamlDataEqual(entry, rightRecord[key]))
+  );
+};
+
+/**
+ * A `!` that YAML reads as a tag is syntax, and `Bun.YAML` drops the tag without
+ * applying it, so the stored value would differ from what the author wrote. A
+ * `!` that is text (inside a plain, quoted, or block scalar) changes nothing.
+ * Substitute every `!` with a character `raw` cannot contain and compare: a
+ * tag either breaks the parse or changes the document once the substitution is
+ * mapped back, and literal text parses to the same document.
+ */
+const hasYamlTag = (raw: string, parsed: unknown): boolean => {
+  if (!raw.includes("!")) return false;
+  const sentinel = tagSentinel(raw);
+  let substituted: unknown;
+  try {
+    substituted = Bun.YAML.parse(raw.replaceAll("!", sentinel));
+  } catch (cause) {
+    if (cause instanceof SyntaxError) return true;
+    throw cause;
   }
-  return false;
+  return !yamlDataEqual(parsed, restoreTagSentinel(substituted, sentinel));
 };
 
 /** Why `value` cannot be stored as config data, if it cannot. */
@@ -122,18 +124,18 @@ const nonJsonProblem = (value: unknown): string | undefined => {
 const yamlDetail = (cause: SyntaxError): string => cause.message.replace(/^YAML Parse error: /, "");
 
 const parseYamlDocument = (raw: string): Result.Result<unknown, ValueParseFailure> => {
-  if (hasSeveralYamlDocuments(raw)) {
-    return fail("yaml", raw, "A config value is a single YAML document, but this value holds several.");
-  }
-  if (hasYamlTag(raw)) {
-    return fail(
-      "yaml",
-      raw,
-      "A config value cannot carry a YAML tag. Remove the tag, quote it inside the value, or pass `--type string` to store the text as written.",
-    );
+  if (hasDocumentMarker(raw)) {
+    return fail("yaml", raw, "A config value is one YAML document without `---` or `...` markers.");
   }
   try {
     const value: unknown = Bun.YAML.parse(raw);
+    if (hasYamlTag(raw, value)) {
+      return fail(
+        "yaml",
+        raw,
+        "A config value cannot carry a YAML tag. Remove the tag, quote it inside the value, or pass `--type string` to store the text as written.",
+      );
+    }
     const problem = nonJsonProblem(value);
     return problem === undefined ? Result.succeed(value) : fail("yaml", raw, problem);
   } catch (cause) {
