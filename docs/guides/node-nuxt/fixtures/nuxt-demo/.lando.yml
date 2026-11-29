@@ -1,0 +1,8 @@
+name: nuxt-demo
+services:
+  web:
+    type: "node:22"
+    primary: true
+    port: 3000
+    environment:
+      __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS: "{{ service.hostname }}"
