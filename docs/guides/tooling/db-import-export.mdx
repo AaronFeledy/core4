@@ -250,7 +250,7 @@ lando db:snapshots:prune --recovery --keep-latest 0 --preview
 lando db:snapshots:prune --recovery --keep-latest 0 --yes
 ```
 
-Prune and purge delete native data through the recording provider before removing the catalog entry. If deletion fails, the snapshot stays listed so you can retry. If automatic retention warns that cleanup failed, your database operation still succeeded; older recovery snapshots may remain until a later successful operation retries cleanup.
+Prune and purge delete native data through the recording provider before removing the catalog entry. If deletion fails, the snapshot stays listed so you can retry. If automatic retention warns that cleanup failed, your database operation still succeeded; older recovery snapshots may remain until a later successful operation retries cleanup. With `--format=json`, that warning is in `warnings` with code `LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED` and the database service under `context.service`.
 
 ## Restore points before version upgrades
 

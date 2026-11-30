@@ -15,8 +15,9 @@ import {
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { DateTime, Effect } from "effect";
-import { CommandWarnings, makeCommandWarnings } from "../../src/landofile/command-warnings.ts";
 import { executeToolingInvocations } from "../../src/operations/tooling-compile.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
+import * as Events from "../../src/services/event-service.ts";
 
 const metadata = {
   resolvedAt: DateTime.makeUnsafe("2026-11-16T00:00:00Z"),
@@ -152,7 +153,7 @@ test.each([
     list: Effect.succeed([plan.provider]),
     readAppliedPlanStrict: () => Effect.succeed(applied),
   });
-  const warnings = makeCommandWarnings(true);
+  const warnings = makeCommandWarnings();
   const invocation: ToolingInvocation = {
     tool: "check",
     service: ServiceName.make("web"),
@@ -169,6 +170,7 @@ test.each([
       }).pipe(
         Effect.provideService(RuntimeProviderRegistry, registry),
         Effect.provideService(CommandWarnings, warnings),
+        Effect.provide(Events.layerRuntime),
         Effect.provideService(ToolingEngine, {
           id: "test",
           run: () =>

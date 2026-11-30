@@ -174,6 +174,8 @@ lando global:logs --service=traefik --tail=100
 lando global:info
 ```
 
+With `--format=json`, the warning is in `warnings` with code `LANDO_ROUTER_PORTS_UNANSWERED`. Lando raises it when either advertised port did not answer, so `context.httpPort` and `context.httpsPort` name the advertised pair, not only the port that failed. `context.check` is `revalidation` when `lando global:restart` or `lando global:rebuild` raised it and `setup` when the router was being set up.
+
 ## Set the shared router bind
 
 The default `router.bindAddress` is `127.0.0.1`. To share the proxy on your LAN, set it to the host's LAN interface IP in the installation `config.yml`, or use `LANDO_ROUTER_BIND_ADDRESS`. A Landofile value is ignored and `lando app:config:lint` warns because one app cannot change the shared listener.

@@ -2,18 +2,27 @@ import { describe, expect, test } from "bun:test";
 import { lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, ServiceName } from "@lando/sdk/schema";
+import type { StateStoreShape } from "@lando/sdk/services";
 import { Effect } from "effect";
 import {
   openArtifactBuildResults,
   recordArtifactBuildResult,
 } from "../../src/services/build-artifact-results.ts";
+import { warnBuildOutputCleanupFailure } from "../../src/services/build-output-cleanup-warning.ts";
 import { BuildOwner } from "../../src/services/build-owner.ts";
-import { openAppBuildResults, recordBuildResult } from "../../src/services/build-results.ts";
+import {
+  clearAppBuildResults,
+  openAppBuildResults,
+  recordBuildResult,
+} from "../../src/services/build-results.ts";
 import {
   removeBuildTranscripts,
   sweepAppBuildTranscripts,
 } from "../../src/services/build-transcript-cleanup.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
+import * as Events from "../../src/services/event-service.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 
 const withRoot = async <T>(run: (root: string) => Promise<T>): Promise<T> => {
@@ -206,4 +215,205 @@ describe("removeBuildTranscripts", () => {
       });
     },
   );
+
+  test("two directories that cannot be cleaned on one provider are two warnings", async () => {
+    await withRoot(async (root) => {
+      const outside = await realpath(await mkdtemp(join(tmpdir(), "lando-build-outside-")));
+      try {
+        // Given: a builds tree that escapes the user data root, for two owners
+        await symlink(outside, join(root, "builds"));
+        const first = BuildOwner.root(AbsolutePath.make("/tmp/app-a"));
+        const second = BuildOwner.root(AbsolutePath.make("/tmp/app-b"));
+        await mkdir(join(outside, "owners", first.key), { recursive: true });
+        await mkdir(join(outside, "owners", second.key), { recursive: true });
+        const collector = makeCommandWarnings();
+
+        // When: both cleanups fail on the same provider
+        await Effect.runPromise(
+          Effect.forEach(
+            [first, second],
+            (owner) => removeBuildTranscripts({ userDataRoot: root, owner, providerId: "test" }),
+            { discard: true },
+          ).pipe(Effect.provide(Events.layerRuntime), Effect.provideService(CommandWarnings, collector)),
+        );
+
+        // Then: each directory is its own warning, not one collapsed entry
+        const warnings = await Effect.runPromise(collector.list);
+        expect(warnings.map((warning) => [warning.code, warning.context])).toEqual([
+          [
+            "LANDO_BUILD_OUTPUT_CLEANUP_FAILED",
+            { provider: "test", path: join(root, "builds", "owners", first.key) },
+          ],
+          [
+            "LANDO_BUILD_OUTPUT_CLEANUP_FAILED",
+            { provider: "test", path: join(root, "builds", "owners", second.key) },
+          ],
+        ]);
+      } finally {
+        await rm(outside, { recursive: true, force: true });
+      }
+    });
+  });
+
+  test("an index failure identifies the owner and never prescribes deleting a path", async () => {
+    // Given: a build-result index that cannot be opened, as a scratch destroy can find
+    const collector = makeCommandWarnings();
+    const owner = BuildOwner.scratch(AppId.make("scratch-1"));
+    const store = makeTestStateStore().service;
+    const failing: StateStoreShape = {
+      ...store,
+      open: () =>
+        Effect.fail(
+          new StateStoreError({
+            reason: "lock",
+            operation: "open",
+            message: "build results are locked",
+            remediation: "Restore access to the build cache and retry.",
+          }),
+        ),
+    };
+    // When: the destroy site reports the composite cleanup failure
+    const failure = await Effect.runPromise(Effect.flip(clearAppBuildResults(failing, owner)));
+    await Effect.runPromise(
+      warnBuildOutputCleanupFailure({
+        providerId: "test",
+        kind: "index",
+        owner: String(owner.key),
+        phase: "composite",
+        message: failure.message,
+      }).pipe(Effect.provide(Events.layerRuntime), Effect.provideService(CommandWarnings, collector)),
+    );
+    // Then: the warning names the owner, has no path, and offers recovery without a delete
+    const [warning] = await Effect.runPromise(collector.list);
+    expect(warning?.code).toBe("LANDO_BUILD_OUTPUT_CLEANUP_FAILED");
+    expect(warning?.context).toEqual({ provider: "test", owner: String(owner.key), phase: "composite" });
+    expect(warning?.context).not.toHaveProperty("path");
+    expect(warning?.remediation).toBe("Fix the reported error; the next build or sweep retries cleanup.");
+    expect(warning?.remediation).not.toContain("Delete");
+  });
+
+  test("a sweep whose index cannot be read reports its owner and deletes nothing", async () => {
+    await withRoot(async (root) => {
+      // Given: an app transcript on disk and an index that cannot be opened
+      const owner = BuildOwner.root(AbsolutePath.make("/tmp/app"));
+      const transcript = join(root, "builds", "owners", owner.key, "app", "web", "key.log");
+      await mkdir(dirname(transcript), { recursive: true });
+      await writeFile(transcript, "output\n");
+      const collector = makeCommandWarnings();
+      const failing: StateStoreShape = {
+        ...makeTestStateStore().service,
+        open: () =>
+          Effect.fail(
+            new StateStoreError({
+              reason: "lock",
+              operation: "open",
+              message: "build results are locked",
+              remediation: "Restore access to the build cache and retry.",
+            }),
+          ),
+      };
+
+      // When: the sweep runs for that app
+      await Effect.runPromise(
+        sweepAppBuildTranscripts({
+          owner,
+          phase: "app",
+          stateStore: failing,
+          userDataRoot: root,
+          providerId: "test",
+          redact: (text) => text,
+        }).pipe(Effect.provide(Events.layerRuntime), Effect.provideService(CommandWarnings, collector)),
+      );
+
+      // Then: the warning names the owner and the sweep never ran on unknown references
+      const warnings = await Effect.runPromise(collector.list);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toMatchObject({
+        code: "LANDO_BUILD_OUTPUT_CLEANUP_FAILED",
+        remediation: "Fix the reported error; the next build or sweep retries cleanup.",
+        context: { provider: "test", owner: owner.key, phase: "app" },
+      });
+      expect(await readFile(transcript, "utf8")).toBe("output\n");
+    });
+  });
+
+  test("both index reads failing for one owner are two warnings", async () => {
+    await withRoot(async (root) => {
+      // Given: one app whose artifact and app record stores both cannot be read
+      const owner = BuildOwner.root(AbsolutePath.make("/tmp/app"));
+      const collector = makeCommandWarnings();
+      const failing: StateStoreShape = {
+        ...makeTestStateStore().service,
+        open: () =>
+          Effect.fail(
+            new StateStoreError({
+              reason: "lock",
+              operation: "open",
+              message: "build results are locked",
+              remediation: "Restore access to the build cache and retry.",
+            }),
+          ),
+      };
+
+      // When both phases sweep
+      await Effect.runPromise(
+        Effect.forEach(
+          ["artifact", "app"] as const,
+          (phase) =>
+            sweepAppBuildTranscripts({
+              owner,
+              phase,
+              stateStore: failing,
+              userDataRoot: root,
+              providerId: "test",
+              redact: (text) => text,
+            }),
+          { discard: true },
+        ).pipe(Effect.provide(Events.layerRuntime), Effect.provideService(CommandWarnings, collector)),
+      );
+
+      // Then: the store is part of the identity, so neither warning suppresses the other
+      const warnings = await Effect.runPromise(collector.list);
+      expect(warnings.map((warning) => warning.context)).toEqual([
+        { provider: "test", owner: owner.key, phase: "artifact" },
+        { provider: "test", owner: owner.key, phase: "app" },
+      ]);
+    });
+  });
+
+  test("a sweep that cannot clean a phase directory names it without advising deletion", async () => {
+    await withRoot(async (root) => {
+      const outside = await realpath(await mkdtemp(join(tmpdir(), "lando-build-outside-")));
+      try {
+        // Given: a phase directory that escapes the user data root through a symlinked builds tree
+        await symlink(outside, join(root, "builds"));
+        const owner = BuildOwner.root(AbsolutePath.make("/tmp/app"));
+        await mkdir(join(outside, "owners", owner.key, "app", "web"), { recursive: true });
+        const collector = makeCommandWarnings();
+
+        // When
+        await Effect.runPromise(
+          sweepAppBuildTranscripts({
+            owner,
+            phase: "app",
+            stateStore: makeTestStateStore().service,
+            userDataRoot: root,
+            providerId: "test",
+            redact: (text) => text,
+          }).pipe(Effect.provide(Events.layerRuntime), Effect.provideService(CommandWarnings, collector)),
+        );
+
+        // Then: the warning names the directory and asks for a retry, not for deleting it
+        const [warning] = await Effect.runPromise(collector.list);
+        expect(warning).toMatchObject({
+          code: "LANDO_BUILD_OUTPUT_CLEANUP_FAILED",
+          context: { provider: "test", path: join(root, "builds", "owners", owner.key, "app") },
+        });
+        expect(warning?.remediation).toBe("Fix the reported error; the next build or sweep retries cleanup.");
+        expect(warning?.remediation).not.toContain("Delete");
+      } finally {
+        await rm(outside, { recursive: true, force: true });
+      }
+    });
+  });
 });

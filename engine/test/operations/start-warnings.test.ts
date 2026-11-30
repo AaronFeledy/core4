@@ -13,9 +13,9 @@ import {
 } from "@lando/sdk/schema";
 import { BuildOrchestrator } from "@lando/sdk/services";
 import { Effect, Exit } from "effect";
-import { CommandWarnings, makeCommandWarnings } from "../../src/landofile/command-warnings.ts";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import { byTag, makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 const lowPortWeb: ServicePlan = {
@@ -39,7 +39,7 @@ const relaunch = (input: {
   readonly failBuild?: boolean;
 }) => {
   const trace: string[] = [];
-  const warnings = makeCommandWarnings(false);
+  const warnings = makeCommandWarnings();
   const harness = makeHarness({
     plannedApp: lowPortPlan,
     onPublish: (event) =>
@@ -133,7 +133,7 @@ test("a restart reports a phpunit.xml shadow warning read from the app root", as
         },
       },
     };
-    const warnings = makeCommandWarnings(false);
+    const warnings = makeCommandWarnings();
     const harness = makeHarness({ plannedApp: phpPlan });
     // When the whole app restarts.
     await Effect.runPromise(

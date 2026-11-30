@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AppPlan, type ServicePlan } from "@lando/sdk/schema";
 import { Effect, Layer, Schema } from "effect";
-import { CommandWarnings, makeCommandWarnings } from "../../src/landofile/command-warnings.ts";
 import { publishStartWarnings } from "../../src/operations/start-warnings.ts";
 import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import { layer as eventServiceLayer } from "../../src/services/event-service.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 
@@ -60,7 +60,7 @@ const planWith = (input: {
 const publish = (plan: AppPlan) =>
   Effect.runPromise(
     Effect.gen(function* () {
-      const warnings = makeCommandWarnings(false);
+      const warnings = makeCommandWarnings();
       yield* publishStartWarnings(plan).pipe(Effect.provideService(CommandWarnings, warnings));
       return yield* warnings.list;
     }).pipe(Effect.provide(Layer.merge(eventServiceLayer, BunFileSystem.layer))),

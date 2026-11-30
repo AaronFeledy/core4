@@ -244,6 +244,13 @@ export const CODEGEN_CATALOG = [
     workspace: "repo",
   },
   {
+    dependsOn: ["core-service-env-catalog"],
+    id: "warning-code-reference",
+    ownership: "derived",
+    script: "build-warning-code-reference.ts",
+    workspace: "repo",
+  },
+  {
     id: "opentui-native-stubs",
     ownership: "derived",
     script: "build-opentui-native-stubs.ts",

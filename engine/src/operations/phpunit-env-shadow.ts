@@ -1,5 +1,5 @@
 import { basename, join } from "node:path";
-import type { AppPlan, CommandWarning, ConfigLintViolation, ServiceName } from "@lando/sdk/schema";
+import type { AppPlan, ConfigLintViolation, LandoCommandWarning, ServiceName } from "@lando/sdk/schema";
 import type { FileSystem } from "@lando/sdk/services";
 import { type Context, Effect, Result } from "effect";
 
@@ -8,6 +8,8 @@ const PHPUNIT_FILE_NAMES = ["phpunit.xml", "phpunit.xml.dist"] as const;
 const XML_COMMENT = /<!--[\s\S]*?-->/gu;
 const ENV_ELEMENT = /<env\b([^>]*)>/giu;
 const ATTRIBUTE = /([A-Za-z_:][A-Za-z0-9_.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/gu;
+
+type PhpunitEnvShadowWarning = Extract<LandoCommandWarning, { code: "LANDO_PHPUNIT_ENV_SHADOWED" }>;
 
 interface PhpunitEnvDeclaration {
   readonly file: string;
@@ -82,7 +84,7 @@ const selectPhpunitEnvShadows = (
 export const selectPhpunitEnvWarnings = (
   plan: Pick<AppPlan, "services">,
   declaration: PhpunitEnvDeclaration,
-): ReadonlyArray<CommandWarning> =>
+): ReadonlyArray<PhpunitEnvShadowWarning> =>
   selectPhpunitEnvShadows(plan, declaration).map((shadow) => ({
     code: "LANDO_PHPUNIT_ENV_SHADOWED",
     message: shadow.message,

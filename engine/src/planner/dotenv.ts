@@ -151,7 +151,7 @@ const mergedFile = (entry: MergedFile): MergedFile => ({
   services: [...entry.services].sort(bytewise),
 });
 
-export const mergeDotenvFiles = (input: {
+const mergeDotenvFiles = (input: {
   readonly landofilePath: string;
   readonly services: Readonly<Record<string, { readonly name: string; readonly dotenv?: ServiceDotenvPlan }>>;
 }): Effect.Effect<ReadonlyMap<string, MergedFile>, LandofileValidationError> => {

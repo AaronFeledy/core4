@@ -3,9 +3,10 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Result } from "effect";
-import { CommandWarnings, makeCommandWarnings } from "../../src/landofile/command-warnings.ts";
 import { type ConfigOptions, config } from "../../src/operations/config.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import { GlobalConfigSources } from "../../src/services/config.ts";
+import * as Events from "../../src/services/event-service.ts";
 
 let root = "";
 beforeEach(async () => {
@@ -19,7 +20,7 @@ const run = (
   env: Record<string, string> = {},
   host: Record<string, unknown> = {},
 ) => {
-  const warnings = makeCommandWarnings(true);
+  const warnings = makeCommandWarnings();
   return Effect.runPromise(
     Effect.gen(function* () {
       const result = yield* config(options).pipe(Effect.result);
@@ -32,6 +33,8 @@ const run = (
         sources: { user: true, env: true },
       }),
       Effect.provideService(CommandWarnings, warnings),
+      // The real event service is the invocation's only admission point.
+      Effect.provide(Events.layerRuntime),
     ),
   );
 };

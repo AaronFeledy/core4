@@ -231,18 +231,10 @@ export const consumeSites = (input: {
         }),
       );
     const value = evaluated.success;
-    // A dotenv value is a schema scalar whatever the load-time scope, and the schema
-    // stringifies numbers and booleans exactly as String(value) does.
     const dotenvValue = isServiceDotenvValuePath(site.path);
-    const rendered = dotenvValue
-      ? typeof value === "number" && Number.isFinite(value)
-        ? String(value)
-        : typeof value === "boolean"
-          ? String(value)
-          : value
-      : input.renderText && typeof value === "number" && Number.isFinite(value)
-        ? String(value)
-        : value;
+    const renderNumber =
+      (input.renderText || dotenvValue) && typeof value === "number" && Number.isFinite(value);
+    const rendered = renderNumber || (dotenvValue && typeof value === "boolean") ? String(value) : value;
     // A dotenv value is written into a project file, so a deferred binding or any
     // non-scalar result is refused here instead of surfacing as a decode failure later.
     if (dotenvValue && typeof rendered !== "string") {

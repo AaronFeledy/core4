@@ -734,7 +734,8 @@ describe("encodeCommandResult trace", () => {
     expect(envelope.trace).toBeUndefined();
   });
 
-  test("preserves trace on encode fallback failures", () => {
+  test("preserves trace and command warnings on encode fallback failures", () => {
+    const warning = { code: "FIXTURE_QUOTA_LOW", message: "Quota is nearly used.", context: { used: "95" } };
     const line = Effect.runSync(
       encodeCommandResult({
         command: "app:info",
@@ -743,11 +744,13 @@ describe("encodeCommandResult trace", () => {
         outcome: { _tag: "success", value: { name: "demo" } },
         redactor: plainRedactor,
         trace: sampleTrace,
+        warnings: [warning],
       }),
     );
     const envelope = decodeEnvelope(line);
     expect(envelope.ok).toBe(false);
     expect(envelope.error?._tag).toBe("CommandResultEncodeError");
     expect(envelope.trace).toEqual(sampleTrace);
+    expect(envelope.warnings).toEqual([warning]);
   });
 });

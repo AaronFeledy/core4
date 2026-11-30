@@ -19,13 +19,14 @@ import { TestRuntimeProvider } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, Context, Deferred, Effect, Exit, Fiber, Stream } from "effect";
 import { TestClock } from "effect/testing";
-import { CommandWarnings, makeCommandWarnings } from "../../src/landofile/command-warnings.ts";
 import { applyActivation } from "../../src/lifecycle/activation-apply.ts";
 import { makeActivationCredentialWorker } from "../../src/lifecycle/activation-credentials.ts";
 import { HostMountPoints } from "../../src/lifecycle/host-mount-points.ts";
 import { prepareServiceCertificates } from "../../src/lifecycle/service-certificates.ts";
 import { withPlanVolumeCoordination } from "../../src/lifecycle/volume-coordination.ts";
 import { prepareProvider } from "../../src/providers/prepared.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
+import * as Events from "../../src/services/event-service.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { plan, web } from "../operations/start-progress-topology-support.ts";
 
@@ -139,7 +140,7 @@ const activation = (
       );
     },
   };
-  const warnings = makeCommandWarnings(true);
+  const warnings = makeCommandWarnings();
   const paths =
     options.userDataRoot === undefined
       ? makeLandoPaths()
@@ -158,6 +159,8 @@ const activation = (
       Effect.provideService(RedactionService, options.redaction ?? makeRedactionService()),
       Effect.provideService(StateStore, suppliedStore),
       Effect.provideService(CommandWarnings, warnings),
+      // The real event service is the invocation's only admission point.
+      Effect.provide(Events.layerRuntime),
       (effect) =>
         options.privateFileAccess ? Effect.provide(effect, PrivateFileAccessService.layer) : effect,
     );

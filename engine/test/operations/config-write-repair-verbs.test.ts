@@ -3,7 +3,8 @@ import { parseMinimalYaml } from "@lando/paths/yaml-min";
 import { validationIssue, validationIssuesFromCause } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
 import { runSetVerb, runUnsetVerb } from "../../src/config-write/verbs.ts";
-import { CommandWarnings, makeCommandWarnings } from "../../src/landofile/command-warnings.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
+import * as Events from "../../src/services/event-service.ts";
 
 const schema = Schema.Struct({
   name: Schema.String,
@@ -12,7 +13,7 @@ const schema = Schema.Struct({
 });
 const fixture = () => {
   const writes: string[] = [];
-  const warnings = makeCommandWarnings(true);
+  const warnings = makeCommandWarnings();
   return {
     writes,
     warnings,
@@ -44,6 +45,7 @@ test.each(["set", "unset"] as const)(
     const outcome = await Effect.runPromise(
       (verb === "set" ? runSetVerb({ ...io, raw: "90" }) : runUnsetVerb(io)).pipe(
         Effect.provideService(CommandWarnings, warnings),
+        Effect.provide(Events.layerRuntime),
       ),
     );
     // Then the remaining issues are returned and warned once, without losing the comment.
