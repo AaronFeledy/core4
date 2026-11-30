@@ -15,6 +15,7 @@ import {
 } from "./x-extension-authoring-projection-proof.ts";
 import { loadNormalizedArtifact, repairClosedExtension, schemaAt } from "./x-extension-closed-record.ts";
 import { evolveHistoricalConsolePort } from "./x-extension-console-port-proof.ts";
+import { evolveHistoricalDotenv } from "./x-extension-dotenv-proof.ts";
 import { evolveHistoricalEndpointKind } from "./x-extension-endpoint-kind-proof.ts";
 import { evolveHistoricalEndpointMetadata } from "./x-extension-endpoint-metadata-proof.ts";
 import {
@@ -197,7 +198,9 @@ test.each(mutations)(
       await loadNormalizedArtifact("schema:ConfigTranslateEncodeInput"),
       "$.context.services",
     );
-    const evolved = evolveHistoricalRouteMembers(evolveSchemaParity(expected, "services"), "authoring");
+    const evolved = evolveHistoricalDotenv(
+      evolveHistoricalRouteMembers(evolveSchemaParity(expected, "services"), "authoring"),
+    );
     expect(jsonEquals(evolved, current)).toBe(true);
     const changed = mutateFirst(current, change);
     expect(changed).not.toBe(current);

@@ -1,5 +1,6 @@
 import type { AppPlan, LandoCommandWarning } from "@lando/sdk/schema";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
+import { selectDotenvWarnings } from "./dotenv-warning.ts";
 import { selectHelperCommandWarnings } from "./helper-command-warning.ts";
 import { selectLowPortWarnings } from "./low-port-warning.ts";
 
@@ -7,6 +8,7 @@ import { selectLowPortWarnings } from "./low-port-warning.ts";
 export const selectStartWarnings = (plan: AppPlan): readonly LandoCommandWarning[] => [
   ...selectLowPortWarnings(plan),
   ...selectHelperCommandWarnings(plan),
+  ...selectDotenvWarnings(plan),
 ];
 
 /**

@@ -6,7 +6,13 @@ import {
   identityRedactor,
   internalErrorRemediation,
 } from "@lando/sdk/command-result";
-import { ConfigError, ConfigExpressionError, ServiceExecError, ServiceStartError } from "@lando/sdk/errors";
+import {
+  ConfigError,
+  ConfigExpressionError,
+  ManagedFileError,
+  ServiceExecError,
+  ServiceStartError,
+} from "@lando/sdk/errors";
 import { CommandResultEnvelope, StreamFrame } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Option, Redacted, Schema } from "effect";
@@ -39,6 +45,46 @@ for (const format of ["json", "yaml"] as const) {
     });
   });
 }
+
+test.each([
+  [
+    { reason: "conflict", operation: "apply", path: ".env" },
+    "A file Lando manages has changes Lando cannot reconcile. (.env)",
+  ],
+  [
+    { reason: "path", operation: "apply", path: "../.env" },
+    "A file Lando manages is outside the allowed directory or behind a link. (../.env)",
+  ],
+  [
+    { reason: "decode", operation: "apply", path: ".env" },
+    "A file Lando manages could not be read as text. (.env)",
+  ],
+  [{ reason: "format", operation: "apply" }, "Lando cannot write this file format."],
+  [
+    { reason: "io", operation: "apply", path: "config/app.env" },
+    "Lando could not read or write a file it manages. (config/app.env)",
+  ],
+] as const)(
+  "projects the managed-file $reason message instead of the internal fallback",
+  (input, message) => {
+    // Given a managed-file failure that reaches the CLI envelope.
+    const error = new ManagedFileError({
+      ...input,
+      remediation: "Resolve the managed file and run the command again.",
+    });
+    // When the failure is encoded through the public command-result surface.
+    const envelope = Schema.decodeUnknownSync(CommandResultEnvelope)(
+      JSON.parse(Effect.runSync(encodeCommandResult(options(error)))),
+    );
+    // Then the human message names the failure and keeps the tagged fields.
+    expect(envelope.error).toMatchObject({
+      _tag: "ManagedFileError",
+      message,
+      reason: input.reason,
+      remediation: "Resolve the managed file and run the command again.",
+    });
+  },
+);
 
 test("preserves expression context when building an MCP envelope", () => {
   const input = options(expressionError);

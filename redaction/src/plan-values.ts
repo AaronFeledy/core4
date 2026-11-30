@@ -32,7 +32,7 @@ export const collectProxyUrls = (
 
 export type RedactionPlan = Partial<Pick<AppPlan, "committedLiteralDigests" | "events" | "extensions">> & {
   readonly services: Readonly<
-    Record<string, Pick<ServicePlan, "environment" | "extensions" | "connection" | "nonSqlCreds">>
+    Record<string, Pick<ServicePlan, "environment" | "extensions" | "connection" | "nonSqlCreds" | "dotenv">>
   >;
 };
 
@@ -54,6 +54,7 @@ export function* sensitivePlanCandidates(plan: RedactionPlan): Generator<Candida
   for (const [name, service] of Object.entries(plan.services)) {
     const path = ["services", name];
     yield* sensitiveMap(service.environment, [...path, "environment"]);
+    yield* sensitiveMap(service.dotenv?.values, [...path, "dotenv", "values"]);
     yield* sensitiveMap(Reflect.get(service, "labels"), [...path, "labels"]);
     const compose = service.extensions.compose;
     if (Predicate.isObject(compose)) {

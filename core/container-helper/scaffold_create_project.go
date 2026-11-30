@@ -122,6 +122,9 @@ func stageCreateProject(s *scaffold, stage string, options createProjectOptions)
 // step. A kill between a hook's exit and that save runs the hook again: a step
 // recorded before it runs could be skipped half done, which is worse.
 func runCreateProjectHooks(s *scaffold, manifest *scaffoldManifest, options createProjectOptions) error {
+	if err := seedDotenvStub(s); err != nil {
+		return err
+	}
 	if !options.noScripts && !manifest.Hooks["post-root-package-install"] {
 		defined, err := composerScriptDefined(s.appRoot, "post-root-package-install")
 		if err != nil {

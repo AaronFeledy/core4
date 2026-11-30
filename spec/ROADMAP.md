@@ -62,7 +62,7 @@ Built and not listed below: the Effect runtime and SDK contracts; the service-ty
 | Remote protection | §10.12.8 | Partial | Environment-level `protected`/`protectedByDefault` and push `--force` exist; target-bound approval does not. |
 | Tethered sessions | §10.12.5 | Not started | Only an MCP never-allow entry for `app:remote:tether`. |
 | Vendor tools | §10.12.4 | Contract only | `RemoteToolMissingError` and `capabilities.tool`; the engine never runs a vendor tool. |
-| Bundled `dotenv` config `Dataset` | §10.12.7 | Not started | `dotenv` appears only as an unsupported tooling key. |
+| Bundled `dotenv` config `Dataset` | §10.12.7 | Not started | The config Dataset is distinct from service `dotenv` (§6.2) and tooling `dotenv` (§8.5). |
 | `lando` and `lando-session` secret stores, durable grants | §9.5.1 | Not started | |
 | SSH identities for remotes | §10.4 | Not started | Host agent forwarding is built. |
 | Hoster init sources | §8.8.13 | Not started | Git, tarball, npm, and registry recipe init are built. |

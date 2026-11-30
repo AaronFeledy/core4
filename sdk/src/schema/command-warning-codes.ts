@@ -210,6 +210,16 @@ export const COMMAND_WARNING_CODES = {
     context: { service: "Service left running.", dependencies: "Comma-separated stopped dependencies." },
     owner: "@lando/engine",
   },
+  LANDO_DOTENV_NOT_WRITTEN: {
+    summary:
+      "A scratch or global app declares a dotenv file, but Lando writes service dotenv files only for user apps.",
+    remediation: "Set these values under services.<name>.environment for this app.",
+    context: {
+      service: "Service that declares the dotenv file.",
+      file: "App-relative dotenv file the service declares.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_ENGINE_RECORDS_FORGOTTEN: {
     summary: "Lando forgot an app's records for an engine without removing resources from that engine.",
     remediation: "Check the reported engine for any listed resources before removing them manually.",

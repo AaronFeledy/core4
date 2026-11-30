@@ -3,6 +3,7 @@ import { Predicate, Schema } from "effect";
 import { sha256Hex } from "../digest/index.ts";
 import { ArtifactBuildSpec, ArtifactRef } from "./artifacts.ts";
 import { DatabaseConnection, ServiceCreds } from "./database-connection.ts";
+import { ServiceDotenvPlan } from "./dotenv-plan.ts";
 import { EngineIdentity } from "./engine-identity.ts";
 import { Environment } from "./environment-value.ts";
 import { EventsPlan } from "./event-plan.ts";
@@ -130,6 +131,10 @@ const ServicePlanFields = {
   plannedPort: Schema.optionalKey(PortNumber).annotate({
     description:
       "Container listen port the service type planned for `service.port`, published to `services.<name>.port` when the service has no database connection.",
+  }),
+  dotenv: Schema.optionalKey(ServiceDotenvPlan).annotate({
+    description:
+      "Dotenv file this service keeps settings in, with the file's values merged across every service that declares it. Absent when the service declares none.",
   }),
   routes: Schema.Array(RouteRef),
   dependsOn: Schema.Array(DependencyPlan),
