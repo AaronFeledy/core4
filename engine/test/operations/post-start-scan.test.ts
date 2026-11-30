@@ -133,6 +133,7 @@ describe("runPostStartScan causes", () => {
         context: { url: target.url, cause: "dns" },
       });
       if (warning?._tag !== "message.warn") throw new Error("Expected a warning");
+      expect(checks[0]?.next).toBe(warning.remediation);
       expect(warning.remediation).toContain(hostname);
       expect(warning.remediation).toContain("hosts-file");
       expect(warning.remediation).toContain("local DNS");
@@ -343,6 +344,7 @@ describe("runPostStartScan causes", () => {
     expect(observations).toBe(0);
     expect(checks[0]?.verdict).toBe("expected");
     expect(checks[0]?.cause).toBeUndefined();
+    expect(checks[0]?.next).toBeUndefined();
     expect(warningOf(events.published)).toBeUndefined();
   });
 
@@ -397,6 +399,7 @@ describe("runPostStartScan causes", () => {
     );
     // Then the check reports the cause without inventing advice.
     expect(checks[0]).toMatchObject({ verdict: "lando-error", cause: "no-route" });
+    expect(checks[0]?.next).toBeUndefined();
     const warning = warningOf(events.published);
     expect(warning).toMatchObject({ context: { url: routedTarget.url, cause: "no-route" } });
     expect(warning).not.toHaveProperty("remediation");

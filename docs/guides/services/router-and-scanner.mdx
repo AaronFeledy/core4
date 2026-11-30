@@ -184,7 +184,7 @@ Loopback targets (`localhost`, IPv4 loopback addresses, and `::1`) connect direc
 
 If a probe fails, the message Lando prints has already been through redaction, so a URL with credentials in it won't leak them into your terminal or logs.
 
-When a check fails, Lando says why when it can. With `--format=json`, only a `lando-error` verdict produces a `LANDO_URL_UNREACHABLE` command warning. Its `context.url` is the URL and `message` explains the failure and any listener finding. `context.cause` is present when Lando could tell what went wrong, and `remediation` is present when it has advice that fits.
+When a check fails, Lando says why when it can. With `--format=json`, only a `lando-error` verdict produces a `LANDO_URL_UNREACHABLE` command warning. Its `context.url` is the URL and `message` explains the failure and any listener finding. `context.cause` is present when Lando could tell what went wrong, and `remediation` is present when it has advice that fits. The matching `checks[]` entry carries that advice as `next`, so reading the checks gives you the next step even when the warning list is truncated.
 
 | `context.cause` | What happened | Advice, when Lando has some |
 | --- | --- | --- |
@@ -209,7 +209,7 @@ When the router's 502 turns out to be a missing listener, the warning reads:
 Lando could not reach http://app.example.test/: HTTP 502 from the router. No TCP listener observed on 3000; observed ports: none. Make app listen on 3000. Make your server listen on 0.0.0.0:3000; your application owns this listener and Lando sets `PORT` to 3000.
 ```
 
-Lando reads listener evidence at most once per service per scan. It does so for a terminal, unmarked routed 502 or 504 whose check is a web-server error, a timeout, a connection failure on a published port, a router marker for an unreachable service, or a reported unreachable failure with neither a cause nor a marker. It doesn't use evidence from one port to diagnose another. Listener findings don't block start. In JSON output, look for `listener` and `cause` on the affected `checks` entries. See [Inspect a failed start](./wait-for-your-app.mdx#inspect-a-failed-start) for the listener findings and what to do about them.
+Lando reads listener evidence at most once per service per scan. It does so for a terminal, unmarked routed 502 or 504 whose check is a web-server error, a timeout, a connection failure on a published port, a router marker for an unreachable service, or a reported unreachable failure with neither a cause nor a marker. It doesn't use evidence from one port to diagnose another. Listener findings don't block start. In JSON output, look for `listener`, `cause`, and `next` on the affected `checks` entries. See [Inspect a failed start](./wait-for-your-app.mdx#inspect-a-failed-start) for the listener findings and what to do about them.
 
 ## Turn scanning off
 
@@ -258,6 +258,7 @@ re-enabling requests you disabled for the whole machine.
     <Step name="attribute-routed-502">
       <Verify command={`lando start --jq '[.result.checks[] | .service + ":" + .verdict + ":" + (.cause // "none") + ":" + (.listener.state // "none") + ":" + ((.statusCode // "none") | tostring)] | sort | join(",")'`} expect={{ stdout: { regex: "^\\s*gateway:service-error:none:none:502,loopback:lando-error:upstream:loopback-only:502\\s*$" } }} />
       <Verify command={`lando start --jq '[.warnings[] | select(.code == "LANDO_URL_UNREACHABLE") | .context.cause + " | " + .remediation] | join(";")'`} expect={{ stdout: { regex: "^\\s*upstream \\| (?=[\\s\\S]*0[.]0[.]0[.]0)(?=[\\s\\S]*loopback)[\\s\\S]*$" } }} />
+      <Verify command={`lando start --jq '[.result.checks[] | select(.service == "loopback") | .next][0]'`} expect={{ stdout: { regex: "^\\s*Bind it to all interfaces [(]0[.]0[.]0[.]0[)] instead of loopback[.][\\s\\S]*$" } }} />
     </Step>
     <Step name="cleanup-unreachable-upstream">
       <Cleanup />

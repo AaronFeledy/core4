@@ -193,6 +193,7 @@ export const runPostStartScan = Effect.fnUntraced(function* (
             ...(cause === undefined ? {} : { cause }),
             message: redact(message),
             ...(verdict === "ready" && endpoint.detail === undefined ? {} : { detail }),
+            ...(remediation === undefined ? {} : { next: remediation }),
             ...(listener === undefined
               ? {}
               : {

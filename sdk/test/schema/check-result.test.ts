@@ -26,6 +26,7 @@ test.each([
   { statusCode: "500" },
   { service: 5 },
   { cause: "other" },
+  { next: 5 },
 ])("rejects invalid check fields %j", (fields) => {
   const input = {
     id: "http:web:http://localhost/",
@@ -38,8 +39,8 @@ test.each([
   expect(Result.isFailure(Schema.decodeUnknownResult(CheckResult)(input))).toBe(true);
 });
 
-test("round-trips the cause of an unreachable check", () => {
-  // Given an unreachable check that says why.
+test("round-trips the cause and next step of an unreachable check", () => {
+  // Given an unreachable check that says why and what to do.
   const input: typeof CheckResult.Encoded = {
     id: "http:web:http://localhost/",
     kind: "http",
@@ -49,9 +50,11 @@ test("round-trips the cause of an unreachable check", () => {
     cause: "dns",
     message: "unreachable",
     detail: "getaddrinfo ENOTFOUND",
+    next: "Add a hosts-file entry for localhost.",
   };
-  // When / Then the cause survives both directions.
+  // When / Then both survive the round trip.
   const decoded = Schema.decodeUnknownSync(CheckResult)(input);
   expect(decoded.cause).toBe("dns");
+  expect(decoded.next).toBe(input.next);
   expect(Schema.encodeSync(CheckResult)(decoded)).toEqual(input);
 });

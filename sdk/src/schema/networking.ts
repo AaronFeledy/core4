@@ -189,6 +189,10 @@ export const CheckResult = Schema.Struct({
   }),
   message: Schema.optionalKey(Schema.String).annotate({ description: "Redacted result summary." }),
   detail: Schema.optionalKey(Schema.String).annotate({ description: "Redacted diagnostic detail." }),
+  next: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "Redacted next step for the user. On a lando-error check it is the same text as the LANDO_URL_UNREACHABLE warning's remediation. Absent when Lando has no advice.",
+  }),
   listener: Schema.optionalKey(ListenerObservation).annotate({
     description:
       "TCP bindings observed in the service when an unreachable check targets its expected listener.",

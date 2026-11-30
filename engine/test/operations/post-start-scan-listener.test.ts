@@ -291,6 +291,7 @@ test.each([
   // Then the row stays the app's own answer, without a cause, evidence, or warning.
   expect(checks[0]).toMatchObject({ verdict: "service-error", statusCode: 502 });
   expect(checks[0]?.cause).toBeUndefined();
+  expect(checks[0]?.next).toBeUndefined();
   expect(checks[0]?.listener).toBeUndefined();
   expect(warnings).toEqual([]);
 });

@@ -116,6 +116,7 @@ test("a DNS failure carries its cause and DNS advice", async () => {
   };
   // When the start result is rendered as JSON.
   const envelope = await runEnvelope(scanner, [{ service, url: target, via: "route" }]);
+  const warningRemediation = envelope.warnings?.[0]?.remediation;
   // Then the warning and the check both report the cause, with matching advice.
   expect(envelope.warnings).toMatchObject([
     {
@@ -127,4 +128,6 @@ test("a DNS failure carries its cause and DNS advice", async () => {
   ]);
   const result = Schema.decodeUnknownSync(StartAppResult)(envelope.result);
   expect(result.checks?.[0]?.cause).toBe("dns");
+  // The check carries the same advice, so a bounded warning list cannot hide it.
+  expect(result.checks?.[0]?.next).toBe(warningRemediation);
 });
