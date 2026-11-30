@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
 import type { AppPlan } from "@lando/sdk/schema";
+import { ProviderId } from "@lando/sdk/schema";
 import type { ServiceRuntimeInfo } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
+import { appLockTarget, withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
 import { startApp } from "../../src/operations/start.ts";
 import { previewAppStorageReset, resetAppStorage } from "../../src/operations/storage-reset-app.ts";
 import * as BuildOrchestrator from "../../src/services/build-orchestrator.ts";
@@ -286,3 +289,67 @@ test("a preview that cannot establish a volume's presence refuses instead of tre
 
   expect(error).toMatchObject({ _tag: "ProviderUnavailableError", operation: "locateVolume" });
 });
+
+test.each([false, true])(
+  "a preview prepares a stopped runtime like the start it previews (preparation fails=%s)",
+  async (fails) => {
+    const provider = resetProvider();
+    let ready = false;
+    let preparations = 0;
+    const app = fixture({
+      provider,
+      harness: {
+        locateVolume: (ref, options) =>
+          ready
+            ? provider.locateVolume(ref, options)
+            : Effect.succeed({ coordinationKey: `test:${ref.store}`, nativeName: ref.store }),
+        providerOverrides: {
+          ensureReady: Effect.suspend(() => {
+            preparations += 1;
+            if (fails)
+              return Effect.fail(
+                new ProviderUnavailableError({
+                  providerId: ProviderId.make("lando"),
+                  operation: "ensureReady",
+                  message: "The runtime could not start.",
+                  remediation: "Run `lando setup` to repair the runtime.",
+                }),
+              );
+            ready = true;
+            return Effect.void;
+          }),
+        },
+      },
+    });
+    await app.seed();
+    const before = await app.resources();
+
+    const preview = await Effect.runPromise(
+      Effect.result(previewAppStorageReset(resetDb, app.target).pipe(Effect.provide(app.layer))),
+    );
+    // The lock is free again before any prompt could be shown.
+    await Effect.runPromise(
+      withAppMutationLock(appLockTarget(app.target.plan), Effect.void).pipe(
+        Effect.provide(app.layer),
+        Effect.timeout("2 seconds"),
+      ),
+    );
+
+    expect(preparations).toBe(1);
+    expect(await app.resources()).toEqual(before);
+    expect(byTag(app.events, "pre-service-stop")).toEqual([]);
+    if (fails)
+      expect(preview).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          _tag: "ProviderUnavailableError",
+          remediation: "Run `lando setup` to repair the runtime.",
+        },
+      });
+    else
+      expect(preview).toMatchObject({
+        _tag: "Success",
+        success: { volumes: [{ store: dbStore, previous: { kind: "present" } }] },
+      });
+  },
+);

@@ -4,6 +4,8 @@ import { type AppPlan, type ServiceName, StorageResetRequest, planDataId } from 
 import { RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { type ResolvedAppTarget, resolveDesiredAppTarget } from "../landofile/app-resolution.ts";
+import { prepareProvider } from "../providers/prepared.ts";
+import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
 import { reconcileAppDataIdentity } from "./data-identity-reconcile.ts";
 import { validateRequested } from "./service-selection.ts";
 import type { StorageResetProof } from "./storage-reset.ts";
@@ -49,9 +51,8 @@ const volumeReceipt = Effect.fnUntraced(function* (
       return yield* new ProviderUnavailableError({
         providerId: provider.id,
         operation: "locateVolume",
-        message: `Lando could not read volume ${store.name} from the container engine, so it cannot show what the reset would delete. Nothing was deleted.`,
-        remediation:
-          "Make sure the container runtime is running (`lando start` starts it), then run the reset again.",
+        message: `Lando prepared the app's runtime but could not read volume ${store.name} from its container engine, so it cannot show what the reset would delete. Nothing was deleted.`,
+        remediation: "Run `lando doctor` to check the container runtime, then run the reset again.",
       });
     default:
       return located satisfies never;
@@ -61,6 +62,8 @@ const volumeReceipt = Effect.fnUntraced(function* (
 /**
  * Uses the same selection and read-only data-name reconciliation as locked admission, plus a
  * metadata-only receipt of each reset volume's presence and generation, which never starts a helper.
+ * Like the start it previews, it first prepares the app's runtime; that touches no app resource,
+ * and the app lock it holds meanwhile is released before the caller prompts.
  */
 export const previewSelectedStorageReset = Effect.fn("StorageReset.preview")(function* (
   request: { readonly services: ReadonlyArray<ServiceName>; readonly scope: StorageResetScope },
@@ -69,8 +72,13 @@ export const previewSelectedStorageReset = Effect.fn("StorageReset.preview")(fun
   const reconciled = yield* reconcileAppDataIdentity(target ?? (yield* resolveDesiredAppTarget));
   const plan = reconciled.plan;
   const { relaunchPlan: _, ...selection } = yield* select(plan, request.services, request.scope);
-  const provider = yield* (yield* RuntimeProviderRegistry).select(plan);
-  const volumes = yield* Effect.forEach(selection.reset, ({ store }) => volumeReceipt(plan, provider, store));
+  const volumes = yield* withAppMutationLock(
+    appLockTarget(plan),
+    Effect.gen(function* () {
+      const provider = yield* prepareProvider(yield* (yield* RuntimeProviderRegistry).select(plan));
+      return yield* Effect.forEach(selection.reset, ({ store }) => volumeReceipt(plan, provider, store));
+    }),
+  );
   return { app: plan.name, target: reconciled, ...selection, volumes };
 });
 
