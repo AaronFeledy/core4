@@ -1,9 +1,16 @@
 /**
- * Pure classifier and remediation copy for Traefik file-provider watcher failures.
+ * Pure classifier and diagnostic copy for Traefik file-provider watcher failures.
  * Operates only on already-captured log text; no IO, Effect, or platform reads.
  */
 
 export type WatcherFailureClass = "inotify-limit" | "disk" | "permission" | "other";
+
+export const WATCHER_FAILURE_SUMMARIES = {
+  "inotify-limit": "the inotify limit was reached",
+  disk: "the filesystem reported an error",
+  permission: "access was denied",
+  other: "the file watcher failed",
+} as const satisfies Readonly<Record<WatcherFailureClass, string>>;
 
 export const WATCHER_FAILURE_CLASSES = [
   "inotify-limit",
@@ -79,7 +86,7 @@ export const classifyWatcherFailure = (
 ): { readonly failureClass: WatcherFailureClass; readonly detail: string } | undefined => {
   if (logText.length === 0) return undefined;
 
-  const lines = logText.split("\n");
+  const lines = Bun.stripANSI(logText).split("\n");
   let start = 0;
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
