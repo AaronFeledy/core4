@@ -397,8 +397,13 @@ describe("selected app stop", () => {
     const selected = runSelectedStop(plannedApp, { services: [redis.name] });
     try {
       await Effect.runPromise(selected.stop());
-      expect(byTag(selected.harness.events, "message.warn").map((event) => event.body)).toEqual([
-        "web is still running and depends on redis, which was stopped.",
+      expect(byTag(selected.harness.events, "message.warn")).toMatchObject([
+        {
+          code: "LANDO_DEPENDENCY_STOPPED",
+          body: "web is still running and depends on redis, which was stopped.",
+          remediation: "Stop it too, or start the services it depends on.",
+          context: { service: "web", dependencies: "redis" },
+        },
       ]);
     } finally {
       await removeHarness(selected.harness);

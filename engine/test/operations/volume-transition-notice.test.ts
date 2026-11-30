@@ -69,11 +69,15 @@ test.each([
   const warnings = await runNotice(shadowedVendor, desired);
   expect(warnings).toHaveLength(1);
   const body = warnings[0]?.body ?? "";
+  expect(warnings[0]).toMatchObject({
+    code: "LANDO_VOLUME_REPLACED_BY_APP_MOUNT",
+    context: { service: String(web.name), target: vendorShadow.target, store: vendorShadow.store },
+  });
   expect(body).toContain(
     `Lando left ${vendorShadow.store} untouched and did not copy its contents to the host.`,
   );
-  expect(body.includes("Rerun the dependency install or other setup the service needs there.")).toBe(
-    advisesReinstall,
+  expect(warnings[0]?.remediation).toBe(
+    advisesReinstall ? "Rerun the dependency install or other setup the service needs there." : undefined,
   );
   expect(body).not.toContain("lando rebuild");
 });
@@ -147,10 +151,14 @@ for (const path of paths) {
     const { warnings, timeline, appliedReads } = await runTransition(path, previous, withHome(home));
     // Then one warning names the old volume and an exact, parseable reattachment declaration.
     expect(warnings).toHaveLength(1);
-    expect(warnings[0]?.body).toContain(
+    expect(warnings[0]).toMatchObject({
+      code: "LANDO_DATA_VOLUME_NOT_CARRIED",
+      context: { service: String(web.name), target: "/home/node", store: previousHome.store },
+    });
+    expect(warnings[0]?.remediation).toContain(
       'storage: [{ store: "lando-test-web-home-node-old", target: "/home/node" }]',
     );
-    expect(warnings[0]?.body).toContain("services.web");
+    expect(warnings[0]?.remediation).toContain("services.web");
     if (home.state === "persisted") {
       expect(warnings[0]?.body).toContain(home.store);
       expect(warnings[0]?.body).toContain(home.target);

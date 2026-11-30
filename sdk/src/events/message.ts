@@ -32,7 +32,7 @@ export const commandWarningEvent = (
   const context: Readonly<Record<string, string | undefined>> | undefined = warning.context;
   return MessageWarnEvent.make({
     body: warning.message,
-    ...(warning.code === "LANDO_MESSAGE_WARN" ? {} : { code: warning.code }),
+    code: warning.code,
     ...(warning.remediation === undefined ? {} : { remediation: warning.remediation }),
     ...(context === undefined ? {} : { context: Record.filter(context, (value) => value !== undefined) }),
     timestamp,

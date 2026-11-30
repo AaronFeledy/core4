@@ -189,6 +189,8 @@ When the router can't reach a service, or the connection fails, a warning can in
 Lando could not reach http://app.example.test/: the router could not reach app. No TCP listener observed on 3000; observed ports: none. Make app listen on 3000. Make your server listen on 0.0.0.0:3000; your application owns this listener and Lando sets `PORT` to 3000.
 ```
 
+With `--format=json`, only a `lando-error` verdict produces a `LANDO_URL_UNREACHABLE` command warning. Its `context.url` is the URL, `message` explains the failure and any listener finding, and `remediation` carries any available advice.
+
 Lando reads that evidence once per service per scan, only when the failed URL targets the service's expected listener. A missing router route, an app or web-server response, or a ready URL doesn't trigger the read. Secondary listeners don't inherit evidence for a different port. If the socket table can't be read, the warning keeps its original reachability message without guessing. These findings remain warnings, not a new startup gate; structured start results include the evidence in the affected `checks` entries as `listener`. See [Inspect a failed start](./wait-for-your-app.mdx#inspect-a-failed-start) for the listener findings and ownership advice.
 
 ## Turn scanning off
@@ -220,18 +222,25 @@ re-enabling requests you disabled for the whole machine.
       <UseFixture name="redirects-and-idle-listener" />
       <Verify command="lando start --format=json" expect={{ stdout: { regex: "^(?=[\\s\\S]*\"url\":\"https://redirects[.]scan-verdicts[.]lndo[.]site(?::[0-9]+)?/local/\",\"verdict\":\"ready\",\"statusCode\":302)(?=[\\s\\S]*\"url\":\"https://redirects[.]scan-verdicts[.]lndo[.]site(?::[0-9]+)?/external/\",\"verdict\":\"app-error\",\"statusCode\":302)(?=[\\s\\S]*\"verdict\":\"expected\")[\\s\\S]+$" } }} />
     </Step>
+    <Step name="warn-for-unresolvable-route">
+      <Run command="lando app:config:set services.idle.routes '[{hostname: idle.scan-verdicts.invalid}]' --type yaml" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"code\":\\s*\"LANDO_URL_UNREACHABLE\",\\s*\"message\":\\s*\"Lando could not reach (https://idle[.]scan-verdicts[.]invalid(?::[0-9]+)?/): (?:(?!Make )[^\"])+\"(?:,\\s*\"remediation\":\\s*\"[^\"]+\")?,\\s*\"context\":\\s*\\{\\s*\"url\":\\s*\"\\1\"\\s*\\}" } }} />
+    </Step>
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 
-  <Scenario id="redirects-and-idle-plan" render={false} reason="The test provider verifies the cached listener intent and retained route without simulating HTTP responses">
+  <Scenario id="redirects-and-idle-plan" render={false} reason="The test provider verifies the cached listener intent, the retained route, and the coded warning for a URL that reports no response">
     <Step name="plan-idle-route">
       <UseFixture name="redirects-and-idle-listener" />
       <Run command="lando app:cache:refresh --format=json" />
       <Run command="lando start --format=json" />
       <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"owner\":\\s*\"application\"[^}]*\"keepAlive\":\\s*true" } }} />
+    </Step>
+    <Step name="unanswered-url-warning">
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"code\":\\s*\"LANDO_URL_UNREACHABLE\",\\s*\"message\":\\s*\"Lando could not reach (https://idle[.]scan-verdicts[.]lndo[.]site(?::[0-9]+)?/): [^\"]+\",\\s*\"context\":\\s*\\{\\s*\"url\":\\s*\"\\1\"\\s*\\}" } }} />
     </Step>
   </Scenario>
 

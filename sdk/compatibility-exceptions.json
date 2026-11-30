@@ -1,5 +1,16 @@
 [
   {
+    "fingerprint": "sha256:c9dc3d1ed6fc7ea2a539dc27a87522d00c3ae284d9354ed7334d68003b91856f",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:CommandWarningCode",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "The catalog adds 25 warning codes for previously uncoded Lando diagnostics. Existing codes, including the third-party fallback, remain valid; the event and command envelope still accept arbitrary publisher codes."
+  },
+  {
     "fingerprint": "sha256:30746961593d48f95a9fad7efe9e9cd630f99e4621cd2cf421d9bd47d60c789b",
     "changeKind": "property-added",
     "locations": [
@@ -3806,7 +3817,7 @@
     "justification": "MessageWarnEvent gains optional code, remediation, and string-valued context, all additive. No event tag, required field, or previous event shape changes, so existing publishers and consumers keep working; the renderer's event view widens by the same optional fields."
   },
   {
-    "fingerprint": "sha256:2260e07460265db1dca47405b45d7ecb8e2877c718af597b70ccb23dbf87532b",
+    "fingerprint": "sha256:53c44fdfea6ff8409935f3e39494b319941a470536be848df9995b90f51192a0",
     "changeKind": "unsupported-construct",
     "locations": [
       {
@@ -4039,7 +4050,7 @@
     "justification": "Unreleased. `app:config:lint` registers the `service.phpunit-env` rule, so `ConfigLintRuleId` gains one arm and every command result that embeds a validation issue's rule widens with it. Previously published rules and findings remain valid; consumers that switch on known rules can ignore the new one."
   },
   {
-    "fingerprint": "sha256:0c92ff16a32c8ae95d7b9b45e8556b73c2fd3198d2fa8439c75165309b5d4eda",
+    "fingerprint": "sha256:2a3d2df6d1e9a80a299e7e18758ee1480b15ab8d973f13a96857e68ea04d5299",
     "changeKind": "unsupported-construct",
     "locations": [
       {

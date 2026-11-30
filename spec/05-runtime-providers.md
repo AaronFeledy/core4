@@ -209,6 +209,8 @@ Providers that observe do so on the exact owned container after a successful or 
 
 There is no public graceful or forced boolean. Exit `137` alone does not prove a forced stop or an OOM kill, and exit `0` does not prove the application finished its own cleanup. Human output repeats the facts inline beside each service and raises a warning only for an explicit `oomKilled: true` or an inspection failure; machine output carries the schema-encoded observations.
 
+`LANDO_SERVICE_OOM_KILLED` and `LANDO_SHUTDOWN_STATE_UNKNOWN` identify the app, provider, service, and exact container when known. Inspection failures retain the diagnostic tag and remediation.
+
 Accelerated destroy MUST retain observations returned by `quiesceForFileSync` through synchronization flush, session and target disposal, and final provider cleanup into `DestroyAppResult`. This does not change the existing action order or failure channels. A later `container-absent` placeholder MUST NOT obscure earlier facts for the same app, provider, and service when its exact container id matches or is unavailable; observations for distinct exact container ids or different app/provider identities remain separate. Providers without observation support return an empty receipt rather than inventing facts.
 
 ### 5.4 Capabilities

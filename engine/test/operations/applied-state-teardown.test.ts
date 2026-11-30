@@ -1383,13 +1383,20 @@ describe("Landofile events on applied-state teardown", () => {
       Layer.succeed(ToolingEngine, recordingEngine(executed)),
       testEnvironmentResolverLayerFor(makeRedactionService()),
     );
+  type Notice =
+    | readonly ["message.info", string]
+    | readonly ["message.warn", string, string | undefined, Readonly<Record<string, string>> | undefined];
+
   /** Landofile-event notices only; the harness has no proxy, which destroy warns about separately. */
-  const notices = (published: ReadonlyArray<LandoEvent>) =>
-    published.flatMap((event) =>
-      (event._tag === "message.info" || event._tag === "message.warn") &&
-      event.body.startsWith("Skipping Landofile events")
-        ? [[event._tag, event.body] as const]
-        : [],
+  const notices = (published: ReadonlyArray<LandoEvent>): ReadonlyArray<Notice> =>
+    published.flatMap(
+      (event): ReadonlyArray<Notice> =>
+        (event._tag === "message.info" || event._tag === "message.warn") &&
+        event.body.startsWith("Skipping Landofile events")
+          ? event._tag === "message.warn"
+            ? [[event._tag, event.body, event.code, event.context]]
+            : [[event._tag, event.body]]
+          : [],
     );
   const teardown = (
     operation: "stop" | "destroy",
@@ -1534,8 +1541,10 @@ describe("Landofile events on applied-state teardown", () => {
           },
         });
         expect(
-          harness.published.filter((notice) => notice._tag === "message.warn" && notice.body.includes(event)),
-        ).toHaveLength(1);
+          harness.published.filter(
+            (notice) => notice._tag === "message.warn" && notice.code === "LANDO_EVENT_STEP_FAILED",
+          ),
+        ).toMatchObject([{ context: { event, error: "LandofileEventStepFailedError" } }]);
       });
     },
   );
@@ -1562,7 +1571,12 @@ describe("Landofile events on applied-state teardown", () => {
         expect(executed).toEqual([]);
         const reason = `the Landofile in ${root} could not be loaded. The current Landofile is invalid`;
         expect(notices(harness.published)).toEqual([
-          ["message.warn", `Skipping Landofile events for applied-teardown: ${reason}.`],
+          [
+            "message.warn",
+            `Skipping Landofile events for applied-teardown: ${reason}.`,
+            "LANDO_EVENTS_SKIPPED",
+            { app: String(appliedPlan.id), reason },
+          ],
         ]);
         expect(result.landofileEvents).toEqual({ status: "skipped", reason });
         expect(harness.destroyCalls).toEqual([appliedPlan]);

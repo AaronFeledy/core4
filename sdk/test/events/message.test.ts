@@ -12,7 +12,7 @@ const decode = (fields: Record<string, unknown>) =>
   );
 
 describe("message.warn", () => {
-  test("a Lando warning publishes its notice fields and leaves the uncoded fallback off the wire", () => {
+  test("a Lando warning publishes its code, message, remediation, and context", () => {
     const when = DateTime.makeUnsafe(timestamp);
     const event = commandWarningEvent(
       {
@@ -29,15 +29,6 @@ describe("message.warn", () => {
       code: "LANDO_SERVICE_NOT_RESUMED",
       remediation: "Start it.",
       context: { service: "db" },
-      timestamp,
-    });
-    expect(
-      Schema.encodeSync(LandoEvent)(
-        commandWarningEvent({ code: "LANDO_MESSAGE_WARN", message: "Notice." }, when),
-      ),
-    ).toEqual({
-      _tag: "message.warn",
-      body: "Notice.",
       timestamp,
     });
   });

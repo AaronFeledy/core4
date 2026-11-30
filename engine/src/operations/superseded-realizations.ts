@@ -1,6 +1,6 @@
 import { hasExactVolumeTeardown } from "@lando/container-runtime/provider-assembly";
 import { AppResolveError, FileSyncStartError } from "@lando/sdk/errors";
-import { MessageWarnEvent } from "@lando/sdk/events";
+import { MessageInfoEvent } from "@lando/sdk/events";
 import {
   type AppPlan,
   type OwnedResourcesCleanupResult,
@@ -162,7 +162,7 @@ export const prepareSupersededRealizations = Effect.fn("AppOperation.prepareSupe
                 .filter((store) => store.kind === "data" && store.scope !== "global")
                 .map((store) => store.name);
           yield* events.publish(
-            MessageWarnEvent.make({
+            MessageInfoEvent.make({
               body:
                 execution.narration === "teardown"
                   ? `Retired ${old.name}: ${outcome.kind === "removed" ? "removed its containers and networks" : "no runtime resources remained"}; ${outcome.kind === "removed" && outcome.volumesRemoved.data > 0 ? "removed its named data volumes" : "kept its named data volumes"}${outcome.kind === "removed" && outcome.volumesRemoved.cache > 0 ? " and removed its cache volumes" : ""}.`

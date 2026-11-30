@@ -77,7 +77,12 @@ describe("decideHostChangeConsent", () => {
 
     expect([...result.approved]).toEqual([uidmap.id]);
     expect(result.warnings).toHaveLength(1);
-    expect(result.warnings[0]).toContain("--enable-linger");
+    expect(result.warnings[0]).toMatchObject({
+      code: "LANDO_HOST_CHANGE_SKIPPED",
+      message: "Lando skipped this change: Change linger. The runtime needs linger.",
+      context: { change: linger.id },
+    });
+    expect(result.warnings[0]?.remediation).toContain("--enable-linger");
   });
 
   test("the opt-in flag approves its separate change without asking", async () => {
@@ -184,7 +189,12 @@ describe("decideHostChangeConsent", () => {
     );
 
     expect(result.approved.size).toBe(0);
-    expect(result.warnings[0]).toContain("Lando skipped this change: Change tuning.");
+    expect(result.warnings[0]).toMatchObject({
+      code: "LANDO_HOST_CHANGE_SKIPPED",
+      message: "Lando skipped this change: Change tuning. The runtime needs tuning.",
+      context: { change: tuning.id },
+    });
+    expect(result.warnings[0]?.remediation).toContain("To apply it, rerun `lando setup` in a terminal");
   });
 
   test("quotes summaries verbatim and never offers input that cannot be typed as a command", async () => {
@@ -214,11 +224,11 @@ describe("decideHostChangeConsent", () => {
       }),
     );
 
-    expect(result.warnings[0]).toContain(
+    expect(result.warnings[0]?.message).toContain(
       "Lando skipped this change: Trust Lando's local CA in the system store.",
     );
-    expect(result.warnings[0]).toContain(`\`${trust.manual}\``);
-    expect(result.warnings[0]).not.toContain("never its private key");
+    expect(result.warnings[0]?.remediation).toContain(`\`${trust.manual}\``);
+    expect(JSON.stringify(result.warnings[0])).not.toContain("never its private key");
   });
 
   test("doctor asks and explains in its own words, never pointing at setup's flags or preview", async () => {

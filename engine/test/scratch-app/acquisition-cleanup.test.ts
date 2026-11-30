@@ -94,7 +94,12 @@ test("scope-close event failure warns with the scratch id after successful remov
     async ({ layer, entries, events, root }) => {
       const handle = await Effect.runPromise(acquire().pipe(Effect.scoped, Effect.provide(layer)));
       expect(events.filter((event) => event._tag === "message.warn")).toContainEqual(
-        expect.objectContaining({ body: expect.stringContaining(`lando scratch:destroy ${handle.id}`) }),
+        expect.objectContaining({
+          code: "LANDO_SCRATCH_CLEANUP_FAILED",
+          context: { scratch: handle.id },
+          body: `Automatic cleanup for scratch app ${handle.id} reported a failure.`,
+          remediation: expect.stringContaining(`lando scratch:destroy ${handle.id}`),
+        }),
       );
       expect(entries.has(handle.id)).toBe(false);
       expect(existsSync(join(root, "scratch", handle.id))).toBe(false);

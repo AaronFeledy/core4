@@ -774,9 +774,11 @@ set/unset use the same rule. `telemetry off` applies it to `telemetry.enabled`.
 A problem in another layer does not block the write. Once the candidate file
 is valid, the successful envelope carries a warning
 with code `LANDO_CONFIG_OTHER_SOURCE_INVALID`, whose `message` and
-`remediation` name the source and the fix. Unknown-key typos surface once per
-command as warning code `LANDO_MESSAGE_WARN` from every command, `lando
-config` and `lando doctor` included. Text mode prints warnings once.
+`remediation` name the source and the fix. Commands that load resolved config
+without rejecting unknown keys, such as `lando config`, report each unknown key
+once as `LANDO_CONFIG_UNKNOWN_KEY`. Read the key from `context.path` and its
+source from `context.file` or, for a non-file source, `context.layer`.
+`remediation` holds the closest match when there is one.
 
 The generated command reference lists every built-in and bundled plugin command
 and documents the universal `--format json` flag once in its machine-readable

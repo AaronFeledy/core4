@@ -1,10 +1,10 @@
 import type { ProxyApplyError, ProxyError } from "@lando/sdk/errors";
-import { MessageWarnEvent } from "@lando/sdk/events";
 import type { AppRouteOwner, RoutePlan } from "@lando/sdk/schema";
-import { EventService, RouterService } from "@lando/sdk/services";
+import { type EventService, RouterService } from "@lando/sdk/services";
 import type { TaskTreeController } from "@lando/sdk/task-progress";
-import { DateTime, Effect, Option, Result } from "effect";
+import { Effect, Option, Result } from "effect";
 
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { unavailableRouterReason } from "../subsystems/proxy/api.ts";
 
 /** Whether teardown actually withdrew an owner's routes; only `withdrawn` proves cleanup. */
@@ -40,17 +40,16 @@ export const withdrawOwnerRoutes = Effect.fn("Lifecycle.withdrawOwnerRoutes")(fu
     failure === undefined
       ? "No router service is available in this runtime."
       : `${failure.message} ${failure.remediation}`;
-  const events = yield* EventService;
-  yield* events
-    .publish(
-      MessageWarnEvent.make({
-        body: `Routes for ${owner.id} were not withdrawn because ${
-          installedFailed ? "an installed router could not remove them" : "no router is available"
-        }. ${reason}`,
-        timestamp: DateTime.nowUnsafe(),
-      }),
-    )
-    .pipe(Effect.ignore);
+  yield* publishCommandWarnings([
+    {
+      code: "LANDO_ROUTES_NOT_WITHDRAWN",
+      message: `Routes for ${owner.id} were not withdrawn because ${
+        installedFailed ? "an installed router could not remove them" : "no router is available"
+      }. ${failure === undefined ? "No router service is available in this runtime." : failure.message}`,
+      ...(failure === undefined ? {} : { remediation: failure.remediation }),
+      context: { owner: String(owner.id), cause: installedFailed ? "router-failed" : "no-router" },
+    },
+  ]);
   return { kind: "skipped", reason };
 });
 
@@ -83,17 +82,14 @@ export const republishRetainedRoutes = Effect.fn("Lifecycle.republishRetainedRou
     yield* maybeRouter.value.applyRoutes(routes, owner);
     return;
   }
-  const reason =
-    unavailable === undefined
-      ? "No router service is available in this runtime."
-      : `${unavailable.message} ${unavailable.remediation}`;
-  const events = yield* EventService;
-  yield* events
-    .publish(
-      MessageWarnEvent.make({
-        body: `Routes for ${owner.id} were not updated after stopping ${stopped.join(", ")} because no router is available. ${reason}`,
-        timestamp: DateTime.nowUnsafe(),
-      }),
-    )
-    .pipe(Effect.ignore);
+  yield* publishCommandWarnings([
+    {
+      code: "LANDO_ROUTES_NOT_REPUBLISHED",
+      message: `Routes for ${owner.id} were not updated after stopping ${stopped.join(", ")} because no router is available. ${
+        unavailable === undefined ? "No router service is available in this runtime." : unavailable.message
+      }`,
+      ...(unavailable === undefined ? {} : { remediation: unavailable.remediation }),
+      context: { owner: String(owner.id), stopped: stopped.join(",") },
+    },
+  ]);
 });

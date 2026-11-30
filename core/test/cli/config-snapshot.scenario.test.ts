@@ -219,10 +219,15 @@ test.each(["text", "json"] as const)(
         if (format === "text") expect(result.stderr.match(/defaultProvidreId/g)).toHaveLength(1);
         else
           expect(JSON.parse(result.stdout).warnings).toEqual([
-            expect.objectContaining({
-              code: "LANDO_MESSAGE_WARN",
-              message: expect.stringContaining("defaultProvidreId"),
-            }),
+            {
+              code: "LANDO_CONFIG_UNKNOWN_KEY",
+              message: 'Unknown config.yml key "defaultProvidreId".',
+              remediation: 'Did you mean "defaultProviderId"?',
+              context: {
+                path: "defaultProvidreId",
+                file: join(temp.root, "config.yml"),
+              },
+            },
           ]);
       }
     } finally {

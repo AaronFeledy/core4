@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { ProcessResult } from "@lando/sdk/services";
+import type { LandoEvent, ProcessResult } from "@lando/sdk/services";
 import { makeTestCertificateAuthority } from "@lando/sdk/test";
 import { Effect, Exit, Stream } from "effect";
 import { makeTraefikRouterService } from "../src/proxy.ts";
@@ -30,9 +30,11 @@ const foreignUnits = (owner: string | undefined): Record<string, string> => ({
 const harness = (
   hostFiles: Readonly<Record<string, string>> = {},
   unprivilegedStart: ProcessResult = ok(),
+  failedProbe?: "http" | "https",
 ) => {
   const elevations: string[] = [];
   const starts: string[] = [];
+  const events: LandoEvent[] = [];
   const host = new Map(Object.entries(hostFiles));
   const files = new Map<string, string>();
   const elevate = (command: ReadonlyArray<string>) =>
@@ -63,10 +65,12 @@ const harness = (
       http: { bind: { kind: "EACCES", code: "EACCES" }, forward: { kind: "failure" } },
       https: { bind: { kind: "EACCES", code: "EACCES" }, forward: { kind: "failure" } },
     },
-    probeForward: () => Effect.succeed({ kind: "success" }),
+    probeForward: (_host, _port, role) =>
+      Effect.succeed({ kind: role === failedProbe ? "failure" : "success" }),
   };
   const router = makeTraefikRouterService({
     stateStore: makeAckStore([]),
+    events: { publish: (event) => Effect.sync(() => void events.push(event)) },
     probeForward: () => Effect.succeed({ kind: "success" }),
     certificateAuthority: makeTestCertificateAuthority(),
     fileSystem: {
@@ -85,7 +89,7 @@ const harness = (
   const plan = () => Effect.runPromise(router.planHostChanges?.(config) ?? Effect.succeed([]));
   const setup = (options: Parameters<typeof router.setup>[1]) =>
     Effect.runPromiseExit(Effect.scoped(router.setup(config, options)));
-  return { router, elevations, starts, files, host, elevate, plan, setup };
+  return { router, elevations, starts, files, host, elevate, plan, setup, events };
 };
 
 /** Host files as the planned install script would leave them: this data root's helper. */
@@ -126,6 +130,32 @@ describe("planning the router's port helper", () => {
     expect(proposals[0]?.change.summary).toContain("Take over");
   });
 
+  test.each([undefined, "http", "https"] as const)(
+    "reports a takeover only when both probes succeed (failed: %s)",
+    async (failed) => {
+      const { router, elevate, setup, events } = harness(foreignUnits(GONE), ok(), failed);
+      const hostChanges = await Effect.runPromise(approvedRouterHelper(router, config, elevate));
+      expect(Exit.isSuccess(await setup({ intent: "configure", hostChanges }))).toBe(true);
+      const messages = events.filter((event) => event._tag.startsWith("message."));
+      if (failed === undefined) {
+        expect(messages).toMatchObject([{ _tag: "message.info", body: expect.stringContaining(GONE) }]);
+      } else {
+        expect(messages.filter((event) => event._tag === "message.warn")).toMatchObject([
+          {
+            code: "LANDO_ROUTER_HELPER_UNAVAILABLE",
+            context: {
+              httpPort: "8080",
+              httpsPort: "8443",
+              reason: `Forward probe failed: ${failed.toUpperCase()}.`,
+            },
+            remediation: expect.stringContaining("lando setup"),
+          },
+        ]);
+        expect(JSON.stringify(messages)).not.toContain("Took over");
+      }
+    },
+  );
+
   test("never plans replacing another data root's helper", async () => {
     expect(await harness({ ...foreignUnits("/lando/other"), "/lando/other": "dir" }).plan()).toEqual([]);
   });
@@ -165,12 +195,19 @@ describe("its own helper whose sockets are down", () => {
   });
 
   test("app start tries only the grant, keeps the fallback ports, and names doctor --fix", async () => {
-    const { router, elevations, starts, files } = harness(await installedHelper(), refused);
-
-    const exit = await Effect.runPromiseExit(Effect.scoped(router.setup(config, { intent: "ensure" })));
-
-    expect(Exit.isSuccess(exit)).toBe(true);
-    expect(starts).toHaveLength(1);
+    const { setup, elevations, starts, files, events } = harness(await installedHelper(), refused);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const before = events.length;
+      expect(Exit.isSuccess(await setup({ intent: "ensure" }))).toBe(true);
+      expect(events.slice(before).filter((e) => e._tag === "message.warn")).toMatchObject([
+        {
+          code: "LANDO_ROUTER_HELPER_UNAVAILABLE",
+          context: { httpPort: "8080", httpsPort: "8443", reason: expect.stringContaining("code 4") },
+          remediation: expect.stringContaining("doctor --fix"),
+        },
+      ]);
+    }
+    expect(starts).toHaveLength(2);
     expect(elevations).toEqual([]);
     const acquisition = files.get(
       acquisitionStateFile({ platform: "linux", globalAppRoot: "/lando/global" }),
@@ -200,7 +237,7 @@ describe("applying the router's port helper", () => {
   });
 
   test("app start never installs the helper and names lando setup instead", async () => {
-    const { router, elevations, elevate, files } = harness();
+    const { router, elevations, elevate, events, files } = harness();
     const hostChanges = await Effect.runPromise(approvedRouterHelper(router, config, elevate));
 
     const exit = await Effect.runPromiseExit(
@@ -209,8 +246,15 @@ describe("applying the router's port helper", () => {
 
     expect(Exit.isSuccess(exit)).toBe(true);
     expect(elevations).toEqual([]);
+    expect(events.filter((e) => e._tag === "message.warn")).toMatchObject([
+      {
+        code: "LANDO_ROUTER_HELPER_UNAVAILABLE",
+        context: { httpPort: "8080", httpsPort: "8443", reason: "setup-needed" },
+        remediation: expect.stringContaining("lando setup"),
+      },
+    ]);
     expect(files.get(acquisitionStateFile({ platform: "linux", globalAppRoot: "/lando/global" }))).toContain(
-      "only `lando setup` or `lando doctor --fix` installs",
+      "Only `lando setup` or `lando doctor --fix` installs",
     );
   });
 

@@ -54,7 +54,7 @@ const harness = Effect.gen(function* () {
             events.push(event);
           }).pipe(
             Effect.andThen(
-              event._tag === "message.warn"
+              event._tag === "message.info"
                 ? Queue.offer(retries, undefined)
                 : event._tag === "download-progress"
                   ? Queue.offer(progress, undefined)
@@ -81,7 +81,9 @@ for (const stall of ["headers", "body"] as const) {
         yield* Queue.take(h.opened);
         if (stall === "body") yield* Queue.take(h.progress);
         yield* TestClock.adjust(stall === "headers" ? "119 seconds" : "59 seconds");
-        expect(h.events.filter((event) => event._tag === "message.warn")).toEqual([]);
+        expect(
+          h.events.filter((event) => event._tag === "message.warn" || event._tag === "message.info"),
+        ).toEqual([]);
         yield* TestClock.adjust("1 second");
         yield* Queue.take(h.retries);
         expect(h.released()).toBe(1);
@@ -89,6 +91,8 @@ for (const stall of ["headers", "body"] as const) {
         const result = yield* Fiber.join(fiber);
         expect(result.sizeBytes).toBe(payload.length);
         expect(h.calls()).toBe(2);
+        expect(h.events.filter((event) => event._tag === "message.info")).toHaveLength(1);
+        expect(h.events.filter((event) => event._tag === "message.warn")).toEqual([]);
         expect(h.events.filter((event) => event._tag === "post-download")).toMatchObject([
           { outcome: "success", attempts: 2 },
         ]);
@@ -205,7 +209,9 @@ test("a retry inside a task emits redacted task detail instead of a warning", ()
           line: "Retrying [redacted] from https://test.invalid (attempt 2 of 3): the download timed out.",
         },
       ]);
-      expect(h.events.filter((event) => event._tag === "message.warn")).toEqual([]);
+      expect(
+        h.events.filter((event) => event._tag === "message.warn" || event._tag === "message.info"),
+      ).toEqual([]);
       yield* Fiber.interrupt(fiber);
       expect(yield* CurrentTaskDetail).toBeUndefined();
     }).pipe(Effect.provide(TestClock.layer())),

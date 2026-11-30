@@ -23,7 +23,7 @@ import {
 } from "../config-write/key-schema.ts";
 import { runEditVerb, runSetVerb, runUnsetVerb } from "../config-write/verbs";
 import type { ValueType } from "../config-write/write-core";
-import { UNCODED_WARNING_CODE, publishCommandWarnings } from "../services/command-warnings.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { GlobalConfigSources } from "../services/config.ts";
 import { shellArg } from "../services/shell-quote.ts";
 
@@ -398,9 +398,7 @@ export const config = Effect.fn("AppOperation.config")(function* (
     const stack = yield* configSourceStack(options.configPath);
     const decoded = yield* decodeConfigStack(stack, "warn");
     if (Result.isFailure(decoded)) return yield* Effect.fail(decoded.failure);
-    yield* publishCommandWarnings(
-      decoded.success.warnings.map((message) => ({ code: UNCODED_WARNING_CODE, message })),
-    );
+    yield* publishCommandWarnings(decoded.success.warnings);
     const origin = mergeGlobalConfigSources(stack).originAt(["telemetry", "enabled"]).layer.layer;
     const source = origin === "env" ? "env" : origin === "default" ? "default" : "config";
     return {
@@ -447,9 +445,7 @@ export const config = Effect.fn("AppOperation.config")(function* (
   const stack = yield* configSourceStack(options.configPath);
   const decoded = yield* decodeConfigStack(stack, "warn");
   if (Result.isFailure(decoded)) return yield* Effect.fail(decoded.failure);
-  yield* publishCommandWarnings(
-    decoded.success.warnings.map((message) => ({ code: UNCODED_WARNING_CODE, message })),
-  );
+  yield* publishCommandWarnings(decoded.success.warnings);
   const merged = yield* Schema.encodeEffect(GlobalConfigView)(decoded.success.config).pipe(
     mapFailures(
       (cause) =>
