@@ -1,6 +1,6 @@
 # Lando v4: Architecture, Lifecycle, and Events
 
-> **Part 3 of 21** · [Index](./README.md)
+> **Part 3 of 22** · [Index](./README.md)
 > **Read next:** [04 Pluggability](./04-pluggability.md)
 
 This part defines the runtime structure, bootstrap levels, core services, lifecycle taxonomy, event bus, and imperative shells.

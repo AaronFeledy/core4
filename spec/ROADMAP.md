@@ -68,7 +68,7 @@ Built and not listed below: the Effect runtime and SDK contracts; the service-ty
 | Hoster init sources | §8.8.13 | Not started | Git, tarball, npm, and registry recipe init are built. |
 | Local-snapshot translation and `remote-metadata` cache | §7.4.2, §12.1 | Not started | The `ConfigTranslator` framework is built. |
 | Pantheon, Acquia, and Upsun connectors; hoster recipes | §10.12, §8.8 | Not started | |
-| `TunnelService` and `lando share` | §10.2.2 | Partial | Share, list, stop, and the tunnel registry are wired; no bundled `TunnelService`. |
+| `TunnelService` and `lando share` | §10.2.2, §24.6 | Partial | Share, list, stop, and the tunnel registry are wired; no bundled `TunnelService`; `TunnelVisibility` (`private`/`public`), sensitive-target `--allow-public` guard, and optional `@lando/tunnel-tailscale` plugin are not started. |
 
 ### Renderer and CLI
 
@@ -80,7 +80,7 @@ Built and not listed below: the Effect runtime and SDK contracts; the service-ty
 | Interactive `app:logs --follow` viewer | §8.9.8 | Not started | Line-mode follow works; `--no-viewer` is a no-op. |
 | `meta:events:follow` | §8.2 | Contract only | Registered deferred command returning `NotImplementedError`. |
 | Task-tree `--tail`, `--expand`, and `--collapse` flags | §8.9 | Not started | Flags fail with remediation; Enter/Esc expand and collapse keybindings are built. |
-| MCP streamable HTTP transport | §10.14 | Not started | Stdio only; needs a §10.14 transport contract first. |
+| MCP streamable HTTP transport | §10.14, §24.5 | Not started | Stdio only; host loopback `--transport http` and per-app sandbox-bridged Unix-socket MCP are specified in §10.14 and §24.5. |
 | `registry:<id>` includes | §7.7.1 | Not started | Local, `user:`, git, and `npm:` includes are built. |
 | `meta:plugin:add` from Git, `file:`, or tarball | §9.6 | Not started | npm sources are built. |
 | Live MCP tooling catalog replacement | §8.5.1, §10.14 | Partial | Tooling descriptors are captured at session start. Reading `lando://diagnostics` refreshes the session app's tooling tools and unavailable-command records, including removal (§10.14); freshness checks on `tools/list` and before a tooling call are not built, so a client that does not read the resource still reconnects. Mid-session plugin tool additions and same-id variants are built (§10.14); atomic whole-catalog replacement remains open. |
@@ -108,5 +108,18 @@ Built and not listed below: the Effect runtime and SDK contracts; the service-ty
 | Multi-provider apps | §5.9 | Not started | One provider per app. |
 | §14.2 extension constraints: OS-keychain store, persistent agent, explicit `global:` dependencies, service-type `topLevelAlias` | §14.2 | Not started | Each has its trigger condition in §14.2. |
 | Install surfaces beyond GitHub Releases and `get.lando.dev` | §17.7 | Not started | Outside the current install contract; adding one extends §17.7 and §17.8. |
+
+### Agent-based development
+
+| Capability | Spec | Status | Notes |
+| --- | --- | --- | --- |
+| Service profiles (`services.<name>.profiles`, `--profile`, `LANDO_PROFILES`) | §6.2.4, §24.2 | Not started | On-demand profile-gated services and dependency-closure validation. |
+| `AgentProvider` plugin abstraction, `agent:` config, and `app:agent:*` sandbox lifecycle | §4.2, §9.5, §24.3 | Not started | Vendor-neutral contract; individual coding-agent providers (OpenCode, T3, Claude, Codex, etc.) ship as plugins. |
+| Sandboxed `EgressProxy`, `internalNetwork` capability, and host-side `SecretStore` header injection | §5.4, §7.9, §24.4 | Not started | Core-owned detached per-app egress worker with §7.9 host approval. |
+| Multi-store app checkpoints (`app:checkpoint:*`) | §10.11.3, §24.7 | Not started | Composes existing `DataMover` snapshots (§10.11). |
+| Parallel git worktree environments (`app:worktree:*`) | §24.8 | Not started | Automates isolated `.lando.local.yml`, data seeding, listing, and teardown over git worktrees. |
+| Pre-trusted verification browser (`cdp`/`bidi` internal-only endpoint) | §24.9 | Not started | CA-trusted internal-only CDP/BiDi browser sidecar or global service contract sharing sandbox egress policy. |
+| Agent observability (`app:logs` structured filters, `MailCaptureInspector` + `app:mail:list`/`read`, MCP `app:check`) | §24.10 | Not started | Extends existing logs, app-scoped Mailpit inspection, and app-check surfaces. |
+| One-command team & agent onboarding (`app:agent:setup`, `app:agent:status`) | §24.11 | Not started | Reconciles plugins, managed skills, secrets, §7.9 approvals, and opt-in client MCP snippets. |
 
 Smaller deferred items are noted inline in their spec sections and in GitHub issues. The same rule applies to them: deferred means not built, not out of scope.

@@ -1,6 +1,6 @@
 # Lando v4: Plugin Specification
 
-> **Part 10 of 21** · [Index](./README.md)
+> **Part 10 of 22** · [Index](./README.md)
 > **Read next:** [11 Subsystems](./11-subsystems.md)
 
 A plugin is a Bun-loadable package whose manifest declares its public contribution surface. The pluggable abstractions themselves are cataloged in §4.
@@ -63,7 +63,9 @@ The manifest is an Effect Schema validated before module import.
 | `provides.templates`, `provides.recipes` | Template and recipe directories shipped as data: `{ id, path, summary }` (§23.14). |
 | `provides.templateSteps`, `provides.templateChoices` | Template step kinds and question choice sources (§23.14). |
 | `provides.routerServices` | Router implementations. |
-| `provides.tunnelServices` | Public-sharing implementations (§10.2.2). |
+| `provides.tunnelServices` | Tunnels and app-sharing implementations (`private` and/or `public` visibility, §10.2.2). |
+| `provides.agentProviders` | Coding-agent sandbox providers (§24.3). |
+| `provides.mailCaptureInspectors` | Read-only app-scoped mail-capture inspectors (§24.10). |
 | `provides.remoteSources` | Remote data transports (§10.12). |
 | `provides.datasets` | Syncable data units (§10.12). |
 | `provides.certificateAuthorities` | Certificate-authority implementations. |
@@ -104,7 +106,9 @@ Command ids MUST be canonical and namespaced. Command descriptors carry no `name
 | `commands` | Command registry | Obeys namespace and alias rules (§8.1); a declared `yes` flag follows §8.3.1. |
 | `initSources` | Init command | Supplies prompts, source auth, dynamic choices, and acquisition locators; core acquires and commits (§8.8.13). |
 | `templates`, `recipes`, `templateSteps`, `templateChoices` | Template run (§23) | Templates and recipes are inert data. Step kinds and choice sources are trusted host code and MUST pass the template-step contract suite (§23.14). |
-| `routerServices`, `tunnelServices` | Networking subsystems | Implements routing or sharing contracts. Router entries may declare static `requires.globalServices` independently of their implementation id (§10.2). |
+| `routerServices`, `tunnelServices` | Networking subsystems | Implements routing or sharing contracts (`private`/`public` visibility and identity auth, §10.2.2). Router entries may declare static `requires.globalServices` independently of their implementation id (§10.2). |
+| `agentProviders` | Agent sandbox subsystem | Pure `resolveService` Effect producing provider-neutral sandbox `ServiceConfig`, isolated per-app state storage, and truthful capabilities (§24.3). |
+| `mailCaptureInspectors` | Observability subsystem | Read-only app-scoped captured-mail inspection over `HttpClient` (§24.10). |
 | `remoteSources`, `datasets` | Remote-sync subsystem | Implements the §10.12 contracts; core owns orchestration, `CodeSync`, setup, and tool execution. |
 | `certificateAuthorities` | Certs subsystem | Implements certificate authority contracts. |
 | `loggers`, `renderers`, `rendererPanels` | Output services | Implements logging, rendering, or frozen panel contracts. |
@@ -139,7 +143,9 @@ Contribution invariants:
 - Doctor checks MUST use bounded `DoctorCheckContext`, MUST NOT import container-runtime internals, MUST provide remediation or sufficient explanation, MUST redact secrets, and MUST fail in isolation rather than taking down the doctor run. Automatic fixes run only with explicit `--fix` (§10.9).
 - Interaction services MUST truthfully declare prompt capabilities, preserve answer precedence and secret redaction, fail unsupported prompts with `InteractionUnavailableError`, never block on stdin in non-interactive mode, and pass the §13.1 interaction contract suite. `stdio` is reserved by core.
 - Secret stores MUST declare `id`, `module`, `schemes`, and capabilities; persistence is permitted only in a declared writable backend (§9.5.1). They MUST NOT log or embed values in diagnostics, MUST use the §9.5.1 read/write errors, and MUST pass the §13.1 contract suite. Reference validation MUST precede backend calls.
-- Tunnel services MUST truthfully declare capabilities, accept app-local targets, keep arbitrary host-port forwarding behind an advanced option, route egress through `HttpClient`, provision connectors through `Downloader`, bind foreground processes to `Scope`, persist detached sessions in `StateStore`, use §10.5.1 probing, redact URLs, tokens, codes, and paths, and pass the §13.1 tunnel contract suite. Core ships no default tunnel service.
+- Tunnel services MUST truthfully declare capabilities (including `visibilities` and `identityAuth`), accept app-local targets, honor sensitive-target private defaults, owning-identity restriction, and `--allow-public` refusal, pin the forwarded `Host` header to the target route, keep arbitrary host-port forwarding behind an advanced option, route egress through `HttpClient`, provision connectors through `Downloader`, bind foreground processes to `Scope`, persist detached sessions in `StateStore`, use §10.5.1 probing, redact URLs, tokens, codes, and paths, and pass the §13.1 tunnel contract suite (§10.2.2). Core ships no default tunnel service.
+- Agent providers (`provides.agentProviders`) MUST declare unique `id`, `module`, `summary`, and truthful `AgentProviderCapabilities` (`modes`, `supportsLocalModels`, `supportsMcp`, `supportsBrowser`, `supportsAttach`, optional `requiresEgressHosts`; no `defaultFor` matcher). `resolveService` MUST be a pure Effect (no provider, network, or filesystem IO), MUST emit provider-neutral `ServiceConfig` with isolated per-app state storage rather than shared global credential volumes, MUST declare explicit `webEndpoint.auth` (`"provider-native"` or `"lando-session-token"`) when exposing a web UI, MUST NEVER embed raw secrets in plans or environment, and MUST pass the §13.1 `AgentProvider` contract suite (§24.3, §24.12). Core bundles no default `AgentProvider`.
+- Mail capture inspectors (`provides.mailCaptureInspectors`) MUST be read-only over `HttpClient`, enforce app-scoped filtering (refusing cross-app reads from app-pinned callers when app scoping is unavailable), bound and redact returned payloads while preserving app-local verification links, and require no host shell commands (§24.10).
 
 #### 9.5.1 SecretStore contribution
 
