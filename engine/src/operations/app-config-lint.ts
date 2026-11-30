@@ -16,7 +16,6 @@ import type {
   NotImplementedError,
 } from "@lando/sdk/errors";
 import {
-  type AppPlan,
   CONFIG_LINT_UNAVAILABLE_SKIP_LIMIT,
   type ConfigLintResult,
   type ConfigLintSkip,
@@ -49,32 +48,8 @@ import { lintLandofileSnapshot } from "../services/landofile-live.ts";
 import { lintBunShellScripts } from "./app-config-lint-scripts.ts";
 import { lintEnvFiles, snapshotLintFileSystem } from "./config-lint-env-files.ts";
 import { planHasPhpService, readPhpunitEnv, selectPhpunitEnvLintViolations } from "./phpunit-env-shadow.ts";
+import { projectUserLintFindings } from "./project-user-lint.ts";
 
-/**
- * Reports a project user the plan deliberately did not realize. Lint stays
- * quiet for not-applicable services and for a plain unresolved identity; an
- * opt-out and an unsupported provider are choices or limits the author can act on.
- */
-const projectUserLintFindings = (plan: AppPlan): ConfigLintViolation[] =>
-  Object.values(plan.services).flatMap((service) => {
-    const explanation = service.projectUserExplanation;
-    if (explanation === undefined) return [];
-    if (explanation.state !== "opted-out" && explanation.state !== "provider-unsupported") return [];
-    return [
-      {
-        rule: "service.projectUser",
-        reason: explanation.state,
-        severity: "warning" as const,
-        path: ["services", String(service.name), "projectUser"],
-        message: explanation.detail,
-        scopes: ["effective"],
-        suggestion:
-          explanation.state === "opted-out"
-            ? "Remove projectUser: false to let Lando use the service type's project user."
-            : "Files this service writes stay owned by its container identity on this provider; use a provider that maps one container id to the host user, or set projectUser: false to acknowledge it.",
-      },
-    ];
-  });
 export type AppConfigLintOptions = LintLandofileOptions;
 
 const sourceFile = (source: ValidationIssue["source"]): string | undefined =>
