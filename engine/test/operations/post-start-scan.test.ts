@@ -46,7 +46,6 @@ const scannerReturning = (endpoints: ReadonlyArray<ScanEndpoint>): UrlScannerSha
         options?.urls?.some((url) => url.service === row.service && url.url === row.url),
       ),
     }),
-  detectCollisions: () => Effect.succeed([]),
 });
 const project = (events: ReadonlyArray<LandoEvent>) =>
   events.map((event) => {
