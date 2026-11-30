@@ -249,7 +249,9 @@ export const redactValueWith = (
         }
         try {
           const field = Reflect.get(current, key);
-          const fieldMode = mode === "secret" || isSecretKey(key) ? "secret" : "ordinary";
+          // Re-encoding sees the projected key, not the original.
+          const fieldMode =
+            mode === "secret" || isSecretKey(key) || isSecretKey(outputKey) ? "secret" : "ordinary";
           output[outputKey] = visit(field, childScope, fieldMode);
         } catch {
           output[outputKey] = REDACTED;
