@@ -1,4 +1,7 @@
-import { withIncompleteStartNotice } from "@lando/engine/operations/start-incomplete-notice";
+import {
+  type IncompleteStartCommand,
+  withIncompleteStartNotice,
+} from "@lando/engine/operations/start-incomplete-notice";
 import { previewAppStorageReset, resetAppStorage } from "@lando/engine/operations/storage-reset-app";
 import type { McpCommandSpec } from "@lando/mcp/registry";
 import { RedactionService } from "@lando/redaction/service";
@@ -63,24 +66,27 @@ const runStorageResetCommand = Effect.fn("StorageResetCommand.run")(function* (i
   const { services, scope } = selection;
   const signal = extractSpecAbortSignal(input);
   const options = { services, scope, ...(signal === undefined ? {} : { signal }) };
+  const notice: IncompleteStartCommand = {
+    verb: "storage:reset",
+    services,
+    ...(scope.kind === "targets" ? { flags: scope.targets.flatMap((path) => ["--path", path]) } : {}),
+  };
+  // Like rebuild, confirmation precedes the operation: a declined prompt is not an incomplete reset.
+  if (booleanFlag(flags, "yes"))
+    return yield* withIncompleteStartNotice(
+      Effect.andThen(refreshAppCache(), resetAppStorage(options)),
+      notice,
+    );
+  const preview = yield* previewAppStorageReset(options);
+  const redaction = yield* RedactionService;
+  const redactor = yield* redaction.forProfile("secrets", { sourceEnv: (yield* CliInvocation).env });
+  yield* requireConfirmation({ yes: false, message: storageResetConfirmation(preview, redactor) });
   return yield* withIncompleteStartNotice(
-    Effect.gen(function* () {
-      if (booleanFlag(flags, "yes")) {
-        yield* refreshAppCache();
-        return yield* resetAppStorage(options);
-      }
-      const preview = yield* previewAppStorageReset(options);
-      const redaction = yield* RedactionService;
-      const redactor = yield* redaction.forProfile("secrets", { sourceEnv: (yield* CliInvocation).env });
-      yield* requireConfirmation({ yes: false, message: storageResetConfirmation(preview, redactor) });
-      yield* refreshAppCache({ cwd: preview.target.root });
-      return yield* resetAppStorage(options, undefined, undefined, { reviewed: preview });
-    }),
-    {
-      verb: "storage:reset",
-      services,
-      ...(scope.kind === "targets" ? { flags: scope.targets.flatMap((path) => ["--path", path]) } : {}),
-    },
+    Effect.andThen(
+      refreshAppCache({ cwd: preview.target.root }),
+      resetAppStorage(options, undefined, undefined, { reviewed: preview }),
+    ),
+    notice,
   );
 });
 

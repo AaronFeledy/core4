@@ -89,7 +89,7 @@ test("escapes injected line and terminal controls after redacting a mount", () =
 });
 
 test.each(["text", "json", "yaml"] as const)(
-  "a terminal decline leaves the app untouched and the disclosure on stderr (%s)",
+  "a terminal decline leaves the app untouched, the disclosure on stderr, and no incomplete-operation warning (%s)",
   (format) =>
     Effect.runPromise(
       Effect.scoped(
@@ -110,6 +110,7 @@ test.each(["text", "json", "yaml"] as const)(
             const run = yield* Effect.promise(() => runPrompt(app, interaction, { format, service: "db" }));
             expect(run.stderr).toContain("db: /var/lib/mysql");
             expect(run.stdout).not.toContain("db: /var/lib/mysql");
+            expect(`${run.stdout}${run.stderr}`).not.toContain("did not complete");
             expect(yield* app.provider.appliedPlans).toEqual([]);
           } finally {
             stdin.destroy();
