@@ -225,6 +225,7 @@
     "./services/bun-command-env": "./src/services/bun-command-env.ts",
     "./services/bundled-global-service-loader": "./src/services/bundled-global-service-loader.ts",
     "./services/command-registry": "./src/services/command-registry.ts",
+    "./services/command-warnings": "./src/services/command-warnings.ts",
     "./services/config": "./src/services/config.ts",
     "./services/draft": "./src/services/draft.ts",
     "./services/environment-value-resolver": "./src/services/environment-value-resolver.ts",
