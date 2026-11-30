@@ -17,7 +17,10 @@ import { type OwnedResource, makeResourceOwnershipStore } from "../src/resource-
 import { PlanfulVolumeCoverage } from "../src/teardown-volumes.ts";
 import { volumeCreationLabels } from "../src/volume-creation.ts";
 
-test("a busy shared cache inventory entry does not prevent app resource removal", async () => {
+test.each([
+  { status: 409, reason: "in use" },
+  { status: 500, reason: "shared cache could not be safely removed" },
+])("shared cache DELETE $status does not block app cleanup", async ({ status, reason }) => {
   const root = AbsolutePath.make("/apps/consumer");
   const providerId = ProviderId.make("test");
   const appId = AppId.make("consumer");
@@ -76,10 +79,11 @@ test("a busy shared cache inventory entry does not prevent app resource removal"
             networkPresent = false;
             return { status: 204, body: "" };
           }
+          if (path.startsWith("/containers/json?")) return { status: 200, body: "[]" };
           const name = path.slice("/volumes/".length);
           if (method === "GET")
             return { status: 200, body: JSON.stringify({ Name: name, Labels: volumes.get(name) }) };
-          if (name === "shared") return { status: 409, body: "volume is in use" };
+          if (name === "shared") return { status, body: "volume is in use" };
           volumes.delete(name);
           return { status: 204, body: "" };
         }),
@@ -91,7 +95,7 @@ test("a busy shared cache inventory entry does not prevent app resource removal"
   expect(result).toMatchObject({
     networksRemoved: 1,
     volumesRemoved: { data: 1, cache: 0 },
-    skipped: [{ appId, resource: "shared", reason: "in use" }],
+    skipped: [{ appId, resource: "shared", reason }],
   });
   expect([...volumes.keys()]).toEqual(["shared"]);
   expect(networkPresent).toBe(false);

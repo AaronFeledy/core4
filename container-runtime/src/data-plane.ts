@@ -11,6 +11,7 @@ import {
   type VolumeHolder,
   ephemeralDataHelperLabels,
   isVolumeDeleteConflict,
+  isVolumeInUse,
   leftoverHelperRemediation,
   listVolumeHolders,
   readVolumeHolders,
@@ -1966,14 +1967,14 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
         Effect.tap((response) => ensure2xx(options, "removeVolume", response, ref.store)),
         Effect.asVoid,
       );
-      const isDeleteConflict = (error: ProviderError): error is VolumeOperationError =>
-        error instanceof VolumeOperationError && isVolumeDeleteConflict(error.details);
-      const hasDeleteConflict = (cause: Cause.Cause<ProviderError>) =>
-        cause.reasons.some((reason) => Cause.isFailReason(reason) && isDeleteConflict(reason.error));
+      const isInUseFailure = (error: ProviderError): error is VolumeOperationError =>
+        error instanceof VolumeOperationError && isVolumeInUse(error.details);
+      const hasInUseFailure = (cause: Cause.Cause<ProviderError>) =>
+        cause.reasons.some((reason) => Cause.isFailReason(reason) && isInUseFailure(reason.error));
       const volumeInUseFailure = (cause: Cause.Cause<ProviderError>, holders: ReadonlyArray<VolumeHolder>) =>
         Effect.failCause(
           mapFailureCause(cause, (error) => {
-            if (!isDeleteConflict(error)) return error;
+            if (!isInUseFailure(error)) return error;
             return new VolumeOperationError({
               providerId: options.providerId,
               operation: "removeVolume",
@@ -1985,7 +1986,9 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
                 options.redactor,
               ),
               remediation: volumeInUseRemediation(options.redactor),
-              inUseBy: holders.map(({ name }) => options.redactor.redactString(name)),
+              ...(isVolumeDeleteConflict(error.details)
+                ? { inUseBy: holders.map(({ name }) => options.redactor.redactString(name)) }
+                : {}),
               details: redactDetails(error.details, options.redactor),
               cause: error,
             });
@@ -1996,7 +1999,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
       const remove = deleteVolume.pipe(
         Effect.catchCause(
           Effect.fnUntraced(function* (cause) {
-            if (!hasDeleteConflict(cause)) return yield* Effect.failCause(cause);
+            if (!hasInUseFailure(cause)) return yield* Effect.failCause(cause);
             const holders =
               options.api.request === undefined ? [] : yield* listVolumeHolders(options.api.request, volume);
             const recovered = yield* removeAllStaleVolumeHolders(options.api.request, {
@@ -2009,7 +2012,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
               // Another process can replace the volume while stale holders are reclaimed.
               const retry = deleteVolume.pipe(
                 Effect.catchCause((retryCause) => {
-                  if (!hasDeleteConflict(retryCause)) return Effect.failCause(retryCause);
+                  if (!hasInUseFailure(retryCause)) return Effect.failCause(retryCause);
                   return Effect.gen(function* () {
                     const remaining =
                       options.api.request === undefined
