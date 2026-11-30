@@ -18,10 +18,8 @@ export const DOTENV_BLOCK_NOTICE =
 
 const DOTENV_OWNER = "lando:dotenv";
 
-// Conflict and io remedies belong to the managed-file service: it owns the
-// malformed-fence advice, the compare-and-swap retry, and the newer-ledger
-// upgrade path. Only the reasons where the dotenv destination adds context are
-// re-worded here.
+// Keep the managed-file service's conflict and I/O advice; add context only
+// when the dotenv destination changes the remedy.
 const remediationFor = (error: ManagedFileError, file: string, service: string): string => {
   switch (error.reason) {
     case "path":
@@ -53,16 +51,16 @@ const dotenvError = (error: ManagedFileError, file: string, service: string): Ma
  */
 export const reconcileDotenvFiles = Effect.fn("AppOperation.reconcileDotenvFiles")(function* (plan: AppPlan) {
   const files = dotenvFilesForPlan(plan);
-  if (files.length === 0) return;
+  const [first] = files;
+  if (first === undefined) return;
   const managedFile = yield* Effect.serviceOption(ManagedFileService);
   if (Option.isNone(managedFile)) {
-    const [first] = files;
-    const service = first?.services[0] ?? "this app";
+    const service = first.services[0] ?? "this app";
     return yield* Effect.fail(
       new ManagedFileError({
         reason: "io",
         operation: "apply",
-        ...(first === undefined ? {} : { path: first.file }),
+        path: first.file,
         remediation: `This app declares services.${service}.dotenv, but ManagedFileService is not available in this runtime.`,
       }),
     );
@@ -80,8 +78,6 @@ export const reconcileDotenvFiles = Effect.fn("AppOperation.reconcileDotenvFiles
     onConflict: "overwrite",
     ensureBlock: {
       notice: DOTENV_BLOCK_NOTICE,
-      // The declared seed always travels with the entry; the service decides from
-      // the file it reads whether the bytes exist and can be used.
       ...(file.seed === undefined ? {} : { seed: PortablePath.make(file.seed) }),
     },
   }));
@@ -90,14 +86,9 @@ export const reconcileDotenvFiles = Effect.fn("AppOperation.reconcileDotenvFiles
     "this app";
   const mapDotenvFailure = (error: ManagedFileError): ManagedFileError =>
     dotenvError(error, error.path ?? entries[0]?.path ?? ".env", service(error.path ?? ""));
-  // The ledger is keyed by the process working directory (no base-scoped view on
-  // the SDK surface), so a start from a subdirectory loses only the baseline the
-  // advisory conflict event uses; the file itself is still reconciled.
   const planned = yield* managedFile.value.plan(entries).pipe(mapFailures(mapDotenvFailure));
-  // A ledger write or a file write has already happened by the time apply reports,
-  // so a later failure must not claim the attempt changed nothing. The preview
-  // alone cannot see a write apply makes after a concurrent edit, so apply also
-  // marks on failure and on any committed create or update.
+  // The preview can miss a concurrent edit, and apply can fail after writing
+  // one of several files. Mark mutations from apply as well as from the preview.
   if (
     planned.entries.some(
       (entry) => entry.action === "create" || entry.action === "update" || entry.action === "adopt-detected",

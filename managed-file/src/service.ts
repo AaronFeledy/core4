@@ -622,8 +622,6 @@ const decideEnsuredBlock = (
       Effect.fnUntraced(function* (body: string): Effect.fn.Return<Decision, ManagedFileError> {
         const blockBody = notice === undefined ? body : `${prefix} ${notice}\n${body}`;
         const desiredBlock = composeBlock(prefix, marker, blockBody);
-        // Only a missing target consumes the seed. A block-only file already holds
-        // Lando's block and is spliced like any other file.
         if (disk === null) {
           const seed = yield* readSeed(backend, base, ensureBlock.seed, operation);
           if (seed !== undefined && containsBlockFence(prefix, marker, seed)) {
@@ -663,10 +661,13 @@ const decideEnsuredBlock = (
           };
         if (normalizeBlockText(span.text) === normalizeBlockText(desiredBlock))
           return { action: "skip-unchanged", relPath, abs };
-        const write = spliceBlock(disk, span, desiredBlock);
-        return write === disk
-          ? { action: "skip-unchanged", relPath, abs }
-          : { action: "update", relPath, abs, write, ensure: { observed: disk } };
+        return {
+          action: "update",
+          relPath,
+          abs,
+          write: spliceBlock(disk, span, desiredBlock),
+          ensure: { observed: disk },
+        };
       }),
     ),
   );
@@ -682,7 +683,6 @@ const readSeed = (
     ? Effect.succeed(undefined)
     : backend.resolveTarget(base, seed, operation).pipe(
         Effect.flatMap((seedAbs) => backend.readRawMaybe(seedAbs, operation)),
-        // A missing seed is absent; every other read failure is real and fails the write.
         Effect.map((content) => (content === null || content === "" ? undefined : content)),
       );
 
@@ -978,8 +978,6 @@ export const makeManagedFileService = (
             const settled = yield* settleEnsuredWrite(preparedEntry, entries, pendingDisk);
             if (settled !== undefined) {
               decision = settled;
-              if (settled.ledgerNext) entries = upsertEntry(entries, settled.ledgerNext, scope.defaultBase);
-              if (settled.backup) yield* publishLifecycle("managed-file-conflict-detected", mf, settled);
               if (settled.write === undefined) {
                 record(mf, settled);
                 yield* publishLifecycle("managed-file-skipped", mf, settled);

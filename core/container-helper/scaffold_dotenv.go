@@ -22,7 +22,7 @@ const (
 // fails, because skipping it would leave .env without the example's APP_KEY=.
 func seedDotenvStub(s *scaffold) error {
 	dotenv := filepath.Join(s.appRoot, ".env")
-	stub, _, err := readScaffoldDotenv(dotenv)
+	stub, _, err := readScaffoldDotenv(dotenv, false)
 	if err != nil {
 		return fmt.Errorf("create-project could not read .env: %w", err)
 	}
@@ -30,11 +30,11 @@ func seedDotenvStub(s *scaffold) error {
 		return nil
 	}
 
-	seed, present, err := readScaffoldDotenvSeed(filepath.Join(s.appRoot, ".env.example"))
+	seed, _, err := readScaffoldDotenv(filepath.Join(s.appRoot, ".env.example"), true)
 	if err != nil {
 		return fmt.Errorf("create-project could not read .env.example: %w", err)
 	}
-	if !present || seed == "" {
+	if seed == "" {
 		return nil
 	}
 	separator := "\n\n"
@@ -44,7 +44,7 @@ func seedDotenvStub(s *scaffold) error {
 	candidate := seed + separator + stub
 
 	// The scaffold lock does not cover edits made by other programs.
-	current, mode, err := readScaffoldDotenv(dotenv)
+	current, mode, err := readScaffoldDotenv(dotenv, false)
 	if err != nil {
 		return fmt.Errorf("create-project could not re-read .env: %w", err)
 	}
@@ -77,45 +77,7 @@ func isDotenvStub(text string) bool {
 	return true
 }
 
-// readScaffoldDotenvSeed reads .env.example for stub seeding. A missing or
-// non-regular file is absent; an unreadable file or invalid UTF-8 fails.
-func readScaffoldDotenvSeed(path string) (text string, present bool, err error) {
-	initial, err := os.Lstat(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, err
-	}
-	if !initial.Mode().IsRegular() {
-		return "", false, nil
-	}
-	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ELOOP) {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, err
-	}
-	defer func() { err = errors.Join(err, file.Close()) }()
-	info, err := file.Stat()
-	if err != nil {
-		return "", false, err
-	}
-	if !info.Mode().IsRegular() || !os.SameFile(initial, info) {
-		return "", false, nil
-	}
-	data, err := io.ReadAll(file)
-	if err != nil {
-		return "", false, err
-	}
-	if !utf8.Valid(data) {
-		return "", false, fmt.Errorf("%s is not valid UTF-8", path)
-	}
-	return string(data), true, nil
-}
-
-func readScaffoldDotenv(path string) (text string, mode fs.FileMode, err error) {
+func readScaffoldDotenv(path string, rejectInvalidUTF8 bool) (text string, mode fs.FileMode, err error) {
 	initial, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", 0, nil
@@ -146,6 +108,9 @@ func readScaffoldDotenv(path string) (text string, mode fs.FileMode, err error) 
 		return "", 0, err
 	}
 	if !utf8.Valid(data) {
+		if rejectInvalidUTF8 {
+			return "", 0, fmt.Errorf("%s is not valid UTF-8", path)
+		}
 		return "", 0, nil
 	}
 	return string(data), info.Mode(), nil

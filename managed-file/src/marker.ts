@@ -230,13 +230,9 @@ export const locateBlockSpan = (prefix: string, marker: string, content: string)
   // A leading byte-order mark is outside the block: it survives a splice, and a
   // block that starts right after it is still the file's only content.
   const byteOrderMark = content.startsWith("\uFEFF") ? 1 : 0;
-  const fenceAt = (index: number, line: string): string => {
-    const text = index === 0 && byteOrderMark === 1 ? line.slice(1) : line;
-    return text.trim();
-  };
-  const lines = lineSpans(content).map((line, index) => ({ ...line, index }));
-  const opens = lines.filter((line) => fenceAt(line.index, line.text) === openLine);
-  const closes = lines.filter((line) => fenceAt(line.index, line.text) === closeLine);
+  const lines = lineSpans(content);
+  const opens = lines.filter((line) => line.text.trim() === openLine);
+  const closes = lines.filter((line) => line.text.trim() === closeLine);
   const absent = { kind: "absent", start: 0, end: 0, text: "" } as const;
   if (opens.length === 0 && closes.length === 0) return absent;
   const [open] = opens;
@@ -248,7 +244,7 @@ export const locateBlockSpan = (prefix: string, marker: string, content: string)
   if (open.start > close.start) {
     return { kind: "malformed", start: close.start, end: open.end, text: "" };
   }
-  const start = open.index === 0 ? open.start + byteOrderMark : open.start;
+  const start = open.start === 0 ? byteOrderMark : open.start;
   return {
     kind: "found",
     start,

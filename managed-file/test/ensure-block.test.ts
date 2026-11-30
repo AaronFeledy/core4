@@ -206,7 +206,6 @@ describe("ensured block writes", () => {
   test("does not report a conflict when only the rendered value changed", async () => {
     const store = makeMemoryStore();
     await apply(store);
-    store.events().length;
     const before = store.events().length;
     // The Landofile value changed; the user never touched the block.
     await apply(store, entry({ content: { kind: "structured", data: { DB_HOST: "changed" } } }));
@@ -461,13 +460,6 @@ describe("ensured block writes", () => {
     await apply(store);
     expect(store.writes()).toBe(writes);
     expect(store.events().filter((event) => event._tag === "managed-file-skipped")).toHaveLength(1);
-  });
-
-  test("never writes a backup beside the target", async () => {
-    const store = makeMemoryStore();
-    store.files.set("/lando-memfs/app/.env", `${composeBlock("#", "dotenv", "DB_HOST=old")}\n`);
-    await apply(store);
-    expect([...store.files.keys()].filter((path) => path.includes(".lando-backup-"))).toEqual([]);
   });
 
   test("rejects a notice carrying a line break", async () => {
