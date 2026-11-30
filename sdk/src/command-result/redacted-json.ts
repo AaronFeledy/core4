@@ -10,42 +10,44 @@ const maskedToken = JSON.stringify(REDACTED);
 
 const REDACTION_PASSES = 4;
 
-type RedactionPass = {
-  readonly text: string;
-  readonly stable: boolean;
-};
-
-const redactOnce = (decoded: string, redactor: Pick<Redactor, "redactString">): RedactionPass => {
-  try {
-    const redacted = redactor.redactString(decoded);
-    const encoded = JSON.stringify(redacted);
-    const encodedRedacted = redactor.redactString(encoded);
-    if (encodedRedacted === encoded) return { text: redacted, stable: redacted === decoded };
-    const checked: unknown = JSON.parse(encodedRedacted);
-    return { text: typeof checked === "string" ? checked : REDACTED, stable: false };
-  } catch {
-    return { text: REDACTED, stable: false };
-  }
-};
-
-// Redacting a JSON token can expose a new secret when the token is decoded.
-const redactStableString = (text: string, redactor: Pick<Redactor, "redactString">): string => {
+/** Check both the decoded string and its JSON token. A bounded redactor signals exhaustion with undefined. */
+export function redactStableString(text: string, redact: (text: string) => string): string;
+export function redactStableString(
+  text: string,
+  redact: (text: string) => string | undefined,
+): string | undefined;
+export function redactStableString(
+  text: string,
+  redact: (text: string) => string | undefined,
+): string | undefined {
   let current = text;
-  for (let pass = 0; pass < REDACTION_PASSES; pass += 1) {
-    const result = redactOnce(current, redactor);
-    if (result.stable) return result.text;
-    // A token-only change that decodes back to the same string must not ship.
-    if (result.text === current) return REDACTED;
-    current = result.text;
+  try {
+    for (let pass = 0; pass < REDACTION_PASSES; pass++) {
+      const redacted = redact(current);
+      if (redacted === undefined) return undefined;
+      const token = JSON.stringify(redacted);
+      const safeToken = redact(token);
+      if (safeToken === undefined) return undefined;
+      if (token === safeToken) {
+        if (redacted === current) return current;
+        current = redacted;
+      } else {
+        const decoded: unknown = JSON.parse(safeToken);
+        if (typeof decoded !== "string" || decoded === current) return REDACTED;
+        current = decoded;
+      }
+    }
+  } catch {
+    return REDACTED;
   }
   return REDACTED;
-};
+}
 
 const redactStringToken = (token: string, redactor: Pick<Redactor, "redactString">): string => {
   try {
     const decoded: unknown = JSON.parse(token);
     if (typeof decoded !== "string") return maskedToken;
-    return JSON.stringify(redactStableString(decoded, redactor));
+    return JSON.stringify(redactStableString(decoded, (text) => redactor.redactString(text)));
   } catch {
     return maskedToken;
   }
@@ -91,7 +93,7 @@ export const encodeRedactedJson = (
   if (json === undefined) throw new Error("Expected a JSON document.");
   if (policy === undefined) return redactTokens(json, redactor);
   if (!json.includes('"')) return json;
-  const redact = (text: string): string => redactStableString(text, redactor);
+  const redact = (text: string): string => redactStableString(text, (part) => redactor.redactString(part));
   return JSON.stringify(redactValueWith(redact, isSecretFieldName, JSON.parse(json), policy));
 };
 

@@ -55,6 +55,7 @@ export {
 } from "./frames.ts";
 export { commandResultEnvelopePolicy } from "./output-policies.ts";
 export { listSelectableResultKeys, projectEncodedResult } from "./project-result.ts";
+export { redactStableString } from "./redacted-json.ts";
 export {
   type StructuralRedactionInput,
   type StructuralRedactionNode,
