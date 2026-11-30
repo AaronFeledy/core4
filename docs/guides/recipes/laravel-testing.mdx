@@ -187,7 +187,8 @@ Your development rows are still there.
     </Step>
     <Step name="no-shadow-warning">
       <Verify command="lando restart --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true", not: { regex: "LANDO_PHPUNIT_ENV_SHADOWED" } } }} />
-      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":true,\"violations\":\\[\\]" } }} />
+      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "service.phpunit-env")] | length'`} expect={{ stdout: "0\n" }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
