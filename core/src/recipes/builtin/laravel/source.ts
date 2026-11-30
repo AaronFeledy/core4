@@ -9,11 +9,17 @@ import {
 } from "../source-php.ts";
 import { defaultRoutes } from "../source-web.ts";
 
-const serverEnvironment = {
+// Database settings live in the app's .env block, not the container environment,
+// so a test runner that sets DB_* (phpunit.xml) wins and never inherits the dev
+// database. The password stays a runtime binding because a secret reference cannot
+// be written to disk; a stock phpunit.xml never sets DB_PASSWORD.
+const serverDotenv = {
   DB_HOST: "database",
-  DB_PORT: "{{ json(services.database.port) }}",
+  DB_PORT: "{{ services.database.port }}",
   DB_DATABASE: "{{ services.database.creds.database }}",
   DB_USERNAME: "{{ services.database.creds.user }}",
+} as const;
+const serverEnvironment = {
   DB_PASSWORD: "{{ services.database.creds.password }}",
 } as const;
 
@@ -50,7 +56,7 @@ export const source = {
         allowOverride: true,
         port: 80,
         depends_on: ["cache"],
-        environment: { DB_CONNECTION: "sqlite" },
+        dotenv: { seed: ".env.example", values: { DB_CONNECTION: "sqlite" } },
         routes: defaultRoutes,
       },
       cache: { type: "redis" },
@@ -79,7 +85,7 @@ export const source = {
             command: "php artisan queue:work",
             restart: "unless-stopped",
             depends_on: ["cache"],
-            environment: { DB_CONNECTION: "sqlite" },
+            dotenv: { seed: ".env.example", values: { DB_CONNECTION: "sqlite" } },
           },
         },
       },
@@ -115,20 +121,24 @@ export const source = {
         ["postgres:16", "pgsql"],
       ] as const
     ).flatMap(([database, connection]) => {
-      const environment = { ...serverEnvironment, DB_CONNECTION: connection };
+      const dotenv = { values: { ...serverDotenv, DB_CONNECTION: connection } };
       return [
         {
           when: `{{ eq(options.database, "${database}") }}`,
           config: {
             services: {
-              appserver: { environment, depends_on: ["database", "cache"] },
+              appserver: { dotenv, environment: serverEnvironment, depends_on: ["database", "cache"] },
               database: { type: "{{ recipe.database }}" },
             },
           },
         },
         {
           when: `{{ and(options.worker, eq(options.database, "${database}")) }}`,
-          config: { services: { worker: { environment, depends_on: ["database", "cache"] } } },
+          config: {
+            services: {
+              worker: { dotenv, environment: serverEnvironment, depends_on: ["database", "cache"] },
+            },
+          },
         },
       ];
     }),

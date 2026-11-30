@@ -145,6 +145,13 @@ export const CONFIG_LINT_RULES = {
       "A project user the plan deliberately did not realize: an explicit `projectUser: false` opt-out, or a provider that cannot map one container id to the host user.",
     examplePaths: ["services.web.projectUser"],
   },
+  "service.phpunit-env": {
+    stages: ["planning"],
+    severities: ["warning"],
+    summary:
+      "A PHP service sets a name in its container environment that the app's `phpunit.xml` or `phpunit.xml.dist` also sets for tests. A non-forced entry leaves the container's value winning; a forced entry leaves the container's value in `$_SERVER`, which Laravel reads before `getenv()`. An `<env>` without a `value` attribute declares nothing; an explicit `value=\"\"` warns unless the name is one of Drupal core's environment-supplied placeholders.",
+    examplePaths: ["services.appserver.environment.DB_CONNECTION"],
+  },
   "landofile.capability": {
     stages: ["resolve", "planning"],
     severities: ["error", "warning"],

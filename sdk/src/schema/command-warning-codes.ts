@@ -348,6 +348,18 @@ export const COMMAND_WARNING_CODES = {
     context: { providerId: "Provider whose inventory could not be read." },
     owner: "@lando/core",
   },
+  LANDO_PHPUNIT_ENV_SHADOWED: {
+    summary:
+      "A PHP service sets a name in its container environment that the app's phpunit.xml or phpunit.xml.dist also sets for tests, so tests read the container's value; a forced entry leaves the container's value in $_SERVER, which Laravel reads before getenv().",
+    remediation:
+      "Move a literal value into the service's dotenv values, which Lando writes to .env where the PHPUnit file overrides it, or remove the name from the service's environment. A secret or route value can't be written to .env, so remove it from the environment or stop declaring it in the PHPUnit file.",
+    context: {
+      service: "PHP service whose environment shadows the test setting.",
+      name: "Environment variable name that both the service and PHPUnit set.",
+      file: "PHPUnit file Lando read.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED: {
     summary: "A database mutation completed, but Lando could not prune older recovery snapshots.",
     remediation:

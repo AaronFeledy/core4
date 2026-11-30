@@ -87,6 +87,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["plugins/service-lando/src/services/apache.ts"],
   },
   {
+    feature: "phpunit-env-shadow",
+    guide: "docs/guides/recipes/laravel-testing.mdx",
+    sources: ["engine/src/operations/phpunit-env-shadow.ts"],
+  },
+  {
     feature: "service-dotenv",
     guide: "docs/guides/services/dotenv-files.mdx",
     sources: [
