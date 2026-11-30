@@ -75,40 +75,37 @@ const withRoot = async <T>(run: (root: string) => Promise<T>): Promise<T> => {
   }
 };
 
-const warningFor = (root: string, name = "DB_CONNECTION") => ({
-  code: "LANDO_PHPUNIT_ENV_SHADOWED",
-  message: `phpunit.xml sets ${name} for tests, but services.appserver sets it in the container environment, where it wins, so tests read the container's value.`,
-  remediation: `Move ${name} into services.appserver.dotenv.values, which Lando writes to .env where phpunit.xml overrides it, or remove it from the service's environment.`,
-  context: { service: "appserver", name, file: join(root, "phpunit.xml") },
-});
-
-test("warns when a PHP service's environment shadows a phpunit.xml env entry", async () => {
-  // Given a PHP service that sets DB_CONNECTION and a phpunit.xml that sets it too.
+test.each([
+  {
+    name: "phpunit.xml declares the variable",
+    file: "phpunit.xml",
+    xml: '<phpunit><php><env name="DB_CONNECTION" value="sqlite"/></php></phpunit>',
+  },
+  {
+    name: "only phpunit.xml.dist declares the variable",
+    file: "phpunit.xml.dist",
+    xml: "<phpunit><php><env name='DB_CONNECTION' value='sqlite'/></php></phpunit>",
+  },
+  {
+    name: "attributes use mixed quotes and appear out of order",
+    file: "phpunit.xml",
+    xml: `<env value='sqlite' data-role="test" name='DB_CONNECTION'/>`,
+  },
+])("warns when $name", async ({ file, xml }) => {
+  // Given a PHP service and a PHPUnit configuration that both set DB_CONNECTION.
   await withRoot(async (root) => {
-    await writeFile(
-      join(root, "phpunit.xml"),
-      '<phpunit><php><env name="DB_CONNECTION" value="sqlite"/></php></phpunit>',
-    );
+    const path = join(root, file);
+    await writeFile(path, xml);
     // When the start-warning publisher runs for the plan.
     const warnings = await publish(planWith({ root }));
     // Then one warning names the service, the variable, and the file.
-    expect(warnings).toEqual([warningFor(root)]);
-  });
-});
-
-test("falls back to phpunit.xml.dist when phpunit.xml is absent", async () => {
-  await withRoot(async (root) => {
-    await writeFile(
-      join(root, "phpunit.xml.dist"),
-      "<phpunit><php><env name='DB_CONNECTION' value='sqlite'/></php></phpunit>",
-    );
-    const warnings = await publish(planWith({ root }));
     expect(warnings).toEqual([
       {
-        ...warningFor(root),
-        message:
-          "phpunit.xml.dist sets DB_CONNECTION for tests, but services.appserver sets it in the container environment, where it wins, so tests read the container's value.",
-        context: { service: "appserver", name: "DB_CONNECTION", file: join(root, "phpunit.xml.dist") },
+        code: "LANDO_PHPUNIT_ENV_SHADOWED",
+        message: `${file} sets DB_CONNECTION for tests, but services.appserver sets it in the container environment, where it wins, so tests read the container's value.`,
+        remediation:
+          "Move DB_CONNECTION into services.appserver.dotenv.values, which Lando writes to .env where phpunit.xml overrides it, or remove it from the service's environment.",
+        context: { service: "appserver", name: "DB_CONNECTION", file: path },
       },
     ]);
   });
@@ -139,13 +136,6 @@ test.each([
   await withRoot(async (root) => {
     await writeFile(join(root, "phpunit.xml"), `<phpunit>${xml}</phpunit>`);
     expect(await publish(planWith({ root }))).toEqual([]);
-  });
-});
-
-test("tolerates attribute order and either quote style", async () => {
-  await withRoot(async (root) => {
-    await writeFile(join(root, "phpunit.xml"), `<env value='sqlite' data-role="test" name='DB_CONNECTION'/>`);
-    expect(await publish(planWith({ root }))).toEqual([warningFor(root)]);
   });
 });
 
@@ -196,7 +186,7 @@ test("earns no warning for the recipe's password-only environment beside a stock
   });
 });
 
-test.each(["scratch", "global"] as const)("never reads a %s app's PHPUnit file", async (kind) => {
+test.each(["scratch", "global"] as const)("emits no PHPUnit shadow warning for a %s app", async (kind) => {
   await withRoot(async (root) => {
     await writeFile(join(root, "phpunit.xml"), '<env name="DB_CONNECTION" value="sqlite"/>');
     expect(await publish(planWith({ root, kind }))).toEqual([]);

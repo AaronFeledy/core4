@@ -122,20 +122,23 @@ export const source = {
       ] as const
     ).flatMap(([database, connection]) => {
       const dotenv = { values: { ...serverDotenv, DB_CONNECTION: connection } };
-      const environment = serverEnvironment;
       return [
         {
           when: `{{ eq(options.database, "${database}") }}`,
           config: {
             services: {
-              appserver: { dotenv, environment, depends_on: ["database", "cache"] },
+              appserver: { dotenv, environment: serverEnvironment, depends_on: ["database", "cache"] },
               database: { type: "{{ recipe.database }}" },
             },
           },
         },
         {
           when: `{{ and(options.worker, eq(options.database, "${database}")) }}`,
-          config: { services: { worker: { dotenv, environment, depends_on: ["database", "cache"] } } },
+          config: {
+            services: {
+              worker: { dotenv, environment: serverEnvironment, depends_on: ["database", "cache"] },
+            },
+          },
         },
       ];
     }),

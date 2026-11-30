@@ -3,21 +3,18 @@ import type { AppPlan, CommandWarning, ConfigLintViolation, ServiceName } from "
 import type { FileSystem } from "@lando/sdk/services";
 import { type Context, Effect, Result } from "effect";
 
-export const PHPUNIT_ENV_SHADOWED_CODE = "LANDO_PHPUNIT_ENV_SHADOWED";
-export const PHPUNIT_ENV_LINT_RULE = "service.phpunit-env";
-
 /** PHPUnit reads `phpunit.xml` first and falls back to `phpunit.xml.dist`. */
 const PHPUNIT_FILE_NAMES = ["phpunit.xml", "phpunit.xml.dist"] as const;
 const XML_COMMENT = /<!--[\s\S]*?-->/gu;
 const ENV_ELEMENT = /<env\b([^>]*)>/giu;
 const ATTRIBUTE = /([A-Za-z_:][A-Za-z0-9_.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/gu;
 
-export interface PhpunitEnvDeclaration {
+interface PhpunitEnvDeclaration {
   readonly file: string;
   readonly names: ReadonlyArray<string>;
 }
 
-export interface PhpunitEnvShadow {
+interface PhpunitEnvShadow {
   readonly service: ServiceName;
   readonly name: string;
   readonly file: string;
@@ -35,7 +32,7 @@ export const planHasPhpService = (plan: Pick<AppPlan, "services">): boolean =>
  * entries are not declarations, and an empty value is a placeholder that sets
  * nothing (Drupal's SIMPLETEST_DB, for one).
  */
-export const phpunitEnvNames = (xml: string): ReadonlyArray<string> => {
+const phpunitEnvNames = (xml: string): ReadonlyArray<string> => {
   const names = new Set<string>();
   for (const element of xml.replace(XML_COMMENT, "").matchAll(ENV_ELEMENT)) {
     const attributes = new Map<string, string>();
@@ -65,8 +62,7 @@ export const readPhpunitEnv = Effect.fnUntraced(function* (
   return undefined;
 });
 
-/** One shadow per (PHP service, name) the service also sets in its container environment. */
-export const selectPhpunitEnvShadows = (
+const selectPhpunitEnvShadows = (
   plan: Pick<AppPlan, "services">,
   declaration: PhpunitEnvDeclaration,
 ): ReadonlyArray<PhpunitEnvShadow> =>
@@ -88,10 +84,10 @@ export const selectPhpunitEnvWarnings = (
   declaration: PhpunitEnvDeclaration,
 ): ReadonlyArray<CommandWarning> =>
   selectPhpunitEnvShadows(plan, declaration).map((shadow) => ({
-    code: PHPUNIT_ENV_SHADOWED_CODE,
+    code: "LANDO_PHPUNIT_ENV_SHADOWED",
     message: shadow.message,
     remediation: shadow.remediation,
-    context: { service: String(shadow.service), name: shadow.name, file: shadow.file },
+    context: { service: shadow.service, name: shadow.name, file: shadow.file },
   }));
 
 export const selectPhpunitEnvLintViolations = (
@@ -99,9 +95,9 @@ export const selectPhpunitEnvLintViolations = (
   declaration: PhpunitEnvDeclaration,
 ): ReadonlyArray<ConfigLintViolation> =>
   selectPhpunitEnvShadows(plan, declaration).map((shadow) => ({
-    rule: PHPUNIT_ENV_LINT_RULE,
+    rule: "service.phpunit-env",
     severity: "warning",
-    path: ["services", String(shadow.service), "environment", shadow.name],
+    path: ["services", shadow.service, "environment", shadow.name],
     message: shadow.message,
     suggestion: shadow.remediation,
     scopes: ["effective"],

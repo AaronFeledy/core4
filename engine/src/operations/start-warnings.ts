@@ -17,9 +17,7 @@ export const selectStartWarnings = (plan: AppPlan): readonly CommandWarning[] =>
 
 /**
  * Every operation that creates or recreates service containers publishes these for the plan it
- * will apply, before its hooks and builds, so a failing build still reports them. A user plan with
- * a PHP service also reads the app's PHPUnit file, which is the one advisory the pure selector
- * cannot decide.
+ * will apply, before its hooks and builds, so a failing build still reports them.
  */
 export const publishStartWarnings = Effect.fnUntraced(function* (plan: AppPlan) {
   const fileSystem = yield* FileSystem;

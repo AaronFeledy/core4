@@ -6,13 +6,13 @@ tags: [docs, recipes, laravel, php, phpunit, testing]
 
 # Run Laravel tests
 
-Run your Laravel test suite with `lando artisan test`. With the `phpunit.xml` a new Laravel app ships, tests use an in-memory SQLite database, so a test that uses `RefreshDatabase` doesn't touch your development data. That holds as long as the `appserver` environment doesn't set a name `phpunit.xml` sets and Laravel's configuration isn't cached.
+Run `lando artisan test` with a new Laravel app's `phpunit.xml` to use SQLite in memory instead of your development database, even with `RefreshDatabase`. That holds as long as the `appserver` environment doesn't set a name `phpunit.xml` sets and Laravel's configuration isn't cached.
 
 This page starts from an app on the Laravel recipe with Laravel installed by `lando create-project laravel/laravel`, as [Run the Laravel recipe](./laravel-workflow.mdx) sets up. Run the commands from the app directory on your host.
 
 ## Check which database each side uses
 
-A new Laravel app's `phpunit.xml` sends tests to SQLite in memory:
+Keep these entries in `phpunit.xml`:
 
 ```xml
 <env name="DB_CONNECTION" value="sqlite"/>
@@ -20,7 +20,7 @@ A new Laravel app's `phpunit.xml` sends tests to SQLite in memory:
 <env name="DB_URL" value=""/>
 ```
 
-You don't need to change it. The recipe keeps your database settings in a block Lando writes into `.env`, not in the `appserver` environment. Only `DB_PASSWORD` is set in the container, and `phpunit.xml` doesn't use it. PHPUnit sets these values first, and Laravel never lets `.env` replace a variable that's already set, so tests get SQLite. Every other command reads `.env` and gets the recipe's database:
+Lando writes the development database settings to `.env`. Only `DB_PASSWORD` is set in the container, and the stock `phpunit.xml` doesn't use it. PHPUnit sets its values first, and Laravel never lets `.env` replace a variable that's already set. Other commands read `.env` and get the recipe's database:
 
 ```sh
 lando artisan about --only=drivers
