@@ -7,6 +7,7 @@ import { DateTime, Effect, Queue, Schema } from "effect";
 import {
   CommandWarnings,
   type CommandWarningsShape,
+  EventSubscriptionSeed,
   UNCODED_WARNING_CODE,
   captureCommandWarnings,
   commandWarningEvent,
@@ -505,5 +506,73 @@ describe("warning collector source", () => {
     // Then
     expect(delivered).toHaveLength(1);
     expect(recorded).toEqual([coded]);
+  });
+
+  test("a queue seeded by one collector never reserves room for another publisher", async () => {
+    // Given: a subscription seeded by the local invocation, with room for one ordinary event
+    const local = makeCommandWarnings();
+    const foreign = makeCommandWarnings();
+    const queued = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const events = yield* EventService;
+          const queue = yield* events.subscribeQueue;
+          // When: detached and other-invocation publishers exhaust the ordinary room
+          yield* Effect.forEach(
+            [0, 1, 2],
+            (index) => publishCommandWarnings([{ code: `FOREIGN_${index}`, message: "foreign" }]),
+            { discard: true },
+          ).pipe(Effect.provideService(CommandWarnings, undefined));
+          yield* publishCommandWarnings([{ code: "OTHER_INVOCATION", message: "other" }]).pipe(
+            Effect.provideService(CommandWarnings, foreign),
+          );
+          // And: the owning invocation reports one warning
+          yield* publishCommandWarnings([{ code: "LOCAL", message: "local" }]);
+          return [...(yield* Queue.clear(queue))];
+        }),
+      ).pipe(
+        Effect.provide(Events.layerWith(64, {}, 1)),
+        Effect.provideService(CommandWarnings, local),
+        Effect.provideService(EventSubscriptionSeed, {
+          events: () => [],
+          owner: local,
+        }),
+      ),
+    );
+    // Then: only the ordinary room and the owner's own warning were delivered
+    expect(queued.map((event) => (event._tag === "message.warn" ? event.code : event._tag))).toEqual([
+      "FOREIGN_0",
+      "LOCAL",
+    ]);
+  });
+
+  test("a seeded subscription keeps its warning room when ordinary events saturate it", async () => {
+    // Given: a subscription that starts empty with room for one ordinary event
+    const warning: CommandWarning = { code: "FIXTURE_RESERVED", message: "reserved" };
+    const collector = makeCommandWarnings();
+    const queued = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const events = yield* EventService;
+          const queue = yield* events.subscribeQueue;
+          // When: ordinary events saturate it and a warning arrives
+          for (let index = 0; index < 5; index += 1)
+            yield* events.publish({ _tag: "message.info", body: `ordinary ${index}`, timestamp });
+          yield* publishCommandWarnings([warning]);
+          return [...(yield* Queue.clear(queue))];
+        }),
+      ).pipe(
+        Effect.provide(Events.layerWith(64, {}, 1)),
+        Effect.provideService(CommandWarnings, collector),
+        Effect.provideService(EventSubscriptionSeed, {
+          events: () => [],
+          owner: collector,
+        }),
+      ),
+    );
+    // Then: one ordinary event and the warning were delivered; the rest were dropped
+    expect(queued).toHaveLength(2);
+    expect(queued[0]).toMatchObject({ _tag: "message.info", body: "ordinary 0" });
+    expect(queued[1]).toMatchObject({ _tag: "message.warn", code: "FIXTURE_RESERVED" });
   });
 });

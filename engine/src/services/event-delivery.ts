@@ -1,6 +1,7 @@
 import type { EventError } from "@lando/sdk/errors";
 import type { EventServiceShape, LandoEvent } from "@lando/sdk/services";
-import { Context, Effect, Layer, MutableRef, PubSub, Queue, Ref, Result, Schema } from "effect";
+import { Context, Effect, Layer, MutableRef, PubSub, Queue, Ref, References, Result, Schema } from "effect";
+import { EventSubscriptionSeed, MAX_COMMAND_WARNINGS } from "./command-warnings.ts";
 import { DeliverableEventSchema, eventError } from "./event-validation.ts";
 
 export interface EventDeliveryMetricsSnapshot {
@@ -25,7 +26,10 @@ export const EventCommitObserver = Context.Reference<((event: LandoEvent) => voi
 
 export interface EventDeliveryState {
   readonly subscribers: Set<PubSub.PubSub<LandoEvent>>;
-  readonly queueSubscribers: Set<Queue.Queue<LandoEvent>>;
+  readonly queueSubscribers: Map<
+    Queue.Queue<LandoEvent>,
+    { readonly owner: object; readonly threshold: number } | undefined
+  >;
   readonly historySubscribers: Map<Queue.Queue<LandoEvent>, MutableRef.MutableRef<number>>;
   readonly deliveryQueueCapacity: number;
   readonly history: Ref.Ref<ReadonlyArray<LandoEvent>>;
@@ -72,13 +76,16 @@ export const makeEventDelivery = (state: EventDeliveryState) => {
     return queue;
   });
   const trackedSubscribeQueue = Effect.acquireRelease(
-    Queue.dropping<LandoEvent>(state.deliveryQueueCapacity).pipe(
-      Effect.tap((queue) =>
-        Effect.sync(() => {
-          state.queueSubscribers.add(queue);
-        }),
-      ),
-    ),
+    Effect.gen(function* () {
+      const seed = yield* EventSubscriptionSeed;
+      const backlog = seed?.events() ?? [];
+      const threshold = state.deliveryQueueCapacity + backlog.length;
+      const reserve = seed?.owner === undefined ? undefined : { owner: seed.owner, threshold };
+      const queue = yield* Queue.dropping<LandoEvent>(threshold + (reserve ? MAX_COMMAND_WARNINGS : 0));
+      state.queueSubscribers.set(queue, reserve);
+      for (const event of backlog) Queue.offerUnsafe(queue, event);
+      return queue;
+    }).pipe(Effect.provideService(References.PreventSchedulerYield, true)),
     (queue) =>
       Effect.sync(() => {
         state.queueSubscribers.delete(queue);
@@ -150,8 +157,12 @@ export const makeEventDelivery = (state: EventDeliveryState) => {
     for (const pubsub of state.subscribers) {
       if (!PubSub.publishUnsafe(pubsub, safe)) rejectedDeliveries += 1;
     }
-    for (const queue of state.queueSubscribers) {
-      if (!Queue.offerUnsafe(queue, safe)) rejectedDeliveries += 1;
+    for (const [queue, reserve] of state.queueSubscribers) {
+      const reserved =
+        reserve !== undefined &&
+        reserve.owner !== admitted?.reservedBy &&
+        Queue.sizeUnsafe(queue) >= reserve.threshold;
+      if (reserved || !Queue.offerUnsafe(queue, safe)) rejectedDeliveries += 1;
     }
     for (const [queue, dropped] of state.historySubscribers) {
       if (!Queue.offerUnsafe(queue, safe)) {

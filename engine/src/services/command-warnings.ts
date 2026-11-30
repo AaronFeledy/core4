@@ -30,10 +30,8 @@ export interface CommandWarningsLedger {
 }
 
 /**
- * The engine-private option a host passes to a queue acquisition: how much of the publication
- * stream a new subscription must start with, and those redacted events. The engine reads `cut`
- * inside the acquisition, so snapshotting the cut, sizing the queue, registering it, and seeding
- * it happen in one synchronous step.
+ * The engine snapshots the redacted backlog, sizes the queue, and registers and seeds it without
+ * yielding to a publisher.
  */
 export interface EventSubscriptionSeed {
   /**
@@ -41,10 +39,7 @@ export interface EventSubscriptionSeed {
    * one invocation never extends that reserve to a detached or other-invocation publisher.
    */
   readonly owner?: object;
-  /** The number of publications already delivered to nobody; the subscription starts after them. */
-  readonly cut: () => number;
-  /** The redacted events in `[0, through)`, in publication order. */
-  readonly events: (through: number) => ReadonlyArray<LandoEvent>;
+  readonly events: () => ReadonlyArray<LandoEvent>;
 }
 
 export const EventSubscriptionSeed = Context.Reference<EventSubscriptionSeed | undefined>(

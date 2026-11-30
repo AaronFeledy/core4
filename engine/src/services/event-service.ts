@@ -295,10 +295,12 @@ export const layerWith = (
         dispatch: () => Effect.void,
       };
       const subscribers = new Set<PubSub.PubSub<LandoEvent>>();
-      const queueSubscribers = new Set<Queue.Queue<LandoEvent>>();
+      const queueSubscribers: EventDeliveryState["queueSubscribers"] = new Map();
       const historySubscribers = new Map<Queue.Queue<LandoEvent>, MutableRef.MutableRef<number>>();
       yield* Effect.addFinalizer(() => Effect.forEach(subscribers, PubSub.shutdown, { discard: true }));
-      yield* Effect.addFinalizer(() => Effect.forEach(queueSubscribers, Queue.shutdown, { discard: true }));
+      yield* Effect.addFinalizer(() =>
+        Effect.forEach(queueSubscribers.keys(), Queue.shutdown, { discard: true }),
+      );
       yield* Effect.addFinalizer(() =>
         Effect.forEach(historySubscribers.keys(), Queue.shutdown, { discard: true }),
       );

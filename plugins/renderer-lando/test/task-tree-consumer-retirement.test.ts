@@ -287,9 +287,13 @@ test("retiring after a message leaves the finished tree in scrollback once", asy
     ).pipe(Effect.provide(Layer.mergeAll(LandoEventService.layer, makeLandoService(ttyIo)))),
   );
   const raw = writes.join("");
-  expect([...raw.matchAll(/done {2}155ms/g)]).toHaveLength(1);
+  // The finished tree and the message each survive retirement once; the tree is drained in
+  // publication order, so its final frame is committed after any still-queued message.
   const scrollback = replayInline(raw);
+  expect(scrollback.match(/done {2}155ms/g)).toHaveLength(1);
   expect(scrollback.match(/Verify runtime bundle/g)).toEqual(["Verify runtime bundle"]);
   expect(scrollback.match(/Lando needs administrator access to install the CA\./g)).toEqual([infoBody]);
-  expect(scrollback.indexOf("Verify runtime bundle")).toBeLessThan(scrollback.indexOf(infoBody));
+  // The queue drains in publication order, so the message it still held is committed before the
+  // still-open final frame; a two-pass drain would move it behind that frame.
+  expect(scrollback.indexOf(infoBody)).toBeLessThan(scrollback.indexOf("╰─ done"));
 });
