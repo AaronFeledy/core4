@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { MessageWarnEvent } from "@lando/sdk/events";
-import type { CommandWarning } from "@lando/sdk/schema";
+import { MessageWarnEvent, commandWarningEvent } from "@lando/sdk/events";
+import type { CommandWarning, LandoCommandWarning } from "@lando/sdk/schema";
 import { EventService, type EventServiceShape, type LandoEvent } from "@lando/sdk/services";
 import { DateTime, Effect, Queue, Schema } from "effect";
 
@@ -10,27 +10,27 @@ import {
   EventSubscriptionSeed,
   UNCODED_WARNING_CODE,
   captureCommandWarnings,
-  commandWarningEvent,
   commandWarningFromEvent,
   makeCommandWarnings,
   publishCommandWarnings,
 } from "../../src/services/command-warnings.ts";
 import * as Events from "../../src/services/event-service.ts";
 import { EventDispatchScope } from "../../src/services/event-service.ts";
+import { republishCommandWarnings } from "../../src/services/republish-command-warnings.ts";
 
 const timestamp = DateTime.makeUnsafe("2026-11-29T00:00:00.000Z");
 /** The plan's per-invocation bound, from the requirement rather than the collector. */
 const warningLimit = 100;
 const omissionCode = "LANDO_WARNINGS_OMITTED";
 
-const coded: CommandWarning = {
-  code: "FIXTURE_QUOTA_LOW",
-  message: "Quota is nearly used.",
-  remediation: "Run `lando quota:raise`.",
-  context: { used: "95" },
-};
+const coded = {
+  code: "LANDO_SERVICE_NOT_RESUMED",
+  message: "Database did not resume.",
+  remediation: "Run `lando start`.",
+  context: { service: "db" },
+} satisfies LandoCommandWarning;
 
-const uncoded = (message: string, remediation?: string): CommandWarning => ({
+const uncoded = (message: string, remediation?: string): LandoCommandWarning => ({
   code: UNCODED_WARNING_CODE,
   message,
   ...(remediation === undefined ? {} : { remediation }),
@@ -79,10 +79,10 @@ describe("one warning publisher", () => {
     expect(delivered).toHaveLength(1);
     expect(delivered[0]).toMatchObject({
       _tag: "message.warn",
-      body: "Quota is nearly used.",
-      code: "FIXTURE_QUOTA_LOW",
-      remediation: "Run `lando quota:raise`.",
-      context: { used: "95" },
+      body: "Database did not resume.",
+      code: "LANDO_SERVICE_NOT_RESUMED",
+      remediation: "Run `lando start`.",
+      context: { service: "db" },
     });
     expect(recorded).toEqual([coded]);
   });
@@ -103,7 +103,7 @@ describe("one warning publisher", () => {
     );
     // Then
     expect(delivered).toEqual([event]);
-    expect(recorded).toEqual([coded]);
+    expect(recorded).toEqual([{ ...coded, code: "FIXTURE_QUOTA_LOW", context: { used: "95" } }]);
   });
 
   test("an uncoded notice is deduped by its exact text and reported as LANDO_MESSAGE_WARN", async () => {
@@ -143,7 +143,7 @@ describe("one warning publisher", () => {
     const collector = makeCommandWarnings();
     // When
     const { delivered, recorded } = await runInvocation(collector, () =>
-      publishCommandWarnings([coded, { ...coded, context: { used: "99" } }]),
+      publishCommandWarnings([coded, { ...coded, context: { service: "cache" } }]),
     );
     // Then
     expect(delivered).toHaveLength(2);
@@ -186,21 +186,32 @@ describe("one warning publisher", () => {
   test("a capture records its own warnings and leaves the invocation's collector alone", async () => {
     // Given
     const outer = makeCommandWarnings();
+    const pluginEvent = MessageWarnEvent.make({
+      body: "Check quota.",
+      context: { account: "workspace" },
+      timestamp,
+    });
+    const warning = {
+      code: UNCODED_WARNING_CODE,
+      message: "Check quota.",
+      context: { account: "workspace" },
+    };
     // When
-    const { value, delivered, recorded } = await runInvocation(outer, () =>
+    const { value, delivered, recorded } = await runInvocation(outer, (events) =>
       Effect.gen(function* () {
-        const capture = yield* captureCommandWarnings(publishCommandWarnings([coded]));
+        const capture = yield* captureCommandWarnings(events.publish(pluginEvent));
         const outerSoFar = yield* outer.list;
-        yield* publishCommandWarnings(capture.warnings);
+        yield* republishCommandWarnings(capture.warnings);
         return { capture, outerSoFar };
       }),
     );
     // Then: nothing reaches people from the capture, and the republished warning does once
-    expect(value.capture.warnings).toEqual([coded]);
+    expect(value.capture.warnings).toEqual([warning]);
     expect(value.capture.omitted).toBe(0);
     expect(value.outerSoFar).toEqual([]);
     expect(delivered).toHaveLength(1);
-    expect(recorded).toEqual([coded]);
+    expect(delivered[0]).not.toHaveProperty("code");
+    expect(recorded).toEqual([warning]);
   });
 
   test("one retained service carries each fiber's warnings to its own collector", async () => {
@@ -210,23 +221,19 @@ describe("one warning publisher", () => {
     const lists = await Effect.runPromise(
       Effect.gen(function* () {
         const retained = yield* EventService;
-        const publishInto = (collector: CommandWarningsShape, warning: CommandWarning) =>
+        const publishInto = (collector: CommandWarningsShape, warning: LandoCommandWarning) =>
           publishCommandWarnings([warning], { events: retained }).pipe(
             Effect.provideService(CommandWarnings, collector),
           );
-        yield* Effect.all(
-          [
-            publishInto(first, { code: "FIXTURE_A", message: "first" }),
-            publishInto(second, { code: "FIXTURE_B", message: "second" }),
-          ],
-          { concurrency: 2 },
-        );
+        yield* Effect.all([publishInto(first, uncoded("first")), publishInto(second, uncoded("second"))], {
+          concurrency: 2,
+        });
         return { first: yield* first.list, second: yield* second.list };
       }).pipe(Effect.provide(Events.layerRuntime)),
     );
     // Then
-    expect(lists.first).toEqual([{ code: "FIXTURE_A", message: "first" }]);
-    expect(lists.second).toEqual([{ code: "FIXTURE_B", message: "second" }]);
+    expect(lists.first).toEqual([uncoded("first")]);
+    expect(lists.second).toEqual([uncoded("second")]);
   });
 
   test("a refused duplicate is absent from the invocation's event history", async () => {
@@ -343,11 +350,9 @@ describe("warning identity", () => {
     // Given
     const collector = makeCommandWarnings();
     // When
-    const { recorded } = await runInvocation(collector, () =>
-      publishCommandWarnings([
-        { code: "FIXTURE", message: "notice" },
-        { code: "FIXTURE", message: "notice", context: {} },
-      ]),
+    const pluginEvent = MessageWarnEvent.make({ code: "FIXTURE", body: "notice", timestamp });
+    const { recorded } = await runInvocation(collector, (events) =>
+      Effect.andThen(events.publish(pluginEvent), events.publish({ ...pluginEvent, context: {} })),
     );
     // Then: the first publication wins
     expect(recorded).toEqual([{ code: "FIXTURE", message: "notice" }]);
@@ -369,7 +374,7 @@ describe("warning identity", () => {
     const collector = makeCommandWarnings();
     // When
     const { recorded } = await runInvocation(collector, () =>
-      publishCommandWarnings([coded, { ...coded, message: "Quota is exhausted." }]),
+      publishCommandWarnings([coded, { ...coded, message: "Database remains stopped." }]),
     );
     // Then
     expect(recorded).toEqual([coded]);
@@ -383,7 +388,7 @@ describe("warning identity", () => {
     expect(commandWarningFromEvent(decoded)).toEqual(coded);
     expect(commandWarningFromEvent({ ...decoded, timestamp: DateTime.formatIso(timestamp) })).toEqual(coded);
     expect(commandWarningFromEvent(commandWarningEvent(bare, timestamp))).toEqual(bare);
-    expect(commandWarningFromEvent(commandWarningEvent({ ...coded, context: {} }, timestamp))).toEqual({
+    expect(commandWarningFromEvent({ ...decoded, context: {} })).toEqual({
       ...coded,
       context: {},
     });
@@ -401,10 +406,7 @@ describe("warning bound", () => {
   test("a command reports the cap and one coded omission warning past it", async () => {
     // Given: more distinct warnings than one invocation reports
     const collector = makeCommandWarnings();
-    const warnings = Array.from({ length: warningLimit + 1 }, (_, index) => ({
-      code: `FIXTURE_${index}`,
-      message: `warning ${index}`,
-    }));
+    const warnings = Array.from({ length: warningLimit + 1 }, (_, index) => uncoded(`warning ${index}`));
     // When
     const { recorded } = await runInvocation(collector, () => publishCommandWarnings(warnings));
     // Then
@@ -439,10 +441,16 @@ describe("warning bound", () => {
       message: `warning ${index}`,
     }));
     // When: the winner is republished with the count its capture dropped
-    const { value, delivered, recorded } = await runInvocation(outer, () =>
+    const { value, delivered, recorded } = await runInvocation(outer, (events) =>
       Effect.gen(function* () {
-        const capture = yield* captureCommandWarnings(publishCommandWarnings(warnings));
-        yield* publishCommandWarnings(capture.warnings, { omitted: capture.omitted });
+        const capture = yield* captureCommandWarnings(
+          Effect.forEach(
+            warnings,
+            ({ code, message }) => events.publish(MessageWarnEvent.make({ code, body: message, timestamp })),
+            { discard: true },
+          ),
+        );
+        yield* republishCommandWarnings(capture.warnings, { omitted: capture.omitted });
         return capture;
       }),
     );
@@ -520,14 +528,15 @@ describe("warning collector source", () => {
           // When: detached and other-invocation publishers exhaust the ordinary room
           yield* Effect.forEach(
             [0, 1, 2],
-            (index) => publishCommandWarnings([{ code: `FOREIGN_${index}`, message: "foreign" }]),
+            (index) =>
+              events.publish(MessageWarnEvent.make({ code: `FOREIGN_${index}`, body: "foreign", timestamp })),
             { discard: true },
           ).pipe(Effect.provideService(CommandWarnings, undefined));
-          yield* publishCommandWarnings([{ code: "OTHER_INVOCATION", message: "other" }]).pipe(
-            Effect.provideService(CommandWarnings, foreign),
-          );
+          yield* events
+            .publish(MessageWarnEvent.make({ code: "OTHER_INVOCATION", body: "other", timestamp }))
+            .pipe(Effect.provideService(CommandWarnings, foreign));
           // And: the owning invocation reports one warning
-          yield* publishCommandWarnings([{ code: "LOCAL", message: "local" }]);
+          yield* events.publish(MessageWarnEvent.make({ code: "LOCAL", body: "local", timestamp }));
           return [...(yield* Queue.clear(queue))];
         }),
       ).pipe(
@@ -548,7 +557,6 @@ describe("warning collector source", () => {
 
   test("a seeded subscription keeps its warning room when ordinary events saturate it", async () => {
     // Given: a subscription that starts empty with room for one ordinary event
-    const warning: CommandWarning = { code: "FIXTURE_RESERVED", message: "reserved" };
     const collector = makeCommandWarnings();
     const queued = await Effect.runPromise(
       Effect.scoped(
@@ -558,7 +566,7 @@ describe("warning collector source", () => {
           // When: ordinary events saturate it and a warning arrives
           for (let index = 0; index < 5; index += 1)
             yield* events.publish({ _tag: "message.info", body: `ordinary ${index}`, timestamp });
-          yield* publishCommandWarnings([warning]);
+          yield* publishCommandWarnings([coded]);
           return [...(yield* Queue.clear(queue))];
         }),
       ).pipe(
@@ -573,6 +581,6 @@ describe("warning collector source", () => {
     // Then: one ordinary event and the warning were delivered; the rest were dropped
     expect(queued).toHaveLength(2);
     expect(queued[0]).toMatchObject({ _tag: "message.info", body: "ordinary 0" });
-    expect(queued[1]).toMatchObject({ _tag: "message.warn", code: "FIXTURE_RESERVED" });
+    expect(queued[1]).toMatchObject({ _tag: "message.warn", code: "LANDO_SERVICE_NOT_RESUMED" });
   });
 });
