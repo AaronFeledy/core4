@@ -10,13 +10,13 @@
  * line-mode answer would never arrive and Ctrl-C would not reach the prompt.
  *
  * Renderer-boundary carve-out: this module owns the Live-layer stdin reader
- * and the no-renderer fallback writer. Prompt output
- * routes through `Renderer.output.stderr` whenever a `Renderer` is
- * resolvable via `Effect.serviceOption`; only with no renderer active does it
- * fall back to a direct stdio write (via the reused `createStdioPromptIO`).
+ * and the no-renderer fallback writer. Prompt questions use the renderer
+ * host's acknowledged stderr write when available; other diagnostics use
+ * `Renderer.output.stderr`.
  */
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { RendererHost, writePromptToHost } from "@lando/renderer/io";
 import {
   ChoicesUnavailableError,
   InteractionCancelledError,
@@ -235,21 +235,32 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
   // Serialize batches: the shared reader and its buffer are mutable single-stream state.
   const promptLock = Semaphore.makeUnsafe(1);
 
-  const buildIo = (rendererOption: Option.Option<RendererService>, signal: AbortSignal): PromptIO => {
+  const buildIo = (
+    rendererOption: Option.Option<RendererService>,
+    host: typeof RendererHost.Service,
+    signal: AbortSignal,
+  ): PromptIO => {
     const base = createStdioPromptIO({
       stdin,
       lineReader,
       ...(deps.stderr === undefined ? {} : { stderr: deps.stderr }),
       signal,
     });
-    if (Option.isNone(rendererOption)) return base;
+    const write =
+      host === undefined
+        ? base.write
+        : (chunk: string) =>
+            Effect.runPromise(
+              Effect.promise(() => writePromptToHost(host.io, chunk)),
+              { signal },
+            );
+    if (Option.isNone(rendererOption)) return { ...base, write };
     const renderer = rendererOption.value;
     return {
       isTTY: base.isTTY,
       readLine: base.readLine,
-      write: (chunk) => {
-        Effect.runSync(renderer.output.stderr(chunk));
-      },
+      write:
+        host === undefined ? (chunk) => Effect.runPromise(renderer.output.stderr(chunk), { signal }) : write,
       writeError: (chunk) => {
         Effect.runSync(renderer.output.stderr(chunk));
       },
@@ -259,12 +270,13 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
   const runEngine = (
     collect: Omit<CollectPromptsOptions, "io">,
     rendererOption: Option.Option<RendererService>,
+    host: typeof RendererHost.Service,
   ): Effect.Effect<EnginePromptAnswers, InteractionError> =>
     Effect.uninterruptibleMask((restore) =>
       restore(
         Effect.callback<EnginePromptAnswers, InteractionError>((resume, signal) => {
           const rawModeBefore = readRawMode(stdin);
-          const io = buildIo(rendererOption, signal);
+          const io = buildIo(rendererOption, host, signal);
           const driver = collect.interactiveDriver;
           const activeCollect: Omit<CollectPromptsOptions, "io"> =
             driver === undefined
@@ -333,6 +345,7 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
     options: PromptBatchOptions | undefined,
   ): Effect.fn.Return<EnginePromptAnswers, InteractionError> {
     const rendererOption = yield* Effect.serviceOption(Renderer);
+    const host = yield* RendererHost;
     const loggerOption = yield* Effect.serviceOption(Logger);
     const runtime = yield* Effect.context<never>();
     const tty = isInteractiveTerminal();
@@ -375,7 +388,7 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
       ...(chrome === undefined ? {} : { chrome }),
       ...(driver === undefined ? {} : { interactiveDriver: driver }),
     };
-    const engine = runEngine(collect, rendererOption);
+    const engine = runEngine(collect, rendererOption, host);
     const reads =
       gate.interactive && tty && !gate.yes && specs.some(({ name }) => answers[name] === undefined);
     return yield* promptLock.withPermits(1)(reads ? suspendCommandProgress(engine) : engine);
