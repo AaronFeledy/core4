@@ -188,7 +188,7 @@ When a check fails, Lando says why when it can. With `--format=json`, only a `la
 
 | `context.cause` | What happened | Advice, when Lando has some |
 | --- | --- | --- |
-| `dns` | The hostname did not resolve | Point the name at this machine with a hosts-file entry or local DNS rule. For public wildcard names such as `*.lndo.site`, check that this machine is online and its resolver allows private DNS answers. See [Resolve lndo.site on this machine](../subsystems/host-dns.mdx). |
+| `dns` | The hostname did not resolve | A name under `lndo.site` relies on public DNS, which fails when the machine is offline or its resolver drops loopback answers (DNS-rebinding protection): add a local DNS rule (dnsmasq or your OS resolver) for `*.lndo.site`, or a hosts entry. A custom `proxy.defaultDomain` gets a local DNS rule for its wildcard or hosts entries, because Lando writes no host DNS. Any other name gets a hosts entry or local DNS rule. `lando doctor` checks only the configured default domain. See [Resolve lndo.site on this machine](../subsystems/host-dns.mdx). |
 | `connection` | The connection was refused, reset, or the network was unreachable | On a route, check DNS, the router (`lando doctor`), and `NO_PROXY`. On a published port, check the service's listener. |
 | `proxy` | The outbound proxy required authentication or refused the tunnel | Check proxy credentials, or add the host to `network.proxy.noProxy` / `NO_PROXY`. |
 | `tls` | TLS failed: an untrusted issuer, a certificate that does not match, interception, or a handshake error | Trust the issuer through `network.ca.certs` or `LANDO_NETWORK_CA_CERTS`, check the served certificate, or trust the interceptor. Lando-issued certificates need `lando setup` to trust Lando's local CA. |
@@ -206,8 +206,10 @@ Traefik leaves its gateway 502 and 504 responses unmarked. Unless the check alre
 When the router's 502 turns out to be a missing listener, the warning reads:
 
 ```text
-Lando could not reach http://app.example.test/: HTTP 502 from the router. No TCP listener observed on 3000; observed ports: none. Make app listen on 3000. Make your server listen on 0.0.0.0:3000; your application owns this listener and Lando sets `PORT` to 3000.
+Lando could not reach http://dead.scan-upstream.lndo.site:8888/: HTTP 502 from the router. No TCP listener observed on 3000; observed ports: none. Make dead listen on 3000. Make your server listen on 0.0.0.0:3000; your application owns this listener and Lando sets `PORT` to 3000.
 ```
+
+The router's port depends on your host, so yours may differ.
 
 Lando reads listener evidence at most once per service per scan. It does so for a terminal, unmarked routed 502 or 504 whose check is a web-server error, a timeout, a connection failure on a published port, a router marker for an unreachable service, or a reported unreachable failure with neither a cause nor a marker. It doesn't use evidence from one port to diagnose another. Listener findings don't block start. In JSON output, look for `listener`, `cause`, and `next` on the affected `checks` entries. See [Inspect a failed start](./wait-for-your-app.mdx#inspect-a-failed-start) for the listener findings and what to do about them.
 
@@ -242,7 +244,7 @@ re-enabling requests you disabled for the whole machine.
     </Step>
     <Step name="warn-for-unresolvable-route">
       <Run command="lando app:config:set services.idle.routes '[{hostname: idle.scan-verdicts.invalid}]' --type yaml" />
-      <Verify command={`lando start --jq '[.warnings[] | select(.code == "LANDO_URL_UNREACHABLE") | .context.cause + " | " + .remediation] | join(";")'`} expect={{ stdout: { regex: "^\\s*dns \\| (?=[^;]*idle[.]scan-verdicts[.]invalid)(?=[^;]*local DNS)[^;]*$" } }} />
+      <Verify command={`lando start --jq '[.warnings[] | select(.code == "LANDO_URL_UNREACHABLE") | .context.cause + " | " + .remediation] | join(";")'`} expect={{ stdout: { regex: "^\\s*dns \\| (?=[\\s\\S]*hosts-file)(?=[\\s\\S]*local DNS)(?=[\\s\\S]*idle[.]scan-verdicts[.]invalid)[\\s\\S]*$" } }} />
       <Verify command={`lando start --jq '[.result.checks[] | select(.verdict == "lando-error" and .cause == "dns" and (.listener == null))] | length'`} expect={{ stdout: { regex: "^\\s*1\\s*$" } }} />
     </Step>
     <Step name="cleanup">
@@ -256,9 +258,11 @@ re-enabling requests you disabled for the whole machine.
       <UseFixture name="unreachable-upstream" />
     </Step>
     <Step name="attribute-routed-502">
-      <Verify command={`lando start --jq '[.result.checks[] | .service + ":" + .verdict + ":" + (.cause // "none") + ":" + (.listener.state // "none") + ":" + ((.statusCode // "none") | tostring)] | sort | join(",")'`} expect={{ stdout: { regex: "^\\s*gateway:service-error:none:none:502,loopback:lando-error:upstream:loopback-only:502\\s*$" } }} />
-      <Verify command={`lando start --jq '[.warnings[] | select(.code == "LANDO_URL_UNREACHABLE") | .context.cause + " | " + .remediation] | join(";")'`} expect={{ stdout: { regex: "^\\s*upstream \\| (?=[\\s\\S]*0[.]0[.]0[.]0)(?=[\\s\\S]*loopback)[\\s\\S]*$" } }} />
+      <Verify command={`lando start --jq '[.result.checks[] | .service + ":" + .verdict + ":" + (.cause // "none") + ":" + (.listener.state // "none") + ":" + ((.statusCode // "none") | tostring)] | sort | join(",")'`} expect={{ stdout: { regex: "^\\s*dead:lando-error:upstream:not-listening:502,gateway:service-error:none:none:502,loopback:lando-error:upstream:loopback-only:502\\s*$" } }} />
+      <Verify command={`lando start --jq '[.warnings[] | select(.code == "LANDO_URL_UNREACHABLE" and (.context.url | contains("loopback"))) | .context.cause + " | " + .remediation] | join(";")'`} expect={{ stdout: { regex: "^\\s*upstream \\| (?=[\\s\\S]*0[.]0[.]0[.]0)(?=[\\s\\S]*loopback)[\\s\\S]*$" } }} />
       <Verify command={`lando start --jq '[.result.checks[] | select(.service == "loopback") | .next][0]'`} expect={{ stdout: { regex: "^\\s*Bind it to all interfaces [(]0[.]0[.]0[.]0[)] instead of loopback[.][\\s\\S]*$" } }} />
+      <Verify command={`lando start --jq '[.warnings[] | select(.code == "LANDO_URL_UNREACHABLE" and (.context.url | contains("dead.scan-upstream.lndo.site"))) | .message][0]'`} expect={{ stdout: { regex: "^\\s*Lando could not reach http://dead[.]scan-upstream[.]lndo[.]site(?::[0-9]+)?/: HTTP 502 from the router[.] No TCP listener observed on 3000; observed ports: none[.]\\s*$" } }} />
+      <Verify command={`lando start --jq '[.result.checks[] | select(.service == "dead") | .next][0]'`} expect={{ stdout: { regex: "^\\s*Make dead listen on 3000[.] Make your server listen on 0[.]0[.]0[.]0:3000;[\\s\\S]*$" } }} />
     </Step>
     <Step name="cleanup-unreachable-upstream">
       <Cleanup />

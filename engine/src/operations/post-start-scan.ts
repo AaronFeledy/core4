@@ -9,6 +9,7 @@ import {
 import type { EventServiceShape, ScanEndpoint, UrlScannerShape } from "@lando/sdk/services";
 import { makeTaskTree } from "@lando/sdk/task-progress";
 import { Effect } from "effect";
+import { resolveProxyDefaultDomain } from "../config/proxy-default-domain.ts";
 import { warnIfLocalCaUntrusted } from "../http/local-ca-trust.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { endpointScanPolicy } from "../services/endpoint-scan.ts";
@@ -61,6 +62,7 @@ export const runPostStartScan = Effect.fnUntraced(function* (
   if (targets.length === 0) return [];
   const redactor = yield* resolveScanRedactor;
   const redact = (value: string): string => redactor.redactString(value);
+  const defaultDomain = yield* resolveProxyDefaultDomain;
   const listeners = new Map(
     yield* Effect.forEach(Object.values(input.plan.services), (service) =>
       Effect.cached(Effect.suspend(() => input.observeListener?.(service) ?? Effect.succeed(undefined))).pipe(
@@ -134,7 +136,7 @@ export const runPostStartScan = Effect.fnUntraced(function* (
             needsListenerEvidence({ target, endpoint, reported, service }) && service !== undefined
               ? yield* listeners.get(service.name) ?? Effect.succeed(undefined)
               : undefined;
-          const outcome = planScanOutcome({ target, endpoint, reported, service, evidence });
+          const outcome = planScanOutcome({ target, endpoint, reported, service, evidence, defaultDomain });
           const { verdict, cause, listener } = outcome;
           const detail = redact(outcome.detail);
           const diagnostic = outcome.finding;

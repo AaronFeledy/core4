@@ -2,8 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { LocalCaTrustSource } from "@lando/http-client/local-ca-trust";
 import { ScannerError } from "@lando/sdk/errors";
 import { LandoEvent } from "@lando/sdk/events";
-import { type ListenerObservation, ServiceName, type ServicePlan } from "@lando/sdk/schema";
-import type { EventServiceShape, ScanEndpoint, UrlScannerShape } from "@lando/sdk/services";
+import { GlobalConfig, type ListenerObservation, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import {
+  ConfigService,
+  type EventServiceShape,
+  type ScanEndpoint,
+  type UrlScannerShape,
+} from "@lando/sdk/services";
 import { Cause, Deferred, Effect, Exit, Fiber, Schema } from "effect";
 
 import { runPostStartScan } from "../../src/operations/post-start-scan.ts";
@@ -95,36 +100,98 @@ const observedListener: ListenerObservation = {
 const warningOf = (events: ReadonlyArray<LandoEvent>) =>
   events.find((event) => event._tag === "message.warn");
 
+const configFor = (defaultDomain: string) => {
+  const config = Schema.decodeUnknownSync(GlobalConfig)({ proxy: { defaultDomain } });
+  return ConfigService.of({
+    load: Effect.succeed(config),
+    get: <K extends keyof GlobalConfig>(key: K) => Effect.succeed(config[key]),
+  });
+};
+
 describe("runPostStartScan causes", () => {
-  test.each(["app.example.test", "app.lndo.site"])(
-    "gives DNS advice for %s without reading listeners",
-    async (hostname) => {
-      // Given a route whose hostname does not resolve.
+  test.each([
+    {
+      label: "a name under the public wildcard while the default domain is custom",
+      hostname: "app.lndo.site",
+      defaultDomain: "lndo.test",
+      expected: [
+        "relies on public DNS",
+        "offline",
+        "loopback answers",
+        "*.lndo.site to 127.0.0.1",
+        "hosts entry for app.lndo.site",
+      ],
+      absent: ["lando doctor"],
+    },
+    {
+      label: "a name under a configured subdomain of the public wildcard",
+      hostname: "app.dev.lndo.site",
+      defaultDomain: "dev.lndo.site",
+      expected: ["*.lndo.site to 127.0.0.1", "loopback answers", "lando doctor"],
+    },
+    {
+      label: "a name under the public wildcard spelled in capitals",
+      hostname: "APP.LNDO.SITE",
+      defaultDomain: "LNDO.SITE",
+      expected: ["*.lndo.site to 127.0.0.1", "loopback answers", "lando doctor"],
+    },
+    {
+      label: "a name under a custom default domain",
+      hostname: "app.example.test",
+      defaultDomain: "example.test",
+      expected: [
+        "Lando does not configure DNS for example.test",
+        "*.example.test",
+        "127.0.0.1",
+        "lando doctor",
+      ],
+    },
+    {
+      label: "the bare default domain",
+      hostname: "lndo.site",
+      defaultDomain: "lndo.site",
+      expected: ["hosts-file entry or local DNS rule that resolves lndo.site to 127.0.0.1"],
+      absent: ["Public DNS", "lando doctor", "Lando does not configure DNS"],
+    },
+    {
+      label: "any other name",
+      hostname: "idle.scan-verdicts.invalid",
+      defaultDomain: undefined,
+      expected: ["hosts-file entry or local DNS rule that resolves idle.scan-verdicts.invalid to 127.0.0.1"],
+      absent: ["lando doctor"],
+    },
+  ])(
+    "gives DNS advice for $label without reading listeners",
+    async ({ hostname, defaultDomain, expected, absent = [] }) => {
+      // Given a route whose hostname does not resolve in its domain class.
       const target = { ...routedListenerTarget, url: `http://${hostname}/` };
       const events = collector();
       let observations = 0;
+      const scan = runPostStartScan({
+        plan: scannedPlan,
+        urls: [target],
+        scanner: scannerReturning([
+          endpoint({
+            ...target,
+            reachable: false,
+            verdict: "lando-error",
+            cause: "dns",
+            detail: "getaddrinfo ENOTFOUND",
+          }),
+        ]),
+        observeListener: () => {
+          observations++;
+          return Effect.succeed(observedListener);
+        },
+        events,
+      });
       // When the scan finishes.
       const checks = await Effect.runPromise(
-        runPostStartScan({
-          plan: scannedPlan,
-          urls: [target],
-          scanner: scannerReturning([
-            endpoint({
-              ...target,
-              reachable: false,
-              verdict: "lando-error",
-              cause: "dns",
-              detail: "getaddrinfo ENOTFOUND",
-            }),
-          ]),
-          observeListener: () => {
-            observations++;
-            return Effect.succeed(observedListener);
-          },
-          events,
-        }),
+        defaultDomain === undefined
+          ? scan
+          : scan.pipe(Effect.provideService(ConfigService, configFor(defaultDomain))),
       );
-      // Then the advice points at DNS, not the service listener.
+      // Then the advice fits the domain class and points at DNS, not the service listener.
       expect(observations).toBe(0);
       expect(checks[0]).toMatchObject({ verdict: "lando-error", cause: "dns" });
       const warning = warningOf(events.published);
@@ -134,13 +201,8 @@ describe("runPostStartScan causes", () => {
       });
       if (warning?._tag !== "message.warn") throw new Error("Expected a warning");
       expect(checks[0]?.next).toBe(warning.remediation);
-      expect(warning.remediation).toContain(hostname);
-      expect(warning.remediation).toContain("hosts-file");
-      expect(warning.remediation).toContain("local DNS");
-      expect(warning.remediation).toContain("*.lndo.site");
-      expect(warning.remediation).toContain("online");
-      expect(warning.remediation).toContain("private DNS");
-      expect(warning.remediation).toContain("lando doctor");
+      for (const fact of expected) expect(warning.remediation).toContain(fact);
+      for (const fact of absent) expect(warning.remediation).not.toContain(fact);
       expect(warning.body).not.toContain("Make web listen");
     },
   );

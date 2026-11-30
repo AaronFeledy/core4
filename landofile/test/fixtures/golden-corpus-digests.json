@@ -1536,7 +1536,7 @@
     },
     {
       "fixture": "docs/guides/router-and-scanner/fixtures/unreachable-upstream",
-      "digest": "95fe29cb804e2b14b580ccf123729fc2606508762ce716a4ea0d7e4622e3a4b5"
+      "digest": "2d1df8a21bd4e89447053c1e291e57bec5002829d209a227389cf4e53575bce2"
     },
     {
       "fixture": "docs/guides/ruby/fixtures/ruby-demo",

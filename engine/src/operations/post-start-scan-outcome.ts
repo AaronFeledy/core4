@@ -3,6 +3,7 @@ import { expectedTcpListener } from "@lando/container-runtime/listener-observati
 import { trustRemediation } from "@lando/http-client/transport-failure";
 import type { AppPlan, EndpointRef, ListenerObservation, ServiceName, ServicePlan } from "@lando/sdk/schema";
 import type { ScanEndpoint, ScanFailureCause, ScanVerdict } from "@lando/sdk/services";
+import { DEFAULT_PROXY_DOMAIN } from "../planner/naming.ts";
 import { routerMarkerCause } from "../subsystems/scanner/classify.ts";
 
 export interface ScanTargetUrl {
@@ -47,8 +48,18 @@ export const selectScanTargets = (
 
 const UNREQUESTABLE_URL_REMEDIATION = "Edit the route hostname so Lando can request the URL a browser opens.";
 
-const dnsRemediation = (hostname: string): string =>
-  `Point ${hostname} at this machine with a hosts-file entry or local DNS rule. For public wildcard names like *.lndo.site, check that this machine is online and its resolver allows private DNS answers. \`lando doctor\` checks the default proxy domain.`;
+/** True only for a name that ends in `.<domain>`; a bare domain is not under itself. */
+const underDomain = (hostname: string, domain: string): boolean =>
+  hostname.toLowerCase().endsWith(`.${domain.toLowerCase()}`);
+
+const dnsRemediation = (hostname: string, defaultDomain: string): string => {
+  const underDefault = underDomain(hostname, defaultDomain);
+  if (underDomain(hostname, DEFAULT_PROXY_DOMAIN))
+    return `${DEFAULT_PROXY_DOMAIN} relies on public DNS, which fails when this machine is offline or its resolver drops loopback answers (DNS-rebinding protection). Add a local DNS rule (dnsmasq or your OS resolver) that resolves *.${DEFAULT_PROXY_DOMAIN} to 127.0.0.1, or a hosts entry for ${hostname}${underDefault ? "; `lando doctor` checks the default proxy domain" : ""}.`;
+  if (underDefault)
+    return `Lando does not configure DNS for ${defaultDomain}. Add a local DNS rule for *.${defaultDomain} (or hosts entries) that resolves ${hostname} to 127.0.0.1; \`lando doctor\` checks it.`;
+  return `Add a hosts-file entry or local DNS rule that resolves ${hostname} to 127.0.0.1.`;
+};
 
 const proxyRemediation = (hostname: string, trustKind: ScanEndpoint["trustKind"]): string => {
   if (trustKind === undefined)
@@ -150,8 +161,9 @@ export const planScanOutcome = (input: {
   readonly reported: boolean;
   readonly service: ServicePlan | undefined;
   readonly evidence: ListenerObservation | undefined;
+  readonly defaultDomain: string;
 }): ScanOutcome => {
-  const { target, endpoint, reported, service, evidence } = input;
+  const { target, endpoint, reported, service, evidence, defaultDomain } = input;
   const reattributed =
     targetsExpectedListener(target, service) &&
     routeGateway(target, endpoint, reported) &&
@@ -177,7 +189,7 @@ export const planScanOutcome = (input: {
     const hostname = hostnameOf(target.url);
     switch (cause) {
       case "dns":
-        return dnsRemediation(hostname);
+        return dnsRemediation(hostname, defaultDomain);
       case "tls":
         return tlsRemediation(hostname, endpoint.trustKind);
       case "proxy":
