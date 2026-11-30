@@ -84,6 +84,7 @@ export type ResolvedProviderOps = Pick<
   | "restoreVolume"
   | "listVolumes"
   | "locateVolume"
+  | "volumeHolders"
   | "observeVolume"
   | "observeBoundVolume"
   | "adoptVolume"
@@ -214,6 +215,12 @@ export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): Resolv
       requireDataPlane("locateVolume").pipe(
         Effect.flatMap((dataPlane) =>
           before("locateVolume").pipe(Effect.flatMap(() => dataPlane.locateVolume(ref))),
+        ),
+      ),
+    volumeHolders: (ref, lookup) =>
+      requireDataPlane("volumeHolders").pipe(
+        Effect.flatMap((dataPlane) =>
+          before("volumeHolders").pipe(Effect.flatMap(() => dataPlane.volumeHolders(ref, lookup))),
         ),
       ),
     observeVolume: (target, destination) => observeVolume(target, destination),

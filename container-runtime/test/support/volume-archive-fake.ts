@@ -12,10 +12,18 @@ export const inspectNamedVolumeBinds = (create: unknown, volumes: ReadonlyMap<st
   return body._tag === "None"
     ? []
     : body.value.HostConfig.Binds.flatMap((bind) => {
-        const [name, destination] = bind.split(":");
+        const [name, destination, options] = bind.split(":");
         return name === undefined || destination === undefined || !volumes.has(name)
           ? []
-          : [{ Type: "volume", Name: name, Destination: destination }];
+          : [
+              {
+                Type: "volume",
+                Name: name,
+                Source: `/var/lib/containers/storage/volumes/${name}/_data`,
+                Destination: destination,
+                RW: !options?.split(",").includes("ro"),
+              },
+            ];
       });
 };
 

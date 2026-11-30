@@ -307,6 +307,7 @@ test("removing a mounted volume fails until its container is removed", async () 
         expect(blocked).toMatchObject({
           _tag: "VolumeOperationError",
           operation: "removeVolume",
+          inUseBy: ["lando-myapp--web"],
         });
         expect(yield* provider.listVolumes({ app: plan.id, store })).toEqual([volume]);
         yield* provider.bringDown({ app: plan.id, plan }, { containers: "remove", volumes: false });

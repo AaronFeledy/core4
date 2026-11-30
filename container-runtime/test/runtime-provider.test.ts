@@ -76,6 +76,7 @@ const makeService = (calls: Call[]): ResolvedProviderOpsInput["service"] => ({
 });
 
 const makeDataPlane = (calls: Call[]): ProviderDataPlane => ({
+  volumeHolders: () => Effect.succeed([]),
   listVolumeSnapshots: () => {
     calls.push({ name: "listVolumeSnapshots", args: [] });
     return Effect.succeed([]);

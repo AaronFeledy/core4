@@ -163,6 +163,7 @@ export const makeTestProviderVolumes = (options: TestProviderVolumesOptions = {}
   };
   return {
     attach,
+    holders,
     get,
     ensure,
     ensurePlanStore,
@@ -211,6 +212,7 @@ export const makeTestProviderVolumes = (options: TestProviderVolumesOptions = {}
               store: ref.store,
               message: `The volume ${ref.store} is still mounted by ${inUseBy.join(", ")}.`,
               remediation: "Remove the containers that mount this volume, then retry.",
+              inUseBy,
             }),
           );
         volumes.delete(coordinationKey);
