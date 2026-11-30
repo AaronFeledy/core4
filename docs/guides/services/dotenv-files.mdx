@@ -90,8 +90,6 @@ When `.env` already exists without a block, Lando ignores `seed` and appends the
 
 If you delete the block, the next start appends it again.
 
-One case does rebuild the file. If you start an app before its code exists, `.env` holds only Lando's block. Once a seed file with content shows up, the next start rewrites `.env` as the seed followed by the block, so you get the framework's defaults without deleting anything. A `.env` with any line of your own outside the block is never rebuilt this way.
-
 ## Keep secrets out of the file
 
 Lando refuses to write a value from a secret store into a project file. A literal value typed into the Landofile, such as the default `lando` database password, is written as is, because it's already in a file you share. Both of these fail before anything starts:
@@ -209,11 +207,11 @@ Lando quotes a value when it needs to: a value with spaces, `#`, or `"` is writt
     </Step>
   </Scenario>
 
-  <Scenario id="stub-gets-seed" render={false} reason="A file holding only the Lando block is rebuilt as seed plus block once the seed exists, then left alone">
+  <Scenario id="stub-left-alone" render={false} reason="A file holding only the Lando block is left alone, and the seed is not copied into it">
     <Step name="start">
       <UseFixture name="dotenv-stub" />
       <Run command="lando start" />
-      <Verify file="dotenv-stub/.env" expect={{ regex: "^APP_NAME=Example\nAPP_KEY=\n\n# >>> lando:dotenv >>>\n# Lando rewrites[^\n]*\nDB_HOST=database\nDB_PORT=3306\n# <<< lando:dotenv <<<\n$" }} />
+      <Verify file="dotenv-stub/.env" expect={{ regex: "^# >>> lando:dotenv >>>\n# Lando rewrites[^\n]*\nDB_HOST=database\nDB_PORT=3306\n# <<< lando:dotenv <<<\n$" }} />
       <Verify command="lando start" expect={{ stderr: { not: { regex: "settings block" } } }} />
     </Step>
     <Step name="cleanup">

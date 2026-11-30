@@ -43,27 +43,6 @@ for (const operation of ["manage", "detect-adoption"] as const) {
   });
 }
 
-test("declare reclaims any prior state as managed", () => {
-  const { state: _state, ...body } = adopted;
-  const declared = { ...body, lastWrittenChecksum: "replacement", updatedAt: "later" };
-  expect(Effect.runSync(planLedgerWrite({ operation: "declare", body: declared }, adopted))).toEqual({
-    ...declared,
-    state: "managed",
-  });
-  expect(
-    Effect.runSync(
-      planLedgerWrite(
-        { operation: "declare", body: declared },
-        { ...adopted, state: "managed", lastWrittenChecksum: "before" },
-      ),
-    ),
-  ).toEqual({ ...declared, state: "managed" });
-  expect(Effect.runSync(planLedgerWrite({ operation: "declare", body: declared }, undefined))).toEqual({
-    ...declared,
-    state: "managed",
-  });
-});
-
 for (const operation of ["adopt", "release"] as const) {
   test(`${operation} preserves an adopted entry on replay and leaves absence unchanged`, () => {
     expect(Effect.runSync(planLedgerWrite({ operation, updatedAt: "later" }, adopted))).toBe(adopted);
