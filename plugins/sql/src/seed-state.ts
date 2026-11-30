@@ -1,4 +1,4 @@
-import { resetDatabaseStorageCommand } from "@lando/container-runtime/data-version-diagnostic";
+import { resetDatabaseStorageCommand, shellWord } from "@lando/container-runtime/data-version-diagnostic";
 import { SqlSeedStateError } from "@lando/sdk/errors";
 import { absurd } from "effect";
 
@@ -7,7 +7,8 @@ export const seedStateError = (
   status: SqlSeedStateError["status"],
   failedSeedResetTarget?: string,
 ): SqlSeedStateError => {
-  const importCommand = `lando db:import <file> --service ${service} --yes`;
+  const importCommand = `lando db:import <file> --service ${shellWord(service)} --yes`;
+  const seedCommand = `lando db:seed <file> --service ${shellWord(service)}`;
   const detail = (() => {
     switch (status) {
       case "seeded":
@@ -25,8 +26,8 @@ export const seedStateError = (
           message: `Cannot seed ${service}: the previous seed failed or was interrupted after claiming this volume.`,
           remediation: `This volume is quarantined from further seeding and may contain partial data. To load into the existing database, run \`${importCommand}\`.${
             failedSeedResetTarget === undefined
-              ? ""
-              : ` For a new seed, run \`${resetDatabaseStorageCommand(service, failedSeedResetTarget)}\`; that starts the service on fresh storage after deleting the selected data volume. Lando takes no snapshot. Then run \`lando db:seed <file> --service ${service}\`.`
+              ? ` For a new seed, \`lando destroy --volumes --yes\` deletes every data volume of this app and takes no snapshot; then run \`lando start\` and \`${seedCommand}\`.`
+              : ` For a new seed, run \`${resetDatabaseStorageCommand(service, failedSeedResetTarget)}\`; that starts the service on fresh storage after deleting the selected data volume. Lando takes no snapshot. Then run \`${seedCommand}\`.`
           }`,
         };
       case "unknown":

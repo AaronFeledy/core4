@@ -3,6 +3,7 @@ import { SqlSeedStateError, StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { Cause, Effect, Exit, Option, Stream } from "effect";
 import { executeDbCommand } from "../src/execute.ts";
+import { seedStateError } from "../src/seed-state.ts";
 import { cleanupSqlTestDeps, makeSqlTestDeps } from "./support/fakes.ts";
 
 afterEach(cleanupSqlTestDeps);
@@ -35,6 +36,9 @@ test.each([true, false])(
       );
     } else {
       expect(error.remediation).not.toContain("lando storage:reset");
+      expect(error.remediation).toMatch(
+        /lando destroy --volumes --yes.*no snapshot.*lando start.*lando db:seed <file> --service database/su,
+      );
     }
   },
 );
@@ -197,3 +201,14 @@ test("defers a failed early count to the locked check and still seeds", async ()
   expect(harness.countAttempts()).toBe(2);
   expect(harness.transfers()).toHaveLength(1);
 });
+
+test.each(["seeded", "in-progress", "failed", "unknown", "fresh"] as const)(
+  "every %s seed refusal quotes the service in each suggested command",
+  (status) => {
+    const { remediation } = seedStateError("my db", status);
+    const commands = [...remediation.matchAll(/`(lando [^`]+)`/gu)].map(([, command]) => command);
+    expect(commands.length).toBeGreaterThan(0);
+    for (const command of commands.filter((candidate) => candidate.includes("--service")))
+      expect(command).toContain("--service 'my db'");
+  },
+);

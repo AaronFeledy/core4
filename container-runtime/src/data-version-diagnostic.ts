@@ -37,11 +37,12 @@ export const resettableDatabaseMount = (plan: AppPlan, service: ServicePlan, tar
   return store?.kind === "data" && store.scope !== "global" ? mount : undefined;
 };
 
-export const resetDatabaseStorageCommand = (service: string, target: string): string => {
-  const quote = (arg: string) =>
-    /^[A-Za-z0-9_./-]+$/u.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`;
-  return `lando storage:reset -s ${quote(service)} --path ${quote(target)}`;
-};
+/** Quotes one argument of a suggested command only when a POSIX shell would split or expand it. */
+export const shellWord = (arg: string): string =>
+  /^[A-Za-z0-9_./-]+$/u.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`;
+
+export const resetDatabaseStorageCommand = (service: string, target: string): string =>
+  `lando storage:reset -s ${shellWord(service)} --path ${shellWord(target)}`;
 
 export const dataVersionRemediation = (
   plan: AppPlan,
