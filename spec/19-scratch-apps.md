@@ -1,6 +1,6 @@
 # Lando v4: Scratch Apps
 
-> **Part 19 of 21** · [Index](./README.md)
+> **Part 19 of 22** · [Index](./README.md)
 > **Read next:** [20 Programmable Execution](./20-programmable-execution.md)
 
 **Scratch apps** are short-lived Lando apps whose resources and materialized state are owned by an Effect `Scope`. They support isolated forks of existing apps, recipe-backed temporary stacks, and library-hosted test environments.

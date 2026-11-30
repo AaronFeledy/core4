@@ -1,6 +1,6 @@
 # Lando v4: Landofile and Configuration
 
-> **Part 7 of 21** · [Index](./README.md)
+> **Part 7 of 22** · [Index](./README.md)
 > **Read next:** [08 CLI and Tooling](./08-cli-and-tooling.md)
 
 This part defines the user-facing Landofile, global configuration, composition, expression, translation, and schema-publication contracts.
@@ -224,7 +224,7 @@ Every engine receives schema-defined `TemplateRenderContext`, limited to scopes 
 | Identity/version | `name`, `runtime`, `lando`, `recipe`, `agentEnv` |
 | Composition/defaults | `includes`, `defaultTemplateEngine`, `templateVars`, `serviceDefaults.env_file` |
 | Runtime/provider | `provider`, `toolingEngine`, `providers` |
-| App behavior | `services`, `tooling`, `toolingDefaults`, `toolingIncludes`, `commandAliases`, `events`, `proxy`, `router`, `checks` (§10.5.2), `sshAgent`, `gpgAgent` |
+| App behavior | `services`, `tooling`, `toolingDefaults`, `toolingIncludes`, `commandAliases`, `events`, `proxy`, `router`, `checks` (§10.5.2), `sshAgent`, `gpgAgent`, `agent` (§24.3) |
 | Remote sync | `remotes`, `sync` (§10.12 orchestration contract) |
 | Translation sources | `translate` (§7.4.2) |
 | Plugins | `plugins`, `pluginDirs` |
@@ -345,7 +345,7 @@ A successful tolerant load reports unknown effective keys as `LANDO_CONFIG_UNKNO
 | Plugins | `plugins`, `pluginDirs`, `disablePlugins`, `pluginConfig` |
 | Network/router | `bindAddress`, `router`, `proxy.defaultDomain`, `network.proxy`, `network.ca`, `debugger.host`, `checks`, `healthcheck` |
 | Experience | `logger`, `renderer`, `notify`, `toolingEngine`, `commandAliases`, `agentEnv`, `keys`, `maxKeyWarning`, `logLevelConsole` |
-| Agents/secrets | `sshAgent`, `gpgAgent`, `defaultSecretStore` |
+| Agents/secrets | `sshAgent`, `gpgAgent`, `defaultSecretStore`, `defaultAgentProvider` (§24.3) |
 | Automation | `mcp`, `build`, `experimental`, `stats` |
 | Landofile evaluation | discovery, include, load, and TypeScript-evaluation bounds; `defaultTemplateEngine`; unsafe-engine opt-in; outside-root relaxations |
 
@@ -510,7 +510,7 @@ Round-trip law: `parseLandofile(emitLandofileYaml(v))` MUST deep-equal the canon
 A project's Lando configuration can run code on the host and expose host resources to containers. Lando MUST obtain the user's approval for a project before any of the following takes effect, and again when the covered content changes:
 
 - **Host code:** `:host` execution sites in tooling, events, and dynamic vars; scripts under `.lando/scripts/`; and evaluation of a TypeScript Landofile layer.
-- **Host exposure:** a mount whose source is outside the app root; `privileged`, capability, device, and security-option settings; and forwarding the user's own agent (`sshAgent.sidecar: false` or `gpgAgent.forward: true`).
+- **Host exposure:** a mount whose source is outside the app root; `privileged`, capability, device, and security-option settings; forwarding the user's own agent (`sshAgent.sidecar: false` or `gpgAgent.forward: true`); non-loopback `router.bindAddress` authored in a Landofile; and the complete effective security posture of every `agent.sandboxes.<name>` declaration (`provider`, `profiles`, `mount`, `route`, `egress.*` including `policy`, `allow`, `allowPrivateCidrs`, and every `(host, header, secret reference)` credential rule, `hostProxy`, `mcp`, and `browser`, §24.3.2, §24.4) so an agent with `mount: rw` cannot edit a Landofile layer to widen its own policy without fresh host approval.
 
 A Landofile with none of these never asks. The Lando-managed SSH agent default (§10.4) is not covered. `hostEvents` in `config.yml` is the user's own file and is exempt.
 

@@ -1,6 +1,6 @@
 # Lando v4: Runtime Provider API
 
-> **Part 5 of 21** · [Index](./README.md)
+> **Part 5 of 22** · [Index](./README.md)
 > **Read next:** [06 Services](./06-services.md)
 
 A `RuntimeProvider` turns a provider-neutral `AppPlan` into running service instances. The Lando-managed runtime is the default; system Docker and system Podman are bundled opt-in providers.
@@ -249,6 +249,7 @@ The §5.3.1 registry evidence members (`appliedPlansFor`, `resolveAppliedPlan`, 
 | `composeKnobs` | Exact supported preserved container-runtime knobs. `deploy.resources` covers `limits.memory`, `limits.cpus`, `limits.pids`, and `reservations.memory`. `deploy.resources.reservations.devices` is a separate knob declaration. `pull_policy` is normalized acquisition intent and is not a knob. Optional `withheld` entries name undeclared knobs with the host remediation that would enable them. |
 | `composeServiceFields` | Exact supported preserved service field families. |
 | `authoredNetworks` | Optional boolean for normalized authored network attachments and aliases; omission means unsupported. |
+| `internalNetwork` | Optional boolean: creates internal-only bridge networks with no direct outbound IPv4 or IPv6 internet route AND whose embedded container DNS does not forward external names (preventing DNS-query exfiltration on `egress.policy: "allowlist" \| "none"` sandboxes, §24.4). Omission means unsupported, and planning MUST fail closed with `CapabilityError` rather than starting an unisolated sandbox. Verified by a live negative IPv4/IPv6 and external-DNS probe in the provider contract suite (§13.1). |
 | `composeProjectFields` | Exact supported preserved project fields. |
 | `composePreservedPaths` | Exact supported preserved descendant paths. |
 | `volumeSnapshot` | Volume snapshots are `native` or `none`. DataMover owns copy-mode volume archives. |
