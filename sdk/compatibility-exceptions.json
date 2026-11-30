@@ -3429,5 +3429,20 @@
       }
     ],
     "justification": "Unreleased. A Bun Shell script's cached load diagnostic now carries located, bounded, redacted front-matter issues so CLI help and MCP can name the key to fix; the help descriptor's tooling loadError union gains that arm. Existing arms are unchanged."
+  },
+  {
+    "fingerprint": "sha256:f658e23c04ea505d9eacd6189fc33befbd9dc85f7f2236eae6496e9e0bcc4ed5",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf"
+      }
+    ],
+    "justification": "MessageWarnEvent gains optional code, remediation, and string-valued context, all additive. No event tag, required field, or previous event shape changes, so existing publishers and consumers keep working; the renderer's event view widens by the same optional fields."
   }
 ]

@@ -1317,6 +1317,7 @@
       "formatLockWaitPhrase",
       "formatPlainEvent",
       "formatWaitDuration",
+      "formatWarningNotice",
       "isLockWaitEvent",
       "isRenderableMessageEvent",
       "isRenderablePaintBannerEvent",
@@ -1325,7 +1326,8 @@
       "renderJsonLine",
       "renderPlainLine",
       "renderVerboseLine",
-      "validateKeymapConfigConflicts"
+      "validateKeymapConfigConflicts",
+      "warningNoticeText"
     ],
     "./schema": [
       "ABSOLUTE_CONTAINER_PATH_PATTERN",
