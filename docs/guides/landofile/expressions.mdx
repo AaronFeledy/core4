@@ -233,41 +233,47 @@ For an app named `demo`, this illustration maps `peer.test` to `192.0.2.4`. Use 
 
 ## Read a service's public URL
 
-`{{ services.<name>.url }}` is the address the router publishes for a service in the same app. Two more facts come from the same route, `hostname` and `origin`. You can read all three in a service's `environment`, in tooling tasks, and in event steps.
+`{{ services.<name>.url }}` is the address the router publishes for a service in the same app. Four more facts come from the same route: `hostname`, `origin`, `publicPort`, and `scheme`. You can read all five in a service's `environment`, in tooling tasks, and in event steps.
 
 | Fact | Example value | Typical use |
 | --- | --- | --- |
 | `url` | `https://web.myapp.lndo.site:8443/shop` | An app's base URL, such as `APP_URL` |
 | `hostname` | `web.myapp.lndo.site` | Host allow-lists, such as Vite's `allowedHosts` or Django's `ALLOWED_HOSTS` |
 | `origin` | `https://web.myapp.lndo.site:8443` | CORS and CSRF origins, or Vite's `server.origin` |
+| `publicPort` | `8443` | A client port the browser dials, such as Vite's `hmr.clientPort` or Echo's `wssPort` |
+| `scheme` | `https` | Choosing `wss` or `ws`, or a force-TLS switch |
 
 The example values are for a route with the path prefix `/shop` while the router is on its fallback port `8443`.
 
-Lando uses the first route with a concrete hostname that serves HTTPS, or the first concrete HTTP route if there isn't one. The URL includes the route's path prefix without a trailing slash and the router's actual host port, including fallback ports such as `8443`. It omits the port only for HTTP on `80` or HTTPS on `443`. `origin` is the URL without the path. `hostname` is lowercase and never has a port. These are browser addresses, not container-to-container ones.
+Lando uses the first route with a concrete hostname that serves HTTPS, or the first concrete HTTP route if there isn't one. The URL preserves the route's path prefix as configured and includes the router's actual host port, including fallback ports such as `8443`. It omits the port only for HTTP on `80` or HTTPS on `443`. `origin` is the URL without the path. `hostname` is lowercase and never has a port. `scheme` is `http` or `https`, and a route that serves both reports `https`. These are browser addresses, not container-to-container ones.
 
-Everything this section says about the URL holds for `hostname` and `origin` too: the same fields accept them, and they fail for the same reasons.
+`publicPort` is the router's port on your host for that scheme, the one a browser dials. It's always present, so it reads `443` or `80` where the URL leaves the port out. Don't confuse it with [`port`](#your-services-own-port), which is the port the service listens on inside its container: a `node` service on `port: 5173` behind the router has a `publicPort` of `443` or `8443`.
 
-A script or an agent that needs the address doesn't have to read the Landofile. `lando info --format=json` reports each routed service's `url` under `result.services`, and it's the value `{{ services.<name>.url }}` resolves to for a running app. Plain `lando info` prints it on the service's `url` row.
+Everything this section says about the URL holds for the other four facts too: the same fields accept them, and they fail for the same reasons.
+
+A script or an agent can read the service's `url` under `result.services` in `lando info --format=json`. Plain `lando info` prints the same value on the service's `url` row. It is the primary assigned exact route URL when known. Reporting it does not prove the route is serving or that a tooling invocation can resolve it.
 
 ### Give a service its URL
 
-Add the expression to a map-form service `environment`, including on `type: compose` services. There, `{{ service.url }}`, `{{ service.hostname }}`, and `{{ service.origin }}` are shorthand for the service you're writing. For example, add this to the `web` service if the app also has a routed `api` service:
+Add the expression to a map-form service `environment`, including on `type: compose` services. There, `{{ service.url }}`, `{{ service.hostname }}`, `{{ service.origin }}`, `{{ service.publicPort }}`, and `{{ service.scheme }}` are shorthand for the service you're writing. For example, add this to the `web` service if the app also has a routed `api` service:
 
 ```yaml
 environment:
   APP_URL: "{{ service.url }}"
   ALLOWED_HOSTS: "{{ service.hostname }}"
   CORS_ALLOWED_ORIGINS: "{{ service.origin }}"
+  HMR_CLIENT_PORT: "{{ service.publicPort }}"
+  APP_SCHEME: "{{ service.scheme }}"
   API_URL: "{{ services.api.url }}/v1"
 ```
 
-Lando fills in the values when it creates the container, and `lando app:config` still shows the authored expressions. When the router moves to another port, the next `lando start` recreates only the services whose values changed. A service that reads just a hostname keeps its container.
+Lando fills in the values when it creates the container, and `lando app:config` still shows the authored expressions. When the router moves to another port, the next `lando start` recreates only the services whose values changed. A service that reads just a hostname or a scheme keeps its container.
 
 In `environment`, you can copy a fact, concatenate it with text or other facts, or pass it to `url.encodeComponent()`. Other helpers and conditional tests can't consume it there. Put any secret in a separate variable. A service's `command`, `entrypoint`, and other fields can't read these facts, so read `APP_URL` from the process environment instead.
 
 ### Use the URL in tooling and events
 
-A tooling task or an event step reads the URL when it runs, so a command can take the address as an argument without anyone copying it from `lando info`:
+A tooling task or an event step reads the URL when it runs, so a command can take the address as an argument without anyone copying it from `lando info`. The host curl example uses `-k` to demonstrate URL resolution even when the local CA isn't trusted. Drop `-k` to verify the certificate once your host trusts the local CA:
 
 ```yaml
 name: url-tooling
@@ -297,19 +303,31 @@ tooling:
     service: web
     description: Print the scheme, hostname, and port without a path.
     cmd: [echo, "{{ services.web.origin }}"]
+  site-port:
+    service: web
+    description: Print the router port a browser dials for web.
+    cmd: [echo, "{{ services.web.publicPort }}"]
+  site-scheme:
+    service: web
+    description: Print http or https for web's route.
+    cmd: [echo, "{{ services.web.scheme }}"]
+  site-address:
+    service: web
+    description: Print web's URL, then the router port on its own.
+    cmd: [echo, "{{ services.web.url }}", "{{ services.web.publicPort }}"]
 events:
   post-start:
     - service: web
       cmd: "echo Site is up at {{ services.web.url }}"
 ```
 
-Run `lando start`, then `lando smoke`. The task fetches `https://url-tooling.lndo.site/`, or `https://url-tooling.lndo.site:8443/` when the router fell back to that port. `lando site-url` prints the same address from inside `web`, `lando site-host` prints `url-tooling.lndo.site`, and `lando site-origin` prints `https://url-tooling.lndo.site` with the port when there is one.
+Run `lando start`, then `lando smoke`. The task fetches `https://url-tooling.lndo.site/`, or `https://url-tooling.lndo.site:8443/` when the router fell back to that port. `lando site-url` prints the same address from inside `web`, `lando site-host` prints `url-tooling.lndo.site`, and `lando site-origin` prints `https://url-tooling.lndo.site` with the port when there is one. `lando site-port` prints `443` or the fallback port, and `lando site-scheme` prints `https`. `lando site-address` prints both forms side by side, `https://url-tooling.lndo.site 443` or `https://url-tooling.lndo.site:8443 8443`.
 
-By the time the command runs, each fact is an ordinary string. Every helper and conditional test accepts it. In shell text Lando quotes it as data, the same way it treats [invocation values](#use-invocation-values-in-tooling), and never parses it as another template.
+By the time the command runs, each fact is an ordinary string. Every helper and conditional test accepts it. That includes `publicPort`, which is text such as `8443`, not a number. Wrap it in `number()` to compare it numerically, for example `if: "{{ number(services.web.publicPort) != 443 }}"` on an event step that should only run when the router fell back. In shell text Lando quotes it as data, the same way it treats [invocation values](#use-invocation-values-in-tooling), and never parses it as another template.
 
 The value is the address Lando last applied for the service's route, at the port the router recorded, not the Landofile as it reads now. After you change a route, run `lando start` before the URL changes. A service you removed from the Landofile keeps its old address until the next start, and one you added has none until then. It isn't a health check: Lando doesn't test that anything answers there.
 
-A task can see a newer address than a running service does. If the router moved ports since `web` started, `web`'s environment still holds the old value while `lando site-url` prints the new one. Lando then warns with code `LANDO_ROUTE_URL_DRIFT`. The command still runs. People see a notice that names the service, the old value, and the new one. `--format=json` lists it under `warnings`. Run `lando start` to give the service the current value. Only the facts a service reads count, so a service that reads just `hostname` gets no warning when the port moves.
+A task can see a newer address than a running service does. If the router moved ports since `web` started, `web`'s environment still holds the old value while `lando site-url` prints the new one. Lando then warns with code `LANDO_ROUTE_URL_DRIFT`. The command still runs. People see a notice that names the service, the old value, and the new one. `--format=json` lists it under `warnings`. Run `lando start` to give the service the current value. Only the facts a service reads count, so a service that reads just `hostname` or `scheme` gets no warning when the port moves.
 
 These fields accept the expression:
 
@@ -319,30 +337,37 @@ These fields accept the expression:
 | `toolingDefaults` | `env` values and literal `vars` |
 | Landofile `events` steps | `cmd`, `defer`, `env` values, and `if` |
 | `hostEvents` steps in `config.yml` | `cmd` |
+| `.lando/scripts/*.bun.sh` front matter | `env` values |
 
-Name the service every time. `{{ service.url }}`, `{{ service.hostname }}`, and `{{ service.origin }}` only work in a service's `environment`, and Lando refuses them in tooling and events. The fields that decide where a command runs (`service`, `user`, and `dir`) can't read the URL, directly or through a var. Neither can `for` selectors, the `task` and `command` ids of an event step or the inputs it passes to a Lando command, or include conditions. The service name must be written out for a URL, so `services[vars.name].url` and a read of a whole `services.web` entry are refused too. Other facts, such as `services[vars.name].port`, can still use a computed name. `lando app:config:lint` reports each of these as an error at its Landofile path.
+A script declares the facts it needs in its front-matter `env` map and reads them as ordinary environment values. See [Smoke test the running site](../tooling/bun-shell-scripts.mdx#smoke-test-the-running-site).
+
+Write the service name literally for a public route fact. The `{{ service.url }}`, `{{ service.hostname }}`, `{{ service.origin }}`, `{{ service.publicPort }}`, and `{{ service.scheme }}` shorthands only work in a service's `environment`. Tooling, events, and script `env` values also reject `services[vars.name].url`, a computed fact name, and a read of a whole `services.web` entry. A script `env` value admits nothing else: other scopes such as `{{ env.HOME }}`, `${NAME}` shell parameters, and `LANDO` or `LANDO_*` keys refuse when the script is read. In Landofile tooling and project events, a computed service name can select a named non-route fact, such as `{{ services[vars.name].port }}` for the selected service's container port.
+
+The fields that decide where a command runs (`service`, `user`, and `dir`) can't read a route fact directly or through a var's default. If the caller supplies that var, Lando uses the supplied value without checking its default for placement. `lando app:config:lint` still checks the authored default. `for` selectors, event `task` and `command` IDs, inputs passed to a Lando command, and include conditions can't read a route fact either.
 
 ### Pick an event that has a URL
 
 A URL exists only while the app is serving. Steps in `post-start`, `post-restart`, and `post-rebuild` read the new address. Steps in `pre-stop`, `pre-restart`, `pre-rebuild`, and `pre-destroy` read the address the app is about to leave.
 
-`pre-init`, `post-init`, and `pre-start` run before start applies the app's routes, and `post-stop` and `post-destroy` run once the app is no longer serving, so a step there that reads the URL fails when the event runs. That includes a `task:` or `command:` step whose target reads it. Lint reports it ahead of time as an error with reason `event-phase`. See [Landofile events](./events.mdx) for what a failed step does to each command.
+`pre-init`, `post-init`, and `pre-start` run before start applies the app's routes, and `post-stop` and `post-destroy` run once the app is no longer serving, so a step there that reads the URL fails when the event runs. That includes a `task:` or `command:` step whose target reads it. Lint reports direct project-event reads ahead of time with reason `event-phase`. See [Landofile events](./events.mdx) for what a failed step does to each command.
 
 ### When a URL can't be resolved
 
-A tooling task resolves every URL it reads before any of its vars or commands run. If one is missing, the task exits `1` with `ToolingCompileError`, and `--format=json` lists the affected reading sites under `error.issues` with one of these `reason` values. A reason about the whole app, such as `app-not-started`, lists every site that reads a URL.
+A tooling task resolves every URL it reads before any of its vars or commands run. If one is missing, the task exits `1` with `ToolingCompileError`, and `--format=json` lists the affected reading sites under `error.issues` with one of these `reason` values. An app-wide refusal locates every reading site, subject to the diagnostic limit.
 
-An event resolves each step's URLs as that step runs, so earlier steps may already have run. The refused step fails the event with `LandofileEventStepFailedError`, which carries the same `issues` and no `exitCode`, because the step never started. `ignoreError` doesn't skip it.
+An event resolves each step's URLs as that step runs, so earlier steps may already have run. A refused event step has no `exitCode`. `ignoreError` doesn't skip it. `post-start`, `post-stop`, and `post-destroy` warn after the operation succeeds; other failing hooks return `LandofileEventStepFailedError`. For a failed command, `error.cause` can contain `AppliedStateVersionError` when it fits the diagnostic limit.
 
 | Reason | Meaning | Fix |
 | --- | --- | --- |
-| `app-not-started` | The app has never been started. | Run `lando start`. |
+| `app-not-started` | There is no applied plan for this app. | Run `lando start`. |
 | `unknown-service` | No service has that name. | Name a service from the Landofile. |
-| `applied-state-unreadable` | Lando couldn't read what the last start applied. | Run `lando start`. |
+| `applied-state-newer` | A newer Lando wrote what the last start applied. | Leave the file in place and run the build that wrote it, or a newer Lando. |
+| `applied-state-unreadable` | Lando couldn't read what the last start applied. | Follow the reported remediation before retrying. |
+| `runtime-unavailable` | The invocation has no runtime provider registry. | Run the command with the app bootstrap layer and a configured runtime provider. |
 | `no-applied-route` | The last start applied no route with a concrete hostname for the service, or the service was added since. | Add a non-wildcard route, then `lando start`. |
 | `routing-disabled` | The router is off for this app. | Enable it, then `lando start`. |
 | `router-unsupported` | The selected router can't report its addresses. | Run `lando setup`, then `lando start`. |
-| `authority-unavailable` | The router hasn't recorded its port. | Run `lando start`. |
+| `authority-unavailable` | Lando could not read a recorded router address for the route. | Run `lando start`. |
 | `event-phase` | The step runs in an event when the app isn't serving. | Move it to an event listed above. |
 
 `lando app:config:lint` catches what the Landofile alone can show. For tooling and event reads it reports errors, so `valid` is false, with reasons `unknown-service`, `no-route` (the service declares only wildcard routes or an empty `routes` list, or declares no routes and has no HTTP listener to give it a default route), and `event-phase`. Routing that is turned off is only a warning, reason `routing-disabled`, because turning it off is a deliberate choice. Lint skips a read of a service it couldn't resolve. A URL in a service `environment` is stricter: a service without a concrete route, or a disabled router, is an error there. Global apps don't support public URL bindings.
@@ -409,6 +434,8 @@ That returns `valid: false` and a violation whose `path` walks to the bad site, 
       <Verify command="lando exec web -- printenv APP_URL" expect={{ stdout: { regex: "^https://expressions-public-url\\.lndo\\.site(:[0-9]+)?\\s*$" } }} />
       <Verify command="lando exec web -- printenv APP_HOST" expect={{ stdout: { regex: "^expressions-public-url\\.lndo\\.site\\s*$" } }} />
       <Verify command="lando exec web -- printenv APP_ORIGIN" expect={{ stdout: { regex: "^https://expressions-public-url\\.lndo\\.site(:[0-9]+)?\\s*$" } }} />
+      <Verify command="lando exec web -- printenv APP_URL APP_PORT" expect={{ stdout: { regex: "^https://expressions-public-url\\.lndo\\.site(?:\\r?\\n443|:([0-9]+)\\r?\\n\\1)\\s*$" } }} />
+      <Verify command="lando exec web -- printenv APP_SCHEME" expect={{ stdout: { regex: "^https\\s*$" } }} />
       <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"url\":\\s*\"https://expressions-public-url\\.lndo\\.site(:[0-9]+)?\"" } }} />
     </Step>
     <Step name="check-warm-public-url-live">
@@ -441,8 +468,11 @@ That returns `valid: false` and a violation whose `path` walks to the bad site, 
       <Verify command="lando site-url" expect={{ stdout: { regex: "https://expressions-url-tooling\\.lndo\\.site(:[0-9]+)?\\s*$" } }} />
       <Verify command="lando site-host" expect={{ stdout: { regex: "expressions-url-tooling\\.lndo\\.site\\s*$" } }} />
       <Verify command="lando site-origin" expect={{ stdout: { regex: "https://expressions-url-tooling\\.lndo\\.site(:[0-9]+)?\\s*$" } }} />
+      <Verify command="lando site-port" expect={{ stdout: { regex: "(?:^|\\n)[0-9]+\\s*$" } }} />
+      <Verify command="lando site-scheme" expect={{ stdout: { regex: "https\\s*$" } }} />
+      <Verify command="lando site-address" expect={{ stdout: { regex: "https://expressions-url-tooling\\.lndo\\.site(?: 443|:([0-9]+) \\1)\\s*$" } }} />
       <Verify command="lando exec web -- cat /tmp/published-url" expect={{ stdout: { regex: "^https://expressions-url-tooling\\.lndo\\.site(:[0-9]+)?\\s*$" } }} />
-      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"connections\":\\s*\\[[\\s\\S]*?\\]\\s*,\\s*\"url\":\\s*\"https://expressions-url-tooling\\.lndo\\.site(:[0-9]+)?\"" } }} />
+      <Verify command={`lando info --jq '[.result.services[] | select(.service == "web") | .url][0]'`} expect={{ stdout: { regex: "^\\s*https://expressions-url-tooling\\.lndo\\.site(:[0-9]+)?\\s*$" } }} />
     </Step>
     <Step name="cleanup-url-tooling-live">
       <Cleanup />
@@ -450,7 +480,7 @@ That returns `valid: false` and a violation whose `path` walks to the bad site, 
     </Step>
   </Scenario>
 
-  <Scenario id="public-url-tooling-lints" render={false} reason="Check that tooling and event reads of a public URL, hostname, and origin lint clean and refuse an unstarted app">
+  <Scenario id="public-url-tooling-lints" render={false} reason="Check that tooling and event reads of every public route fact lint clean and refuse an unstarted app">
     <Step name="scaffold-url-tooling"><UseFixture name="expressions-url-tooling" /></Step>
     <Step name="lint-url-tooling">
       <Run command="lando app:config:lint --format=json" />
@@ -770,6 +800,31 @@ expect(config.exitCode, config.stdout).toBe(0);
 expect(JSON.parse(config.stdout).result.landofile.services.web.extra_hosts).toEqual({ "peer.test": "192.0.2.{{ app.name | length }}" });
 const plan = yield* context.runCli("lando app:cache:refresh --format=json");
 expect(plan.exitCode, plan.stdout).toBe(0);
+}`} />
+    </Step>
+  </Scenario>
+  <Scenario id="computed-service-port" render={false} reason="Exercise a computed service name in Landofile tooling.">
+    <Step name="resolve-computed-port">
+      <Run runtime="library" displayCode="lando show-port --format=json" code={`{
+yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), [
+  "name: computed-port",
+  "services:",
+  "  web:",
+  "    image: nginx:alpine",
+  "    port: 4321",
+  "tooling:",
+  "  show-port:",
+  "    service: ':host'",
+  "    vars:",
+  "      target: web",
+  "    cmd: [echo, '{{ services[vars.target].port }}']",
+].join("\n")));
+const lint = yield* context.runCli("lando app:config:lint --format=json");
+expect(lint.exitCode, lint.stdout).toBe(0);
+expect(JSON.parse(lint.stdout).result.valid).toBe(true);
+const result = yield* context.runCli("lando show-port --format=json");
+expect(result.exitCode, result.stdout).toBe(0);
+expect(JSON.parse(result.stdout).result.stdout).toBe("4321\n");
 }`} />
     </Step>
   </Scenario>

@@ -97,13 +97,19 @@ test("cleanupScratchOwnedState retires only a proven-absent volume generation an
         makeTestRuntimeProviderRegistry({ select: () => Effect.succeed(provider) }),
       ),
     );
-  await Effect.runPromise(provide(cleanupScratchOwnedState({ plan, provider, keepVolumes: true })));
+  await Effect.runPromise(
+    provide(cleanupScratchOwnedState({ plan, provider, keepVolumes: true, explicit: true })),
+  );
   expect((await Effect.runPromise(initialization.read))?.state._tag).toBe("fresh");
   // A volume the cleanup could not remove keeps its receipt for the retry.
-  await Effect.runPromise(provide(cleanupScratchOwnedState({ plan, provider, keepVolumes: false })));
+  await Effect.runPromise(
+    provide(cleanupScratchOwnedState({ plan, provider, keepVolumes: false, explicit: true })),
+  );
   expect((await Effect.runPromise(initialization.read))?.state._tag).toBe("fresh");
   volumeExists = false;
-  await Effect.runPromise(provide(cleanupScratchOwnedState({ plan, provider, keepVolumes: false })));
+  await Effect.runPromise(
+    provide(cleanupScratchOwnedState({ plan, provider, keepVolumes: false, explicit: true })),
+  );
   expect(await Effect.runPromise(initialization.read)).toBeNull();
 });
 
@@ -166,7 +172,7 @@ test("cleanupScratchOwnedState releases a pre-#2731 cwd scratch's shared cache m
 
   // When the scratch's owned state is cleaned up.
   await Effect.runPromise(
-    cleanupScratchOwnedState({ plan: scratch, provider, keepVolumes: false }).pipe(
+    cleanupScratchOwnedState({ plan: scratch, provider, keepVolumes: false, explicit: true }).pipe(
       Effect.provideService(StateStore, stateStore.service),
       Effect.provideService(
         RuntimeProviderRegistry,
@@ -178,6 +184,8 @@ test("cleanupScratchOwnedState releases a pre-#2731 cwd scratch's shared cache m
   // Then only the source app's members remain, and the shared cache volume was never inspected.
   const remaining = await Effect.runPromise(store.load(sourceRoot));
   expect(remaining?.appIds).toEqual([source.id]);
-  expect(new Set(remaining?.resources.map((resource) => resource.appId))).toEqual(new Set([source.id]));
+  expect(
+    new Set(remaining?.groups.flatMap((group) => group.resources).map((resource) => resource.appId)),
+  ).toEqual(new Set([source.id]));
   expect(requests.some((request) => request.includes("lando-cache-composer"))).toBe(false);
 });

@@ -8,10 +8,11 @@ import {
   serviceAppMount,
 } from "@lando/sdk/schema";
 import type { ServiceType } from "@lando/sdk/services";
-import { Result, Schema, SchemaIssue } from "effect";
+import { Effect, Result, Schema, SchemaIssue } from "effect";
 
 import {
   NODE_FEATURE_ID,
+  VITE_ALLOWED_HOSTS_ENV,
   node22ServiceType,
   node24ServiceType,
   node26ServiceType,
@@ -20,6 +21,7 @@ import {
 } from "../src/services/node.ts";
 import { SUPPORTED_NODE_MAJORS, SUPPORTED_NODE_VERSIONS } from "../src/services/node-versions.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
+import { recordFeatureContext } from "./support/record-feature-context.ts";
 
 const metadata = {
   resolvedAt: "2026-05-15T08:00:00Z",
@@ -79,6 +81,24 @@ describe("node ServiceType — supported versions", () => {
   test("exposes lts plus every table major as supported versions", () => {
     expect([...SUPPORTED_NODE_VERSIONS]).toEqual(["lts", "22", "24", "26"]);
     expect(SUPPORTED_NODE_MAJORS.map((entry) => String(entry.major))).toEqual(["22", "24", "26"]);
+  });
+
+  test("leaves Vite's allowed-host variable for the planner to fill instead of writing a value", async () => {
+    // Given
+    const { ctx, calls } = recordFeatureContext({
+      serviceType: "node:lts",
+      normalizedConfig: decodeService({ type: "node:lts" }),
+      config: { version: "lts", globals: [] },
+    });
+
+    // When
+    await Effect.runPromise(nodeServiceFeature.apply(ctx));
+
+    // Then
+    expect(calls).toContainEqual(["defaultEnvFromPrimaryRouteHostname", VITE_ALLOWED_HOSTS_ENV]);
+    expect(calls.filter(([method]) => method === "addEnv").map(([, name]) => name)).not.toContain(
+      VITE_ALLOWED_HOSTS_ENV,
+    );
   });
 });
 

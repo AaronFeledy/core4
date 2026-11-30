@@ -28,6 +28,7 @@ export {
   NODE_FEATURE_PRIORITY,
   NODE_GLOBALS_STEP_ID,
   NODE_LISTENER,
+  VITE_ALLOWED_HOSTS_ENV,
   nodeServiceFeature,
 } from "./node-feature.ts";
 export const APP_MOUNT_TARGET = "/app";

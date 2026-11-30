@@ -3,6 +3,7 @@ import { isAbsolute, relative } from "node:path";
 import { inventoryProtectsApp, protectedSlotError } from "@lando/container-runtime/applied-state";
 import { PROVIDER_LABEL } from "@lando/container-runtime/labels";
 import { adoptionReceiptsFromSummary } from "@lando/container-runtime/native-ownership";
+import type { ForeignRecordRelease, InventoryGroup } from "@lando/container-runtime/provider-assembly";
 import { AppResolveError, AppliedStateVersionError, ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -10,6 +11,7 @@ import {
   type AppPlan,
   type AppRef,
   type AppliedStateInventory,
+  type EngineIdentity,
   ProviderId,
   type ResourceOwnership,
   appIdentityKey,
@@ -26,6 +28,7 @@ import type {
 import { Effect, Result } from "effect";
 import { localAppliedRecord, scopeRuntimeSnapshot } from "../operations/data-root-scope.ts";
 import { matchesAppPlanIdentity } from "./app-plan-identity.ts";
+import { rootRecordEvidence, unclassifiedRecordEvidence } from "./engine-records.ts";
 import { refuseContradictoryOrphans } from "./orphan-ownership-refusal.ts";
 import { unrecordedWorkloadRefusal } from "./unrecorded-workloads.ts";
 
@@ -42,6 +45,17 @@ export type AppliedStateProvider = Pick<
   readonly resourceOwnership?: (
     root: AbsolutePath,
   ) => Effect.Effect<ResourceOwnership | undefined, ProviderUnavailableError>;
+  /** Raw ownership groups, so a caller can attribute a record to the engine that wrote it. */
+  readonly ownershipGroups?: (
+    root: AbsolutePath,
+  ) => Effect.Effect<ReadonlyArray<InventoryGroup> | undefined, ProviderUnavailableError>;
+  /** Drops records another engine holds, under an explicit decision; never contacts the runtime. */
+  readonly forgetForeignRecords?: (
+    root: AbsolutePath,
+    appIds: ReadonlyArray<AppId>,
+  ) => Effect.Effect<ReadonlyArray<ForeignRecordRelease>, ProviderUnavailableError>;
+  /** The engine this provider is connected to, when it can prove one. */
+  readonly readEngineIdentity?: Effect.Effect<EngineIdentity | undefined, ProviderError>;
   readonly canCleanupOwnedResources?: Effect.Effect<boolean, ProviderError>;
   readonly runtimeOnline?: Effect.Effect<boolean, ProviderError>;
 };
@@ -161,6 +175,25 @@ const isToleratedAppliedStateObservationFailure = (error: unknown): boolean =>
   (error.operation === "applied-state.read" ||
     error.operation === "applied-state.list" ||
     error.operation.startsWith("applied-state."));
+
+/** One provider's record evidence for a root; an unreadable record is unknown, never absence. */
+const providerRecordEvidence = (
+  provider: AppliedStateProvider,
+  root: AbsolutePath,
+  runtimeObserved: boolean,
+  plans: ReadonlyArray<AppPlan>,
+) =>
+  Effect.gen(function* () {
+    const current = yield* provider.readEngineIdentity ?? Effect.succeed(undefined);
+    const groups = yield* provider.ownershipGroups?.(root) ?? Effect.succeed(undefined);
+    return rootRecordEvidence({
+      root,
+      runtimeObserved,
+      current,
+      plans: plans.filter((plan) => plan.provider === provider.id && plan.identity?.appRoot === root),
+      groups: groups ?? [],
+    });
+  }).pipe(Effect.catch(() => Effect.succeed(unclassifiedRecordEvidence)));
 
 export const observeProviderRuntime = (
   providers: ReadonlyArray<AppliedStateProvider>,
@@ -390,12 +423,23 @@ const collectEvidence = Effect.fn("RuntimeProviderRegistry.collectEvidence")(fun
     });
     const groups = candidates.filter((group) => !isProtected(group.providerId, group.appId));
     if (!teardown) {
+      const placements = yield* Effect.forEach(observedProviders, (provider, index) =>
+        providerRecordEvidence(provider, lookupRoot, evidence[index]?.runtimeObserved === true, plans),
+      );
       const refusal = unrecordedWorkloadRefusal({
         root: lookupRoot,
         app,
         groups,
         ownership: ownershipHints,
-        observed: new Set(observedProviders.filter((_, i) => evidence[i]?.runtimeObserved).map((p) => p.id)),
+        observed: new Set(
+          observedProviders
+            // A provider that still names another engine for this root has not proven its silence.
+            .filter((_, index) => {
+              const placement = placements[index];
+              return placement?.kind === "observed" && placement.foreign.length === 0;
+            })
+            .map((provider) => provider.id),
+        ),
       });
       if (refusal !== undefined) return yield* Effect.fail(refusal);
       return { kind: "absent" as const };

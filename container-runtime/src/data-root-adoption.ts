@@ -18,7 +18,7 @@ import { isGlobalCacheStore, volumeOwnershipLabels } from "./volume-ownership.ts
 
 type AdoptionInput = {
   readonly request: (request: EngineHttpRequest) => Effect.Effect<EngineHttpResponse, ProviderError>;
-  readonly store: Pick<ReturnType<typeof makeResourceOwnershipStore>, "load" | "recordAdoption">;
+  readonly store: Pick<ReturnType<typeof makeResourceOwnershipStore>, "loadOwned" | "recordAdoption">;
   readonly volumeWitness?: (name: string) => Effect.Effect<string | undefined, ProviderError>;
 };
 
@@ -41,9 +41,9 @@ export const adoptLegacyDataRoot = Effect.fn("DataRootAdoption.adopt")(function*
     return;
 
   const dataRoot = owner.dataRoot;
-  const inventory = yield* input.store.load(owner.appRoot);
+  const inventory = yield* input.store.loadOwned(owner.appRoot);
   if (
-    inventory?.adoptions?.some((batch) => batch.dataRoot === dataRoot && batch.previousAppId === previous.id)
+    inventory?.adoptions.some((batch) => batch.dataRoot === dataRoot && batch.previousAppId === previous.id)
   )
     return;
 

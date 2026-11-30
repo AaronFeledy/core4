@@ -7,6 +7,7 @@ import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk
 import { Effect } from "effect";
 import { destroyApp } from "../../src/operations/destroy.ts";
 import { readAppDataIdentity, recordAppDataIdentity } from "../../src/planner/data-identity.ts";
+import { EngineRecords } from "../../src/providers/engine-records.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { identity, identityPlan, identityTarget } from "./data-identity-support.ts";
 import { makeHarness } from "./start-progress-topology-support.ts";
@@ -91,3 +92,52 @@ test.each(["scoped", "observe", "select", "available", "status", "volumes", "lis
     }
   },
 );
+
+test("an unreadable engine classification keeps the data identity", async () => {
+  const plan = identityPlan("current", "original");
+  const store = makeTestStateStore();
+  const harness = makeHarness({
+    plannedApp: plan,
+    stateStore: store,
+    appliedPlans: [plan],
+    onDestroy: () => undefined,
+    providerOverrides: { getStatus: Effect.succeed({ state: "running" as const }) },
+  });
+  try {
+    await Effect.runPromise(recordAppDataIdentity(identity, "original").pipe(Effect.provide(store.layer)));
+    const providerId = plan.provider;
+    const result = await Effect.runPromise(
+      destroyApp({ volumes: true }, identityTarget(plan)).pipe(
+        Effect.provideService(
+          RuntimeProviderRegistry,
+          makeTestRuntimeProviderRegistry({
+            ...harness.runtimeProviderRegistry,
+            observeRuntime: Effect.succeed([
+              { providerId, runtimeObserved: true, appliedPlans: [], services: [], volumes: [] },
+            ]),
+          }),
+        ),
+        Effect.provideService(EngineRecords, {
+          groups: () => Effect.succeed(undefined),
+          forget: () => Effect.succeed([]),
+          // The classifier cannot read the engine records, so absence is unproven.
+          observe: Effect.fail(
+            new ProviderUnavailableError({
+              providerId,
+              operation: "resource-ownership",
+              message: "Ownership inventory could not be read.",
+              remediation: "Repair the inventory and retry.",
+            }),
+          ),
+        }),
+        Effect.provide(harness.layer),
+      ),
+    );
+    expect(result.outcome).toBe("destroyed");
+    expect(await Effect.runPromise(readAppDataIdentity(identity).pipe(Effect.provide(store.layer)))).toEqual({
+      name: "original",
+    });
+  } finally {
+    rmSync(harness.userDataRoot, { recursive: true, force: true });
+  }
+});

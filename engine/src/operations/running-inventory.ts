@@ -32,6 +32,8 @@ type UserTarget = {
   readonly appRoot: AbsolutePath;
   readonly appId: AppId;
 };
+/** One provider's view of a running app, with the containers it reported for that app. */
+type ObservedUserTarget = UserTarget & { readonly containers: Set<string> };
 type ScratchTarget = {
   readonly id: string;
   readonly appRoot: AbsolutePath;
@@ -108,12 +110,45 @@ const readProviderSnapshots = Effect.fnUntraced(function* (journalProviders: Rea
 const userTargetKey = (providerId: ProviderId, appRoot: AbsolutePath): string =>
   `${String(providerId)}\0${appRoot}`;
 
+/**
+ * Providers that reach the same engine report the same containers, so every observed app is one
+ * target, named by the provider that holds its applied plan. Without a common container the views
+ * are different realizations of the same app root on different engines, and both must be stopped.
+ */
+const mergeDuplicateObservations = (
+  observed: ReadonlyArray<ObservedUserTarget>,
+  ownsPlan: (target: UserTarget) => boolean,
+): ReadonlyArray<ObservedUserTarget> => {
+  const byApp = new Map<string, ObservedUserTarget[]>();
+  for (const target of observed) {
+    const key = `${String(target.appId)}\0${target.appRoot}`;
+    const group = byApp.get(key);
+    if (group === undefined) byApp.set(key, [target]);
+    else group.push(target);
+  }
+  const sameRuntime = (left: ObservedUserTarget, right: ObservedUserTarget) =>
+    left.providerId !== right.providerId &&
+    [...left.containers].some((container) => right.containers.has(container));
+  return [...byApp.values()].flatMap((group) => {
+    const clusters: ObservedUserTarget[][] = [];
+    for (const target of group) {
+      const cluster = clusters.find((members) => members.some((member) => sameRuntime(member, target)));
+      if (cluster === undefined) clusters.push([target]);
+      else cluster.push(target);
+    }
+    return clusters.flatMap((cluster) => {
+      const owner = cluster.find((member) => ownsPlan(member)) ?? cluster[0];
+      return owner === undefined ? [] : [owner];
+    });
+  });
+};
+
 export const deriveRunningTargets = (
   snapshots: readonly ProviderRuntimeSnapshot[],
   journalRecords: readonly JournalRecord[],
 ) => {
   const failures: InventoryFailure[] = [];
-  const userTargets = new Map<string, UserTarget>();
+  const observed = new Map<string, ObservedUserTarget>();
   const scratchObserved = new Map<string, ScratchTarget>();
   for (const snapshot of snapshots) {
     for (const service of snapshot.services) {
@@ -144,14 +179,34 @@ export const deriveRunningTargets = (
         continue;
       }
       const key = userTargetKey(service.providerId, service.appRoot);
-      if (!userTargets.has(key))
-        userTargets.set(key, {
+      const existing = observed.get(key);
+      if (existing === undefined)
+        observed.set(key, {
           providerId: service.providerId,
           appRoot: service.appRoot,
           appId: service.app,
+          containers: new Set(service.containerId === undefined ? [] : [service.containerId]),
         });
+      else if (service.containerId !== undefined) existing.containers.add(service.containerId);
     }
   }
+
+  const plannedApps = new Set(
+    snapshots.flatMap((snapshot) =>
+      snapshot.appliedPlans.map(
+        (plan) => `${String(plan.provider)}\0${String(plan.id)}\0${plan.identity?.appRoot ?? plan.root}`,
+      ),
+    ),
+  );
+  const userTargets = new Map<string, UserTarget>();
+  for (const target of mergeDuplicateObservations([...observed.values()], (candidate) =>
+    plannedApps.has(`${String(candidate.providerId)}\0${String(candidate.appId)}\0${candidate.appRoot}`),
+  ))
+    userTargets.set(userTargetKey(target.providerId, target.appRoot), {
+      providerId: target.providerId,
+      appRoot: target.appRoot,
+      appId: target.appId,
+    });
 
   for (const journal of journalRecords) {
     if (journal.appId === "global") continue;

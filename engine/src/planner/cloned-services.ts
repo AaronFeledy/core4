@@ -193,6 +193,8 @@ const clonePlannedDraft = (
     readiness: "drop",
     readinessSource: "drop",
     listenerAuthority: "drop",
+    dataVersion: "drop",
+    dataVersionProcess: "drop",
     certs: "drop",
     hostAliases: { replace: parentDraft.hostAliases.map((alias) => ({ ...alias })) },
     provenance: {
@@ -216,7 +218,10 @@ const clonePlannedDraft = (
   const plannedRules = {
     name: { replace: name },
     dependencyEnvironments: "inherit",
+    // A companion publishes no route of its own, so it defaults no route hostname.
+    routeHostnameEnv: "drop",
     extraArgsProcess: "drop",
+    dataVersionProcess: "drop",
     authoredStorage: "inherit",
     hostnames: { replace: [] },
     authoredArtifact: "inherit",
