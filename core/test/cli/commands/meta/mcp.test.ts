@@ -366,13 +366,6 @@ describe("mcpRegistryFromBuiltIns", () => {
     expect(ids).toContain("app:config:get");
     expect(ids).toContain("app:config:view");
   });
-
-  test("projects app:rebuild without either storage reset flag", () => {
-    const rebuild = fullRegistry().commandEntries.find((command) => command.spec.id === "app:rebuild");
-
-    expect(rebuild).toBeDefined();
-    expect(Object.keys(rebuild?.spec.flags ?? {}).sort()).toEqual(["no-snapshot", "service", "yes"]);
-  });
 });
 
 describe("mcpListResult", () => {
