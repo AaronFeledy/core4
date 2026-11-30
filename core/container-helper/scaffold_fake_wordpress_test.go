@@ -65,7 +65,7 @@ func runFakeWp(args []string) int {
 		}
 	case "plugin", "theme":
 		if len(positional) >= 3 && positional[1] == "activate" {
-			return writeMode(filepath.Join(path, ".lando-wp-active"), positional[0]+":"+positional[2]+"\n", 0o644)
+			return fakeWpActivate(path, positional[0], positional[2])
 		}
 	}
 	return 2
@@ -201,6 +201,40 @@ func fakeWpInstall(path string, args []string) int {
 		"url":      wpFlag(args, "url"),
 	})
 	return writeMode(filepath.Join(path, ".lando-wp-admin.json"), string(admin)+"\n", 0o644)
+}
+
+func fakeWpActivate(path, kind, slug string) int {
+	dir := "plugins"
+	if kind == "theme" {
+		dir = "themes"
+	}
+	if err := requireWordpressPluginAutoload(filepath.Join(path, "wp-content", dir, slug)); err != nil {
+		return 1
+	}
+	return writeMode(filepath.Join(path, ".lando-wp-active"), kind+":"+slug+"\n", 0o644)
+}
+
+func requireWordpressPluginAutoload(mount string) error {
+	entries, err := os.ReadDir(mount)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(strings.ToLower(entry.Name()), ".php") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(mount, entry.Name()))
+		if err != nil {
+			return err
+		}
+		if !strings.Contains(string(data), "vendor/autoload.php") {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(mount, "vendor", "autoload.php")); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func fakeWpOptionUpdate(path, name, value string) int {

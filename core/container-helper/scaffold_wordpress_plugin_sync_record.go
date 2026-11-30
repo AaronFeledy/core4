@@ -54,6 +54,16 @@ func (record wordpressPluginSyncRecord) sameDatabase(other wordpressPluginDataba
 	return record.Database == other
 }
 
+func (record wordpressPluginSyncRecord) hasPendingAdmin() bool {
+	return record.Admin.Password != "" && record.WordPress == ""
+}
+
+func saveWordpressPluginPendingAdmin(marker string, admin wordpressPluginAdminRecord) error {
+	// An admin-only record is not valid(), so a kill after install cannot take
+	// the up-to-date fast path and skip activate.
+	return wordpressPluginSyncRecord{Admin: admin}.save(marker)
+}
+
 func (o wordpressPluginOptions) desiredDatabase() wordpressPluginDatabaseRecord {
 	return wordpressPluginDatabaseRecord{
 		Name:     o.dbName,
@@ -121,7 +131,7 @@ func loadWordpressPluginSyncRecord(marker string) wordpressPluginSyncRecord {
 	}
 	data, err := os.ReadFile(marker)
 	var record wordpressPluginSyncRecord
-	if err != nil || json.Unmarshal(data, &record) != nil || !record.valid() {
+	if err != nil || json.Unmarshal(data, &record) != nil {
 		return wordpressPluginSyncRecord{}
 	}
 	return record

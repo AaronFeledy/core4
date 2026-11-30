@@ -35,9 +35,11 @@ at `/app`, and your plugin is mounted at `/app/wp-content/plugins/<slug>` (or
 holds only the plugin or theme.
 
 The first sync prints the generated admin username `admin`, email
-`admin@<hostname>`, and password. That password is shown only in the
-`lando wordpress-plugin-sync` output for an install or reinstall. Reset it later
-with `lando wp user update admin --user_pass=NEWPASSWORD`. After that, the
+`admin@<hostname>`, and password. That password is stored as soon as
+`wp core install` succeeds, so if a later sync step fails, retry keeps that
+password and does not reset the admin account. That password is shown only in
+the `lando wordpress-plugin-sync` output for an install or reinstall. Reset it
+later with `lando wp user update admin --user_pass=NEWPASSWORD`. After that, the
 password stored in the sync record is stale, and a reinstall restores the
 stored one.
 
@@ -55,7 +57,8 @@ restarting. It reinstalls when database credentials or the database type/version
 (`recipe.options.database`, such as `mariadb:11.4` or `mysql:8.0`) change. The
 plugin's `composer.json` is installed in place and never edited. With no
 `composer.lock`, that install writes `composer.lock` and `vendor/` into the
-checkout.
+checkout. Sync installs those dependencies before it activates the plugin, so a
+fresh checkout with no `vendor/` can `require` `vendor/autoload.php`.
 
 ## Choose stack options
 

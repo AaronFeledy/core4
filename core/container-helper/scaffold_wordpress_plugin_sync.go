@@ -53,6 +53,13 @@ func convergeWordpressPlugin(o wordpressPluginOptions, s *scaffold) error {
 		}
 		s.point("wordpress-config")
 	}
+	if needComposer {
+		if err := o.composerInstall(s); err != nil {
+			return err
+		}
+		desired.ComposerDigest = wordpressPluginComposerDigest(o.mountPath())
+		s.point("wordpress-composer")
+	}
 	installed, err := o.wordpressInstalled(s)
 	if err != nil {
 		return err
@@ -63,6 +70,9 @@ func convergeWordpressPlugin(o wordpressPluginOptions, s *scaffold) error {
 			return err
 		}
 		didInstall = true
+		if err := saveWordpressPluginPendingAdmin(s.markerPath, desired.Admin); err != nil {
+			return err
+		}
 		s.point("wordpress-install")
 	} else if versionChanged {
 		if err := o.runWp(s, "core", "update-db"); err != nil {
@@ -78,19 +88,13 @@ func convergeWordpressPlugin(o wordpressPluginOptions, s *scaffold) error {
 	if err := o.wpActivate(s); err != nil {
 		return err
 	}
-	if needComposer {
-		if err := o.composerInstall(s); err != nil {
-			return err
-		}
-		desired.ComposerDigest = wordpressPluginComposerDigest(o.mountPath())
-	}
 	if !wordpressPluginComplete(o.appRoot) {
 		return fmt.Errorf("WordPress plugin sync did not produce %s.", wordpressPluginOutputs)
 	}
 	if err := desired.save(s.markerPath); err != nil {
 		return err
 	}
-	if didInstall {
+	if didInstall || previous.hasPendingAdmin() {
 		return printWordpressPluginAdmin(s, desired)
 	}
 	if urlChanged && !versionChanged && !dbChanged && !needComposer {

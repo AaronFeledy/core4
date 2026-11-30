@@ -20,7 +20,8 @@ first start downloads WordPress and every later start, restart, and rebuild
 updates the site only when its inputs changed. WordPress lives in the volume.
 The checkout's `composer.json` is installed in place and is never edited. With
 no `composer.lock`, that install writes `composer.lock` and `vendor/` into the
-checkout.
+checkout. Sync installs those dependencies before it activates the plugin, so a
+fresh checkout with no `vendor/` can `require` `vendor/autoload.php`.
 
 Run `lando wordpress-plugin-sync` to apply an edit to `recipe.options.wordpress`
 or the published URL without restarting. It reports that the site is up to date
@@ -39,7 +40,9 @@ The first successful sync installs WordPress and creates this admin user:
 
 - Username: `admin`
 - Email: `admin@<hostname>` from the app's published URL
-- Password: generated once, stored in the site volume sync record
+- Password: generated once, stored in the site volume sync record as soon as
+  `wp core install` succeeds, so a later sync step that fails still retries
+  with that password and does not reset the admin account
 
 That password is printed only in the `lando wordpress-plugin-sync` output for an
 install or reinstall, including the `post-start` run on the first `lando start`.

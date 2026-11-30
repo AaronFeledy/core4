@@ -83,13 +83,15 @@ func wordpressPluginInstallCalls(appRoot, mount, version, url, dbName, dbUser, d
 	calls := [][]string{
 		{"core", "download", "--version=" + version, "--skip-content", path},
 		{"config", "create", "--dbname=" + dbName, "--dbuser=" + dbUser, "--dbpass=" + dbPass, "--dbhost=" + dbHost, "--skip-check", "--force", path},
-		{"core", "is-installed", path},
-		{"core", "install", "--url=" + url, "--title=example", "--admin_user=admin", "--admin_password=" + wordpressPluginTestPassword, "--admin_email=admin@example.lndo.site", "--skip-email", path},
-		activate,
 	}
 	if mount != "" {
 		calls = append(calls, []string{"--working-dir=" + mount, "install", "--no-interaction"})
 	}
+	calls = append(calls,
+		[]string{"core", "is-installed", path},
+		[]string{"core", "install", "--url=" + url, "--title=example", "--admin_user=admin", "--admin_password=" + wordpressPluginTestPassword, "--admin_email=admin@example.lndo.site", "--skip-email", path},
+		activate,
+	)
 	return calls
 }
 
@@ -408,6 +410,83 @@ func writeWordpressPluginLegacyRecord(t *testing.T, f *scaffoldFixture) {
 	if loaded := loadWordpressPluginSyncRecord(wordpressPluginMarker(f)); loaded.valid() {
 		t.Fatal("stripped identity must not count as a current record")
 	}
+}
+
+func TestWordpressPluginSyncInstallsComposerBeforeActivate(t *testing.T) {
+	f := newWordpressPluginFixture(t)
+	const header = "<?php\n/** Plugin Name: Example */\nrequire __DIR__ . '/vendor/autoload.php';\n"
+	const composer = `{"name":"example/plugin","require":{"php":">=8.1"}}`
+	mount := wordpressPluginTestMount(t, f, "plugin", "example", "example.php", header)
+	writeContribTestFile(t, filepath.Join(mount, "composer.json"), composer)
+	if _, err := os.Stat(filepath.Join(mount, "vendor", "autoload.php")); !os.IsNotExist(err) {
+		t.Fatalf("fresh checkout must not already have vendor/: %v", err)
+	}
+	if code := runWordpressPluginSyncArgs(t, f, "plugin", "example", "latest"); code != 0 {
+		t.Fatalf("sync exited %d: %s", code, f.stderr.String())
+	}
+	assertFileText(t, filepath.Join(mount, "example.php"), header)
+	if !isRegularFile(filepath.Join(mount, "vendor", "autoload.php")) {
+		t.Fatal("composer install did not write vendor/autoload.php before activate")
+	}
+	active, err := os.ReadFile(filepath.Join(f.appRoot, ".lando-wp-active"))
+	if err != nil || strings.TrimSpace(string(active)) != "plugin:example" {
+		t.Fatalf("plugin was not activated: %s (%v)", active, err)
+	}
+	assertWordpressPluginCalls(t, f, wordpressPluginInstallCalls(f.appRoot, mount, "latest", wordpressPluginTestURL, "wordpress", "wordpress", "wordpress", "database:3306", "example", false)...)
+}
+
+func TestWordpressPluginSyncKeepsInstallPasswordAfterLaterFailure(t *testing.T) {
+	const firstPassword = "first-admin-password"
+	const secondPassword = "second-admin-password"
+	f := newWordpressPluginFixture(t)
+	wordpressPluginTestMount(t, f, "plugin", "example", "example.php", "<?php\n/** Plugin Name: Example */\n")
+	f.env["LANDO_TEST_WORDPRESS_ADMIN_PASSWORD"] = firstPassword
+	f.kill(t, wordpressPluginSyncCommand, "wordpress-install", "plugin", "example", "latest")
+	applied := loadWordpressPluginAppliedAdmin(t, f)
+	if applied["password"] != firstPassword {
+		t.Fatalf("install did not apply the first password: %+v", applied)
+	}
+	pending := loadWordpressPluginSyncRecord(wordpressPluginMarker(f))
+	if !pending.hasPendingAdmin() || pending.Admin.Password != firstPassword {
+		t.Fatalf("install must persist the first password before later steps: %+v", pending)
+	}
+	f.env["LANDO_TEST_WORDPRESS_ADMIN_PASSWORD"] = secondPassword
+	clearWordpressPluginCalls(t, f)
+	if code := runWordpressPluginSyncArgs(t, f, "plugin", "example", "latest"); code != 0 {
+		t.Fatalf("retry exited %d: %s", code, f.stderr.String())
+	}
+	path := "--path=" + f.appRoot
+	assertWordpressPluginCalls(t, f,
+		[]string{"core", "is-installed", path},
+		[]string{"plugin", "activate", "example", path},
+	)
+	applied = loadWordpressPluginAppliedAdmin(t, f)
+	if applied["password"] != firstPassword {
+		t.Fatalf("retry reset the installed admin password: %+v", applied)
+	}
+	record := loadWordpressPluginSyncRecord(wordpressPluginMarker(f))
+	if !record.valid() || record.Admin.Password != firstPassword {
+		t.Fatalf("retry stored a password WordPress does not have: %+v", record)
+	}
+	if !strings.Contains(f.stdout.String(), "Admin password: "+firstPassword) {
+		t.Fatalf("retry did not print the preserved password: %s", f.stdout.String())
+	}
+	if strings.Contains(f.stdout.String(), secondPassword) {
+		t.Fatalf("retry leaked the unused second password: %s", f.stdout.String())
+	}
+}
+
+func loadWordpressPluginAppliedAdmin(t *testing.T, f *scaffoldFixture) map[string]string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(f.appRoot, ".lando-wp-admin.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := map[string]string{}
+	if err := json.Unmarshal(data, &admin); err != nil {
+		t.Fatal(err)
+	}
+	return admin
 }
 
 func TestWordpressPluginSyncRecordRejectsUnreadableMarker(t *testing.T) {
