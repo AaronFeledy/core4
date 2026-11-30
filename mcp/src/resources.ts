@@ -8,14 +8,16 @@ import { redactBoundedJsonValue, stringifyBoundedJson } from "./bounded-json";
 import { McpDiagnostics, boundDiagnostics } from "./diagnostics";
 import type { McpDispatchDeps } from "./dispatch";
 
-export interface McpResourceEntry {
+export type McpResourceEntry = {
   readonly uri: string;
   readonly name: string;
   readonly description: string;
   readonly resultSchema: Schema.Codec<unknown, unknown>;
-  readonly read: Effect.Effect<unknown, unknown, unknown>;
   readonly redactionTokens?: (value: unknown) => ReadonlyArray<string>;
-}
+} & (
+  | { readonly scope?: "app"; readonly read: Effect.Effect<unknown, unknown, unknown> }
+  | { readonly scope: "session"; readonly read: Effect.Effect<unknown, unknown> }
+);
 
 const resourceError = Effect.fnUntraced(function* (error: unknown, redactor: Redactor) {
   const data = {
@@ -64,7 +66,7 @@ const registerResourceEntries = Effect.fn("McpService.registerResourceEntries")(
   for (const entry of entries) {
     const readResource = Effect.fn("McpService.readResource")(
       function* () {
-        const value = yield* provide(entry.read);
+        const value = yield* entry.scope === "session" ? entry.read : provide(entry.read);
         const readRedactor = yield* resultRedactor(entry.redactionTokens?.(value) ?? []);
         let published = value;
         if (entry.uri === "lando://diagnostics") {

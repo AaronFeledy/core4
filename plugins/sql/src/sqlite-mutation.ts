@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { mapFailures } from "@lando/sdk/command-result";
 import { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
-import { MessageInfoEvent, MessageWarnEvent } from "@lando/sdk/events";
+import { MessageInfoEvent, commandWarningEvent } from "@lando/sdk/events";
 import { runProbe } from "@lando/sdk/probe";
 import { ServiceName } from "@lando/sdk/schema";
 import { type Cause, DateTime, Duration, Effect, Fiber, Queue, Stream } from "effect";
@@ -242,10 +242,16 @@ export const mutateSqlite = Effect.fn("Sql.mutateSqlite")(function* (
     Effect.catch(() =>
       deps
         .publish(
-          MessageWarnEvent.make({
-            body: `SQLite ${operation} completed. Recovery snapshot ${id} remains available, but older recovery snapshots could not be pruned.`,
-            timestamp: DateTime.nowUnsafe(),
-          }),
+          commandWarningEvent(
+            {
+              message: `SQLite ${operation} completed. Recovery snapshot ${id} remains available, but older recovery snapshots could not be pruned.`,
+              code: "LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED",
+              remediation:
+                "Lando retries after the next import, reset, or restore. Run `lando db:snapshots` to see them.",
+              context: { service: service.name, operation, recoverySnapshot: id },
+            },
+            DateTime.nowUnsafe(),
+          ),
         )
         .pipe(Effect.catch(() => Effect.logWarning("Could not publish SQLite recovery retention warning."))),
     ),

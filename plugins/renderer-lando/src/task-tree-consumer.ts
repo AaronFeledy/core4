@@ -2,7 +2,7 @@ import type { RendererNarrationIO } from "@lando/sdk/renderer";
 import { EventService, type LandoEvent } from "@lando/sdk/services";
 import { DateTime, Effect, Fiber, Layer, Option, Queue, Semaphore } from "effect";
 
-import { isRenderableTaskTreeEvent, renderLandoLine } from "./format.ts";
+import { renderLandoLine } from "./format.ts";
 import { TaskTreeInputController } from "./keybindings.ts";
 import type { LiveRegionControllerOptions } from "./opentui/live-region-controller.ts";
 import {
@@ -274,15 +274,12 @@ export const layer = (
           const remaining = yield* Queue.clear(queue).pipe(Effect.option);
           toolingStatus.stop();
           const queued = Option.isSome(remaining) ? remaining.value : [];
-          for (const event of queued) {
-            if (isRenderableTaskTreeEvent(event)) yield* serialized(consume(event));
-          }
+          // Drain in publication order: a warning queued before a later task event must not be
+          // moved behind it, and the still-open final frame commits only after everything drains.
+          for (const event of queued) yield* serialized(consume(event));
           const substrate = active;
           if (substrate !== undefined && shouldFlushSessionOnDispose(session, substrate.hasTasks())) {
             session = yield* serialized(commitOpenSession(session, substrate, recordOpenTuiSubstrateFailure));
-          }
-          for (const event of queued) {
-            if (!isRenderableTaskTreeEvent(event)) yield* serialized(consume(event));
           }
           if (substrate !== undefined) {
             journal.detach(substrate.controller);

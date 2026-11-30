@@ -3,21 +3,17 @@ import {
   LocalCaTrustSource,
   isLocalProbeHost,
 } from "@lando/http-client/local-ca-trust";
-import { MessageWarnEvent } from "@lando/sdk/events";
-import type { CommandWarning } from "@lando/sdk/schema";
-import { ConfigService, EventService } from "@lando/sdk/services";
-import { Cause, DateTime, Duration, Effect, Layer, Option } from "effect";
-
-import { commandWarningsUseMachineOutput, recordCommandWarning } from "../landofile/command-warnings.ts";
+import type { LandoCommandWarning } from "@lando/sdk/schema";
+import { ConfigService } from "@lando/sdk/services";
+import { Cause, Duration, Effect, Layer, Option } from "effect";
 import { CertificateAuthorityResolver } from "../plugins/certificate-authority-resolver.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 
 const ROOT_READ_BUDGET = Duration.seconds(2);
 const DEFAULT_DOMAIN = "lndo.site";
 
-export const LOCAL_CA_UNTRUSTED_CODE = "LOCAL_CA_UNTRUSTED";
-
-export const localCaUntrustedWarning = (): CommandWarning => ({
-  code: LOCAL_CA_UNTRUSTED_CODE,
+export const localCaUntrustedWarning = (): LandoCommandWarning => ({
+  code: "LANDO_LOCAL_CA_UNTRUSTED",
   message:
     "This machine's system trust store does not include the local CA, so browsers may warn on this app's HTTPS URLs.",
   remediation: "Run `lando setup` without `--skip-install-ca`.",
@@ -86,17 +82,5 @@ export const warnIfLocalCaUntrusted = Effect.fnUntraced(function* (
     }
   }
   if (!localPem || (yield* source.value.trusted)) return;
-  const warning = localCaUntrustedWarning();
-  yield* recordCommandWarning(warning);
-  if (yield* commandWarningsUseMachineOutput) return;
-  const events = yield* Effect.serviceOption(EventService);
-  if (Option.isNone(events)) return;
-  yield* events.value
-    .publish(
-      MessageWarnEvent.make({
-        body: `${warning.message} ${warning.remediation}`,
-        timestamp: yield* DateTime.now,
-      }),
-    )
-    .pipe(Effect.catchCause(() => Effect.void));
+  yield* publishCommandWarnings([localCaUntrustedWarning()]);
 });

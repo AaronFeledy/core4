@@ -201,6 +201,7 @@ import {
 import { BuildPlan, BuildStep } from "./build-plan.ts";
 import { CommandContribution } from "./command-contribution.ts";
 import { CommandTrace, CommandTraceSpan } from "./command-trace.ts";
+import { CommandWarningCode, CommandWarningDescriptor } from "./command-warning-codes.ts";
 import {
   CompilationContext,
   CompiledLandofile,
@@ -1187,6 +1188,8 @@ const basePublicSchemaRegistry = schemaRegistry({
   CommandResultFormat,
   FailureRole,
   CommandWarning,
+  CommandWarningCode,
+  CommandWarningDescriptor,
   TrustStoreState,
   TrustStoreStatus,
   TrustStoreChange,

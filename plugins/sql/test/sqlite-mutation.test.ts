@@ -18,6 +18,7 @@ import { executeSqliteCommand } from "../src/sqlite-execute.ts";
 import { mutateSqlite } from "../src/sqlite-mutation.ts";
 import { sqliteMutationPrelude } from "../src/sqlite-mutation-control.ts";
 import { sqliteSnapshotStore } from "../src/sqlite-path.ts";
+import { FakeRestoreError } from "./support/errors.ts";
 import { cleanupSqlTestDeps } from "./support/fakes.ts";
 import { makeRetentionTestDeps } from "./support/retention-store.ts";
 
@@ -30,7 +31,8 @@ const fixture = async (
     | "command-failure"
     | "resume-failure"
     | "suspend-failure"
-    | "readiness-failure",
+    | "readiness-failure"
+    | "retention-failure",
 ) => {
   const f = await makeRetentionTestDeps();
   const paths = makeLandoPaths({
@@ -123,6 +125,7 @@ const fixture = async (
     });
   const deps = {
     ...f.deps,
+    ...(mode === "retention-failure" ? { pruneSnapshots: () => Effect.fail(new FakeRestoreError()) } : {}),
     inspect,
     waitForReady: () =>
       mode === "readiness-failure" ? Effect.fail("service readiness failed") : Effect.void,
@@ -189,7 +192,7 @@ const fixture = async (
         service: ServiceName.make(target.name),
       }),
     );
-  return { deps, target, transitions, snapshots, published: f.harness.published };
+  return { deps, target, transitions, snapshots, published: f.harness.published, events: f.harness.events };
 };
 
 test("SQLite retains a 5000 ms busy timeout while holding one EXCLUSIVE connection", () => {
@@ -213,6 +216,30 @@ test("SQLite mutations suspend the exact running container and resume after cata
     version: "3.45.0",
     recoveryReason: "reset",
   });
+});
+
+test("SQLite warns when older recovery snapshots cannot be pruned after a completed mutation", async () => {
+  // Given: retention cannot prune after an otherwise successful reset.
+  const f = await fixture("retention-failure");
+
+  // When: the mutation completes and its catalogue write succeeds.
+  const result = await Effect.runPromise(
+    executeSqliteCommand(f.deps, { action: "reset", yes: true }, f.target),
+  );
+
+  // Then: the reset succeeds and one coded warning names the service, operation, and kept snapshot.
+  expect(result.recoverySnapshotId).toBeDefined();
+  expect(f.events().filter((event) => event._tag === "message.warn")).toMatchObject([
+    {
+      code: "LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED",
+      remediation: expect.stringContaining("`lando db:snapshots`"),
+      context: {
+        service: "appserver",
+        operation: "reset",
+        recoverySnapshot: result.recoverySnapshotId,
+      },
+    },
+  ]);
 });
 
 test("SQLite initializes missing targets without advertising a recovery snapshot", async () => {
@@ -263,6 +290,13 @@ for (const mode of [
       expect(error).toHaveProperty("recoverySnapshotId");
       // Resume also fails here; the user is warned the service stayed stopped.
       expect(f.published()).toContain("message.warn");
+      expect(f.events().filter((event) => event._tag === "message.warn")).toMatchObject([
+        {
+          code: "LANDO_SERVICE_NOT_RESUMED",
+          remediation: "Run `lando start` to bring it back.",
+          context: { service: "appserver" },
+        },
+      ]);
     } else if (mode === "resume-failure" || mode === "readiness-failure") {
       expect(error).toBeInstanceOf(SqlRecoveryOperationError);
       expect(error).toHaveProperty("recoverySnapshotId");

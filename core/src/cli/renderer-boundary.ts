@@ -10,6 +10,8 @@
  * to it.
  */
 
+import { CommandWarnings, makeCommandWarnings } from "@lando/engine/services/command-warnings";
+import { EventRedactionTokens } from "@lando/engine/services/event-service";
 import { RedactionService, makeRedactionOwner } from "@lando/redaction/service";
 import {
   type RendererIO,
@@ -33,7 +35,6 @@ import { CommandPayloadStdout, machineOutputOnStderr } from "./command-payload-s
 import { makeStage, withStageParent } from "./command-stage";
 import { type CommandTraceCapture, formatCommandTrace } from "./command-tracer";
 import { withCommandTracing } from "./command-tracing";
-import { CommandWarnings, makeCommandWarnings } from "./command-warnings";
 import { DEFAULT_RESULT_FORMAT, type ResultFormat } from "./format-flags";
 import { withInvocationServices } from "./invocation-services";
 import { resolveOutputRouting } from "./output-routing";
@@ -47,6 +48,7 @@ import {
 } from "./renderer-machine-output";
 import type { RendererMode } from "./renderer-selection";
 import { commandErrorExitCode, makeTerminalPlanners } from "./renderer-terminal-plan";
+import { warningSuffixWrites } from "./renderer-warnings";
 import { ResultTerminal } from "./result-terminal";
 import { type TerminalCommitter, makeTerminalCommitter } from "./terminal-document";
 import { planTerminalFailure, recordCliDefect } from "./terminal-failure";
@@ -261,7 +263,9 @@ const runInvocation = async <A, E, R, RE>(
   const extraTokens = options.extraRedactionTokens ?? [];
   const redactionLayer = Layer.succeed(RedactionService, redaction);
   const rendererLayer = RendererOutput.layerServiceForMode(options.rendererMode, landoRenderer, io);
-  const commandWarnings = makeCommandWarnings(machineStdout);
+  const commandWarnings = makeCommandWarnings({ failureNotices: !machineStdout });
+  /** How many admitted warnings the narration consumers drained; teardown appends the rest. */
+  const warningsCoverage = { value: 0 };
   const childOutput = makeChildOutputPolicy({
     native: isStdioRendererIO(realIO) && output.humanChildOutput,
     // Children inherit the host stdin unless the invocation supplies its own.
@@ -271,7 +275,6 @@ const runInvocation = async <A, E, R, RE>(
   const commandLayer = Layer.mergeAll(
     options.runtime.pipe(Layer.provide(redactionLayer)),
     rendererLayer,
-    Layer.succeed(CommandWarnings, commandWarnings),
     redactionLayer,
     ...(output.payloadStdout
       ? [Layer.succeed(CommandPayloadStdout, makePlainRenderer(realIO).output.stdout)]
@@ -353,10 +356,11 @@ const runInvocation = async <A, E, R, RE>(
         commandLayer,
         childOutput,
         commandWarnings,
+        warningsCoverage,
         landoRenderer,
         stages,
         brokenPipe: run.pipe.broken,
-        frameRedactor: emitters.jsonRedactor(),
+        redactor: emitters.jsonRedactor(),
         encodeEventFrame: emitters.encodeEventFrame,
         errorExitCode,
         onCommandExit: setResultExit,
@@ -365,7 +369,21 @@ const runInvocation = async <A, E, R, RE>(
     );
     const renderSpan = yield* stages.render.start;
     const document = yield* withStageParent(planTerminal(settled), renderSpan);
-    if (document !== undefined) yield* committer.commit(document);
+    if (document !== undefined) {
+      // Warnings admitted after narration retired (runtime teardown) follow the result in the
+      // run's own format, under the same committer, so each one is still reported exactly once.
+      // They are painted with the registry as it is now, not only as it was at publication.
+      const suffix =
+        routing.stdout === "human"
+          ? warningSuffixWrites(
+              options.rendererMode,
+              commandWarnings.ledger,
+              warningsCoverage.value,
+              yield* redaction.forProfile("secrets", { sourceEnv, redactionTokens: extraTokens }),
+            )
+          : [];
+      yield* committer.commit({ ...document, writes: [...document.writes, ...suffix] });
+    }
   });
   const rootAttributes = {
     "lando.command.id": command,
@@ -398,6 +416,11 @@ const runInvocation = async <A, E, R, RE>(
         columns: renderContext.columns,
         noColor: renderContext.noColor,
       }),
+      // Runtime construction and teardown can publish outside the command body.
+      Effect.provideService(CommandWarnings, commandWarnings),
+      // Every event this invocation retains, delivers, or replays is projected with the tokens the
+      // CLI already knows, so a trace header value is masked in text as well as in JSON.
+      Effect.provideService(EventRedactionTokens, extraTokens),
       Effect.withErrorReporting({ defectsOnly: true }),
       Effect.provide(Layer.mergeAll(rendererLayer, redactionLayer, ErrorReporter.layer([reporter]))),
     ),

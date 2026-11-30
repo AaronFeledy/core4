@@ -1,11 +1,11 @@
-import type { AppPlan, CommandWarning } from "@lando/sdk/schema";
-import { publishCommandWarnings } from "../landofile/command-warnings.ts";
+import type { AppPlan, LandoCommandWarning } from "@lando/sdk/schema";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { selectDotenvWarnings } from "./dotenv-warning.ts";
 import { selectHelperCommandWarnings } from "./helper-command-warning.ts";
 import { selectLowPortWarnings } from "./low-port-warning.ts";
 
 /** The advisories a plan's services earn when their containers are created. */
-export const selectStartWarnings = (plan: AppPlan): readonly CommandWarning[] => [
+export const selectStartWarnings = (plan: AppPlan): readonly LandoCommandWarning[] => [
   ...selectLowPortWarnings(plan),
   ...selectHelperCommandWarnings(plan),
   ...selectDotenvWarnings(plan),

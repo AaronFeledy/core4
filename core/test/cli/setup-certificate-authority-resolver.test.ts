@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { makeHostChangeApplier } from "@lando/engine/host-changes/apply";
-import { CommandWarnings, makeCommandWarnings } from "@lando/engine/landofile/command-warnings";
 import { CertificateAuthorityResolver } from "@lando/engine/plugins/certificate-authority-resolver";
+import { CommandWarnings, makeCommandWarnings } from "@lando/engine/services/command-warnings";
+import * as Events from "@lando/engine/services/event-service";
+import { EventDispatchControl } from "@lando/engine/services/event-service";
 
 import { EventError, NoCertificateAuthorityError } from "@lando/sdk/errors";
 import { HostChangeId, type TrustStoreChange } from "@lando/sdk/schema";
@@ -139,7 +141,7 @@ describe("CA setup resolver", () => {
     // Given: setup trusted the system store and could not repair two others
     const ca = reporting([SYSTEM, NSS, BREW, UNKNOWN]);
     const events: LandoEvent[] = [];
-    const commandWarnings = makeCommandWarnings(true);
+    const commandWarnings = makeCommandWarnings();
     const { recorder, steps } = makeRecorder();
 
     // When
@@ -160,18 +162,28 @@ describe("CA setup resolver", () => {
       "Trusted the local CA in System trust store.",
       "Trusted the local CA in NSS database (/home/u/.pki/nssdb). Restart Chrome or Chromium to use it.",
     ]);
-    // Machine output carries the warnings in the envelope instead of narrating them.
-    expect(events.filter((event) => event._tag === "message.warn")).toEqual([]);
+    // Each untrusted store is one coded event, so people and machines read the same warnings.
+    expect(
+      events.flatMap((event) =>
+        event._tag === "message.warn" ? [{ code: event.code, body: event.body }] : [],
+      ),
+    ).toEqual([
+      {
+        code: "LANDO_CA_TRUST_INCOMPLETE",
+        body: "Homebrew CA bundle at /b/cert.pem does not trust the local CA: `brew postinstall ca-certificates` failed: Permission denied.",
+      },
+      { code: "LANDO_CA_TRUST_INCOMPLETE", body: "NSS database does not trust the local CA." },
+    ]);
     expect(await Effect.runPromise(commandWarnings.list)).toEqual([
       {
-        code: "CA_TRUST_INCOMPLETE",
+        code: "LANDO_CA_TRUST_INCOMPLETE",
         message:
           "Homebrew CA bundle at /b/cert.pem does not trust the local CA: `brew postinstall ca-certificates` failed: Permission denied.",
         remediation: "Fix the Homebrew error, then run `lando setup` again.",
         context: { store: "homebrew", location: "/b/cert.pem", state: "untrusted", reason: "refresh-failed" },
       },
       {
-        code: "CA_TRUST_INCOMPLETE",
+        code: "LANDO_CA_TRUST_INCOMPLETE",
         message: "NSS database does not trust the local CA.",
         context: { store: "nss", state: "unknown", reason: "inspection-failed" },
       },
@@ -181,42 +193,39 @@ describe("CA setup resolver", () => {
     expect(steps[0]?.evidence).toContain("Homebrew CA bundle (/b/cert.pem): untrusted.");
   });
 
-  test("narrates trust warnings to people and still records them when narration fails", async () => {
-    // Given: an event bus that rejects every publish
+  test("records the warning even when a subscriber fails after the warning was committed", async () => {
+    // Given: a real event bus whose manifest dispatch fails after commit
     const ca = reporting([BREW]);
-    const published: string[] = [];
-    const failingEvents = EventService.of({
-      ...makeTestEventService([]),
-      publish: (event) =>
-        Effect.sync(() => void published.push(event._tag)).pipe(
-          Effect.andThen(
-            Effect.fail(
-              new EventError({
-                message: "renderer is gone",
-                event: "message.warn",
-                remediation: "Restart the renderer.",
-              }),
-            ),
-          ),
-        ),
-    });
-    const commandWarnings = makeCommandWarnings(false);
+    const commandWarnings = makeCommandWarnings();
     const { recorder, steps } = makeRecorder();
-
     // When
     const exit = await Effect.runPromiseExit(
-      runCaSetupStep({}, NOT_APPROVED, recorder).pipe(
-        Effect.provideService(CertificateAuthority, ca),
-        Effect.provideService(EventService, failingEvents),
-        Effect.provideService(CommandWarnings, commandWarnings),
-      ),
+      Effect.scoped(
+        Effect.gen(function* () {
+          const control = yield* EventDispatchControl;
+          yield* control.install({
+            hasSubscribers: () => true,
+            dispatch: () =>
+              Effect.fail(
+                new EventError({
+                  message: "renderer is gone",
+                  event: "message.warn",
+                  remediation: "Restart the renderer.",
+                }),
+              ),
+          });
+          return yield* runCaSetupStep({}, NOT_APPROVED, recorder);
+        }).pipe(
+          Effect.provideService(CertificateAuthority, ca),
+          Effect.provideService(CommandWarnings, commandWarnings),
+        ),
+      ).pipe(Effect.provide(Events.layerRuntime)),
     );
 
-    // Then
+    // Then: the setup step itself still succeeds and the warning is recorded
     expect(exit._tag).toBe("Success");
-    expect(published).toEqual(["message.warn"]);
     expect((await Effect.runPromise(commandWarnings.list)).map(({ code }) => code)).toEqual([
-      "CA_TRUST_INCOMPLETE",
+      "LANDO_CA_TRUST_INCOMPLETE",
     ]);
     expect(steps[0]).toMatchObject({ id: "ca", status: "satisfied" });
   });
@@ -224,7 +233,7 @@ describe("CA setup resolver", () => {
   test("reports untrusted stores without warnings when skip-install-ca is set", async () => {
     // Given
     const ca = reporting([{ ...SYSTEM, state: "untrusted", changed: false }, BREW]);
-    const commandWarnings = makeCommandWarnings(true);
+    const commandWarnings = makeCommandWarnings();
     const { recorder, steps } = makeRecorder();
 
     // When

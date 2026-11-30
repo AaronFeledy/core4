@@ -1,5 +1,4 @@
 import { serviceImagePlatform } from "@lando/container-runtime/image-ensure";
-import { MessageWarnEvent } from "@lando/sdk/events";
 import type { ServicePlan } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
 import type {
@@ -11,7 +10,6 @@ import type {
   StateStore,
 } from "@lando/sdk/services";
 import { Context, DateTime, Effect } from "effect";
-import { commandWarningsUseMachineOutput, recordCommandWarning } from "../landofile/command-warnings.ts";
 import {
   acquireReferencedArtifact,
   openPullChecks,
@@ -19,6 +17,7 @@ import {
   readArtifactRefreshAfterMs,
   recordPullCheck,
 } from "./artifact-refresh.ts";
+import { publishCommandWarnings } from "./command-warnings.ts";
 
 interface SourceArtifactOptions {
   readonly refresh: boolean;
@@ -97,20 +96,21 @@ const warnRefreshFallback = Effect.fnUntraced(function* (
   const message = options.redactor.redactString(
     `Couldn't refresh ${artifact.ref}, so ${service.name} uses the local copy. ${error.message}`,
   );
-  yield* recordCommandWarning({
-    code: "LANDO_ARTIFACT_REFRESH_FAILED",
-    message,
-    remediation: "Rebuild again once the registry is reachable to pick up updated images.",
-    context: {
-      service: String(service.name),
-      artifact: options.redactor.redactString(artifact.ref),
-      cause: error._tag,
-    },
-  });
-  if (yield* commandWarningsUseMachineOutput) return;
-  yield* options.events
-    .publish(MessageWarnEvent.make({ body: message, timestamp: yield* DateTime.now }))
-    .pipe(Effect.catch(() => Effect.void));
+  yield* publishCommandWarnings(
+    [
+      {
+        code: "LANDO_ARTIFACT_REFRESH_FAILED",
+        message,
+        remediation: "Rebuild again once the registry is reachable to pick up updated images.",
+        context: {
+          service: String(service.name),
+          artifact: options.redactor.redactString(artifact.ref),
+          cause: error._tag,
+        },
+      },
+    ],
+    { events: options.events },
+  );
 });
 
 /** Acquires a service's source image ref according to its pull policy before any build runs. */

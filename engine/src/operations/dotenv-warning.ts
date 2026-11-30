@@ -1,4 +1,4 @@
-import type { AppPlan, CommandWarning } from "@lando/sdk/schema";
+import type { AppPlan, LandoCommandWarning } from "@lando/sdk/schema";
 import { buildAppKind } from "../services/build-app-kind.ts";
 
 /**
@@ -6,7 +6,9 @@ import { buildAppKind } from "../services/build-app-kind.ts";
  * from a project directory whose file Lando may own. The declaration stays on the
  * plan and each start says so instead of silently dropping it.
  */
-export const selectDotenvWarnings = (plan: AppPlan): readonly CommandWarning[] => {
+type DotenvWarning = Extract<LandoCommandWarning, { code: "LANDO_DOTENV_NOT_WRITTEN" }>;
+
+export const selectDotenvWarnings = (plan: AppPlan): readonly DotenvWarning[] => {
   if (buildAppKind(plan) === "user") return [];
   return Object.values(plan.services).flatMap((service) => {
     const dotenv = service.dotenv;

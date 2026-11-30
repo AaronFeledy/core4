@@ -178,7 +178,9 @@ test.skipIf(skipReason !== undefined)(
 
           const first = yield* setup;
           expect(first.ok).toBe(true);
-          expect(first.warnings?.map((warning) => warning.code) ?? []).not.toContain("CA_TRUST_INCOMPLETE");
+          expect(first.warnings?.map((warning) => warning.code) ?? []).not.toContain(
+            "LANDO_CA_TRUST_INCOMPLETE",
+          );
           expect(first.result.trustStores.find((row) => row.id === "system")).toMatchObject({
             state: "trusted",
             changed: true,

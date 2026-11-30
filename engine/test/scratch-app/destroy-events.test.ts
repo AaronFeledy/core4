@@ -52,6 +52,32 @@ test("explicit scratch destroy nests standard events and removes its snapshots b
   });
 });
 
+test("a build-result index failure names the scratch owner and never prescribes deleting a path", async () => {
+  // Given a scratch destroy whose build-result index cannot be opened or locked
+  await withDestroyFixture({ buildResultIndexFail: true }, async (f) => {
+    // When the destroy completes anyway
+    await runDestroy(f);
+    // Then the cleanup failure is one warning about the owner, not about a path a user should delete
+    const warnings = f.events.filter(
+      (event) => event._tag === "message.warn" && event.code === "LANDO_BUILD_OUTPUT_CLEANUP_FAILED",
+    );
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatchObject({
+      context: { provider: "lando", owner: f.id, phase: "composite" },
+    });
+    expect(warnings[0]?.context).not.toHaveProperty("path");
+    // Teardown removed the registry entry, so re-running destroy cannot work; a retry of the next
+    // build or sweep does.
+    expect(warnings[0]?.remediation).toBe("Fix the reported error; the next build or sweep retries cleanup.");
+    expect(warnings[0]?.remediation).not.toContain("Delete");
+    // And the destroy itself is unchanged
+    expect(f.events.find((event) => event._tag === "post-destroy")).toMatchObject({
+      outcome: "destroyed",
+    });
+    expect(f.calls.at(-1)).toBe("post-scratch-destroy");
+  });
+});
+
 test("scratch destroy clears app output and releases only its own built image", async () => {
   await withDestroyFixture({}, async (f) => {
     const dataRoot = process.env.LANDO_USER_DATA_ROOT ?? "";
