@@ -40,9 +40,9 @@ The first successful sync installs WordPress and creates this admin user:
 
 - Username: `admin`
 - Email: `admin@<hostname>` from the app's published URL
-- Password: generated once, stored in the site volume sync record as soon as
-  `wp core install` succeeds, so a later sync step that fails still retries
-  with that password and does not reset the admin account
+- Password: generated once, stored in the site volume sync record before
+  `wp core install`, so a kill before or after install retries with that
+  password and does not reset the admin account
 
 That password is printed only in the `lando wordpress-plugin-sync` output for an
 install or reinstall, including the `post-start` run on the first `lando start`.

@@ -28,8 +28,8 @@ at `/app`, and your plugin is mounted at `/app/wp-content/plugins/<slug>` (or
 holds only the plugin or theme.
 
 The first sync prints the generated admin username `admin`, email
-`admin@<hostname>`, and password. That password is stored as soon as
-`wp core install` succeeds, so if a later sync step fails, retry keeps that
+`admin@<hostname>`, and password. That password is stored before
+`wp core install`, so a kill before or after install retries with that
 password and does not reset the admin account. That password is shown only in
 the `lando wordpress-plugin-sync` output for an install or reinstall. Reset it
 later with `lando wp user update admin --user_pass=NEWPASSWORD`. After that, the

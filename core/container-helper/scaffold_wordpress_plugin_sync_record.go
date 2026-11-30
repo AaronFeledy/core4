@@ -59,8 +59,9 @@ func (record wordpressPluginSyncRecord) hasPendingAdmin() bool {
 }
 
 func saveWordpressPluginPendingAdmin(marker string, admin wordpressPluginAdminRecord) error {
-	// An admin-only record is not valid(), so a kill after install cannot take
-	// the up-to-date fast path and skip activate.
+	// An admin-only record is not valid(), so a kill before or after install
+	// cannot take the up-to-date fast path. Retry reuses this password even
+	// when wp core install never ran.
 	return wordpressPluginSyncRecord{Admin: admin}.save(marker)
 }
 

@@ -435,44 +435,89 @@ func TestWordpressPluginSyncInstallsComposerBeforeActivate(t *testing.T) {
 	assertWordpressPluginCalls(t, f, wordpressPluginInstallCalls(f.appRoot, mount, "latest", wordpressPluginTestURL, "wordpress", "wordpress", "wordpress", "database:3306", "example", false)...)
 }
 
-func TestWordpressPluginSyncKeepsInstallPasswordAfterLaterFailure(t *testing.T) {
+func TestWordpressPluginSyncKeepsInstallPasswordAcrossInstallWindow(t *testing.T) {
 	const firstPassword = "first-admin-password"
 	const secondPassword = "second-admin-password"
-	f := newWordpressPluginFixture(t)
-	wordpressPluginTestMount(t, f, "plugin", "example", "example.php", "<?php\n/** Plugin Name: Example */\n")
-	f.env["LANDO_TEST_WORDPRESS_ADMIN_PASSWORD"] = firstPassword
-	f.kill(t, wordpressPluginSyncCommand, "wordpress-install", "plugin", "example", "latest")
-	applied := loadWordpressPluginAppliedAdmin(t, f)
-	if applied["password"] != firstPassword {
-		t.Fatalf("install did not apply the first password: %+v", applied)
-	}
-	pending := loadWordpressPluginSyncRecord(wordpressPluginMarker(f))
-	if !pending.hasPendingAdmin() || pending.Admin.Password != firstPassword {
-		t.Fatalf("install must persist the first password before later steps: %+v", pending)
-	}
-	f.env["LANDO_TEST_WORDPRESS_ADMIN_PASSWORD"] = secondPassword
-	clearWordpressPluginCalls(t, f)
-	if code := runWordpressPluginSyncArgs(t, f, "plugin", "example", "latest"); code != 0 {
-		t.Fatalf("retry exited %d: %s", code, f.stderr.String())
-	}
-	path := "--path=" + f.appRoot
-	assertWordpressPluginCalls(t, f,
-		[]string{"core", "is-installed", path},
-		[]string{"plugin", "activate", "example", path},
-	)
-	applied = loadWordpressPluginAppliedAdmin(t, f)
-	if applied["password"] != firstPassword {
-		t.Fatalf("retry reset the installed admin password: %+v", applied)
-	}
-	record := loadWordpressPluginSyncRecord(wordpressPluginMarker(f))
-	if !record.valid() || record.Admin.Password != firstPassword {
-		t.Fatalf("retry stored a password WordPress does not have: %+v", record)
-	}
-	if !strings.Contains(f.stdout.String(), "Admin password: "+firstPassword) {
-		t.Fatalf("retry did not print the preserved password: %s", f.stdout.String())
-	}
-	if strings.Contains(f.stdout.String(), secondPassword) {
-		t.Fatalf("retry leaked the unused second password: %s", f.stdout.String())
+	pathFor := func(appRoot string) string { return "--path=" + appRoot }
+	for _, tc := range []struct {
+		name               string
+		point              string
+		installedAfterKill bool
+		retryCalls         func(appRoot string) [][]string
+	}{
+		{
+			name:               "between save and install",
+			point:              "wordpress-admin",
+			installedAfterKill: false,
+			retryCalls: func(appRoot string) [][]string {
+				path := pathFor(appRoot)
+				return [][]string{
+					{"core", "is-installed", path},
+					{"core", "install", "--url=" + wordpressPluginTestURL, "--title=example", "--admin_user=admin", "--admin_password=" + firstPassword, "--admin_email=admin@example.lndo.site", "--skip-email", path},
+					{"plugin", "activate", "example", path},
+				}
+			},
+		},
+		{
+			name:               "between install and next step",
+			point:              "wordpress-install",
+			installedAfterKill: true,
+			retryCalls: func(appRoot string) [][]string {
+				path := pathFor(appRoot)
+				return [][]string{
+					{"core", "is-installed", path},
+					{"plugin", "activate", "example", path},
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newWordpressPluginFixture(t)
+			wordpressPluginTestMount(t, f, "plugin", "example", "example.php", "<?php\n/** Plugin Name: Example */\n")
+			f.env["LANDO_TEST_WORDPRESS_ADMIN_PASSWORD"] = firstPassword
+			f.kill(t, wordpressPluginSyncCommand, tc.point, "plugin", "example", "latest")
+			pending := loadWordpressPluginSyncRecord(wordpressPluginMarker(f))
+			if !pending.hasPendingAdmin() || pending.Admin.Password != firstPassword {
+				t.Fatalf("must persist the first password before wp core install: %+v", pending)
+			}
+			_, appliedErr := os.Stat(filepath.Join(f.appRoot, ".lando-wp-admin.json"))
+			if tc.installedAfterKill {
+				if appliedErr != nil {
+					t.Fatalf("install should have applied the first password: %v", appliedErr)
+				}
+				applied := loadWordpressPluginAppliedAdmin(t, f)
+				if applied["password"] != firstPassword {
+					t.Fatalf("install did not apply the first password: %+v", applied)
+				}
+			} else if !os.IsNotExist(appliedErr) {
+				t.Fatalf("kill before install left an applied admin: %v", appliedErr)
+			}
+			f.env["LANDO_TEST_WORDPRESS_ADMIN_PASSWORD"] = secondPassword
+			clearWordpressPluginCalls(t, f)
+			if code := runWordpressPluginSyncArgs(t, f, "plugin", "example", "latest"); code != 0 {
+				t.Fatalf("retry exited %d: %s", code, f.stderr.String())
+			}
+			assertWordpressPluginCalls(t, f, tc.retryCalls(f.appRoot)...)
+			applied := loadWordpressPluginAppliedAdmin(t, f)
+			if applied["password"] != firstPassword {
+				t.Fatalf("retry used a password WordPress does not have: %+v", applied)
+			}
+			record := loadWordpressPluginSyncRecord(wordpressPluginMarker(f))
+			if !record.valid() || record.Admin.Password != firstPassword {
+				t.Fatalf("retry stored a password WordPress does not have: %+v", record)
+			}
+			if !strings.Contains(f.stdout.String(), "Admin password: "+firstPassword) {
+				t.Fatalf("retry did not print the preserved password: %s", f.stdout.String())
+			}
+			if strings.Contains(f.stdout.String(), secondPassword) {
+				t.Fatalf("retry leaked the unused second password: %s", f.stdout.String())
+			}
+			for _, line := range f.calls(t) {
+				if strings.Contains(line, secondPassword) {
+					t.Fatalf("retry invoked WP-CLI with the second password: %s", line)
+				}
+			}
+		})
 	}
 }
 

@@ -66,13 +66,14 @@ func convergeWordpressPlugin(o wordpressPluginOptions, s *scaffold) error {
 	}
 	didInstall := false
 	if !installed {
+		if err := saveWordpressPluginPendingAdmin(s.markerPath, desired.Admin); err != nil {
+			return err
+		}
+		s.point("wordpress-admin")
 		if err := o.wpInstall(s, desired.Admin); err != nil {
 			return err
 		}
 		didInstall = true
-		if err := saveWordpressPluginPendingAdmin(s.markerPath, desired.Admin); err != nil {
-			return err
-		}
 		s.point("wordpress-install")
 	} else if versionChanged {
 		if err := o.runWp(s, "core", "update-db"); err != nil {
