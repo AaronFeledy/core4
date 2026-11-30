@@ -99,6 +99,8 @@ const boundary: Array<"notice" | "delete"> = [];
 const applied = new Map<string, import("@lando/core/schema").AppPlan>();
 const cwd = join(context.testDir, "storage-reset");
 let applyFault: "typed" | "defect" | undefined;
+// The planner canonicalizes the app root (on Windows it can differ from the temp path), so fault the root the app reports.
+let appRoot: string | undefined;
 const memory = makeTestRuntimeProvider({
   volumeLabels: (plan, store, generation) => ({
     ...volumeCreationLabels(plan, store),
@@ -108,7 +110,7 @@ const memory = makeTestRuntimeProvider({
 const provider = LandoCore.RuntimeProvider.of({
   ...memory,
   apply: (plan, options) => {
-    switch (plan.root === cwd ? applyFault : undefined) {
+    switch (plan.root === appRoot ? applyFault : undefined) {
       case "typed":
         return Effect.fail(new ProviderUnavailableError({
           providerId: ProviderId.make("lando"),
@@ -151,6 +153,7 @@ const runtime = yield* LandoCore.openLandoRuntime({
   ] },
 });
 const app = yield* runtime.app();
+appRoot = app.root;
 const db = ServiceName.make("db");
 yield* app.start({ services: [db] });
 const result = yield* app.storage.reset({ services: [db], scope: { kind: "service" } }).pipe(
