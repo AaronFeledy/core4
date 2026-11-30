@@ -572,6 +572,7 @@ const makeScratchAppService = Effect.fnUntraced(function* (
     if (routeError !== undefined) return yield* routeError;
     yield* publishStartWarnings(markedPlan).pipe(
       Effect.provideService(EventService, events),
+      Effect.provideService(FileSystem, fileSystem),
       mapFailures((cause) =>
         scratchAppError("start", `Unable to report start warnings for scratch app ${scratchId}.`, cause),
       ),

@@ -145,6 +145,13 @@ export const CONFIG_LINT_RULES = {
       "A project user the plan deliberately did not realize: an explicit `projectUser: false` opt-out, or a provider that cannot map one container id to the host user.",
     examplePaths: ["services.web.projectUser"],
   },
+  "service.phpunit-env": {
+    stages: ["planning"],
+    severities: ["warning"],
+    summary:
+      "A PHP service sets a name in its container environment that the app's `phpunit.xml` or `phpunit.xml.dist` also sets for tests. The container environment wins, so tests read its value instead of the test configuration's.",
+    examplePaths: ["services.appserver.environment.DB_CONNECTION"],
+  },
   "landofile.capability": {
     stages: ["resolve", "planning"],
     severities: ["error", "warning"],

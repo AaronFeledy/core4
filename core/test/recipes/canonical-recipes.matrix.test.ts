@@ -270,9 +270,9 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
             expect(worker?.dotenv).toEqual(appserver?.dotenv);
             for (const planned of [appserver, worker]) {
               if (sqlite) {
-                expect(Object.keys(planned?.environment ?? {}).filter((key) => key.startsWith("DB_"))).toEqual(
-                  [],
-                );
+                expect(
+                  Object.keys(planned?.environment ?? {}).filter((key) => key.startsWith("DB_")),
+                ).toEqual([]);
                 expect(planned?.dotenv?.values).toEqual({ DB_CONNECTION: "sqlite" });
                 continue;
               }
