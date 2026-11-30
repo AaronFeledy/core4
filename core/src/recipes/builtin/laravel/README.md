@@ -46,11 +46,14 @@ and it starts on its own once installation finishes. Check `lando logs --service
 The appserver and worker keep their database settings in a fenced block of the
 app's `.env` (the service-level `dotenv` field), not in the container environment:
 `DB_CONNECTION` (`mysql`, `pgsql`, or `sqlite`), and for MariaDB and PostgreSQL
-`DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, and `DB_PASSWORD` from the
-database service's planned port and credentials. A missing `.env` starts from
-`.env.example`. Because Laravel reads the values from `.env`, a test runner that
-sets its own `DB_*` (a stock `phpunit.xml`) wins and never inherits the development
-database. SQLite sets only `DB_CONNECTION` and has no database dependency.
+`DB_HOST`, `DB_PORT`, `DB_DATABASE`, and `DB_USERNAME` from the database service's
+planned port and credentials. `DB_PASSWORD` stays a runtime binding in the service
+environment, because a `creds.password` secret reference cannot be written to disk;
+a stock `phpunit.xml` never sets it, so tests inherit the password but not the
+development database. A missing `.env` starts from `.env.example`. Because Laravel
+reads the other values from `.env`, a test runner that sets its own `DB_*` (a stock
+`phpunit.xml`) wins and never inherits the development database. SQLite sets only
+`DB_CONNECTION` and has no database dependency.
 
 - `lando artisan`: Laravel Artisan, through `:php-local`, from any directory in the app.
 - `lando composer`: Composer.

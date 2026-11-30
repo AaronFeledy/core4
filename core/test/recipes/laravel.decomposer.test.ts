@@ -53,9 +53,9 @@ const expected = {
           DB_PORT: "{{ services.database.port }}",
           DB_DATABASE: "{{ services.database.creds.database }}",
           DB_USERNAME: "{{ services.database.creds.user }}",
-          DB_PASSWORD: "{{ services.database.creds.password }}",
         },
       },
+      environment: { DB_PASSWORD: "{{ services.database.creds.password }}" },
       routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
     },
     database: { type: "{{ recipe.database }}" },
@@ -137,6 +137,7 @@ describe("Laravel deterministic decomposition", () => {
             seed: ".env.example",
             values: { ...expected.services.appserver.dotenv.values, DB_CONNECTION: "pgsql" },
           },
+          environment: { DB_PASSWORD: "{{ services.database.creds.password }}" },
         },
       },
     });
@@ -164,7 +165,7 @@ describe("Laravel deterministic decomposition", () => {
     });
   });
 
-  test("gives a MariaDB queue worker the same connection as the appserver", () => {
+  test("gives a MariaDB queue worker the same database settings as the appserver", () => {
     const { fragment } = Effect.runSync(
       decomposer.decompose({
         ...validInput,
@@ -173,8 +174,14 @@ describe("Laravel deterministic decomposition", () => {
     );
     expect(fragment).toMatchObject({
       services: {
-        appserver: { dotenv: expected.services.appserver.dotenv },
-        worker: { dotenv: expected.services.appserver.dotenv },
+        appserver: {
+          dotenv: expected.services.appserver.dotenv,
+          environment: expected.services.appserver.environment,
+        },
+        worker: {
+          dotenv: expected.services.appserver.dotenv,
+          environment: expected.services.appserver.environment,
+        },
       },
     });
   });

@@ -269,9 +269,23 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
             expect(appserver?.dotenv).toBeDefined();
             expect(worker?.dotenv).toEqual(appserver?.dotenv);
             for (const planned of [appserver, worker]) {
-              expect(Object.keys(planned?.environment ?? {}).filter((key) => key.startsWith("DB_"))).toEqual(
-                [],
-              );
+              if (sqlite) {
+                expect(Object.keys(planned?.environment ?? {}).filter((key) => key.startsWith("DB_"))).toEqual(
+                  [],
+                );
+                expect(planned?.dotenv?.values).toEqual({ DB_CONNECTION: "sqlite" });
+                continue;
+              }
+              // The password stays a runtime binding; every other DB_* name lives in .env.
+              expect(Object.keys(planned?.environment ?? {}).filter((key) => key.startsWith("DB_"))).toEqual([
+                "DB_PASSWORD",
+              ]);
+              expect(Object.hasOwn(planned?.dotenv?.values ?? {}, "DB_PASSWORD")).toBe(false);
+              expect(
+                Object.keys(planned?.dotenv?.values ?? {})
+                  .filter((key) => key.startsWith("DB_"))
+                  .sort(),
+              ).toEqual(["DB_CONNECTION", "DB_DATABASE", "DB_HOST", "DB_PORT", "DB_USERNAME"]);
             }
           }
           if (recipeId === "hugo" || recipeId === "jekyll") {
