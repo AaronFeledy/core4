@@ -31,6 +31,7 @@ export const SCHEMA_POLARITY_BY_ID: Readonly<Record<string, SchemaPolarity>> = {
   StorageInput: "input",
   AppRemoteEntry: "output",
   AppRemoteMutationResult: "output",
+  CheckAppResult: "output",
   ConfigLintResult: "output",
   DestroyAppResult: "output",
   DownloadResult: "output",

@@ -30,6 +30,31 @@ export class AppPlacementError extends Schema.TaggedError<AppPlacementError>()("
   }),
 }) {}
 
+/** A command that reads a running app found no running service to read. */
+export class AppNotRunningError extends Schema.TaggedError<AppNotRunningError>()("AppNotRunningError", {
+  message: Schema.String.annotate({ description: "Why the app counts as not running." }),
+  app: Schema.String.annotate({ description: "Name of the app." }),
+  reason: Schema.Literals(["not-started", "stopped"]).annotate({
+    description:
+      "not-started: Lando has no applied state for the app. stopped: no applied service is running; each is stopped, paused, absent, or a completed one-shot job.",
+  }),
+  remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)).annotate({
+    description: "How to start the app.",
+  }),
+}) {}
+
+/** `--only` named a check the running app does not have. */
+export class CheckNotFoundError extends Schema.TaggedError<CheckNotFoundError>()("CheckNotFoundError", {
+  message: Schema.String.annotate({ description: "Which requested ids matched no check." }),
+  ids: Schema.Array(Schema.String).annotate({ description: "Requested check ids that matched no check." }),
+  available: Schema.Array(Schema.String).annotate({
+    description: "Every check id the running app has, in plan order.",
+  }),
+  remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)).annotate({
+    description: "How to pick a valid check id.",
+  }),
+}) {}
+
 /**
  * Resolution failure raised by the App-handle resolver (`resolveApp` /
  * `runtime.app`). A single tagged error whose `reason` discriminates the

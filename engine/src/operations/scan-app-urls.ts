@@ -15,6 +15,7 @@ export interface ScanAppUrlsInput<E> {
    * ids to run, or fails with the caller's own error.
    */
   readonly select?: (available: ReadonlyArray<string>) => Effect.Effect<ReadonlyArray<string>, E>;
+  readonly treeId?: string;
 }
 
 /**
@@ -33,6 +34,7 @@ export const scanSelectedAppUrls = Effect.fnUntraced(function* <E>(input: ScanAp
     plan,
     events,
     urls: selected,
+    ...(input.treeId === undefined ? {} : { treeId: input.treeId }),
     observeListener: (service) =>
       observeTcpListener(service, (command) =>
         provider.execStream({ app: plan.id, service: service.name, plan }, command),
@@ -48,12 +50,8 @@ const selectChecks = Effect.fnUntraced(function* <E>(
   const redactor = yield* resolveScanRedactor;
   const redact = (value: string): string => redactor.redactString(value);
   const checks = selectScanTargets(urls, plan).map((target) => ({ target, id: scanCheckId(target, redact) }));
-  const kept = new Set(yield* select(checks.map(({ id }) => id)));
-  return checks.flatMap(({ target, id }) => {
-    if (!kept.has(id)) return [];
-    const { id: _child, label: _label, ...url } = target;
-    return [url];
-  });
+  const kept = new Set(yield* select([...new Set(checks.map(({ id }) => id))]));
+  return checks.flatMap(({ target, id }) => (kept.has(id) ? [target] : []));
 });
 
 /** The scan entry for callers that check every target, so no caller error can widen their channel. */

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   AppRemoteEntry,
   AppRemoteMutationResult,
+  CheckAppResult,
   DestroyAppResult,
   ExecAppResult,
   InfoAppResult,
@@ -264,6 +265,30 @@ describe("InfoAppResult", () => {
     expect(
       Result.isFailure(decode(InfoAppResult, { app: "demo", services: [infoService], unexpected: true })),
     ).toBe(true);
+  });
+});
+
+describe("CheckAppResult", () => {
+  const check = {
+    id: "http:web:http://localhost:3000/",
+    kind: "http" as const,
+    service: ServiceName.make("web"),
+    url: "http://localhost:3000/",
+    verdict: "lando-error" as const,
+    cause: "upstream" as const,
+    next: "Bind it to all interfaces (0.0.0.0) instead of loopback.",
+  };
+
+  test("preserves checks and servicesDown through encode→decode", () => {
+    const encoded = { app: "demo", checks: [check], servicesDown: ["db"] };
+    expect(roundTrip(CheckAppResult, encoded)).toEqual(encoded);
+    expect(roundTrip(CheckAppResult, { app: "demo", checks: [] })).toEqual({ app: "demo", checks: [] });
+  });
+
+  test("rejects excess properties", () => {
+    expect(Result.isFailure(decode(CheckAppResult, { app: "demo", checks: [], servicesStarted: [] }))).toBe(
+      true,
+    );
   });
 });
 

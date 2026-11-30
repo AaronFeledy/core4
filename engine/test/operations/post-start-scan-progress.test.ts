@@ -154,7 +154,7 @@ test("only four URL rows start at once and each settles when its own probe retur
       yield* Deferred.succeed(second, undefined);
       yield* Deferred.await(fifthStarted);
       expect(byTag(harness.events, "task.complete").map((row) => row.taskId)).toEqual([
-        `start-scan-${plan.id}:web-2`,
+        `start-scan-${plan.id}:http:web:${target.url}1`,
       ]);
       yield* Effect.forEach(gates, (gate) => Deferred.succeed(gate, undefined));
       yield* Fiber.join(fiber);
