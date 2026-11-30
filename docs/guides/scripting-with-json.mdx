@@ -444,7 +444,8 @@ from Lando or a plugin and whether the command succeeded or failed. Each
 entry has a `code` and a `message`, plus `remediation` and
 string-valued `context` when the publisher supplied them. Lando redacts
 secrets, and a warning published without a code gets `LANDO_MESSAGE_WARN`.
-See
+Look up Lando's codes in the [warning code reference](../reference/warning-codes.mdx).
+For plugin codes, see
 [Warn without failing the command](./plugins/authoring-new-plugin.mdx#warn-without-failing-the-command).
 
 Lando reports a repeated warning once per command. Text mode follows the same
