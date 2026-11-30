@@ -643,7 +643,10 @@
       "LANDO_DB_ENV_KEYS",
       "classifyDatabaseClientResult",
       "databaseClientEnvironment",
-      "databaseLocalCheck"
+      "databaseLocalCheck",
+      "mysqlFamilyToolArgv",
+      "mysqlFamilyToolNames",
+      "mysqlFamilyToolShellWord"
     ],
     "./digest": ["canonicalJson", "createSourceTreeDigest", "sha256Hex"],
     "./docs/components": [

@@ -36,6 +36,11 @@ Start it. Lando puts the database on the app network:
       <Run command="lando start" />
       <Verify event="post-start" />
     </Step>
+    <Hidden reason="The client task presents as the MariaDB client even though it resolves the binary through a shell (issue 2808)">
+      <Step name="client-help">
+        <Verify command="lando help mariadb" expect={{ stdout: { regex: "Runs `mariadb` in db[.]" } }} />
+      </Step>
+    </Hidden>
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y" />
@@ -157,6 +162,16 @@ services:
 ```
 
 For a version outside the catalog, use `type: mariadb` with an `image:` override. Lando can [check the configured login](../tooling/db-creds-apply.mdx#check-credentials-for-a-custom-image-or-launcher) for these images, but it doesn't apply credential changes.
+
+```yaml fixture="mariadb-legacy-image/.lando.yml"
+name: mariadb-legacy
+services:
+  db:
+    type: mariadb
+    image: mariadb:10.3
+```
+
+Official images older than 10.4, such as `mariadb:10.3`, ship their tools only under the MySQL names: `mysqld`, `mysql`, `mysqladmin`, and `mysqldump`. Lando looks inside the container and uses the MariaDB name when the image has it and the MySQL name when it doesn't, so the healthcheck, `lando mariadb`, `lando db:export`, and `lando db:import` work on those images. The task is still called `lando mariadb`.
 
 ## Change versions
 
@@ -297,6 +312,25 @@ Other services keep their data. See [Give one service fresh storage](../tutorial
       <Verify command="lando storage:reset -s db -y --format=json" expect={{ stdout: { regex: '"store":\\s*"[^"]*db--mariadb-data"(?:(?!"store")[\\s\\S])*?"previous":\\s*"removed",\\s*"fresh":\\s*"created"' } }} />
       <Run command="lando db:import before-upgrade.sql.gz --service db --yes" />
       <Verify command="lando mariadb -N -e 'SELECT VERSION()'" expect={{ stdout: { regex: "^10[.]11[.]" } }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /><Run command="lando destroy -y --volumes" /></Step>
+  </Scenario>
+
+  <Scenario id="legacy-image-tools" layer="e2e" timeout={600000} render={false} reason="An official image older than 10.4 ships only the MySQL-named tools (issue 2808)">
+    <Step name="start">
+      <UseFixture name="mariadb-legacy-image" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: '"ok":\\s*true' } }} />
+      <Verify command={`lando exec db -- sh -c "command -v mariadb-admin || echo absent"`} expect={{ stdout: { regex: "^absent\\s*$" } }} />
+    </Step>
+    <Step name="client">
+      <Verify command="lando mariadb -N -e 'SELECT VERSION()'" expect={{ stdout: { regex: "^10[.]3[.]" } }} />
+      <Run command={`lando mariadb -e "CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('legacy tools');"`} />
+    </Step>
+    <Step name="export-and-import">
+      <Verify command="lando db:export legacy.sql --service db --format=json" expect={{ stdout: { regex: '"ok":\\s*true' } }} />
+      <Verify file="mariadb-legacy-image/legacy.sql" expect={{ regex: "legacy tools" }} />
+      <Verify command="lando db:import legacy.sql --service db --yes --format=json" expect={{ stdout: { regex: '"ok":\\s*true' } }} />
+      <Verify command="lando mariadb -N -e 'SELECT body FROM notes'" expect={{ stdout: { regex: "legacy tools" } }} />
     </Step>
     <Step name="cleanup"><Cleanup /><Run command="lando destroy -y --volumes" /></Step>
   </Scenario>

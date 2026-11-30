@@ -1,4 +1,8 @@
-import { DATABASE_FAMILY_LOCAL_CLIENT_ARGS } from "@lando/sdk/database-creds";
+import {
+  DATABASE_FAMILY_LOCAL_CLIENT_ARGS,
+  type MysqlFamily,
+  mysqlFamilyToolArgv,
+} from "@lando/sdk/database-creds";
 import { Effect } from "effect";
 import { step } from "./client.ts";
 import { mysqlAdminProofSql } from "./mysql-admin-proof.ts";
@@ -31,45 +35,44 @@ const isSafeName = (value: string, max: number): boolean =>
   !/[\p{Cc}\p{Cs}]/u.test(value) &&
   new TextEncoder().encode(value).length <= max;
 
-const clientBin = (family: AdapterContext["family"]): "mysql" | "mariadb" =>
-  family === "mariadb" ? "mariadb" : "mysql";
+type MysqlContext = AdapterContext & { readonly family: MysqlFamily };
 
-const baseArgv = (context: AdapterContext): string[] => [
-  clientBin(context.family),
-  "--no-defaults",
-  "--batch",
-  "--raw",
-  "--skip-column-names",
-  "--connect-timeout=2",
-  "--binary-mode",
-];
+const isMysqlContext = (context: AdapterContext): context is MysqlContext =>
+  context.family === "mysql" || context.family === "mariadb";
+
+const clientArgv = (context: MysqlContext, args: readonly string[]): ReadonlyArray<string> =>
+  mysqlFamilyToolArgv(context.family, "client", [
+    "--no-defaults",
+    "--batch",
+    "--raw",
+    "--skip-column-names",
+    "--connect-timeout=2",
+    "--binary-mode",
+    ...args,
+  ]);
 
 const withSqlMode = (sql: string): string =>
   `SET SESSION sql_mode = CONCAT(@@SESSION.sql_mode, ',NO_BACKSLASH_ESCAPES');\n${sql}`;
 
-const socketRequest = (context: AdapterContext, admin: AdminCredential, sql: string): ClientRequest => ({
-  argv: [...baseArgv(context), "--protocol=SOCKET", "-u", admin.user],
+const socketRequest = (context: MysqlContext, admin: AdminCredential, sql: string): ClientRequest => ({
+  argv: clientArgv(context, ["--protocol=SOCKET", "-u", admin.user]),
   env: { MYSQL_PWD: admin.password },
   stdin: withSqlMode(sql),
 });
 
-const tcpFamilyArgs = (family: AdapterContext["family"]): readonly string[] =>
-  family === "mysql" || family === "mariadb" ? DATABASE_FAMILY_LOCAL_CLIENT_ARGS[family] : [];
-
 const tcpRequest = (
-  context: AdapterContext,
+  context: MysqlContext,
   options: { readonly user: string; readonly password: string; readonly host: string; readonly sql: string },
 ): ClientRequest => ({
-  argv: [
-    ...baseArgv(context),
+  argv: clientArgv(context, [
     "-h",
     options.host,
     "-P",
     String(context.port),
     "-u",
     options.user,
-    ...tcpFamilyArgs(context.family),
-  ],
+    ...DATABASE_FAMILY_LOCAL_CLIENT_ARGS[context.family],
+  ]),
   env: { MYSQL_PWD: options.password },
   stdin: withSqlMode(options.sql),
 });
@@ -181,7 +184,7 @@ const readCatalog = Effect.fnUntraced(function* (
 });
 
 export const mysqlFamily = (context: AdapterContext): CredentialAdapter => {
-  if (context.family !== "mysql" && context.family !== "mariadb") {
+  if (!isMysqlContext(context)) {
     return {
       admin: () => Effect.fail(context.failure("mysqlFamily only serves mysql and mariadb.")),
       delta: () => Effect.fail(context.failure("mysqlFamily only serves mysql and mariadb.")),

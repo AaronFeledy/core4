@@ -1034,6 +1034,10 @@
       "digest": "c9c9136dde9088335ea92c3cd10df75dd116b5d96c2fb1fd946c6144a971937f"
     },
     {
+      "fixture": "docs/guides/mariadb/fixtures/mariadb-legacy-image",
+      "digest": "eae3380f341b8dd33c5d6498f9329636f3aff714fcb5545f1edee54aa1ee50c2"
+    },
+    {
       "fixture": "docs/guides/mariadb/fixtures/mariadb-pinned",
       "digest": "0ea743cad841a47ddd32a4279198092b045b25a185900d809d4fdbe4b11b585f"
     },

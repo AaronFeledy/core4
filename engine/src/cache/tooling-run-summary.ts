@@ -50,6 +50,17 @@ const simpleCommandProgram = (cmd: string): string | undefined => {
   return words.find((candidate) => !/^[A-Za-z_][A-Za-z0-9_]*=/u.test(candidate));
 };
 
+/**
+ * The program of an argv step. A `sh -c <script> <name> ...` wrapper runs its script under the
+ * `$0` name it declares, so that name, not the shell, is the program the task presents.
+ */
+const argvProgram = (argv: ReadonlyArray<string>): string | undefined => {
+  const [program, flag, , name] = argv;
+  return (program === "sh" || program === "bash") && flag !== undefined && /^-[a-z]*c$/u.test(flag)
+    ? name
+    : program;
+};
+
 export const toolingRunSummary = (
   task: NormalizedToolingTask,
   launcherProgram?: string,
@@ -68,7 +79,8 @@ export const toolingRunSummary = (
   const step = task.steps.length === 1 ? task.steps[0] : undefined;
   let program: string | undefined;
   if (step !== undefined) {
-    program = launcherProgram ?? (step.argv === undefined ? simpleCommandProgram(step.cmd) : step.argv[0]);
+    program =
+      launcherProgram ?? (step.argv === undefined ? simpleCommandProgram(step.cmd) : argvProgram(step.argv));
     if (program !== undefined && !/^[A-Za-z0-9_./][A-Za-z0-9_.+/-]*$/u.test(program)) program = undefined;
   }
   return {

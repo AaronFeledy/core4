@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { mysqlFamilyToolArgv } from "@lando/sdk/database-creds";
 import { LandofileShape } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Schema } from "effect";
@@ -53,6 +54,11 @@ describe("compileToolingCommands", () => {
     ["{{ vars.x }}", undefined],
     ["echo $(x)", undefined],
     ["x".repeat(65), undefined],
+    // A shell wrapper presents the `$0` name it declares, as the MariaDB and MongoDB clients do.
+    [mysqlFamilyToolArgv("mariadb", "client", ["-h", "127.0.0.1"]), "mariadb"],
+    [["sh", "-c", 'exec mongosh "$@"', "mongosh", "--quiet"], "mongosh"],
+    [["bash", "-ec", "true"], undefined],
+    [["sh", "script.sh"], "sh"],
   ] as const)("extracts only a conservative program for %j", (cmd, program) => {
     const [entry] = compileToolingCommands(landofile({ check: { cmd, service: ":host" } }), redact, context);
     expect(entry?.runs).toEqual({

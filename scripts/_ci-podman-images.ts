@@ -44,6 +44,7 @@ const commonImages = [
 ];
 
 const nightlyDatabaseImages = [
+  "docker.io/library/mariadb:10.3",
   "docker.io/library/mysql:8.4",
   "docker.io/library/postgres:17",
   "docker.io/library/mongo:8.0",
