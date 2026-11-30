@@ -114,9 +114,7 @@ interface RebuildActivation extends Omit<RestartActivation, "operation"> {
 
 type AppActivationError = StartAppError;
 type AppActivationServices = Effect.Services<ReturnType<typeof launchAdmittedApp>>;
-type ResetResolution = ReturnType<typeof resolveDesiredAppTargetAtRoot>;
-type ResetActivationError = AppActivationError | ServiceStorageResetError | Effect.Error<ResetResolution>;
-type ResetActivationServices = AppActivationServices | Effect.Services<ResetResolution>;
+type ResetActivationError = AppActivationError | ServiceStorageResetError;
 type ActivationBody<A, E, R, Admission> = (admission: Admission) => Effect.Effect<A, E, R>;
 type OrdinaryActivation = StartActivation | RestartActivation | RebuildActivation;
 type OrdinaryActivationCall<A, E, R> = [
@@ -132,28 +130,17 @@ type ActivationCall<A, E, R> = OrdinaryActivationCall<A, E, R> | StorageResetCal
 const isStorageResetCall = <A, E, R>(call: ActivationCall<A, E, R>): call is StorageResetCall<A, E, R> =>
   call[0].operation === "start" && call[0].resetStorage !== undefined;
 
-export function withAppActivation<A, E, R>(
-  request: OrdinaryActivation,
-  body: ActivationBody<A, E, R, AdmittedApp | AdmittedStartServices>,
-): Effect.Effect<A, E | AppActivationError, R | AppActivationServices>;
-export function withAppActivation<A, E, R>(
-  request: StorageResetActivation,
-  body: ActivationBody<A, E, R, AdmittedStorageResetServices>,
-): Effect.Effect<A, E | ResetActivationError, R | ResetActivationServices>;
-export function withAppActivation<A, E, R>(
+function activate<A, E, R, TE, TR>(
+  resolved: Effect.Effect<ResolvedAppTarget, TE, TR>,
   ...call: ActivationCall<A, E, R>
-): Effect.Effect<A, E | ResetActivationError, R | ResetActivationServices> {
+): Effect.Effect<A, E | TE | ResetActivationError, R | TR | AppActivationServices> {
   const [request] = call;
   return withVolumeTransitionNotices(
     withAppMutationLock(
       appLockTarget(request.target.plan),
       Effect.gen(function* () {
         const reviewed = request.operation === "start" ? request.reviewed : undefined;
-        const target = yield* reconcileAppDataIdentity(
-          reviewed === undefined
-            ? request.target
-            : yield* resolveDesiredAppTargetAtRoot(reviewed.target.root),
-        );
+        const target = yield* reconcileAppDataIdentity(yield* resolved);
         const plan = target.plan;
         let scoped = false;
         let selectedPlan = plan;
@@ -381,6 +368,28 @@ export function withAppActivation<A, E, R>(
     ),
   );
 }
+
+/** Start, restart, and rebuild. Only a reset selects stores, so a reset refusal here is a defect. */
+export const withAppActivation = <A, E, R>(
+  request: OrdinaryActivation,
+  body: ActivationBody<A, E, R, AdmittedApp | AdmittedStartServices>,
+) =>
+  activate(Effect.succeed(request.target), request, body).pipe(
+    Effect.catchTag("ServiceStorageResetError", (refusal) => Effect.die(refusal)),
+  );
+
+/** A confirmed reset replans at the previewed root under the lock; a library reset keeps its target. */
+export const withStorageResetActivation = <A, E, R>(
+  request: StorageResetActivation,
+  body: ActivationBody<A, E, R, AdmittedStorageResetServices>,
+) =>
+  activate(
+    request.reviewed === undefined
+      ? Effect.succeed(request.target)
+      : resolveDesiredAppTargetAtRoot(request.reviewed.target.root),
+    request,
+    body,
+  );
 
 export const startAppForTarget = Effect.fn("AppOperation.startForTarget")(function* (
   options: StartAppOptions | undefined,

@@ -16,7 +16,7 @@ import {
 } from "@lando/sdk/schema";
 import type { ServiceRuntimeInfo } from "@lando/sdk/services";
 import { Effect } from "effect";
-import { withAppActivation } from "../../src/operations/app-activation.ts";
+import { withStorageResetActivation } from "../../src/operations/app-activation.ts";
 import { previewAppStorageReset } from "../../src/operations/storage-reset-app.ts";
 import { appliedPlanRecord, makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
@@ -189,7 +189,7 @@ const setup = (
     resetStorage: options.resetRequest ?? { scope: { kind: "service" as const } },
   };
   const run = (resetRequest: StorageResetRequest = request.resetStorage) =>
-    withAppActivation({ ...request, resetStorage: resetRequest }, (admission) =>
+    withStorageResetActivation({ ...request, resetStorage: resetRequest }, (admission) =>
       Effect.succeed(admission.storageReset),
     ).pipe(Effect.provide(harness.layer));
   const ref = { app: planDataId(desired), store: dbStore, scope: "service" as const };
@@ -201,7 +201,7 @@ test("selection-required refuses a reset with no named service", async () => {
   // An untyped caller can supply an empty array despite the API's nonempty tuple.
   const services: [ServiceName] = [dbName];
   services.pop();
-  const empty = withAppActivation(
+  const empty = withStorageResetActivation(
     {
       operation: "start",
       target: fixture.target,

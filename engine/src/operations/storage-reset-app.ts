@@ -2,7 +2,7 @@ import { interruptOnAbort } from "@lando/container-runtime/healthcheck-attempt";
 import type { ResetStorageOptions, StorageResetAppResult } from "@lando/sdk/app";
 import { Effect, Ref } from "effect";
 import { type ResolvedAppTarget, resolveDesiredAppTarget } from "../landofile/app-resolution.ts";
-import { withAppActivation } from "./app-activation.ts";
+import { withStorageResetActivation } from "./app-activation.ts";
 import type { StartManagedScope } from "./start-file-sync.ts";
 import { launchAdmittedSelectedStart } from "./start-selected.ts";
 import { type ReviewedStorageReset, decodeStorageResetRequest } from "./storage-reset-approval.ts";
@@ -28,7 +28,7 @@ export const resetAppStorage = Effect.fn("AppOperation.storage.reset")(function*
     const reviewed = execution.reviewed;
     const initialTarget = reviewed?.target ?? target ?? (yield* resolveDesiredAppTarget);
     const resetRequest = yield* decodeStorageResetRequest(initialTarget.plan, request);
-    return yield* withAppActivation(
+    return yield* withStorageResetActivation(
       {
         operation: "start",
         target: initialTarget,

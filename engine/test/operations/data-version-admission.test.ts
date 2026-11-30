@@ -3,7 +3,7 @@ import { ServiceExecError } from "@lando/sdk/errors";
 import { AbsolutePath, type AppPlan, ServiceName } from "@lando/sdk/schema";
 import { type CommandSpec, DataMover, type ExecTarget } from "@lando/sdk/services";
 import { Context, Effect } from "effect";
-import { withAppActivation } from "../../src/operations/app-activation.ts";
+import { withAppActivation, withStorageResetActivation } from "../../src/operations/app-activation.ts";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
 import { startApp } from "../../src/operations/start.ts";
@@ -288,7 +288,7 @@ test.each([
       exec: () => Effect.succeed({ exitCode: 0, stdout: "+11.4.13-MariaDB\n\0", stderr: "" }),
     });
     const error = await Effect.runPromise(
-      withAppActivation(
+      withStorageResetActivation(
         {
           operation: "start",
           target: target(desired),
