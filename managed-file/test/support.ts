@@ -47,11 +47,26 @@ export const makeTestManagedFileStore = Effect.fnUntraced(
       readMaybe: (abs) => Effect.succeed(files.get(abs) ?? null),
       readRawMaybe: (abs) => Effect.succeed(files.get(abs) ?? null),
       modeOf: () => Effect.succeed(undefined),
-      writeAtomic: (abs, content) =>
-        Effect.sync(() => {
+      writeAtomic: (abs, content, _operation, _mode, guard) => {
+        if (guard !== undefined) {
+          const resolved = contain(guard.base, guard.relPath);
+          if (resolved === null)
+            return Effect.fail(
+              new ManagedFileError({
+                reason: "path",
+                operation: "apply",
+                path: guard.relPath,
+                remediation: "Managed-file paths must stay inside the resolved base (app root).",
+              }),
+            );
+          if ((files.get(abs) ?? null) !== guard.observed) return Effect.succeed("stale" as const);
+        }
+        return Effect.sync(() => {
           writes += 1;
           files.set(abs, content);
-        }),
+          return "committed" as const;
+        });
+      },
       removeFile: (abs) => Effect.sync(() => void files.delete(abs)),
       peekLedger: () => Effect.succeed(entries),
       mutateLedger: (_operation, mutate) =>

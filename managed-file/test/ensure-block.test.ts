@@ -25,6 +25,8 @@ const makeMemoryStore = (
     readonly mode?: number;
     readonly beforeWrite?: (abs: string, files: Map<string, string>) => void;
     readonly beforeRead?: (abs: string, files: Map<string, string>) => void;
+    /** Runs after staging, before the commit guard re-reads the target. */
+    readonly beforeCommitCheck?: (abs: string, files: Map<string, string>) => void;
     readonly invalidUtf8?: ReadonlySet<string>;
     readonly ioReads?: ReadonlySet<string>;
   } = {},
@@ -73,12 +75,21 @@ const makeMemoryStore = (
               }),
       }),
     modeOf: () => Effect.succeed(options.mode),
-    writeAtomic: (abs, content, _operation, mode) =>
-      Effect.sync(() => {
+    writeAtomic: (abs, content, _operation, mode, guard) =>
+      Effect.sync((): "committed" | "stale" => {
+        if (guard !== undefined) {
+          // The staged bytes are not visible yet; a test can edit the target here.
+          options.beforeCommitCheck?.(abs, files);
+          if (options.invalidUtf8?.has(abs) === true) throw new InvalidUtf8(abs);
+          const resolved = contain(guard.base, guard.relPath);
+          if (resolved === null) throw new PathEscape(guard.relPath);
+          if ((files.get(abs) ?? null) !== guard.observed) return "stale";
+        }
         writes += 1;
         modes.push(mode);
         options.beforeWrite?.(abs, files);
         files.set(abs, content);
+        return "committed";
       }),
     removeFile: (abs) => Effect.sync(() => void files.delete(abs)),
     peekLedger: () => Effect.succeed(entries),
@@ -109,6 +120,7 @@ const makeMemoryStore = (
 
 class InvalidUtf8 extends Error {}
 class SeedIoError extends Error {}
+class PathEscape extends Error {}
 
 const notice = "Lando rewrites this block from the app's Landofile on every start.";
 const body = "DB_HOST=database";
@@ -477,32 +489,33 @@ describe("ensured block writes", () => {
     expect(store.files.get("/lando-memfs/app/.env")).toBe("USER=1\n");
   });
 
-  test("re-reads and recomputes once when the file changes before the write", async () => {
-    let reads = 0;
+  test("re-reads and recomputes once when an edit lands after staging", async () => {
+    let checks = 0;
     const store = makeMemoryStore({
-      beforeRead: (abs, files) => {
-        reads += 1;
-        if (reads === 2) files.set(abs, "USER=1\nAPP_KEY=base64:generated\n");
+      beforeCommitCheck: (abs, files) => {
+        checks += 1;
+        if (checks === 1) files.set(abs, "USER=1\nAPP_KEY=base64:generated\n");
       },
     });
     store.files.set("/lando-memfs/app/.env", "USER=1\n");
     await apply(store);
+    expect(checks).toBe(2);
     expect(store.files.get("/lando-memfs/app/.env")).toBe(`USER=1\nAPP_KEY=base64:generated\n\n${block}\n`);
   });
 
   test("fails a conflict when the file changes again during the retry", async () => {
-    let reads = 0;
+    let checks = 0;
     const store = makeMemoryStore({
-      beforeRead: (abs, files) => {
-        reads += 1;
-        if (reads > 1) files.set(abs, `USER=${reads}\n`);
+      beforeCommitCheck: (abs, files) => {
+        checks += 1;
+        files.set(abs, `USER=${checks}\n`);
       },
     });
     store.files.set("/lando-memfs/app/.env", "USER=0\n");
     const error = await failure(applyEffect(store));
     expect(error.reason).toBe("conflict");
     expect(error.remediation).toContain("changed while Lando was updating it");
-    expect(store.files.get("/lando-memfs/app/.env")).toBe("USER=3\n");
+    expect(store.files.get("/lando-memfs/app/.env")).toBe("USER=2\n");
   });
 
   test("passes the existing file mode through to the atomic write", async () => {

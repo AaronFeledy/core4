@@ -1,8 +1,11 @@
 import { expect, test } from "bun:test";
-import { type ServiceConfig, ServiceName } from "@lando/sdk/schema";
+import { emptyProvenance } from "@lando/landofile/provenance";
+import { withValueOrigins } from "@lando/sdk/landofile";
+import { CurrentExecutableAppPlan, type ServiceConfig, ServiceName } from "@lando/sdk/schema";
 import { AppPlanner } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
-import { Effect, Layer, Result } from "effect";
+import { Effect, Layer, Result, Schema } from "effect";
+import { adoptDotenvFiles } from "../../src/planner/dotenv.ts";
 import * as Registry from "../../src/plugins/registry.ts";
 import * as Planner from "../../src/services/planner.ts";
 import { compileTestLandofile } from "../compiled-landofile.ts";
@@ -10,15 +13,17 @@ import { pathsServiceLayer } from "../paths-service.ts";
 
 const root = process.cwd();
 
-const plan = (landofile: Readonly<Record<string, unknown>>) =>
+const planIn = (appRoot: string, landofile: Readonly<Record<string, unknown>>) =>
   Effect.gen(function* () {
-    const compiled = yield* compileTestLandofile({ name: "dotenv-plan", ...landofile }, root);
+    const compiled = yield* compileTestLandofile({ name: "dotenv-plan", ...landofile }, appRoot);
     const planner = yield* AppPlanner;
     return yield* planner.plan(compiled, TestRuntimeProvider.capabilities);
   }).pipe(
     Effect.provide(Planner.layer.pipe(Layer.provide(pathsServiceLayer()))),
     Effect.provide(Registry.layer),
   );
+
+const plan = (landofile: Readonly<Record<string, unknown>>) => planIn(root, landofile);
 
 const database = (): ServiceConfig => ({ type: "mariadb:11.4" });
 
@@ -285,4 +290,136 @@ test("a second plan carries the same merged dotenv content", async () => {
     seed: ".env.example",
     values: { A: "1", B: "2" },
   });
+});
+
+test("refuses a dotenv file that is a loaded Landofile include fragment", async () => {
+  // Given planning provenance that records a local include fragment as a source.
+  const appRoot = "/workspace/dotenv-source";
+  const plan = Schema.decodeUnknownSync(CurrentExecutableAppPlan)({
+    valueModel: 1,
+    id: "app",
+    name: "app",
+    slug: "app",
+    root: appRoot,
+    provider: "lando",
+    services: {
+      web: {
+        name: "web",
+        type: "php:8.3",
+        provider: "lando",
+        primary: true,
+        environment: {},
+        mounts: [],
+        endpoints: [],
+        routes: [],
+        dependsOn: [],
+        hostAliases: [],
+        metadata: { resolvedAt: "2026-10-21T00:00:00Z", source: ".lando.yml", runtime: 4 },
+        extensions: {},
+        dotenv: { file: "config/services.yml", values: { A: "1" } },
+      },
+    },
+    routes: [],
+    stores: [],
+    fileSync: [],
+    metadata: { resolvedAt: "2026-10-21T00:00:00Z", source: ".lando.yml", runtime: 4 },
+    extensions: {},
+  });
+  const provenance = {
+    ...emptyProvenance(
+      withValueOrigins({}, () => ({ file: `${appRoot}/.lando.yml`, layer: "canonical" as const, path: [] }))
+        .origins,
+    ),
+    landofilePath: `${appRoot}/.lando.yml`,
+    documents: [
+      {
+        file: `${appRoot}/config/services.yml`,
+        layer: "canonical" as const,
+        form: "yaml" as const,
+        content: "",
+        document: {},
+        digest: "sha256:0000",
+      },
+    ],
+  };
+  // When planning adopts the dotenv files.
+  const result = await Effect.runPromise(Effect.result(adoptDotenvFiles(plan, provenance)));
+  // Then the loaded fragment is refused with a located issue.
+  expect(Result.isFailure(result)).toBe(true);
+  if (!Result.isFailure(result)) throw new Error("Expected a source refusal");
+  if (result.failure._tag !== "LandofileValidationError") throw result.failure;
+  expect(result.failure.issues).toMatchObject([
+    {
+      path: ["services", "web", "dotenv", "file"],
+      message: expect.stringContaining("cannot be a Landofile Lando loads (config/services.yml)"),
+    },
+  ]);
+});
+
+test("refuses dotenv files that differ only by letter case", async () => {
+  const result = await Effect.runPromise(
+    Effect.result(
+      plan({
+        services: {
+          a: { type: "php:8.3", dotenv: { file: ".env", values: { A: "1" } } },
+          b: { type: "php:8.3", dotenv: { file: ".ENV", values: { B: "2" } } },
+        },
+      }),
+    ),
+  );
+  expect(Result.isFailure(result)).toBe(true);
+  if (!Result.isFailure(result)) throw new Error("Expected a case refusal");
+  if (result.failure._tag !== "LandofileValidationError") throw result.failure;
+  expect(result.failure.issues).toMatchObject([
+    {
+      path: ["services", "b", "dotenv", "file"],
+      message: expect.stringContaining("differ only by letter case"),
+    },
+  ]);
+});
+
+test("names the actual declarers when three services disagree on a key", async () => {
+  const result = await Effect.runPromise(
+    Effect.result(
+      plan({
+        services: {
+          a: { type: "php:8.3", dotenv: { values: { OTHER: "x" } } },
+          b: { type: "php:8.3", dotenv: { values: { KEEP: "one" } } },
+          c: { type: "php:8.3", dotenv: { values: { KEEP: "two" } } },
+        },
+      }),
+    ),
+  );
+  expect(Result.isFailure(result)).toBe(true);
+  if (!Result.isFailure(result)) throw new Error("Expected an agreement failure");
+  if (result.failure._tag !== "LandofileValidationError") throw result.failure;
+  expect(result.failure.issues).toMatchObject([
+    {
+      path: ["services", "c", "dotenv", "values", "KEEP"],
+      message: "Services b and c both keep KEEP in .env but disagree on its value.",
+    },
+  ]);
+});
+
+test("names the actual declarers when three services disagree on a seed", async () => {
+  const result = await Effect.runPromise(
+    Effect.result(
+      plan({
+        services: {
+          a: { type: "php:8.3", dotenv: { values: { OTHER: "x" } } },
+          b: { type: "php:8.3", dotenv: { seed: ".env.one", values: { KEEP: "one" } } },
+          c: { type: "php:8.3", dotenv: { seed: ".env.two", values: { KEEP: "one" } } },
+        },
+      }),
+    ),
+  );
+  expect(Result.isFailure(result)).toBe(true);
+  if (!Result.isFailure(result)) throw new Error("Expected a seed agreement failure");
+  if (result.failure._tag !== "LandofileValidationError") throw result.failure;
+  expect(result.failure.issues).toMatchObject([
+    {
+      path: ["services", "c", "dotenv", "seed"],
+      message: "Services b and c declare different seed files for .env.",
+    },
+  ]);
 });

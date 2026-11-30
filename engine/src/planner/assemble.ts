@@ -562,7 +562,7 @@ function* assemblePlan(
         Effect.tap((decoded) => validateConnectionValues(appRoot, decoded.services)),
         Effect.map((decoded) => attachScanPlans(decoded, globalConfig?.scanner, resolvedServices)),
         Effect.map((decoded) => withCommittedLiteralDigests(decoded, authoredLandofile)),
-        Effect.flatMap((decoded) => adoptDotenvFiles(landofilePath ?? appRoot, decoded)),
+        Effect.flatMap((decoded) => adoptDotenvFiles(decoded, landofileProvenance)),
       ),
       toolingResolution,
     ),

@@ -1,3 +1,5 @@
+import { resolve } from "node:path";
+import type { LandofileProvenance } from "@lando/landofile/provenance";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import {
   type AppPlan,
@@ -6,6 +8,7 @@ import {
   type ServiceDotenvPlan,
   type ValidationIssue,
   canonicalDotenvFilePath,
+  planAppIdentity,
   validationIssue,
 } from "@lando/sdk/schema";
 import { Effect } from "effect";
@@ -106,29 +109,58 @@ interface MergedFile {
   readonly services: ReadonlyArray<string>;
 }
 
+interface FileEntry {
+  seed?: string;
+  seedService?: string;
+  values: Record<string, string>;
+  /** First service that declared each key. */
+  valueServices: Map<string, string>;
+  services: string[];
+}
+
 const mergeDeclarations = (declarations: ReadonlyArray<Declaration>) => {
-  const files = new Map<string, { seed?: string; values: Record<string, string>; services: string[] }>();
+  const files = new Map<string, FileEntry>();
+  const byCaseInsensitivePath = new Map<string, { readonly file: string; readonly service: string }>();
   const issues: Array<ValidationIssue> = [];
   for (const { name, dotenv } of declarations) {
-    const entry = files.get(dotenv.file) ?? { values: {}, services: [] };
+    const entry: FileEntry = files.get(dotenv.file) ?? {
+      values: {},
+      valueServices: new Map(),
+      services: [],
+    };
     entry.services.push(name);
+    const folded = dotenv.file.toLowerCase();
+    const samePath = byCaseInsensitivePath.get(folded);
+    if (samePath !== undefined && samePath.file !== dotenv.file) {
+      issues.push(
+        validationIssue(
+          ["services", name, "dotenv", "file"],
+          `Services ${samePath.service} and ${name} declare dotenv files that differ only by letter case (${samePath.file} and ${dotenv.file}); a case-insensitive filesystem treats them as one file.`,
+          "Use one spelling for the dotenv file on every service that declares it.",
+        ),
+      );
+    } else if (samePath === undefined) {
+      byCaseInsensitivePath.set(folded, { file: dotenv.file, service: name });
+    }
     if (entry.seed !== undefined && dotenv.seed !== undefined && entry.seed !== dotenv.seed) {
-      const first = entry.services[0];
       issues.push(
         validationIssue(
           ["services", name, "dotenv", "seed"],
-          `Services ${first ?? "one service"} and ${name} declare different seed files for ${dotenv.file}.`,
+          `Services ${entry.seedService ?? "one service"} and ${name} declare different seed files for ${dotenv.file}.`,
           `Use one seed for ${dotenv.file} on every service that declares it.`,
         ),
       );
     }
-    if (entry.seed === undefined && dotenv.seed !== undefined) entry.seed = dotenv.seed;
+    if (entry.seed === undefined && dotenv.seed !== undefined) {
+      entry.seed = dotenv.seed;
+      entry.seedService = name;
+    }
     for (const [key, value] of Object.entries(dotenv.values)) {
       // A plain object lookup would treat inherited names such as `constructor`
       // as an already-declared value.
       const existing = Object.hasOwn(entry.values, key) ? entry.values[key] : undefined;
       if (existing !== undefined && existing !== value) {
-        const first = entry.services[0];
+        const first = entry.valueServices.get(key);
         issues.push(
           validationIssue(
             ["services", name, "dotenv", "values", key],
@@ -138,6 +170,7 @@ const mergeDeclarations = (declarations: ReadonlyArray<Declaration>) => {
         );
         continue;
       }
+      if (existing === undefined) entry.valueServices.set(key, name);
       entry.values[key] = value;
     }
     files.set(dotenv.file, entry);
@@ -153,9 +186,25 @@ const mergedFile = (entry: MergedFile): MergedFile => ({
 
 const mergeDotenvFiles = (input: {
   readonly landofilePath: string;
+  readonly appRoot: string;
   readonly services: Readonly<Record<string, { readonly name: string; readonly dotenv?: ServiceDotenvPlan }>>;
+  readonly sources: ReadonlyArray<string>;
 }): Effect.Effect<ReadonlyMap<string, MergedFile>, LandofileValidationError> => {
-  const { files, issues } = mergeDeclarations(declarationsOf(input.services));
+  const declarations = declarationsOf(input.services);
+  const { files, issues } = mergeDeclarations(declarations);
+  // A dotenv file may not be one of the Landofiles Lando loaded (root, layers, or
+  // local include fragments); rewriting it would rewrite the configuration.
+  const loaded = new Set(input.sources.map((source) => resolve(input.appRoot, source).toLowerCase()));
+  for (const { name, dotenv } of declarations) {
+    if (!loaded.has(resolve(input.appRoot, dotenv.file).toLowerCase())) continue;
+    issues.unshift(
+      validationIssue(
+        ["services", name, "dotenv", "file"],
+        `services.${name}.dotenv.file cannot be a Landofile Lando loads (${dotenv.file}).`,
+        "Choose another file, such as .env.",
+      ),
+    );
+  }
   if (issues.length > 0) {
     const [first] = issues;
     return Effect.fail(
@@ -175,13 +224,23 @@ const mergeDotenvFiles = (input: {
  * the plan states the values the service will read and the create fingerprint
  * changes for every consumer when any key of that file changes.
  */
+/** Every Landofile source the loader read: root, layers, and local include fragments. */
+export const dotenvSourcesOf = (provenance: LandofileProvenance | undefined): ReadonlyArray<string> => [
+  ...(provenance?.landofilePath === undefined ? [] : [provenance.landofilePath]),
+  ...(provenance?.documents ?? []).map((document) => document.file),
+  ...(provenance?.localIncludePaths ?? []),
+];
+
 export const adoptDotenvFiles = (
-  landofilePath: string,
   plan: CurrentExecutableAppPlan,
-): Effect.Effect<CurrentExecutableAppPlan, LandofileValidationError> =>
-  mergeDotenvFiles({
-    landofilePath,
+  provenance: LandofileProvenance | undefined,
+): Effect.Effect<CurrentExecutableAppPlan, LandofileValidationError> => {
+  const appRoot = planAppIdentity(plan).appRoot;
+  return mergeDotenvFiles({
+    landofilePath: provenance?.landofilePath ?? appRoot,
+    appRoot,
     services: plan.services,
+    sources: dotenvSourcesOf(provenance),
   }).pipe(
     Effect.map((files) => {
       if (files.size === 0) return plan;
@@ -209,6 +268,7 @@ export const adoptDotenvFiles = (
       };
     }),
   );
+};
 
 /**
  * `adoptDotenvFiles` stamps every declaring service with the same merged content,

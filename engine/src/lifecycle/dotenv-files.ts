@@ -18,14 +18,24 @@ export const DOTENV_BLOCK_NOTICE =
 
 const DOTENV_OWNER = "lando:dotenv";
 
-// Keep the managed-file service's conflict and I/O advice; add context only
-// when the dotenv destination changes the remedy.
-const remediationFor = (error: ManagedFileError, file: string, service: string): string => {
+// Keep the managed-file service's conflict and I/O advice; add context only when
+// the dotenv destination or its seed changes the remedy.
+const remediationFor = (
+  error: ManagedFileError,
+  file: string,
+  service: string,
+  seed: string | undefined,
+): string => {
+  const failing = error.path ?? file;
+  const seedPath =
+    seed !== undefined && (failing === seed || failing.endsWith(`/${seed}`)) ? seed : undefined;
   switch (error.reason) {
     case "path":
-      return `services.${service}.dotenv.file (${file}) must be a regular file inside the app root; Lando does not write through a link that leaves it. Point it at a path inside the app, or remove dotenv and set the values yourself.`;
+      return seedPath === undefined
+        ? `services.${service}.dotenv.file (${file}) must be a regular file inside the app root; Lando does not write through a link that leaves it. Point it at a path inside the app, or remove dotenv and set the values yourself.`
+        : `services.${service}.dotenv.seed (${seedPath}) must be a regular file inside the app root; Lando does not read through a link that leaves it. Point it at a path inside the app, or remove dotenv.seed.`;
     case "decode":
-      return `${file} is not valid UTF-8 text; Lando only edits UTF-8 dotenv files.`;
+      return `${failing} is not valid UTF-8 text; Lando only edits UTF-8 dotenv files.`;
     case "format":
       return `services.${service}.dotenv cannot be written to ${file}. Check the declared values, then run the command again.`;
     case "conflict":
@@ -34,20 +44,25 @@ const remediationFor = (error: ManagedFileError, file: string, service: string):
   }
 };
 
-const dotenvError = (error: ManagedFileError, file: string, service: string): ManagedFileError =>
+const dotenvError = (
+  error: ManagedFileError,
+  file: string,
+  service: string,
+  seed: string | undefined,
+): ManagedFileError =>
   new ManagedFileError({
     reason: error.reason,
     operation: error.operation,
     path: error.path ?? file,
     cause: error,
-    remediation: remediationFor(error, file, service),
+    remediation: remediationFor(error, file, service, seed),
   });
 
 /**
  * Reconcile every dotenv file the plan declares before any container exists:
  * one fenced block per file, holding the merged values of every service that
- * names it. The whole plan is reconciled regardless of `--service`, because a
- * file's content is an app-level fact. Scratch and global apps never get here.
+ * names it. Files are reconciled one at a time so a committed file is reported
+ * even when a later file fails. Scratch and global apps never get here.
  */
 export const reconcileDotenvFiles = Effect.fn("AppOperation.reconcileDotenvFiles")(function* (plan: AppPlan) {
   const files = dotenvFilesForPlan(plan);
@@ -66,55 +81,43 @@ export const reconcileDotenvFiles = Effect.fn("AppOperation.reconcileDotenvFiles
     );
   }
   const appRoot = planAppIdentity(plan).appRoot;
-  const entries: Array<ManagedFile> = files.map((file) => ({
-    id: `${DOTENV_OWNER}:${file.file}`,
-    owner: DOTENV_OWNER,
-    path: PortablePath.make(file.file),
-    base: AbsolutePath.make(appRoot),
-    mode: "block",
-    format: "env",
-    marker: "dotenv",
-    content: { kind: "structured", data: file.values },
-    onConflict: "overwrite",
-    ensureBlock: {
-      notice: DOTENV_BLOCK_NOTICE,
-      ...(file.seed === undefined ? {} : { seed: PortablePath.make(file.seed) }),
-    },
-  }));
-  const service = (file: string): string =>
-    files.find((candidate) => file === candidate.file || file.endsWith(`/${candidate.file}`))?.services[0] ??
-    "this app";
-  const mapDotenvFailure = (error: ManagedFileError): ManagedFileError =>
-    dotenvError(error, error.path ?? entries[0]?.path ?? ".env", service(error.path ?? ""));
-  const planned = yield* managedFile.value.plan(entries).pipe(mapFailures(mapDotenvFailure));
-  // The preview can miss a concurrent edit, and apply can fail after writing
-  // one of several files. Mark mutations from apply as well as from the preview.
-  if (
-    planned.entries.some(
-      (entry) => entry.action === "create" || entry.action === "update" || entry.action === "adopt-detected",
-    )
-  )
-    yield* markStartMutation(plan);
-  const result = yield* managedFile.value.apply(entries).pipe(
-    Effect.scoped,
-    Effect.onError(() => markStartMutation(plan)),
-    mapFailures(mapDotenvFailure),
-  );
-  if (result.entries.some((entry) => entry.action === "create" || entry.action === "update"))
-    yield* markStartMutation(plan);
   const events = yield* Effect.serviceOption(EventService);
-  if (Option.isNone(events)) return;
-  for (const entry of result.entries) {
+  for (const file of files) {
+    const service = file.services[0] ?? "this app";
+    const entry: ManagedFile = {
+      id: `${DOTENV_OWNER}:${file.file}`,
+      owner: DOTENV_OWNER,
+      path: PortablePath.make(file.file),
+      base: AbsolutePath.make(appRoot),
+      mode: "block",
+      format: "env",
+      marker: "dotenv",
+      content: { kind: "structured", data: file.values },
+      onConflict: "overwrite",
+      ensureBlock: {
+        notice: DOTENV_BLOCK_NOTICE,
+        ...(file.seed === undefined ? {} : { seed: PortablePath.make(file.seed) }),
+      },
+    };
+    const mapFailure = (error: ManagedFileError): ManagedFileError =>
+      dotenvError(error, file.file, service, file.seed);
+    const planned = yield* managedFile.value.plan([entry]).pipe(mapFailures(mapFailure));
+    const preview = planned.entries[0]?.action;
+    // Mark before the commit so a later failure never claims nothing changed.
+    if (preview === "create" || preview === "update" || preview === "adopt-detected")
+      yield* markStartMutation(plan);
+    const result = yield* managedFile.value.apply([entry]).pipe(Effect.scoped, mapFailures(mapFailure));
+    const applied = result.entries[0];
+    if (applied?.action === "create" || applied?.action === "update") yield* markStartMutation(plan);
+    if (Option.isNone(events) || applied === undefined) continue;
     const body = ((): string | undefined => {
-      switch (entry.action) {
-        case "create": {
-          const seed = entries.find((candidate) => candidate.id === entry.id)?.ensureBlock?.seed;
-          return entry.seedApplied === true
-            ? `Lando created ${entry.path} from ${seed ?? "its seed file"} and added its settings block.`
-            : `Lando created ${entry.path} with its settings block.`;
-        }
+      switch (applied.action) {
+        case "create":
+          return applied.seedApplied === true
+            ? `Lando created ${applied.path} from ${file.seed ?? "its seed file"} and added its settings block.`
+            : `Lando created ${applied.path} with its settings block.`;
         case "update":
-          return `Lando updated its settings block in ${entry.path}.`;
+          return `Lando updated its settings block in ${applied.path}.`;
         case "skip-unchanged":
         case "skip-adopted":
         case "conflict":

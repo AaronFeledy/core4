@@ -71,7 +71,7 @@ DB_USERNAME=lando
 
 The copied lines come first. Lando's values follow, sorted by name, between two marker lines. `DB_HOST` now appears twice. phpdotenv, the loader Laravel and most PHP frameworks use, takes the last line for a name, so the app connects to `database`. If your app uses a different loader, check how it treats a repeated name.
 
-`lando restart` and `lando rebuild` write the block the same way. Lando appends the block only the first time. Later starts update it in place, wherever it sits in the file, and leave the file alone when nothing changed.
+`lando restart` and `lando rebuild` write the block the same way. Lando appends the block when it is absent. Later starts update it in place, wherever it sits in the file, and leave the file alone when nothing changed.
 
 ## Override a value
 
@@ -107,7 +107,7 @@ Lint reports the exact value, for example `services.web.dotenv.values.API_TOKEN`
 
 ## Share one file between services
 
-Services that mount the same code read the same `.env`, such as a web server and a queue worker. Give each one a `dotenv:` block. Lando merges every declaration of a file into one block, and each declaring service is recreated when any of its values change.
+Services that mount the same code read the same `.env`, such as a web server and a queue worker. Give each one a `dotenv:` block. Lando merges every declaration of a file into one block, and each declaring service the invocation applies is recreated when any of its values change.
 
 Two services can't give one name different values in the same file. Lint and start fail with `Services appserver and worker both keep QUEUE_CONNECTION in .env but disagree on its value.` Give the name one value, or point one service at its own file:
 
@@ -133,7 +133,7 @@ Delete every copy of both lines from the file. Also delete the lines the old blo
 
 ## Know where Lando doesn't write
 
-Lando writes dotenv files only for user apps, the ones you start from a directory with a Landofile. A scratch app and a global app both start normally, leave the file alone, and return a `LANDO_DOTENV_NOT_WRITTEN` warning for each declaring service. Set those values under `environment:` for such an app.
+Lando writes service dotenv files only for user apps. A scratch app and a global app both start normally, leave the file alone, and return a `LANDO_DOTENV_NOT_WRITTEN` warning for each declaring service. Set those values under `services.<name>.environment` for such an app.
 
 ## Choose between `dotenv`, `environment`, and `env_file`
 

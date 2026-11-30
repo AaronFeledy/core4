@@ -43,6 +43,17 @@ const removeCreatedFile = async (
   }
 };
 
+/**
+ * Thrown by a `beforeCommit` precondition to abandon a staged write. The temp
+ * file is removed and the target is never renamed.
+ */
+export class AtomicCommitAborted extends Error {
+  constructor() {
+    super("Atomic write aborted before commit.");
+    this.name = "AtomicCommitAborted";
+  }
+}
+
 export interface WriteFileAtomicOptions {
   readonly mode?: number;
   readonly privateFileAccess?: OwnerOnlyFileAccess;
@@ -55,6 +66,12 @@ export interface WriteFileAtomicOptions {
   readonly removeFile?: (path: string) => Promise<void>;
   /** @internal Allows the scoped adapter to retain ownership for its finalizer. */
   readonly onTempCreated?: (path: string, identity: CreatedFileIdentity) => void;
+  /**
+   * Runs after the staged bytes are written and fsynced, immediately before the
+   * rename. Throwing `AtomicCommitAborted` abandons the write without touching
+   * the target; any other failure is reported as a write failure.
+   */
+  readonly beforeCommit?: () => Promise<void>;
 }
 
 export const writeFileAtomic = async (
@@ -94,6 +111,7 @@ export const writeFileAtomic = async (
     } finally {
       await handle.close();
     }
+    await options.beforeCommit?.();
     await (options.renameFile ?? rename)(tempPath, path);
     committed = true;
     await (options.syncDirectory ?? syncDirectory)(dirname(path));
@@ -125,6 +143,7 @@ export const writeFileAtomicScoped = Effect.fnUntraced(function* (
     readonly privateFileAccess?: OwnerOnlyFileAccess;
     readonly syncFile?: (handle: FileHandle) => Promise<void>;
     readonly syncDirectory?: (path: string) => Promise<void>;
+    readonly beforeCommit?: () => Promise<void>;
   } = {},
 ): Effect.fn.Return<void, unknown, Scope.Scope> {
   const id = options.randomId?.() ?? randomUUID();
@@ -141,18 +160,22 @@ export const writeFileAtomicScoped = Effect.fnUntraced(function* (
   );
 
   yield* Effect.uninterruptible(
-    Effect.tryPromise(() =>
-      writeFileAtomic(path, content, {
-        ...options,
-        randomId: () => id,
-        onTempCreated: (_path, createdIdentity) => {
-          identity = createdIdentity;
-        },
-        renameFile: async (from, to) => {
-          await rename(from, to);
-          committed = true;
-        },
-      }),
-    ),
+    Effect.tryPromise({
+      try: () =>
+        writeFileAtomic(path, content, {
+          ...options,
+          randomId: () => id,
+          onTempCreated: (_path, createdIdentity) => {
+            identity = createdIdentity;
+          },
+          renameFile: async (from, to) => {
+            await rename(from, to);
+            committed = true;
+          },
+        }),
+      // Surface the rejection itself: callers distinguish an aborted commit and a
+      // typed precondition failure from a real write failure by identity.
+      catch: (cause) => cause,
+    }),
   );
 }, Effect.scoped);
