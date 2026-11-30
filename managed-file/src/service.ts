@@ -1272,6 +1272,8 @@ export const makeDiskBackend = Effect.fnUntraced(function* (options: {
   readonly defaultBase: () => string;
   readonly ledgerRoot: () => string;
   readonly privateFileAccess: PrivateFileAccess;
+  /** Test seam: runs inside the commit guard's window, after staging and before the re-read. */
+  readonly beforeCommitCheck?: () => Promise<void> | void;
 }): Effect.fn.Return<ManagedFileBackend> {
   const stateStore = makeStateStore({ privateFileAccess: options.privateFileAccess });
 
@@ -1424,6 +1426,7 @@ export const makeDiskBackend = Effect.fnUntraced(function* (options: {
           ? {}
           : {
               beforeCommit: async () => {
+                await options.beforeCommitCheck?.();
                 const resolved = await resolveContained(guard.base, guard.relPath);
                 if (resolved === null || resolved !== abs) throw containmentError(operation, guard.relPath);
                 const read = await readRawFile(abs);

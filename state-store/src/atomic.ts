@@ -160,18 +160,22 @@ export const writeFileAtomicScoped = Effect.fnUntraced(function* (
   );
 
   yield* Effect.uninterruptible(
-    Effect.tryPromise(() =>
-      writeFileAtomic(path, content, {
-        ...options,
-        randomId: () => id,
-        onTempCreated: (_path, createdIdentity) => {
-          identity = createdIdentity;
-        },
-        renameFile: async (from, to) => {
-          await rename(from, to);
-          committed = true;
-        },
-      }),
-    ),
+    Effect.tryPromise({
+      try: () =>
+        writeFileAtomic(path, content, {
+          ...options,
+          randomId: () => id,
+          onTempCreated: (_path, createdIdentity) => {
+            identity = createdIdentity;
+          },
+          renameFile: async (from, to) => {
+            await rename(from, to);
+            committed = true;
+          },
+        }),
+      // Surface the rejection itself: callers distinguish an aborted commit and a
+      // typed precondition failure from a real write failure by identity.
+      catch: (cause) => cause,
+    }),
   );
 }, Effect.scoped);
