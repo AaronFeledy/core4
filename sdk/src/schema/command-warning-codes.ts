@@ -250,9 +250,9 @@ export const COMMAND_WARNING_CODES = {
   },
   LANDO_PHPUNIT_ENV_SHADOWED: {
     summary:
-      "A PHP service sets a name in its container environment that the app's phpunit.xml or phpunit.xml.dist also sets for tests, so tests read the container's value.",
+      "A PHP service sets a name in its container environment that the app's phpunit.xml or phpunit.xml.dist also sets for tests, so tests read the container's value; a forced entry leaves the container's value in $_SERVER, which Laravel reads before getenv().",
     remediation:
-      "Move the name into the service's dotenv values, which Lando writes to .env where phpunit.xml overrides it, or remove it from the service's environment.",
+      "Move a literal value into the service's dotenv values, which Lando writes to .env where the PHPUnit file overrides it, or remove the name from the service's environment. A secret or route value can't be written to .env, so remove it from the environment or stop declaring it in the PHPUnit file.",
     context: {
       service: "PHP service whose environment shadows the test setting.",
       name: "Environment variable name that both the service and PHPUnit set.",

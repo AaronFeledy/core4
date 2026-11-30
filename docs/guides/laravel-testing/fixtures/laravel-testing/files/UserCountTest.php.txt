@@ -12,8 +12,10 @@ class UserCountTest extends TestCase
 
     protected function beforeRefreshingDatabase(): void
     {
-        $this->assertSame('sqlite', config('database.default'), 'Refusing to migrate: tests must use the sqlite connection.');
-        $this->assertSame(':memory:', config('database.connections.sqlite.database'), 'Refusing to migrate: tests must use an in-memory database.');
+        $connection = $this->app['db']->connection();
+
+        $this->assertSame('sqlite', $connection->getDriverName(), 'Refusing to migrate: tests must use the sqlite connection.');
+        $this->assertSame(':memory:', $connection->getDatabaseName(), 'Refusing to migrate: tests must use an in-memory database.');
     }
 
     public function test_it_starts_from_an_empty_database(): void

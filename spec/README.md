@@ -228,6 +228,7 @@ If you are looking for a public surface or policy:
 | Effective remote protection and target-bound approval | 11 | §10.12.8 |
 | Browser authorization (loopback PKCE, device flow) | 11 | §10.3.5 |
 | Scope-owned per-service environment overrides | 06 | §6.9 |
+| `LANDO_PHPUNIT_ENV_SHADOWED` and `service.phpunit-env` | 06 + 07 + 08 | §6.15 + §7.8 + §8.11.1 |
 | Managed-file ownership, ledger, and errors | 11 | §10.13 |
 | MCP service, catalog, transport, and errors | 11 | §10.14 |
 | MCP session-scoped `lando://warning-codes` resource | 08 + 11 | §8.11.1 + §10.14 |

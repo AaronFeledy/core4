@@ -39,7 +39,10 @@ test("reports a warning, not an error, when the container environment shadows ph
         "",
       ].join("\n"),
     );
-    await writeFile(join(root, "phpunit.xml"), '<env name="DB_CONNECTION" value="sqlite"/>');
+    await writeFile(
+      join(root, "phpunit.xml"),
+      '<phpunit><php><env name="DB_CONNECTION" value="sqlite"/></php></phpunit>',
+    );
     // When lint plans the Landofile.
     const result = await lint(root);
     // Then the shadowed name is a warning that leaves the configuration valid.
@@ -73,7 +76,41 @@ test("reports nothing for a service whose planned type is not PHP", async () => 
         "",
       ].join("\n"),
     );
-    await writeFile(join(root, "phpunit.xml"), '<env name="DB_CONNECTION" value="sqlite"/>');
+    await writeFile(
+      join(root, "phpunit.xml"),
+      '<phpunit><php><env name="DB_CONNECTION" value="sqlite"/></php></phpunit>',
+    );
     expect((await lint(root)).violations).toEqual([]);
+  });
+});
+
+test("suggests removing a secret binding instead of moving it into dotenv values", async () => {
+  // Given a secret-bound environment value that phpunit.xml also sets.
+  await withRoot(async (root) => {
+    await writeFile(
+      join(root, ".lando.yml"),
+      [
+        "name: phpunit-lint-secret",
+        "services:",
+        "  appserver:",
+        "    type: php:8.3",
+        "    environment:",
+        '      DB_CONNECTION: "${secret:DB_CONNECTION}"',
+        "",
+      ].join("\n"),
+    );
+    await writeFile(
+      join(root, "phpunit.xml"),
+      '<phpunit><php><env name="DB_CONNECTION" value="sqlite"/></php></phpunit>',
+    );
+    // Then the suggestion never asks for a secret to be written to .env.
+    expect((await lint(root)).violations).toMatchObject([
+      {
+        rule: "service.phpunit-env",
+        severity: "warning",
+        suggestion:
+          "Remove DB_CONNECTION from services.appserver.environment, or stop declaring it in phpunit.xml; Lando can't write a secret value into .env.",
+      },
+    ]);
   });
 });

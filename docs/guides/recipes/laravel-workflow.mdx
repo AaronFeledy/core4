@@ -188,9 +188,10 @@ and the worker and never writes it to `.env`, so a password you keep in a
 `DB_PASSWORD` line in `.env` has no effect, because Laravel doesn't let `.env`
 replace a variable the container already has.
 
-To change one of the block's values, add your own line below the block. Lando rewrites the block itself
-on every start. [Write service settings to a dotenv file](../services/dotenv-files.mdx)
-covers the block in full. Point your Redis client at `cache`.
+To change one of the block's values, add your own line below the block. Lando
+reconciles the block on each start and leaves a matching block untouched. [Write
+service settings to a dotenv file](../services/dotenv-files.mdx) covers the block
+in full. Point your Redis client at `cache`.
 
 | Setting | MariaDB | Redis |
 | --- | --- | --- |

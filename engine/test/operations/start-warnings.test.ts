@@ -111,7 +111,10 @@ test("a restart reports a phpunit.xml shadow warning read from the app root", as
   // Given a PHP app whose service environment shadows its phpunit.xml.
   const root = mkdtempSync(join(tmpdir(), "lando-phpunit-restart-"));
   try {
-    writeFileSync(join(root, "phpunit.xml"), '<env name="DB_CONNECTION" value="sqlite"/>');
+    writeFileSync(
+      join(root, "phpunit.xml"),
+      '<phpunit><php><env name="DB_CONNECTION" value="sqlite"/></php></phpunit>',
+    );
     const phpPlan: AppPlan = {
       ...plan,
       id: AppId.make("phpunit-restart"),

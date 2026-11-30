@@ -149,7 +149,7 @@ export const CONFIG_LINT_RULES = {
     stages: ["planning"],
     severities: ["warning"],
     summary:
-      "A PHP service sets a name in its container environment that the app's `phpunit.xml` or `phpunit.xml.dist` also sets for tests. The container environment wins, so tests read its value instead of the test configuration's.",
+      "A PHP service sets a name in its container environment that the app's `phpunit.xml` or `phpunit.xml.dist` also sets for tests. A non-forced entry leaves the container's value winning; a forced entry leaves the container's value in `$_SERVER`, which Laravel reads before `getenv()`. An empty value is a placeholder and declares nothing.",
     examplePaths: ["services.appserver.environment.DB_CONNECTION"],
   },
   "landofile.capability": {

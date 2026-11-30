@@ -1,0 +1,4 @@
+services:
+  appserver:
+    environment:
+      DB_URL: mysql://lando:lando@database:3306/laravel-testing
