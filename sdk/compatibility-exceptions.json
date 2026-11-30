@@ -3817,7 +3817,7 @@
     "justification": "MessageWarnEvent gains optional code, remediation, and string-valued context, all additive. No event tag, required field, or previous event shape changes, so existing publishers and consumers keep working; the renderer's event view widens by the same optional fields."
   },
   {
-    "fingerprint": "sha256:2260e07460265db1dca47405b45d7ecb8e2877c718af597b70ccb23dbf87532b",
+    "fingerprint": "sha256:53c44fdfea6ff8409935f3e39494b319941a470536be848df9995b90f51192a0",
     "changeKind": "unsupported-construct",
     "locations": [
       {
