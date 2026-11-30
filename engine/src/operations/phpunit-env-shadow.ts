@@ -1,10 +1,11 @@
 import { basename, join } from "node:path";
-import type {
-  AppPlan,
-  ConfigLintViolation,
-  EnvironmentValue,
-  LandoCommandWarning,
-  ServiceName,
+import {
+  type AppPlan,
+  type ConfigLintViolation,
+  type EnvironmentValue,
+  type LandoCommandWarning,
+  type ServiceName,
+  clonedServiceParent,
 } from "@lando/sdk/schema";
 import type { FileStat, FileSystem } from "@lando/sdk/services";
 import { type Context, Effect, Result } from "effect";
@@ -228,14 +229,18 @@ const shadowRemediation = (
   }
 };
 
-/** One shadow per (PHP service, name) the service also sets in its container environment. */
+/**
+ * One shadow per (authored PHP service, name) the service also sets in its container
+ * environment. Planner-made companions inherit their parent's environment, so they
+ * would only repeat the parent's finding under a key the author never wrote.
+ */
 const selectPhpunitEnvShadows = (
   plan: Pick<AppPlan, "services">,
   declaration: PhpunitEnvDeclaration,
 ): ReadonlyArray<PhpunitEnvShadow> => {
   const file = basename(declaration.file);
   return Object.values(plan.services).flatMap((service) => {
-    if (!isPhpServiceType(service.type)) return [];
+    if (!isPhpServiceType(service.type) || clonedServiceParent(service) !== undefined) return [];
     return declaration.entries.flatMap((entry) => {
       if (!Object.hasOwn(service.environment, entry.name)) return [];
       const value = service.environment[entry.name];

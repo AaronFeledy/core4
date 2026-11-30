@@ -2,7 +2,12 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AppPlan, COMMAND_WARNING_CODES, type ServicePlan } from "@lando/sdk/schema";
+import {
+  AppPlan,
+  CLONED_SERVICE_PROVENANCE_KEY,
+  COMMAND_WARNING_CODES,
+  type ServicePlan,
+} from "@lando/sdk/schema";
 import { Effect, Layer, Schema } from "effect";
 import { publishStartWarnings } from "../../src/operations/start-warnings.ts";
 import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
@@ -306,6 +311,29 @@ test("ignores a service whose planned type is not PHP", async () => {
       }),
     );
     expect(warnings).toEqual([]);
+  });
+});
+
+test("warns once for the authored service, not for its planner-made companions", async () => {
+  // Given a PHP service that shadows phpunit.xml and a schedule companion cloned from it.
+  await withRoot(async (root) => {
+    await writeFile(join(root, "phpunit.xml"), phpunit('<env name="DB_CONNECTION" value="sqlite"/>'));
+    const companion = {
+      ...service("appserver-schedule-www-data", "php:8.3", { DB_CONNECTION: "mysql" }),
+      provenance: { [CLONED_SERVICE_PROVENANCE_KEY]: { feature: "schedule", from: "appserver" } },
+    };
+    // When start warnings are published for the plan.
+    const warnings = await publish(
+      planWith({
+        root,
+        services: {
+          appserver: service("appserver", "php:8.3", { DB_CONNECTION: "mysql" }),
+          "appserver-schedule-www-data": companion,
+        },
+      }),
+    );
+    // Then only the authored service is named.
+    expect(warnings).toEqual([expectedWarning({ root, file: "phpunit.xml", name: "DB_CONNECTION" })]);
   });
 });
 
