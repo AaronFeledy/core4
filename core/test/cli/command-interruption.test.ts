@@ -1,10 +1,19 @@
 import { expect, test } from "bun:test";
 import { createStandaloneRedactor } from "@lando/redaction/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
-import { annotateFailureRole } from "@lando/sdk/command-result";
+import {
+  annotateFailureContext,
+  annotateFailureRole,
+  internalErrorRemediation,
+  storageResetStartRemediation,
+} from "@lando/sdk/command-result";
 import { Cause, Effect, Layer, Schema } from "effect";
 import { formatBugReport } from "../../src/cli/bug-report";
-import { commandFailureOutcome, commandInterruptionExitCode } from "../../src/cli/command-interruption";
+import {
+  CommandInterruptedError,
+  commandFailureOutcome,
+  commandInterruptionExitCode,
+} from "../../src/cli/command-interruption";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary";
 import { commitTerminalFailure } from "./terminal-failure-fixture";
 
@@ -184,3 +193,57 @@ for (const order of ["boundary-first", "provider-first"] as const)
       additionalErrors: [{ _tag: "LandoInternalError", role: "cleanup" }],
     });
   });
+
+test("an interruption after storage work advises lando start instead of repeating the reset", () => {
+  // Given an interrupted reset that recorded a delete attempt.
+  const cause = annotateFailureContext(Cause.interrupt(), {
+    storageDeleted: [],
+    storageCreated: [],
+    storageDeleteUnconfirmed: ["db-data"],
+  });
+  // When the interruption is projected for output.
+  const projected = commandFailureOutcome(cause, new AbortController().signal);
+  // Then the interruption keeps its tag and its advice never repeats the reset.
+  expect(projected.error).toBeInstanceOf(CommandInterruptedError);
+  expect((projected.error as CommandInterruptedError).remediation).toBe(storageResetStartRemediation);
+  // And an interruption with no storage work keeps the ordinary advice.
+  const plain = commandFailureOutcome(Cause.interrupt());
+  expect((plain.error as CommandInterruptedError).remediation).toBe("Run the command again when ready.");
+});
+
+test.each([
+  { storageDeleted: ["db-data"] },
+  { storageDeleteUnconfirmed: ["db-data"] },
+  { storageCreated: ["db-data"] },
+  { storageDeleted: [], storageDeleteUnconfirmed: [], storageCreated: [] },
+])("a rebuild defect reports safe recovery for recorded storage work: %j", async (context) => {
+  const io = createBufferedRendererIO();
+  const operation = Effect.sync(() => {
+    throw new Error("post-rebuild subscriber failed");
+  }).pipe(Effect.catchCause((cause) => Effect.failCause(annotateFailureContext(cause, context))));
+
+  await runWithRendererHandling(operation, {
+    runtime: Layer.empty,
+    command: "app:rebuild",
+    rendererMode: "plain",
+    resultFormat: "json",
+    io,
+    setExitCode: () => {},
+    formatError: () => "unused",
+  });
+
+  const { error } = JSON.parse(io.stdout());
+  expect(error).toMatchObject({
+    _tag: "LandoInternalError",
+    message: "post-rebuild subscriber failed",
+    context,
+  });
+  if (Object.values(context).some((stores) => stores.length > 0)) {
+    expect(error.remediation).toContain(storageResetStartRemediation);
+    expect(error.remediation).toContain("`lando start --debug --trace`");
+    expect(error.remediation).toContain("https://github.com/AaronFeledy/core4/issues");
+    expect(error.remediation).not.toContain("Rerun the command");
+  } else {
+    expect(error.remediation).toBe(internalErrorRemediation);
+  }
+});

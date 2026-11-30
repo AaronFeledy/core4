@@ -115,8 +115,9 @@ test("a recreated data volume warns with the record, target, and database next s
   });
   expect(warnings[0]?.message).toContain("db-data was recreated without its previous contents");
   expect(warnings[0]?.message).not.toContain("empty");
-  expect(warnings[0]?.remediation).toContain("lando db:snapshots");
-  expect(warnings[0]?.remediation).toContain("lando db:restore <snapshot> --service db");
+  expect(warnings[0]?.remediation).toContain("lando db:snapshots --service db");
+  expect(warnings[0]?.remediation).toContain("lando db:seed --snapshot <id> --service db");
+  expect(warnings[0]?.remediation).not.toContain("lando db:restore <snapshot>");
 });
 
 test("a recreated volume on a replaced engine names the recorded engine", () => {
@@ -134,6 +135,9 @@ test("a recreated volume on a replaced engine names the recorded engine", () => 
     recordedEngine: "unix:///first/podman.sock",
   });
   expect(warnings[0]?.message).toContain("unix:///first/podman.sock");
+  expect(warnings[0]?.remediation).toContain("lando db:import <file> --service db");
+  expect(warnings[0]?.remediation).not.toContain("lando db:seed");
+  expect(warnings[0]?.remediation).not.toContain("lando db:restore <snapshot>");
 });
 
 test("a service without a database connection offers a re-import instead of a snapshot", () => {
@@ -144,6 +148,19 @@ test("a service without a database connection offers a re-import instead of a sn
 
   expect(warnings[0]?.remediation).toContain("Re-import");
   expect(warnings[0]?.remediation).not.toContain("snapshot");
+});
+
+test("a database service's recreated home does not offer SQL recovery commands", () => {
+  const db = database([volumeMount("db-data", "/var/lib/mysql"), volumeMount("db-home", "/home/lando")]);
+  const baseline = baselineAt({ db }, [
+    { name: "db-data", scope: "app", kind: "data" },
+    { name: "db-home", scope: "service", kind: "data" },
+  ]);
+
+  const warnings = recreatedVolumeWarnings({ facts: [created("db-home")], baseline });
+
+  expect(warnings).toHaveLength(1);
+  expect(warnings[0]?.remediation).not.toContain("lando db:");
 });
 
 test.each([

@@ -623,7 +623,6 @@
     "lando db:restore before-change --yes",
     "lando db:seed --from-app shop",
     "lando db:seed --from-path ../shop --from-service database",
-    "lando db:seed --snapshot before-change",
     "lando db:seed ../shared/baseline.sql.gz",
     "lando db:snapshot --label before-change",
     "lando db:snapshots"

@@ -594,6 +594,20 @@ Flags:
 | --- | --- |
 | `--service, -s` | Service to stop, without stopping its dependents (repeatable) |
 
+## `lando app:storage:reset`
+
+Replace selected services' data volumes and start on fresh storage.
+
+Aliases: `lando storage:reset`
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--path` | Reset only the volume mounted at this container path (repeatable). |
+| `--service, -s` | Select a service whose storage to reset (repeatable). |
+| `--yes, -y` | Skip confirmation. Lando takes no snapshot; export wanted data first. |
+
 ## `lando apps:gc`
 
 Report or clean up user apps whose folders no longer exist.

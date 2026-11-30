@@ -94,55 +94,56 @@ export const selectRebuildPlan = (
   plan: AppPlan,
   requested: ReadonlyArray<ServiceName> | undefined,
 ): Effect.Effect<AppPlan, ServiceNotFoundError> =>
-  validateRequested(plan, requested).pipe(
-    Effect.map((unique) => {
-      if (unique.length === 0) return plan;
-      const indices = new Map<string, Graph.NodeIndex>();
-      const graph = Graph.directed<string, void>((mutable) => {
-        for (const service of Object.values(plan.services)) {
-          indices.set(String(service.name), Graph.addNode(mutable, String(service.name)));
-        }
-        for (const service of Object.values(plan.services)) {
-          const dependent = indices.get(String(service.name));
-          if (dependent === undefined) continue;
-          for (const dependency of service.dependsOn) {
-            const predecessor = indices.get(String(dependency.service));
-            if (predecessor !== undefined) Graph.addEdge(mutable, predecessor, dependent, undefined);
-          }
-        }
-      });
-      // Dependencies and generated companions close over each other, so selecting a recorded
-      // execution set again yields the same set.
-      const closure = new Set<Graph.NodeIndex>();
-      const queue = [...unique];
-      const companions = new Map<string, ServiceName[]>();
-      for (const service of Object.values(plan.services)) {
-        const parent = clonedServiceParent(service);
-        if (parent !== undefined) companions.set(parent, [...(companions.get(parent) ?? []), service.name]);
+  validateRequested(plan, requested).pipe(Effect.map((unique) => rebuildPlanForServices(plan, unique)));
+
+/** The ordinary rebuild closure, given service names already validated against this plan. */
+export const rebuildPlanForServices = (plan: AppPlan, unique: ReadonlyArray<ServiceName>): AppPlan => {
+  if (unique.length === 0) return plan;
+  const indices = new Map<string, Graph.NodeIndex>();
+  const graph = Graph.directed<string, void>((mutable) => {
+    for (const service of Object.values(plan.services)) {
+      indices.set(String(service.name), Graph.addNode(mutable, String(service.name)));
+    }
+    for (const service of Object.values(plan.services)) {
+      const dependent = indices.get(String(service.name));
+      if (dependent === undefined) continue;
+      for (const dependency of service.dependsOn) {
+        const predecessor = indices.get(String(dependency.service));
+        if (predecessor !== undefined) Graph.addEdge(mutable, predecessor, dependent, undefined);
       }
-      for (const name of queue) {
-        const index = indices.get(name);
-        if (index === undefined || closure.has(index)) continue;
-        closure.add(index);
-        queue.push(...(companions.get(name) ?? []));
-        const service = plan.services[name];
-        if (service !== undefined) queue.push(...service.dependsOn.map((entry) => entry.service));
+    }
+  });
+  // Dependencies and generated companions close over each other, so selecting a recorded
+  // execution set again yields the same set.
+  const closure = new Set<Graph.NodeIndex>();
+  const queue = [...unique];
+  const companions = new Map<string, ServiceName[]>();
+  for (const service of Object.values(plan.services)) {
+    const parent = clonedServiceParent(service);
+    if (parent !== undefined) companions.set(parent, [...(companions.get(parent) ?? []), service.name]);
+  }
+  for (const name of queue) {
+    const index = indices.get(name);
+    if (index === undefined || closure.has(index)) continue;
+    closure.add(index);
+    queue.push(...(companions.get(name) ?? []));
+    const service = plan.services[name];
+    if (service !== undefined) queue.push(...service.dependsOn.map((entry) => entry.service));
+  }
+  const pending = Graph.beginMutation(graph);
+  for (const index of indices.values()) {
+    if (!closure.has(index)) Graph.removeNode(pending, index);
+  }
+  const ordered: string[] = [];
+  while (Graph.nodeCount(pending) > 0) {
+    const before = ordered.length;
+    for (const [index, name] of Graph.entries(Graph.nodes(pending))) {
+      if (Graph.inDegree(pending, index) === 0) {
+        ordered.push(name);
+        Graph.removeNode(pending, index);
       }
-      const pending = Graph.beginMutation(graph);
-      for (const index of indices.values()) {
-        if (!closure.has(index)) Graph.removeNode(pending, index);
-      }
-      const ordered: string[] = [];
-      while (Graph.nodeCount(pending) > 0) {
-        const before = ordered.length;
-        for (const [index, name] of Graph.entries(Graph.nodes(pending))) {
-          if (Graph.inDegree(pending, index) === 0) {
-            ordered.push(name);
-            Graph.removeNode(pending, index);
-          }
-        }
-        if (ordered.length === before && !Graph.isAcyclic(pending)) break;
-      }
-      return filteredPlan(plan, ordered);
-    }),
-  );
+    }
+    if (ordered.length === before && !Graph.isAcyclic(pending)) break;
+  }
+  return filteredPlan(plan, ordered);
+};

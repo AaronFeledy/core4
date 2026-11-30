@@ -183,6 +183,8 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
         service,
         serviceName: target.name,
         count: countTables,
+        failedSeedResetTarget: (store) =>
+          deps.failedSeedResetTarget?.(target.name, store) ?? Effect.succeed(undefined),
       });
 
     if (action === "import") {
@@ -463,6 +465,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
             executeSeed({ ...deps, resume: resumeDatabase }, context, {
               ...io,
               store: context.volume,
+              failedSeedResetTarget: deps.failedSeedResetTarget?.(target.name, context.volume.store),
               ...(restoreSource === undefined ? {} : { snapshot: restoreSource }),
               ...(seedSource === undefined ? {} : { source: seedSource }),
             }).pipe(

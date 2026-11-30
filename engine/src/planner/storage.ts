@@ -45,7 +45,7 @@ export const collectPlannedStores = (appRoot: string) => {
 };
 
 const GLOBAL_SCOPE_REMEDIATION =
-  "Use scope: app or scope: service. Storage scope: global is deferred until global app support lands.";
+  "Use scope: app or scope: service. Lando does not support global data stores yet; a cache (`kind: cache`) is the only store shared across apps.";
 
 export const cacheStorageKey = (target: string, key: string | undefined): string => key ?? kebab(target);
 

@@ -1,5 +1,53 @@
 [
   {
+    "fingerprint": "sha256:59412fc43894c32377d7c0e8dab1cec9c878ea84406522f9b53ab1223e523f3c",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:CommandWarningCode",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "The warning catalog adds LANDO_VOLUME_INITIALIZATION_RETIRE_FAILED for a storage reset's best-effort receipt retirement. Existing codes remain valid and the event and command envelope still accept arbitrary publisher codes."
+  },
+  {
+    "fingerprint": "sha256:cd84fd1b666db4451fbb56e7769883ddaa341ca7045e6b1d7bab8a51ea3884db",
+    "changeKind": "property-removed",
+    "locations": [
+      {
+        "surface": "command:app:rebuild",
+        "path": "$.storage\u0052eset"
+      },
+      {
+        "surface": "schema:RebuildAppResult",
+        "path": "$.storage\u0052eset"
+      }
+    ],
+    "justification": "The rebuild reset option and result were never released. Storage reset is now a dedicated storage:reset command and app.storage.reset API, which report the outcome in their own result."
+  },
+  {
+    "fingerprint": "sha256:d02a7f5bebb353bded8c42b85abc5b8c76c36951501e33b4a5f3d869870147d0",
+    "changeKind": "property-removed",
+    "locations": [
+      {
+        "surface": "schema:StorageResetRequest",
+        "path": "$.approved.recreated"
+      }
+    ],
+    "justification": "The rebuild reset request was never released. The dedicated reset approves explicit holder removal rather than the old rebuild closure."
+  },
+  {
+    "fingerprint": "sha256:b744240b3ca92bc0d2e4c48e3bf792539fb85fa1c8645fff62d207c885ddf629",
+    "changeKind": "property-added",
+    "locations": [
+      {
+        "surface": "schema:StorageResetRequest",
+        "path": "$.approved.holders"
+      }
+    ],
+    "justification": "The rebuild reset request was never released. Approval now names every holder that the dedicated reset may explicitly remove, including selected services that hold a reset volume."
+  },
+  {
     "fingerprint": "sha256:c9dc3d1ed6fc7ea2a539dc27a87522d00c3ae284d9354ed7334d68003b91856f",
     "changeKind": "unsupported-construct",
     "locations": [

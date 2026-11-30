@@ -1,5 +1,6 @@
 export type FlagDefinition = {
   readonly name: string;
+  readonly allowEmpty: boolean;
   readonly boolean: boolean;
   readonly integer: boolean;
   readonly min: number | undefined;
@@ -15,6 +16,7 @@ export const flagDefinitionsByToken = (
     if (typeof candidate !== "object" || candidate === null) continue;
     const definition = {
       name,
+      allowEmpty: "allowEmpty" in candidate && candidate.allowEmpty === true,
       boolean: "type" in candidate && candidate.type === "boolean",
       integer: "valueType" in candidate && candidate.valueType === "integer",
       min: "min" in candidate && typeof candidate.min === "number" ? candidate.min : undefined,

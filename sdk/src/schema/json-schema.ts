@@ -186,6 +186,8 @@ import {
   StartAppResult,
   StopAppOutcome,
   StopAppResult,
+  StorageResetAppResult,
+  StorageResetResult,
   ToolingResult,
 } from "./app-results.ts";
 import {
@@ -584,6 +586,7 @@ import {
   VarnishServiceConfig,
 } from "./services/index.ts";
 import { SqliteTargetConfig } from "./sqlite.ts";
+import { StorageResetApproval, StorageResetRequest, StorageResetScope } from "./storage-reset.ts";
 import { PublishedGlobalConfigKey, SubscriberManifestEntry, SubscriberSelector } from "./subscriber.ts";
 import { TemplateRenderContext } from "./template.ts";
 import {
@@ -997,6 +1000,11 @@ const basePublicSchemaRegistry = schemaRegistry({
   StopAppResult,
   RestartAppResult,
   RebuildAppResult,
+  StorageResetScope,
+  StorageResetApproval,
+  StorageResetRequest,
+  StorageResetResult,
+  StorageResetAppResult,
   DestroyAppResult,
   BuiltImageCleanup,
   DestroyAppOutcome,

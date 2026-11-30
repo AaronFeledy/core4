@@ -1,11 +1,43 @@
 import { afterEach, expect, test } from "bun:test";
-import { StateStoreError } from "@lando/sdk/errors";
+import { SqlSeedStateError, StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { Cause, Effect, Exit, Option, Stream } from "effect";
 import { executeDbCommand } from "../src/execute.ts";
 import { cleanupSqlTestDeps, makeSqlTestDeps } from "./support/fakes.ts";
 
 afterEach(cleanupSqlTestDeps);
+
+test.each([true, false])(
+  "failed seed recovery scopes import and only suggests a proven reset (%s)",
+  async (eligible) => {
+    const harness = makeSqlTestDeps({ password: "test-only", seedStatus: "failed" });
+    const exit = await Effect.runPromiseExit(
+      executeDbCommand(
+        {
+          ...harness.deps,
+          failedSeedResetTarget: (service, store) =>
+            Effect.succeed(
+              eligible && service === "database" && store === "sql-app_database_data"
+                ? "/var/lib/mysql"
+                : undefined,
+            ),
+        },
+        { action: "seed", file: "-", yes: false, stdio: { stdin: Stream.empty } },
+      ),
+    );
+    const error = Exit.isFailure(exit) ? Option.getOrUndefined(Cause.findErrorOption(exit.cause)) : undefined;
+    if (!(error instanceof SqlSeedStateError)) throw new Error("expected a failed seed");
+    expect(error.status).toBe("failed");
+    expect(error.remediation).toContain("lando db:import <file> --service database --yes");
+    if (eligible) {
+      expect(error.remediation).toMatch(
+        /lando storage:reset -s database --path \/var\/lib\/mysql.*no snapshot.*lando db:seed <file> --service database/su,
+      );
+    } else {
+      expect(error.remediation).not.toContain("lando storage:reset");
+    }
+  },
+);
 
 test.each(["seeded", "in-progress", "failed", "adopted", "foreign-owner"] as const)(
   "refuses %s stdin seed without pulling stdin or touching the database",

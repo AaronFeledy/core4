@@ -541,7 +541,7 @@ const runTestEphemeral = Effect.fnUntraced(function* (
  * Creates an in-memory `RuntimeProvider` reference implementation with its own volumes,
  * artifacts, and applied environments, so independent tests do not share provider state.
  */
-export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}): RuntimeProviderShape => {
+export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}) => {
   const { volumes, apply: applyContainers, ...containers } = makeTestProviderContainers(options);
   const testSnapshotBytes = new Map<
     string,
@@ -870,7 +870,7 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
       return { providerId: TEST_PROVIDER_ID, ref };
     }),
   };
-  return provider;
+  return { ...provider, mountForeignVolume: volumes.mountForeignVolume };
 };
 
 /** Shared in-memory `RuntimeProvider` reference implementation for SDK contract tests. */

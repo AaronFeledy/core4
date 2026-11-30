@@ -193,7 +193,8 @@ export const COMMAND_WARNING_CODES = {
   },
   LANDO_DATA_VOLUME_RECREATED: {
     summary: "A data volume recorded for this app was recreated without its previous contents.",
-    remediation: "Restore a database snapshot if available, or re-import the data from a backup.",
+    remediation:
+      "Re-import the data from a backup or export. For a database store on the same engine, `lando db:seed --snapshot <id>` can load a snapshot taken on the same database version and image before anything writes to the new database.",
     context: {
       app: "App identifier.",
       service: "Service that mounts the volume.",
@@ -518,6 +519,12 @@ export const COMMAND_WARNING_CODES = {
       order: "Constraint order.",
       runningVersion: "Running Lando version.",
     },
+    owner: "@lando/engine",
+  },
+  LANDO_VOLUME_INITIALIZATION_RETIRE_FAILED: {
+    summary: "Lando could not retire the initialization receipt of a deleted volume.",
+    remediation: "No action is needed; a receipt for the deleted generation cannot initialize a new volume.",
+    context: { volume: "Native name of the deleted volume." },
     owner: "@lando/engine",
   },
   LANDO_VOLUME_REPLACED_BY_APP_MOUNT: {

@@ -164,6 +164,13 @@ export const makeTestProviderVolumes = (options: TestProviderVolumesOptions = {}
   return {
     attach,
     holders,
+    mountForeignVolume: (ref: VolumeRef, holder: VolumeHolder, destination: PortablePath) =>
+      Effect.sync(() => {
+        const { volume } = ensure({ ref });
+        const bindings = new Map(mounted.get(holder.id)?.bindings);
+        bindings.set(destination, { ref, generation: volume.info.identity.generation });
+        mounted.set(holder.id, { name: holder.name, bindings });
+      }),
     get,
     ensure,
     ensurePlanStore,

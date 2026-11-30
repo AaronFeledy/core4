@@ -12,8 +12,7 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  *   not in the app-level Mailpit guide.
  * - Apache TLS, MSSQL healthcheck, Nginx config and RabbitMQ probes: the
  *   service guides do not check the listener, healthcheck, config or readiness.
- * - `db:seed`: shown but not run. `lando run --help`: covers the command spec,
- *   not the operation or input parser.
+ * - `lando run --help`: covers the command spec, not the operation or input parser.
  * - 1Password: the guide inspects config without accessing the store.
  * - Template engines: no scenario. `lando shell`: the guide runs `lando config`.
  * - GitHub Actions planning/contexts/events/actions modules and
@@ -36,6 +35,21 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "container-runtime/src/ephemeral-data-helpers.ts",
       "container-runtime/src/helper-owner.ts",
       "container-runtime/src/stale-data-helpers.ts",
+    ],
+  },
+  {
+    feature: "storage-reset",
+    guide: "docs/guides/cli/storage.mdx",
+    sources: [
+      "engine/src/operations/storage-reset.ts",
+      "engine/src/operations/storage-reset-app.ts",
+      "engine/src/operations/storage-reset-approval.ts",
+      "engine/src/operations/storage-reset-execution.ts",
+      "engine/src/operations/storage-reset-ledger.ts",
+      "engine/src/operations/storage-reset-planned.ts",
+      "engine/src/operations/storage-reset-refusals.ts",
+      "engine/src/operations/storage-reset-selection.ts",
+      "core/src/cli/command-specs/app/storage/reset.ts",
     ],
   },
   {

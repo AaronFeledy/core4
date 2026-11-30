@@ -1,4 +1,6 @@
 export type FlagConfig<T> = {
+  /** Defer an explicitly empty value to the command's input validator. */
+  readonly allowEmpty?: boolean;
   readonly aliases?: readonly string[];
   readonly char?: string;
   readonly default?: T;

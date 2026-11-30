@@ -374,9 +374,16 @@ with a `{ confirm: boolean }` form; the message names the tool, the app's
 directory, and what the command is about to do. Accept with `confirm: true` and the command runs.
 Decline, cancel, answer `confirm: false`, or say nothing for 120 seconds and the
 call returns `isError: true` with a `CommandConfirmationError` whose `reason` is
-`declined`. A client without elicitation gets the same error with `reason`
-`non-interactive`. Elicitation never lifts a deny: a tool outside the effective
+`declined`. If the client lacks elicitation or the elicitation request fails, the
+reason is `non-interactive`. Elicitation never lifts a deny: a tool outside the effective
 allowlist is still unknown to the session.
+
+`app:storage:reset` is destructive and isn't exposed by default. Add it to
+`mcp.allow` to expose it. An entry in `mcp.deny` still wins. The same confirmation
+rules apply: the elicitation message lists the volumes by service and path, the
+containers Lando may remove, the services it will start, and how to export
+database data first. It warns that Lando takes no snapshot and that removing
+containers can discard their anonymous volumes.
 
 Send this request only if you intend to recreate the app's containers:
 

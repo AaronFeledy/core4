@@ -13,6 +13,7 @@ import type {
   PullAppOptions,
   PushAppOptions,
   RebuildAppOptions,
+  ResetStorageOptions,
   RestartAppOptions,
   ShareAppOptions,
   ShareStopAppOptions,
@@ -201,6 +202,18 @@ export const makeAppHandle = (
         list: (options?: AppRemoteTestOptions) =>
           ops.appRemoteEnvList({ cwd: root, ...options }).pipe(provide),
       },
+    },
+    storage: {
+      reset: Effect.fn("App.storage.reset")(function* (options: ResetStorageOptions) {
+        const current = yield* lifecycle.current;
+        if (current !== undefined)
+          return yield* ops.resetAppStorage(options, target, { scope: current }).pipe(provide);
+        const scope = yield* lifecycle.stageFresh;
+        const beforeStart = yield* Effect.cached(lifecycle.replaceCurrent(scope));
+        return yield* ops
+          .resetAppStorage(options, target, { scope, resume: { scope, beforeStart } }, { beforeStart })
+          .pipe(provide, Effect.ensuring(lifecycle.discardStaged(scope)));
+      }, lifecycle.serialize),
     },
     config: {
       lint: (options?: { readonly cwd?: string }) =>
