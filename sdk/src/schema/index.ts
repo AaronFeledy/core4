@@ -137,6 +137,7 @@ export {
   hostnameMatchesRoute,
   isWildcardHostname,
   routeHostnameMatchSource,
+  routeHostnameUrlProblem,
 } from "./hostname.ts";
 export * from "./image-reference.ts";
 export * from "./json-schema.ts";

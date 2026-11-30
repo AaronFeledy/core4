@@ -1496,6 +1496,10 @@
       "digest": "8424f84debb532205bd39c048222da1dd0ef23cdfb9e12bd0b659e29d5ff9416"
     },
     {
+      "fixture": "docs/guides/route-shorthand/fixtures/route-numeric-last-label",
+      "digest": "8a9ac26e2c5e1daa1e489a960510c1558ac478011206b2ad24dc28831da9b24d"
+    },
+    {
       "fixture": "docs/guides/route-shorthand/fixtures/route-object-invalid",
       "digest": "6070da4773316c8f391522e8d9218642cabdcc363a5780b66e077592bd43e542"
     },
@@ -1529,6 +1533,10 @@
     {
       "fixture": "docs/guides/router-and-scanner/fixtures/router-and-scanner-tuned",
       "digest": "f9dc492815367c2b5a0370c86bb67e24ad35b6163c48caa8d75b41c6190680cd"
+    },
+    {
+      "fixture": "docs/guides/router-and-scanner/fixtures/unreachable-upstream",
+      "digest": "95fe29cb804e2b14b580ccf123729fc2606508762ce716a4ea0d7e4622e3a4b5"
     },
     {
       "fixture": "docs/guides/ruby/fixtures/ruby-demo",

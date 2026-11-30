@@ -129,7 +129,7 @@ lando restart
 lando info
 ```
 
-Use a plain DNS domain like `lndo.test`, with no scheme, port, path, or wildcard. Each label can have at most 63 characters, and the whole domain at most 253. `lando config set` rejects other values with an issue naming `proxy.defaultDomain` and leaves the config file unchanged. Preview validation without writing with `--dry-run`:
+Use a plain DNS domain like `lndo.test`, with no scheme, port, path, or wildcard. Each label can have at most 63 characters, and the whole domain at most 253. The last label cannot be a number: browsers read `web.lndo.123` as an IPv4 address and reject or rewrite it, so `lndo.123` is refused. `lando config set` rejects other values with an issue naming `proxy.defaultDomain` and leaves the config file unchanged. Preview validation without writing with `--dry-run`:
 
 ```sh
 lando config set proxy.defaultDomain lndo.site:8080 --dry-run --format=json

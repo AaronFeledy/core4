@@ -156,6 +156,17 @@ describe("GlobalConfig.router", () => {
 });
 
 describe("LandofileShape.router", () => {
+  it.each(["lndo.123", "1.2.3.4"])(
+    "rejects a global proxy defaultDomain in a Landofile: %s",
+    (defaultDomain) => {
+      const landofile = Schema.decodeUnknownResult(LandofileShape)({
+        name: "myapp",
+        proxy: { defaultDomain },
+      });
+      expect(Result.isFailure(landofile)).toBe(true);
+    },
+  );
+
   it("leaves router undefined when the key is omitted", () => {
     // Given / When
     const decoded = decodeLandofile({ name: "myapp" });
