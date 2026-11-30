@@ -121,7 +121,7 @@ export function withAppActivation<A, E, R>(
             return request satisfies never;
         }
         const registry = yield* RuntimeProviderRegistry;
-        yield* registry.readAppliedPlanStrict(plan);
+        const previouslyAppliedPlan = yield* registry.readAppliedPlanStrict(plan);
         let placement = yield* ensureAppPlacementState(target.app, plan.provider);
         yield* validateSelectedRename(target, placement.superseded, scoped);
         const pending =
@@ -249,7 +249,7 @@ export function withAppActivation<A, E, R>(
                     ? placement.plan
                     : yield* preflightSelectedRelaunch(target, selectedPlan, request.operation);
               }
-              yield* reconcileDotenvFiles(plan);
+              yield* reconcileDotenvFiles(plan, previouslyAppliedPlan);
               if (resumed === undefined) yield* runAppInitEvents(plan);
               const dataVersionChanges = () => {
                 const changes = [

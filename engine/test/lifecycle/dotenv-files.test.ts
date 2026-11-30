@@ -513,3 +513,46 @@ test.each([
   expect(error.remediation).toContain(expected);
   expect(error.remediation).not.toContain(path === ".env" ? "dotenv.seed" : "dotenv.file");
 });
+
+test("retires a block the plan no longer declares", async () => {
+  // Given an applied plan that declared a dotenv file and a new plan without it.
+  const store = await Effect.runPromise(makeTestManagedFileStore({ base }));
+  const events: Array<LandoEvent> = [];
+  store.seed(".env", "USER=1\n");
+  const applied = planWith({ appserver: service("appserver", { file: ".env", values: { A: "1" } }) });
+  const current = planWith({ appserver: service("appserver") });
+  await run(reconcileDotenvFiles(applied), { store, events });
+  expect(store.read(".env")).toContain("# >>> lando:dotenv >>>");
+  events.length = 0;
+  // When the declaration is gone.
+  await run(reconcileDotenvFiles(current, applied), { store, events });
+  // Then the block is removed, the user's line survives, and the removal is reported.
+  expect(store.read(".env")).toBe("USER=1\n");
+  expect(events.flatMap((event) => (event._tag === "message.info" ? [event.body] : []))).toEqual([
+    "Lando removed its settings block from .env.",
+  ]);
+});
+
+test("retires the old file when a declaration moves to another file", async () => {
+  const store = await Effect.runPromise(makeTestManagedFileStore({ base }));
+  store.seed(".env", "USER=1\n");
+  const applied = planWith({ appserver: service("appserver", { file: ".env", values: { A: "1" } }) });
+  const current = planWith({
+    appserver: service("appserver", { file: "config/app.env", values: { A: "1" } }),
+  });
+  await run(reconcileDotenvFiles(applied), { store });
+  await run(reconcileDotenvFiles(current, applied), { store });
+  expect(store.read(".env")).toBe("USER=1\n");
+  expect(store.read("config/app.env")).toContain("# >>> lando:dotenv >>>");
+});
+
+test("does not retire anything without an applied plan", async () => {
+  const store = await Effect.runPromise(makeTestManagedFileStore({ base }));
+  store.seed(".env", "USER=1\n");
+  const applied = planWith({ appserver: service("appserver", { file: ".env", values: { A: "1" } }) });
+  await run(reconcileDotenvFiles(applied), { store });
+  const written = store.read(".env");
+  // When an app whose file already holds a block is planned with no applied record.
+  await run(reconcileDotenvFiles(planWith({ appserver: service("appserver") })), { store });
+  expect(store.read(".env")).toBe(written);
+});

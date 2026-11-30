@@ -58,15 +58,45 @@ const dotenvError = (
     remediation: remediationFor(error, file, service, seed),
   });
 
+const dotenvEntry = (
+  file: ReturnType<typeof dotenvFilesForPlan>[number],
+  appRoot: string,
+  retire: boolean,
+): ManagedFile => ({
+  id: `${DOTENV_OWNER}:${file.file}`,
+  owner: DOTENV_OWNER,
+  path: PortablePath.make(file.file),
+  base: AbsolutePath.make(appRoot),
+  mode: "block",
+  format: "env",
+  marker: "dotenv",
+  content: { kind: "structured", data: retire ? {} : file.values },
+  onConflict: "overwrite",
+  ensureBlock: retire
+    ? { retire: true }
+    : {
+        notice: DOTENV_BLOCK_NOTICE,
+        ...(file.seed === undefined ? {} : { seed: PortablePath.make(file.seed) }),
+      },
+});
+
 /**
  * Reconcile every dotenv file the plan declares before any container exists:
  * one fenced block per file, holding the merged values of every service that
  * names it. Files are reconciled one at a time so a committed file is reported
  * even when a later file fails. Scratch and global apps never get here.
  */
-export const reconcileDotenvFiles = Effect.fn("AppOperation.reconcileDotenvFiles")(function* (plan: AppPlan) {
+export const reconcileDotenvFiles = Effect.fn("AppOperation.reconcileDotenvFiles")(function* (
+  plan: AppPlan,
+  applied?: AppPlan,
+) {
   const files = dotenvFilesForPlan(plan);
-  const [first] = files;
+  const current = new Set(files.map((file) => file.file.toLowerCase()));
+  const retired =
+    applied === undefined
+      ? []
+      : dotenvFilesForPlan(applied).filter((file) => !current.has(file.file.toLowerCase()));
+  const [first] = files.length === 0 ? retired : files;
   if (first === undefined) return;
   const managedFile = yield* Effect.serviceOption(ManagedFileService);
   if (Option.isNone(managedFile)) {
@@ -76,7 +106,10 @@ export const reconcileDotenvFiles = Effect.fn("AppOperation.reconcileDotenvFiles
         reason: "io",
         operation: "apply",
         path: first.file,
-        remediation: `This app declares services.${service}.dotenv, but ManagedFileService is not available in this runtime.`,
+        remediation:
+          files.length === 0
+            ? "This app applied dotenv files earlier, but ManagedFileService is not available in this runtime to remove their blocks."
+            : `This app declares services.${service}.dotenv, but ManagedFileService is not available in this runtime.`,
       }),
     );
   }
@@ -84,21 +117,7 @@ export const reconcileDotenvFiles = Effect.fn("AppOperation.reconcileDotenvFiles
   const events = yield* Effect.serviceOption(EventService);
   for (const file of files) {
     const service = file.services[0] ?? "this app";
-    const entry: ManagedFile = {
-      id: `${DOTENV_OWNER}:${file.file}`,
-      owner: DOTENV_OWNER,
-      path: PortablePath.make(file.file),
-      base: AbsolutePath.make(appRoot),
-      mode: "block",
-      format: "env",
-      marker: "dotenv",
-      content: { kind: "structured", data: file.values },
-      onConflict: "overwrite",
-      ensureBlock: {
-        notice: DOTENV_BLOCK_NOTICE,
-        ...(file.seed === undefined ? {} : { seed: PortablePath.make(file.seed) }),
-      },
-    };
+    const entry = dotenvEntry(file, appRoot, false);
     const mapFailure = (error: ManagedFileError): ManagedFileError =>
       dotenvError(error, file.file, service, file.seed);
     const planned = yield* managedFile.value.plan([entry]).pipe(mapFailures(mapFailure));
@@ -129,6 +148,28 @@ export const reconcileDotenvFiles = Effect.fn("AppOperation.reconcileDotenvFiles
     // Events are observational: a failed publish never fails the activation.
     yield* events.value
       .publish(MessageInfoEvent.make({ body, timestamp: DateTime.nowUnsafe() }))
+      .pipe(Effect.catchCause(() => Effect.void));
+  }
+  // A file the previously applied plan declared and this plan does not keeps its
+  // old block otherwise, and those values would keep overriding earlier lines.
+  for (const file of retired) {
+    const service = file.services[0] ?? "this app";
+    const entry = dotenvEntry(file, appRoot, true);
+    const mapFailure = (error: ManagedFileError): ManagedFileError =>
+      dotenvError(error, file.file, service, undefined);
+    const planned = yield* managedFile.value.plan([entry]).pipe(mapFailures(mapFailure));
+    if (planned.entries[0]?.action === "update") yield* markStartMutation(plan);
+    const result = yield* managedFile.value.apply([entry]).pipe(Effect.scoped, mapFailures(mapFailure));
+    if (result.entries[0]?.action !== "update") continue;
+    yield* markStartMutation(plan);
+    if (Option.isNone(events)) continue;
+    yield* events.value
+      .publish(
+        MessageInfoEvent.make({
+          body: `Lando removed its settings block from ${file.file}.`,
+          timestamp: DateTime.nowUnsafe(),
+        }),
+      )
       .pipe(Effect.catchCause(() => Effect.void));
   }
 });

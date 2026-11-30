@@ -608,6 +608,41 @@ const decideBlock = (
   );
 };
 
+/**
+ * Retire Lando's block: remove the fenced region and the single separator line an
+ * append inserted before it, keeping every other byte. The file stays, even empty.
+ */
+const retireEnsuredBlock = (
+  prefix: string,
+  marker: string,
+  mf: ManagedFile,
+  abs: string,
+  relPath: string,
+  disk: string | null,
+): Effect.Effect<Decision, ManagedFileError> => {
+  const skipped = Effect.succeed<Decision>({ action: "skip-unchanged", relPath, abs });
+  if (disk === null) return skipped;
+  const span = locateBlockSpan(prefix, marker, disk);
+  if (span.kind === "malformed")
+    return Effect.succeed({
+      action: "conflict",
+      relPath,
+      abs,
+      failConflict: true,
+      failRemediation: `The Lando block markers in ${relPath} are incomplete or duplicated. Delete the marker lines and any leftover lines of the old block, then run the command again; Lando appends a fresh block.`,
+    });
+  if (span.kind === "absent") return skipped;
+  const before = disk.slice(0, span.start);
+  const after = disk.slice(span.end);
+  // An append inserts one empty line before the block; take it back so the
+  // append-then-retire round trip restores the original bytes.
+  const kept = before.endsWith("\n\n") ? before.slice(0, -1) : before;
+  const write = `${kept}${after}`;
+  return write === disk
+    ? skipped
+    : Effect.succeed({ action: "update", relPath, abs, write, ensure: { observed: disk } });
+};
+
 const decideEnsuredBlock = (
   backend: ManagedFileBackend,
   mf: ManagedFile,
@@ -626,6 +661,7 @@ const decideEnsuredBlock = (
       remediation: "`block` mode needs a comment-capable format; use `file` mode for JSON.",
     });
   }
+  if (ensureBlock.retire === true) return retireEnsuredBlock(prefix, marker, mf, abs, relPath, disk);
   const notice = ensureBlock.notice;
   if (notice !== undefined && /[\r\n]/u.test(notice)) {
     return fail("format", operation, {

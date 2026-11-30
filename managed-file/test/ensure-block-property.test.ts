@@ -135,3 +135,27 @@ test("ensured blocks preserve every byte outside the fence across 500 generated 
     expect(first.entries[0]?.action === "create" || first.entries[0]?.action === "update").toBe(true);
   }
 });
+
+test("append then retire restores a generated block-free file", async () => {
+  const random = mulberry32(0xc0ffee);
+  const retireEntry: ManagedFile = {
+    ...entry,
+    content: { kind: "structured", data: {} },
+    ensureBlock: { retire: true },
+  };
+  let checked = 0;
+  for (let index = 0; index < 500 && checked < 100; index += 1) {
+    const original = generatedFile(random);
+    if (locateBlockSpan("#", "dotenv", original).kind !== "absent") continue;
+    checked += 1;
+    const store = await applyEntry();
+    store.seed(".env", original);
+    await Effect.runPromise(Effect.scoped(store.service.apply([entry])));
+    expect(locateBlockSpan("#", "dotenv", store.read(".env") ?? "").kind).toBe("found");
+    const result = await Effect.runPromise(Effect.scoped(store.service.apply([retireEntry])));
+    expect({ index, action: result.entries[0]?.action }).toEqual({ index, action: "update" });
+    const expected = original === "" || original.endsWith("\n") ? original : `${original}\n`;
+    expect({ index, bytes: store.read(".env") }).toEqual({ index, bytes: expected });
+  }
+  expect(checked).toBeGreaterThan(0);
+});
