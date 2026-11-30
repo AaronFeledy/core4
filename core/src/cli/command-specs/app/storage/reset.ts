@@ -69,7 +69,7 @@ const runStorageResetCommand = Effect.fn("StorageResetCommand.run")(function* (i
   const notice: IncompleteStartCommand = {
     verb: "storage:reset",
     services,
-    ...(scope.kind === "targets" ? { flags: scope.targets.flatMap((path) => ["--path", path]) } : {}),
+    ...(scope.kind === "targets" ? { paths: scope.targets } : {}),
   };
   // Like rebuild, confirmation precedes the operation: a declined prompt is not an incomplete reset.
   if (booleanFlag(flags, "yes"))

@@ -194,7 +194,7 @@ describe("incomplete start notice", () => {
     );
     // When the footer is written for the command that failed.
     const { notices } = await run(refused, {
-      command: { verb: "storage:reset", services: ["db"], flags: ["--path", "/nope"] },
+      command: { verb: "storage:reset", services: ["db"], paths: ["/nope"] },
     });
     // Then it reports no change and leaves the fix to the error's own remedy.
     expect(notices).toEqual(["Storage reset did not complete. No app resources changed."]);
@@ -209,7 +209,7 @@ describe("incomplete start notice", () => {
       remediation: "Remove the unapproved holder before deciding what to reset.",
     });
     const { notices } = await run(mutated.pipe(Effect.andThen(Effect.fail(refusal))), {
-      command: { verb: "storage:reset", services: ["web"], flags: ["--path", "/app/my venv"] },
+      command: { verb: "storage:reset", services: ["web"], paths: ["/app/my venv"] },
       observations: { web: { status: "running", containerId: "web-id" } },
     });
     expect(notices).toHaveLength(1);
@@ -476,12 +476,12 @@ describe("incomplete start notice", () => {
     expect(notices[0]).toContain("Run `lando start`");
   });
 
-  test("permitted reset retry repeats all services and shell-quotes both forms of path flag", async () => {
+  test("permitted reset retry repeats all services and shell-quotes every path", async () => {
     const { notices } = await run(failing, {
       command: {
         verb: "storage:reset",
         services: ["web", "worker"],
-        flags: ["--path", "/app/my venv", "--path=/app/another venv"],
+        paths: ["/app/my venv", "/app/another venv"],
       },
     });
     expect(notices[0]).toContain(

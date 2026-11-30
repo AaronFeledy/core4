@@ -88,7 +88,6 @@ test.each(["fiber", "signal"] as const)(
       withIncompleteStartNotice(resetAppStorage({ ...resetDb, signal: controller.signal }, app.target), {
         verb: "storage:reset",
         services: [db],
-        flags: [],
       }).pipe(
         Effect.provide(app.layer),
         Effect.provideService(CommandWarnings, CommandWarnings.of(warnings)),

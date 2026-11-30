@@ -65,8 +65,8 @@ export type IncompleteStartVerb = "start" | "restart" | "rebuild" | "storage:res
 export interface IncompleteStartCommand {
   readonly verb: IncompleteStartVerb;
   readonly services?: readonly string[];
-  /** Flags the rerun advice must repeat, such as `--path <path>`. */
-  readonly flags?: readonly string[];
+  /** A reset's container paths, repeated as shell-quoted `--path` arguments in rerun advice. */
+  readonly paths?: readonly string[];
 }
 
 const VERB_LABEL: Readonly<Record<IncompleteStartVerb, string>> = {
@@ -76,35 +76,11 @@ const VERB_LABEL: Readonly<Record<IncompleteStartVerb, string>> = {
   "storage:reset": "Storage reset",
 };
 
-/** Repeats a caller's flags, quoting a reset path argument so the advice stays copy-pasteable. */
-const renderedFlags = (command: IncompleteStartCommand): ReadonlyArray<string> => {
-  const flags = command.flags ?? [];
-  if (command.verb !== "storage:reset") return flags;
-  const pathFlag = "--path";
-  const rendered: string[] = [];
-  for (let index = 0; index < flags.length; index += 1) {
-    const flag = flags[index] ?? "";
-    const inline = flag.startsWith(`${pathFlag}=`) ? flag.slice(pathFlag.length + 1) : undefined;
-    if (flag !== pathFlag && inline === undefined) {
-      rendered.push(flag);
-      continue;
-    }
-    const value = inline ?? flags[index + 1];
-    if (value === undefined) {
-      rendered.push(flag);
-      continue;
-    }
-    if (inline === undefined) index += 1;
-    rendered.push(`${pathFlag} ${shellArg(value)}`);
-  }
-  return rendered;
-};
-
 const rerunCommand = (command: IncompleteStartCommand): string =>
   [
     `lando ${command.verb}`,
     ...(command.services ?? []).map((service) => `-s ${shellArg(service)}`),
-    ...renderedFlags(command),
+    ...(command.paths ?? []).map((path) => `--path ${shellArg(path)}`),
   ].join(" ");
 
 /**
