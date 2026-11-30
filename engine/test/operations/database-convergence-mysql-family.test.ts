@@ -351,8 +351,8 @@ describe("mysqlFamily delta", () => {
     expect(sql).toContain("CREATE USER `u``x`@`%` IDENTIFIED BY 'p''ass`word';");
   });
 
-  test("refuses system database names and unsafe grant patterns", async () => {
-    for (const database of ["mysql", "sys", "db%name", "db\\name"]) {
+  test("refuses unsafe grant patterns", async () => {
+    for (const database of ["db%name", "db\\name"]) {
       const adapter = mysqlFamily(
         makeContext({
           desired: { database },

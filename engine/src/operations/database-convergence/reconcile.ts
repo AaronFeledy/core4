@@ -1,7 +1,7 @@
 import { classifyCredentialLiterals, planCredentialClassification } from "@lando/redaction/plan-values";
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
-import { mysqlFamilyToolShellWord } from "@lando/sdk/database-creds";
+import { mysqlFamilyToolShellWord, systemDatabaseRefusal } from "@lando/sdk/database-creds";
 import { SqlCredentialApplyError } from "@lando/sdk/errors";
 import type { AppPlan, DatabaseConnection, EnvironmentValue, ServicePlan } from "@lando/sdk/schema";
 import {
@@ -104,6 +104,13 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
       service.name,
     );
   }
+  const systemDatabase = systemDatabaseRefusal({
+    family,
+    service: service.name,
+    database: creds.database,
+    plan,
+  });
+  if (systemDatabase !== undefined) return yield* systemDatabase;
   const observed = yield* observeTarget(input);
   let phase: SqlCredentialApplyError["phase"] = "preflight";
   const evidence = input.mutationEvidence ?? makeCredentialMutationEvidence();

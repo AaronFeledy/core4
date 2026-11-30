@@ -644,9 +644,12 @@
       "classifyDatabaseClientResult",
       "databaseClientEnvironment",
       "databaseLocalCheck",
+      "isSystemDatabase",
       "mysqlFamilyToolArgv",
       "mysqlFamilyToolNames",
-      "mysqlFamilyToolShellWord"
+      "mysqlFamilyToolShellWord",
+      "systemDatabaseNames",
+      "systemDatabaseRefusal"
     ],
     "./digest": ["canonicalJson", "createSourceTreeDigest", "sha256Hex"],
     "./docs/components": [

@@ -66,6 +66,8 @@ must agree. Secret references must name the same reference, without reading the
 secret during planning. The launcher and generated clients read the password from
 the runtime environment, not a password argument.
 
+`creds.database` can't name a SQL Server system database (`master`, `model`, `msdb`, or `tempdb`, in any case). Lando refuses it with guidance to pick another name; see [Point `creds.database` at the right data](../tooling/db-creds-apply.mdx#point-credsdatabase-at-the-right-data).
+
 Replace `ReplaceMe!2026` with a private password before using this example. SQL Server requires at least eight characters and characters from at least three categories: uppercase letters, lowercase letters, digits, and symbols. See [Microsoft's container password requirements](https://learn.microsoft.com/sql/linux/install-upgrade/quickstart-install-docker). Alternatively, omit `rootPassword` and use `Landolando1`.
 
 ```yaml

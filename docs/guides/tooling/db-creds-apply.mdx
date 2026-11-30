@@ -67,6 +67,8 @@ Both times, `/tmp/boot-select` holds `2616` and `boot-select status=0`. The pass
 
 Changing the name does not move any data. If Lando creates an empty database on existing storage, it warns with `LANDO_DATABASE_CREATED_ON_EXISTING_STORAGE` and lists other databases it found. To use the old data, set `creds.database` back to the original name and run `lando start`. If you meant to use a new database, [import or restore a backup](./db-import-export.mdx) into it. In MongoDB a name-only edit doesn't create an empty database or report a `database` change. MongoDB creates the database on the first write.
 
+A system database can't be the app's database: `template0` and `template1` on PostgreSQL, `mysql`, `information_schema`, `performance_schema`, and `sys` on MySQL and MariaDB, `admin`, `config`, and `local` on MongoDB, and `master`, `model`, `msdb`, and `tempdb` on SQL Server. If `creds.database` names one, Lando refuses it before it runs any credential query and tells you to set `creds.database` to another name. `lando db:creds:apply`, `lando db:import`, and `lando db:reset` fail with `SqlCredentialTargetError`. `lando start` warns with `LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED` and still finishes, unless a service waits on the database with `condition: service_healthy`. Then that service doesn't start and the command fails. `creds.database` defaults to the app's name, so an app named `admin` or `mysql` needs its own `creds.database`. Change the name and run the same command again. Your data stays where it is.
+
 ## Start services that wait on the database
 
 A service that requires a Lando-managed catalog database with `condition: service_healthy` waits for two checks. The usual readiness probe runs first. Then Lando verifies or applies the database's `creds` before it starts or replaces the waiting service. Its first connection at boot can use the configured user, password, and database, as `client` does in the example above.
@@ -124,6 +126,16 @@ Lando uses its own `lando_admin` account for routine changes. If the warning say
     <Step name="verify-unchanged-start">
       <Verify command="lando start --format=json" expectExit={0} expect={{ stdout: { not: { regex: "credentialChanges" } } }} />
     </Step>
+    <Hidden reason="A system database name is refused with name guidance, and the original name still reads the same data (issue 2796)">
+      <Step name="system-database">
+        <Run command={`lando bun -e 'await Bun.write(".lando.local.yml", Bun.file("system-database.lando.local.yml"))'`} />
+        <Verify command="lando start --format=json" expectExit={0} expect={{ stdout: { regex: '(?=.*LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED)(?=.*"reason":"unsafe-name")(?=.*`template1` is a PostgreSQL system database)(?=.*creds[.]database)' } }} />
+        <Verify command="lando db:creds:apply --service db --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"SqlCredentialTargetError")(?=.*"reason":"unsafe-name")(?=.*creds[.]database)' } }} />
+        <Run command={`lando bun -e 'await Bun.write(".lando.local.yml", Bun.file("changed-creds.lando.local.yml"))'`} />
+        <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true", not: { regex: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED" } } }} />
+        <Verify command={`lando psql -tAc "SELECT id FROM creds_marker WHERE id = 2457;"`} expect={{ stdout: { regex: "^2457\\s*$" } }} />
+      </Step>
+    </Hidden>
     <Hidden reason="Remove only the throwaway test app and its storage">
       <Step name="cleanup">
         <Cleanup />

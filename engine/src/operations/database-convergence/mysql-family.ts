@@ -2,6 +2,7 @@ import {
   DATABASE_FAMILY_LOCAL_CLIENT_ARGS,
   type MysqlFamily,
   mysqlFamilyToolArgv,
+  systemDatabaseNames,
 } from "@lando/sdk/database-creds";
 import { Effect } from "effect";
 import { step } from "./client.ts";
@@ -15,7 +16,6 @@ import type {
   CredentialStep,
 } from "./types.ts";
 
-const SYSTEM_DATABASES = new Set(["mysql", "information_schema", "performance_schema", "sys"]);
 const NATIVE_PLUGINS = new Set([
   "mysql_native_password",
   "caching_sha2_password",
@@ -232,14 +232,8 @@ export const mysqlFamily = (context: AdapterContext): CredentialAdapter => {
     if (desired.user === "root") {
       return yield* Effect.fail(context.failure("The application database login cannot be root."));
     }
-    if (
-      SYSTEM_DATABASES.has(desired.database) ||
-      desired.database.includes("%") ||
-      desired.database.includes("\\")
-    ) {
-      return yield* Effect.fail(
-        context.failure("The desired database name is reserved or cannot be granted exactly."),
-      );
+    if (desired.database.includes("%") || desired.database.includes("\\")) {
+      return yield* Effect.fail(context.failure("The desired database name cannot be granted exactly."));
     }
     if (!isSafeName(desired.user, USER_MAX) || !isSafeName(desired.database, DATABASE_MAX)) {
       return yield* Effect.fail(
@@ -454,7 +448,7 @@ export const mysqlFamily = (context: AdapterContext): CredentialAdapter => {
   const listSiblings = Effect.fnUntraced(function* (candidate: AdminCredential) {
     const result = yield* runAdmin(
       candidate,
-      "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys') ORDER BY SCHEMA_NAME LIMIT 17;",
+      `SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME NOT IN (${systemDatabaseNames(context.family).map(lit).join(", ")}) ORDER BY SCHEMA_NAME LIMIT 17;`,
     );
     if (result.exitCode !== 0) return yield* context.failure("Could not read the MySQL database inventory.");
     return lines(result.stdout);

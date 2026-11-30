@@ -920,15 +920,41 @@ test("converges after a transient preflight exec failure", async () => {
   );
 });
 
-test("does not retry a refusal to target a reserved SQL Server database", async () => {
-  const { run, calls, warnings } = activation("mssql", { database: "master" });
-  const state = { databaseExists: false };
-  expect(await run("created", mssqlExec(state))).toEqual([]);
+const systemDatabaseRemediation =
+  "Set `creds.database` under `services.web` to a name that is not a SQL Server system database (master, model, msdb, tempdb).";
 
-  expect(calls.inspect).toBe(1);
-  expect(state.databaseExists).toBe(false);
-  expect((await Effect.runPromise(warnings.list)).map(({ code }) => code)).toContain(
-    "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED",
+test.each(["created", "kept"] as const)(
+  "refuses a SQL Server system database on a %s service with name guidance and no database contact",
+  async (action) => {
+    const { run, calls, warnings } = activation("mssql", { database: "master" });
+    const state = { databaseExists: false };
+    expect(await run(action, mssqlExec(state))).toEqual([]);
+
+    expect(calls).toEqual({ inspect: 0, volume: 0, exec: 0 });
+    expect(await Effect.runPromise(warnings.list)).toMatchObject([
+      {
+        code: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED",
+        message: expect.stringContaining("`master` is a SQL Server system database"),
+        remediation: `${systemDatabaseRemediation} Retry the same command with the same selection. Do not delete the database volume.`,
+        context: { reason: "unsafe-name" },
+      },
+    ]);
+  },
+);
+
+test("fails a gated start on a SQL Server system database with name guidance", async () => {
+  const { runGated, calls, db } = activation("mssql", { database: "MASTER" });
+  const { attempts } = await runGated({ execStream: mssqlExec({ databaseExists: false }) });
+
+  expect(calls).toEqual({ inspect: 0, volume: 0, exec: 0 });
+  expect(attempts.map(taggedErrorJson)).toMatchObject(
+    ["client-one", "client-two"].map((service) => ({
+      _tag: "ServiceStartError",
+      service,
+      message: expect.stringContaining("`MASTER` is a SQL Server system database"),
+      remediation: expect.stringContaining(systemDatabaseRemediation),
+      details: { dependency: db.name, reason: "unsafe-name" },
+    })),
   );
 });
 

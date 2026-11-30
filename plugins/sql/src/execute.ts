@@ -15,7 +15,7 @@ import {
 import type { DataTransferResult, PrunePolicy, SnapshotId, SnapshotInfo } from "@lando/sdk/schema";
 import { snapshotHandle, snapshotInPruneBucket } from "@lando/sdk/schema";
 import type { SqlExec } from "./actions.ts";
-import { requireVolume, runExport, runImport, runReset } from "./actions.ts";
+import { refuseSystemDatabaseWrite, requireVolume, runExport, runImport, runReset } from "./actions.ts";
 import { requireAppliedSqliteTargets } from "./applied-sqlite.ts";
 import { checkedSqlExecution } from "./checked-execution.ts";
 import {
@@ -87,6 +87,17 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
     providerId: rawDeps.providerId,
   });
   const creds = resolveSqlCreds(connection);
+  if (
+    input.action === "reset" ||
+    input.action === "import" ||
+    (input.action === "seed" && input.file !== undefined)
+  )
+    yield* refuseSystemDatabaseWrite({
+      plan: rawDeps.plan,
+      service: target.name,
+      family: target.family,
+      database: creds.database,
+    });
   const env = databaseClientEnvironment(target.family, creds);
   const selectedCredentials =
     target.family === "mssql"

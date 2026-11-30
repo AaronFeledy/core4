@@ -1,3 +1,4 @@
+import { isSystemDatabase } from "@lando/sdk/database-creds";
 import {
   ServiceStartError,
   type SqlCredentialAdminAuthError,
@@ -73,6 +74,10 @@ export const credentialWorkAfterApply = (
   const { action, previous, attempted } = input;
   if (attempted?.kind === "unproven-build") return "observe";
   if (attempted !== undefined || action === undefined) return "skip";
+  // A system database is refused before any database contact, so checking it on every start
+  // costs nothing and a kept service cannot hide the misconfiguration.
+  const { family, creds } = target.connection;
+  if (isSystemDatabase(family, creds.database) && target.isCatalogCandidate()) return "converge";
   if (action === "kept") {
     if (previous === undefined) return target.isCatalogCandidate() ? "converge" : "skip";
     if (!connectionChanged(previous, target.service)) return "skip";

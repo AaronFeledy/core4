@@ -1,3 +1,4 @@
+import { systemDatabaseRefusal } from "@lando/sdk/database-creds";
 import type { VolumeNotFoundError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -218,6 +219,20 @@ export const runImport = Effect.fn("Sql.import")(function* (
     ...digest,
   });
 });
+
+/**
+ * Refuse to reset or load into a system database before any command reaches the service: a reset
+ * drops the configured database and an import or seed replaces its contents.
+ */
+export const refuseSystemDatabaseWrite = (input: {
+  readonly plan: SqlPlan;
+  readonly service: string;
+  readonly family: SqlFamily;
+  readonly database: string;
+}): Effect.Effect<void, NonNullable<ReturnType<typeof systemDatabaseRefusal>>> => {
+  const refusal = systemDatabaseRefusal(input);
+  return refusal === undefined ? Effect.void : Effect.fail(refusal);
+};
 
 export const runReset = Effect.fn("Sql.reset")(function* (
   exec: SqlExec,
