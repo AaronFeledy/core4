@@ -174,6 +174,11 @@ describe("automatic SQL recovery retention", () => {
     expect(result.service).toBe("database");
     expect(fixture.warnings).toHaveLength(1);
     expect(Schema.is(MessageWarnEvent)(fixture.warnings[0])).toBe(true);
+    expect(fixture.warnings[0]).toMatchObject({
+      code: "LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED",
+      remediation: expect.stringContaining("`lando db:snapshots`"),
+      context: { service: "database" },
+    });
     expect(fixture.harness.published()).toContain("task.tree.complete");
     expect(fixture.removed).toEqual([]);
   });

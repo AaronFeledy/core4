@@ -1,5 +1,5 @@
 import type { AppPlan, CommandWarning } from "@lando/sdk/schema";
-import { publishCommandWarnings } from "../landofile/command-warnings.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { selectHelperCommandWarnings } from "./helper-command-warning.ts";
 import { selectLowPortWarnings } from "./low-port-warning.ts";
 

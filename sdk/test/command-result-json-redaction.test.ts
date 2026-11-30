@@ -6,6 +6,7 @@ import {
   encodeStreamStderrFrame,
   encodeStreamStdoutFrame,
   identityRedactor,
+  internalErrorRemediation,
 } from "@lando/sdk/command-result";
 import { SecretNotFoundError } from "@lando/sdk/errors";
 import {
@@ -283,13 +284,27 @@ test("uses redacted frame and envelope fallbacks when JSON serialization fails",
   const event = frame(
     Effect.runSync(encodeStreamEventFrame({ event: "task.detail", payload: 1n, redactor })),
   );
+  // One frame that could not be encoded is reported and the stream continues after it.
   expect(event).toEqual({
     _tag: "event",
-    event: `${REDACTED}-encode-error`,
-    payload: { message: `${REDACTED} to encode stream frame.` },
+    event: "stream-frame-encode-error",
+    payload: {
+      _tag: "StreamFrameEncodeError",
+      message: `${REDACTED} to encode stream frame.`,
+      remediation: internalErrorRemediation,
+    },
   });
   const input = options(1n, redactor);
-  expect(frame(Effect.runSync(encodeStreamResultFrame(input)))).toEqual(event);
+  // A terminal result frame that cannot be serialized ends the stream with its own event.
+  expect(frame(Effect.runSync(encodeStreamResultFrame(input)))).toEqual({
+    _tag: "event",
+    event: "stream-result-encode-error",
+    payload: {
+      _tag: "StreamResultEncodeError",
+      message: `${REDACTED} to encode the terminal result frame.`,
+      remediation: internalErrorRemediation,
+    },
+  });
   const fallback = envelope(Effect.runSync(encodeCommandResult(input)));
   expect(fallback.ok).toBe(false);
   expect(fallback.error?.message).toBe(`${REDACTED} to encode command result.`);

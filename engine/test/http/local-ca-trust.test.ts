@@ -4,8 +4,9 @@ import { CertificateAuthority } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
 
 import { LOCAL_CA_UNTRUSTED_CODE, layer, warnIfLocalCaUntrusted } from "../../src/http/local-ca-trust.ts";
-import { CommandWarnings, makeCommandWarnings } from "../../src/landofile/command-warnings.ts";
 import { CertificateAuthorityResolver } from "../../src/plugins/certificate-authority-resolver.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
+import * as Events from "../../src/services/event-service.ts";
 
 const authority = (trusted: boolean) =>
   CertificateAuthority.of({
@@ -31,7 +32,7 @@ describe("local CA trust", () => {
   });
 
   test("warns once when a local HTTPS URL was checked and the host does not trust the CA", async () => {
-    const warnings = makeCommandWarnings(true);
+    const warnings = makeCommandWarnings();
     await Effect.runPromise(
       warnIfLocalCaUntrusted([
         { url: "https://web.app.lndo.site/" },
@@ -40,6 +41,7 @@ describe("local CA trust", () => {
         Effect.provide(layer),
         Effect.provide(provide(false)),
         Effect.provideService(CommandWarnings, warnings),
+        Effect.provide(Events.layerRuntime),
       ),
     );
     const recorded = await Effect.runPromise(warnings.list);
@@ -48,12 +50,13 @@ describe("local CA trust", () => {
   });
 
   test("does not warn for a public URL or a trusted local CA", async () => {
-    const warnings = makeCommandWarnings(true);
+    const warnings = makeCommandWarnings();
     await Effect.runPromise(
       warnIfLocalCaUntrusted([{ url: "https://example.com/" }]).pipe(
         Effect.provide(layer),
         Effect.provide(provide(false)),
         Effect.provideService(CommandWarnings, warnings),
+        Effect.provide(Events.layerRuntime),
       ),
     );
     await Effect.runPromise(

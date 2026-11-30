@@ -6,6 +6,7 @@
  * writes: the run's committer writes the document and sets its status.
  */
 
+import type { CommandWarningsShape } from "@lando/engine/services/command-warnings";
 import { redactLineText } from "@lando/redaction/line-stream";
 import type { RedactionService } from "@lando/redaction/service";
 import type { RendererIO } from "@lando/renderer/io";
@@ -16,7 +17,6 @@ import { Cause, Effect, Exit, type Schema } from "effect";
 import { commandFailureOutcome, commandInterruptionExitCode } from "./command-interruption";
 import type { RenderedOutput, SettledCommand } from "./command-settlement";
 import { commandStdioExitCode } from "./command-stdio";
-import type { CommandWarningsShape } from "./command-warnings";
 import { dimBugReportDetails } from "./diagnostic-text";
 import { failureEvidenceLine } from "./failure-evidence";
 import { type RenderContext, isDecoratedContext } from "./render-context";

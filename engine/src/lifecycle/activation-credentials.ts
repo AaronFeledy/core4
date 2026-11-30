@@ -10,6 +10,7 @@ import {
 } from "@lando/sdk/services";
 import { Clock, Effect, Option, Ref, Result, Semaphore } from "effect";
 import { catalogDatabase } from "../operations/database-convergence/catalog.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import {
   attemptActivationCredential,
   boundCredentialAttempt,
@@ -26,7 +27,7 @@ import {
   credentialRecovery,
   credentialWorkAfterApply,
 } from "./activation-credential-policy.ts";
-import { observeUnmanagedCredentials, warning } from "./activation-credential-warnings.ts";
+import { observeUnmanagedCredentials } from "./activation-credential-warnings.ts";
 import { settleOrdinaryFailure } from "./failure-compensation.ts";
 import { coordinatedServiceVolume } from "./volume-coordination.ts";
 
@@ -94,13 +95,15 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
     Effect.flatMap((emitted) =>
       emitted
         ? Effect.void
-        : warning({
-            code: "LANDO_DATABASE_ADMIN_SEED_UNAVAILABLE",
-            message:
-              "Could not read or initialize the private database administrator seed. Lando will try the previous or desired administrator credentials without adopting lando_admin.",
-            remediation:
-              "Check ownership and permissions on db-admin/key.v1 in your Lando data directory, or restore the original seed from backup. Do not replace an existing seed.",
-          }),
+        : publishCommandWarnings([
+            {
+              code: "LANDO_DATABASE_ADMIN_SEED_UNAVAILABLE",
+              message:
+                "Could not read or initialize the private database administrator seed. Lando will try the previous or desired administrator credentials without adopting lando_admin.",
+              remediation:
+                "Check ownership and permissions on db-admin/key.v1 in your Lando data directory, or restore the original seed from backup. Do not replace an existing seed.",
+            },
+          ]),
     ),
   );
 
@@ -225,20 +228,22 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
               });
         if (result?.kind === "failed") {
           const { reason, mutation, completed } = result.failure;
-          yield* warning({
-            code: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED",
-            message: `Could not verify or apply database credentials for ${service.name}. ${credentialFailureDetail(result.failure)}`,
-            remediation: credentialRecovery(result.failure),
-            context: {
-              service: service.name,
-              family: connection.family,
-              reason,
-              ...(mutation === undefined ? {} : { mutation }),
-              ...(completed === undefined || completed.length === 0
-                ? {}
-                : { completed: completed.join(",") }),
+          yield* publishCommandWarnings([
+            {
+              code: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED",
+              message: `Could not verify or apply database credentials for ${service.name}. ${credentialFailureDetail(result.failure)}`,
+              remediation: credentialRecovery(result.failure),
+              context: {
+                service: service.name,
+                family: connection.family,
+                reason,
+                ...(mutation === undefined ? {} : { mutation }),
+                ...(completed === undefined || completed.length === 0
+                  ? {}
+                  : { completed: completed.join(",") }),
+              },
             },
-          });
+          ]);
         }
         return result?.kind === "verified" ? result.change : undefined;
       }),

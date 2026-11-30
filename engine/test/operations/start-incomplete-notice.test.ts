@@ -18,13 +18,12 @@ import {
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Cause, DateTime, Deferred, Effect, Exit, Fiber } from "effect";
 import { TestClock } from "effect/testing";
-
-import { CommandWarnings, makeCommandWarnings } from "../../src/landofile/command-warnings.ts";
 import {
   type IncompleteStartCommand,
   markStartMutation,
   withIncompleteStartNotice,
 } from "../../src/operations/start-incomplete-notice.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 
 const providerId = ProviderId.make("lando");
 const metadata = {
@@ -110,11 +109,11 @@ const run = <A, E>(
   effect: Effect.Effect<A, E>,
   options: {
     readonly observations?: Readonly<Record<string, Observed>>;
-    readonly machineOutput?: boolean;
+    readonly failureNotices?: boolean;
     readonly command?: IncompleteStartCommand;
   } = {},
 ) => {
-  const warnings = makeCommandWarnings(options.machineOutput ?? false);
+  const warnings = makeCommandWarnings({ failureNotices: options.failureNotices ?? true });
   const inspected: string[] = [];
   return Effect.runPromise(
     Effect.gen(function* () {
@@ -236,9 +235,9 @@ describe("incomplete start notice", () => {
   });
 
   test("machine output gets no notice and observes nothing", async () => {
-    // Given / When: a failed start under JSON or YAML output.
+    // Given / When: a failed start whose host prints no failure notices.
     const { notices, inspected } = await run(mutated.pipe(Effect.andThen(failing)), {
-      machineOutput: true,
+      failureNotices: false,
     });
     // Then: the envelope stays unchanged.
     expect(notices).toEqual([]);
@@ -310,7 +309,7 @@ describe("incomplete start notice", () => {
     "bounds %s provider selection and inspection by one total second",
     async (mode) => {
       // Given: selection consumes part or all of the inventory budget; db never answers.
-      const warnings = makeCommandWarnings(false);
+      const warnings = makeCommandWarnings({ failureNotices: true });
       const inspected: string[] = [];
       const registry = makeRegistry(
         {

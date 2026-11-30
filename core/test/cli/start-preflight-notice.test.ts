@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { CommandWarnings, makeCommandWarnings } from "@lando/engine/landofile/command-warnings";
 import { ConfirmationPrompt } from "@lando/engine/operations/confirmation-prompt";
+import { CommandWarnings, makeCommandWarnings } from "@lando/engine/services/command-warnings";
 import { LandofileParseError } from "@lando/sdk/errors";
 import { LandofileService } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
@@ -21,7 +21,7 @@ describe("start-like command preflight notices", () => {
         column: undefined,
         remediation: "Correct the YAML syntax in /app/.lando.yml.",
       });
-      const warnings = makeCommandWarnings(format !== "text");
+      const warnings = makeCommandWarnings({ failureNotices: format === "text" });
       const runtime = Layer.mergeAll(
         makeLandoRuntime({ bootstrap: "app", telemetry: false }),
         Layer.succeed(LandofileService, LandofileService.of({ discover: Effect.fail(failure) })),
@@ -45,7 +45,7 @@ describe("start-like command preflight notices", () => {
 
   test("declining rebuild does not begin an attempt or record a notice", async () => {
     // Given: confirmation is declined and app discovery must not run.
-    const warnings = makeCommandWarnings(false);
+    const warnings = makeCommandWarnings({ failureNotices: true });
     const runtime = Layer.mergeAll(
       makeLandoRuntime({ bootstrap: "app", telemetry: false }),
       Layer.succeed(ConfirmationPrompt, { confirm: () => Effect.succeed("declined") }),

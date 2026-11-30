@@ -584,8 +584,11 @@
       "prepareCertificatePair"
     ],
     "./command-result": [
+      "COMMAND_WARNING_OMITTED_CODE",
       "ConvertedDefectAnnotation",
       "FailureRoleAnnotation",
+      "MAX_COMMAND_WARNINGS",
+      "MAX_COMMAND_WARNING_BYTES",
       "annotateFailureContext",
       "annotateFailureRole",
       "boundedDiagnosticSummary",
@@ -594,6 +597,7 @@
       "commandCompletionFromExitCode",
       "commandFailureCause",
       "commandResultEnvelopePolicy",
+      "commandWarningOmission",
       "encodeCommandResult",
       "encodeStreamEventFrame",
       "encodeStreamResultFrame",
@@ -601,6 +605,7 @@
       "encodeStreamStdoutFrame",
       "failureDefectCause",
       "failureOutcomeFromCause",
+      "fitCommandWarnings",
       "identityRedactor",
       "internalErrorRemediation",
       "listSelectableResultKeys",

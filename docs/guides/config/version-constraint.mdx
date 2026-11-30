@@ -37,11 +37,12 @@ directly:
 ## Skipping the check
 
 `LANDO_SKIP_VERSION_CONSTRAINT=1` downgrades an unsatisfied valid range to a
-warning for the current invocation only. The skip does not rewrite the
-Landofile, mutate the app-plan cache, or mark the constraint satisfied. It
-applies to the current process only. `lando doctor --app` reports when the
-skip env is active and includes the same source-layer context in its
-`app-version-constraints` checks.
+warning for the current invocation only. You get one
+`LANDO_VERSION_CONSTRAINT_SKIPPED` warning for each unsatisfied declaration,
+naming its range, where it was declared, and the version you're running. The
+skip does not rewrite the Landofile, mutate the app-plan cache, or mark the
+constraint satisfied. `lando doctor --app` reports when the skip is active and
+includes the same source-layer context in its `app-version-constraints` checks.
 
 ## Repairing a mismatch
 

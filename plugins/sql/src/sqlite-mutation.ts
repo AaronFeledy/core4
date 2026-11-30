@@ -244,6 +244,10 @@ export const mutateSqlite = Effect.fn("Sql.mutateSqlite")(function* (
         .publish(
           MessageWarnEvent.make({
             body: `SQLite ${operation} completed. Recovery snapshot ${id} remains available, but older recovery snapshots could not be pruned.`,
+            code: "LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED",
+            remediation:
+              "Lando retries after the next import, reset, or restore. Run `lando db:snapshots` to see them.",
+            context: { service: service.name, operation, recoverySnapshot: id },
             timestamp: DateTime.nowUnsafe(),
           }),
         )

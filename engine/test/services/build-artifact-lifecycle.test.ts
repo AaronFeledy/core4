@@ -4,9 +4,9 @@ import { AbsolutePath, AppId } from "@lando/sdk/schema";
 import { BuildOrchestrator, StateStore } from "@lando/sdk/services";
 import { makeTestRuntimeProvider } from "@lando/sdk/test";
 import { Deferred, Effect, Exit, Fiber } from "effect";
-import { CommandWarnings, makeCommandWarnings } from "../../src/landofile/command-warnings.ts";
 import { openArtifactBuildResults } from "../../src/services/build-artifact-results.ts";
 import { BuildOwner } from "../../src/services/build-owner.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { makeLayer, planWith, withTempRoots } from "./build-app-runner-test-support.ts";
 
@@ -204,7 +204,7 @@ test("another app reuses the same image while keeping separate owner results", a
 
 test("build-end in-use outcomes stay silent", async () => {
   await withTempRoots(async () => {
-    const warnings = makeCommandWarnings(true);
+    const warnings = makeCommandWarnings();
     const base = makeTestRuntimeProvider();
     let removals = 0;
     const provider = {

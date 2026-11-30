@@ -4,10 +4,6 @@ import {
   writeAppCommandCacheStrict,
 } from "@lando/engine/cache/command-index-writer";
 import { fingerprintsFromInspection } from "@lando/engine/cache/command-script-freshness";
-import {
-  commandWarningsUseMachineOutput,
-  recordCommandWarning,
-} from "@lando/engine/landofile/command-warnings";
 import { makeSubscriberRegistrationClosure } from "@lando/engine/lifecycle/subscriber-index";
 import { publishHostShellWarnings } from "@lando/engine/operations/host-shell-warnings";
 import { plannedServiceArtifact } from "@lando/engine/operations/planned-service-artifact";
@@ -16,6 +12,7 @@ import {
   toolingSourceResolverForPlan,
 } from "@lando/engine/planner/effective-tooling";
 import { projectFileSnapshotFor } from "@lando/engine/planner/project-file-snapshot";
+import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import { registerPlanRedaction } from "@lando/engine/services/plan-redaction";
 import { type BunShellScriptDiscoveryError, inspectBunShellScripts } from "@lando/landofile/bun-sh-discovery";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
@@ -32,19 +29,17 @@ import type {
   SubscriberLevelMismatchError,
   ToolingCompileError,
 } from "@lando/sdk/errors";
-import { MessageWarnEvent } from "@lando/sdk/events";
 import { ValidationIssue } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import {
   AppPlanner,
-  EventService,
   LandofileService,
   PluginRegistry,
   type ProviderError,
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
 /** Rebuilds the app plan and command index caches without contacting the provider. */
-import { DateTime, Effect, Option, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { loadUserLandofile } from "../app-resolution";
 import { commandAliasRegistrationError } from "../command-alias-policy";
@@ -174,8 +169,6 @@ export const refreshAppCache = Effect.fn("AppCacheRefresh.refresh")(function* (
       redact: redactor.redactString,
     }),
   );
-  const machineOutput = yield* commandWarningsUseMachineOutput;
-  const events = Option.getOrUndefined(yield* Effect.serviceOption(EventService));
   const warned = new Set<string>();
   const unavailableTasks = entries
     .flatMap((entry) => {
@@ -205,14 +198,7 @@ export const refreshAppCache = Effect.fn("AppCacheRefresh.refresh")(function* (
         task: finding.task,
       },
     };
-    yield* recordCommandWarning(warning);
-    if (!machineOutput && events !== undefined)
-      yield* events.publish(
-        MessageWarnEvent.make({
-          body: `${warning.message} ${warning.remediation}`,
-          timestamp: yield* DateTime.now,
-        }),
-      );
+    yield* publishCommandWarnings([warning]);
   }
   for (const problem of inspection.problems) {
     if (warned.has(problem.id ?? problem.file)) continue;
@@ -224,14 +210,7 @@ export const refreshAppCache = Effect.fn("AppCacheRefresh.refresh")(function* (
       ...(diagnostic.remediation === undefined ? {} : { remediation: diagnostic.remediation }),
       context: { path: problem.file },
     };
-    yield* recordCommandWarning(warning);
-    if (!machineOutput && events !== undefined)
-      yield* events.publish(
-        MessageWarnEvent.make({
-          body: `${warning.message} ${warning.remediation}`,
-          timestamp: yield* DateTime.now,
-        }),
-      );
+    yield* publishCommandWarnings([warning]);
   }
   const manifests = yield* pluginRegistry.list;
   const aliasError = commandAliasRegistrationError(
