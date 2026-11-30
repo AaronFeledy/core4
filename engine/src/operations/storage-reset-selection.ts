@@ -42,8 +42,9 @@ export type {
 
 const PROTECTION_ORDER: ReadonlyArray<ProtectedReason> = ["cache", "global", "subpath", "home", "shared"];
 
+/** Every store a named service mounts is either reset or kept for a protection reason. */
 export const classifyServiceStorageReset = (plan: AppPlan, named: ReadonlySet<ServiceName>) => {
-  const kept: KeptStore[] = [];
+  const kept: Extract<KeptStore, { readonly disposition: "protected" }>[] = [];
   const reset: SelectedStore[] = [];
   for (const store of plan.stores) {
     const mounts = mountedVolumes(plan, store.name);

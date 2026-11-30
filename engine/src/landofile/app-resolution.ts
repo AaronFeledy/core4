@@ -165,8 +165,9 @@ export const resolveDesiredAppTargetReadOnly = withReadOnlyLandofile(desiredTarg
  * Loads the Landofile at exactly `root` and plans it. A Landofile in a parent folder
  * belongs to another app, so a loader that walks upward is refused.
  */
-export const resolveDesiredAppTargetAtRoot = Effect.fn("AppPlanner.resolveDesiredTargetAtRoot")(function* (
+const desiredTargetAtRoot = Effect.fn("AppPlanner.resolveDesiredTargetAtRoot")(function* (
   root: AbsolutePath,
+  readOnly: boolean,
 ) {
   const landofile = yield* loadUserLandofileAt(yield* LandofileService, root);
   if (landofile.context.appRoot !== root)
@@ -180,7 +181,11 @@ export const resolveDesiredAppTargetAtRoot = Effect.fn("AppPlanner.resolveDesire
     );
   const planner = yield* AppPlanner;
   const registry = yield* RuntimeProviderRegistry;
-  const plan = yield* planner.plan(landofile, yield* registry.capabilities);
+  const plan = yield* planner.plan(
+    landofile,
+    yield* registry.capabilities,
+    readOnly ? { readOnly } : undefined,
+  );
   if (plan.root !== root)
     return yield* Effect.fail(
       new AppResolveError({
@@ -192,3 +197,8 @@ export const resolveDesiredAppTargetAtRoot = Effect.fn("AppPlanner.resolveDesire
     );
   return { plan, root: plan.root, app: userAppRef(plan), landofile } satisfies ResolvedAppTarget;
 });
+
+export const resolveDesiredAppTargetAtRoot = (root: AbsolutePath) => desiredTargetAtRoot(root, false);
+/** Like `resolveDesiredAppTargetAtRoot`, but refuses an unfinished transaction instead of repairing it. */
+export const resolveDesiredAppTargetAtRootReadOnly = (root: AbsolutePath) =>
+  withReadOnlyLandofile(desiredTargetAtRoot(root, true));

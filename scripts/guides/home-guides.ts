@@ -48,6 +48,16 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "storage-prune",
+    guide: "docs/guides/cli/storage.mdx",
+    sources: [
+      "engine/src/operations/storage-prune.ts",
+      "engine/src/operations/storage-prune-target.ts",
+      "core/src/cli/commands/storage-prune.ts",
+      "core/src/cli/command-specs/app/storage/prune.ts",
+    ],
+  },
+  {
     feature: "storage-reset",
     guide: "docs/guides/cli/storage.mdx",
     sources: [

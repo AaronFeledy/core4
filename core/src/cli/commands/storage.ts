@@ -98,6 +98,23 @@ export const renderStorageResetResult = (result: StorageResetAppResult, ctx?: Re
   ].join("\n");
 };
 
+type HeldBy = Extract<
+  Extract<StorageListResult["unused"], { readonly observed: true }>["volumes"][number]["usage"],
+  { readonly kind: "held" }
+>["heldBy"];
+
+/** How to free a volume held by containers, then prune it (`rerun` when prune already ran). */
+export const heldAdvice = (heldBy: HeldBy, prune: "run" | "rerun"): string => {
+  switch (heldBy) {
+    case "app":
+      return `run \`lando start\` to remove containers of services the Landofile no longer defines, then ${prune} \`lando storage:prune\``;
+    case "other":
+      return `remove containers Lando doesn't manage for this app with your container runtime, then ${prune} \`lando storage:prune\``;
+    default:
+      return heldBy satisfies never;
+  }
+};
+
 type ListedMount = StorageListResult["stores"][number]["mounts"][number];
 
 const resetCell = (serviceReset: ListedMount["serviceReset"], pathReset: boolean): string => {
@@ -145,7 +162,9 @@ export const renderStorageListResult = ({ stores, unused }: StorageListResult): 
       : unused.volumes.map(({ store, usage }) => {
           switch (usage.kind) {
             case "held":
-              return `${store} (mounted by ${usage.holders.join(", ")})`;
+              return `${store} (mounted by ${usage.holders.join(", ")}; ${heldAdvice(usage.heldBy, "run")})`;
+            case "helpers":
+              return `${store} (held only by Lando data helpers ${usage.holders.join(", ")})`;
             case "unheld":
               return `${store} (no holders observed)`;
             case "unproven":

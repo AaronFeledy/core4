@@ -205,7 +205,8 @@ test("removed stores report existing holders, then no holders when the container
   const observed = await Effect.runPromise(runList(f));
   expect(observed.unused).toMatchObject({
     observed: true,
-    volumes: [{ store: queueStore, usage: { kind: "held", holders: [expect.any(String)] } }],
+    // The leftover container belongs to this app, so `lando start` can remove it.
+    volumes: [{ store: queueStore, usage: { kind: "held", holders: [expect.any(String)], heldBy: "app" } }],
   });
   await Effect.runPromise(
     Effect.scoped(
@@ -218,6 +219,66 @@ test("removed stores report existing holders, then no holders when the container
     volumes: [{ store: queueStore, usage: { kind: "unheld" } }],
   });
 });
+
+test("an unused volume held by a container outside this app is attributed to another owner", async () => {
+  const wanted = { ...desired, stores: desired.stores.filter(({ name }) => name !== queueStore) };
+  const provider = resetProvider();
+  const f = fixture({
+    wanted,
+    prior: desired,
+    provider,
+    harness: {
+      listVolumes: provider.listVolumes,
+      providerOverrides: {
+        volumeHolders: (ref) =>
+          Effect.succeed(ref.store === queueStore ? [{ id: "foreign-id", name: "someone-else" }] : []),
+      },
+    },
+  });
+  await f.seed();
+  expect((await Effect.runPromise(runList(f))).unused).toMatchObject({
+    observed: true,
+    volumes: [{ store: queueStore, usage: { kind: "held", holders: ["someone-else"], heldBy: "other" } }],
+  });
+});
+
+test.each([
+  { holder: "a foreign container", heldBy: "other" },
+  { holder: "this app's leftover container", heldBy: "app" },
+] as const)(
+  "a volume $holder holds alongside a Lando data helper is held by $heldBy",
+  async ({ holder, heldBy }) => {
+    const wanted = { ...desired, stores: desired.stores.filter(({ name }) => name !== queueStore) };
+    const provider = resetProvider();
+    const helper = { id: "helper", name: "lando-helper", helper: true as const };
+    const f = fixture({
+      wanted,
+      prior: desired,
+      provider,
+      harness: {
+        listVolumes: provider.listVolumes,
+        providerOverrides: {
+          volumeHolders: (ref) =>
+            ref.store !== queueStore
+              ? Effect.succeed([])
+              : holder === "a foreign container"
+                ? Effect.succeed([helper, { id: "foreign-id", name: "lando-queue-1" }])
+                : provider.volumeHolders(ref).pipe(Effect.map((service) => [helper, ...service])),
+        },
+      },
+    });
+    await f.seed();
+    expect((await Effect.runPromise(runList(f))).unused).toMatchObject({
+      observed: true,
+      volumes: [
+        {
+          store: queueStore,
+          usage: { kind: "held", holders: ["lando-helper", expect.any(String)], heldBy },
+        },
+      ],
+    });
+  },
+);
 
 test("owned inventory without a physical identity never authorizes a holder lookup", async () => {
   const provider = resetProvider();
@@ -257,7 +318,10 @@ test("an unavailable inventory is distinguishable from a verified empty inventor
   const unavailable = await Effect.runPromise(
     runList(
       fixture({
-        harness: { listVolumes: () => Effect.fail(error) },
+        harness: {
+          listVolumes: (_filter, options) =>
+            options?.requireComplete === true ? Effect.fail(error) : Effect.succeed([]),
+        },
       }),
     ),
   );

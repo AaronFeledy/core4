@@ -123,6 +123,7 @@ import type {
 } from "@lando/sdk/services";
 import {
   Cause,
+  DateTime,
   Deferred,
   Duration,
   Effect,
@@ -395,10 +396,21 @@ interface EngineVolume {
   readonly CreatedAt?: string;
 }
 
-const NativeVolumeList = Schema.Array(NativeVolumeSchema);
-const EngineVolumeList = Schema.fromJsonString(
-  Schema.Union([NativeVolumeList, Schema.Struct({ Volumes: Schema.NullOr(NativeVolumeList) })]),
+const NativeVolumeList = Schema.Array(
+  Schema.Struct({ ...NativeVolumeSchema.fields, CreatedAt: Schema.optionalKey(Schema.Unknown) }),
 );
+const EngineVolumeList = Schema.fromJsonString(
+  Schema.Union([
+    NativeVolumeList,
+    Schema.Struct({
+      Volumes: Schema.NullOr(NativeVolumeList),
+      Warnings: Schema.optionalKey(Schema.Unknown),
+    }),
+  ]),
+);
+/** Docker reports a driver that failed to list its volumes as a warning beside a partial list. */
+const reportsIncompleteVolumeList = (warnings: unknown): boolean =>
+  warnings !== undefined && warnings !== null && !(Array.isArray(warnings) && warnings.length === 0);
 
 const landoVolumeLabels = {
   app: APP_LABEL,
@@ -1929,7 +1941,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
         ),
       );
     }) satisfies RuntimeProviderShape["restoreVolume"],
-    listVolumes: ((filter) =>
+    listVolumes: ((filter, callOptions?) =>
       request(options, "listVolumes", { method: "GET", path: "/volumes" }).pipe(
         Effect.tap((response) => ensure2xx(options, "listVolumes", response, filter.store)),
         Effect.flatMap((response) =>
@@ -1947,22 +1959,41 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
           ),
         ),
         Effect.flatMap((parsed) => {
+          if (
+            callOptions?.requireComplete &&
+            "Volumes" in parsed &&
+            reportsIncompleteVolumeList(parsed.Warnings)
+          )
+            return Effect.fail(
+              volumeError(
+                options,
+                "listVolumes",
+                "The container engine reported an incomplete storage volume list.",
+                { warnings: parsed.Warnings },
+                undefined,
+                filter.store,
+              ),
+            );
           const volumes = "Volumes" in parsed ? (parsed.Volumes ?? []) : parsed;
           return Effect.forEach(volumes, (volume) => {
-            const { Labels, ...fields } = volume;
+            const { Labels, CreatedAt, ...fields } = volume;
             const entry = Labels === null || Labels === undefined ? fields : { ...fields, Labels };
             const info =
               volumeInfoFromEngineVolume(entry, filter) ?? legacyVolumeInfoFromEngineVolume(entry, filter);
             if (info === undefined) return Effect.succeed(info);
+            const createdAt =
+              typeof CreatedAt === "string" ? Option.getOrUndefined(DateTime.make(CreatedAt)) : undefined;
             const exact = filter.app !== undefined && filter.store !== undefined;
             return resolveNativeVolumeIdentity(
               observation,
               volume,
               exact ? { _tag: "named" } : undefined,
             ).pipe(
-              Effect.map((resolution) =>
-                resolution.identity === undefined ? info : { ...info, identity: resolution.identity },
-              ),
+              Effect.map((resolution) => ({
+                ...info,
+                ...(createdAt === undefined ? {} : { createdAt }),
+                ...(resolution.identity === undefined ? {} : { identity: resolution.identity }),
+              })),
             );
           }).pipe(
             Effect.map((resolved) =>

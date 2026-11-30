@@ -378,12 +378,16 @@ call returns `isError: true` with a `CommandConfirmationError` whose `reason` is
 reason is `non-interactive`. Elicitation never lifts a deny: a tool outside the effective
 allowlist is still unknown to the session.
 
-`app:storage:reset` is destructive and isn't exposed by default. Add it to
-`mcp.allow` to expose it. An entry in `mcp.deny` still wins. The same confirmation
-rules apply: the elicitation message lists the volumes by service and path, the
-containers Lando may remove, the services it will start, and how to export
-database data first. It warns that Lando takes no snapshot and that removing
-containers can discard their anonymous volumes.
+`app:storage:list` is read-only and exposed by default. `app:storage:reset` and
+`app:storage:prune` are destructive and aren't exposed by default. Add them to
+`mcp.allow` to expose them. An entry in `mcp.deny` still wins. Both use the same
+confirmation rules. For a reset, the elicitation message lists the volumes by
+service and path, the containers Lando may remove, the services it will start,
+and how to export database data first. It warns that Lando takes no snapshot and
+that removing containers can discard their anonymous volumes. For a prune, it
+lists the unused volumes Lando would delete with their creation dates, and the
+unused volumes it keeps with the containers that hold them. It also warns that
+Lando takes no snapshot.
 
 Send this request only if you intend to recreate the app's containers:
 

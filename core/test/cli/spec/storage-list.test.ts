@@ -59,3 +59,21 @@ test("columns stay aligned in terminal cells when a path has wide characters", (
   const [header, web, worker] = rows.map(contentsColumn);
   expect([web, worker]).toEqual([header, header]);
 });
+
+test("an unused volume held by containers says how to free it, by who holds them", () => {
+  const result = Schema.decodeUnknownSync(StorageListResult)({
+    app: "example",
+    stores: [],
+    unused: {
+      observed: true,
+      volumes: [
+        { store: "old", usage: { kind: "held", holders: ["example--old"], heldBy: "app" } },
+        { store: "other", usage: { kind: "held", holders: ["mine"], heldBy: "other" } },
+      ],
+    },
+  });
+  expect(storageListSpec.render(result).split("\n").slice(-2)).toEqual([
+    "  old (mounted by example--old; run `lando start` to remove containers of services the Landofile no longer defines, then run `lando storage:prune`)",
+    "  other (mounted by mine; remove containers Lando doesn't manage for this app with your container runtime, then run `lando storage:prune`)",
+  ]);
+});

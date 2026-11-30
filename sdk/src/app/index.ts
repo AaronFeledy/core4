@@ -12,6 +12,7 @@ import type { Schema } from "effect";
 import type { Effect, Scope, Stream } from "effect";
 
 import type {
+  AppDataIdentityError,
   AppIdReservedError,
   AppLockTimeoutError,
   AppPlacementError,
@@ -118,6 +119,8 @@ import type {
   StartAppResult,
   StopAppResult,
   StorageListResult,
+  StoragePruneCandidate,
+  StoragePruneResult,
   StorageResetAppResult,
   StorageResetRequest,
   SyncResult,
@@ -149,6 +152,8 @@ export type {
   StartedService,
   StopAppResult,
   StorageListResult,
+  StoragePruneCandidate,
+  StoragePruneResult,
   StorageResetAppResult,
   StorageResetApproval,
   StorageResetRequest,
@@ -386,9 +391,29 @@ export type StorageListError =
   | AppResolveError
   | StateStoreError;
 
+export interface PruneStorageOptions {
+  /** Exact approved candidates. When omitted, freeze the current candidates without prompting. */
+  readonly approved?: readonly StoragePruneCandidate[];
+  readonly signal?: AbortSignal;
+}
+
+export type StoragePruneError =
+  | AppPlanResolutionError
+  | AppDataIdentityError
+  | AppLockTimeoutError
+  | AppPlacementError
+  | AppResolveError
+  | AppliedStateVersionError
+  | FileSyncStartError
+  | FileSyncStopError
+  | ProviderError
+  | StateStoreError;
+
 export interface AppStorageApi {
   /** Read the desired stores and observe unused volumes without preparing the runtime. */
   readonly list: () => Effect.Effect<StorageListResult, StorageListError>;
+  /** Delete unused volumes that nothing, or only stale Lando data helpers, holds, without taking a snapshot. */
+  readonly prune: (options?: PruneStorageOptions) => Effect.Effect<StoragePruneResult, StoragePruneError>;
   /** Reset the selected stores without a snapshot, then start the affected services. */
   readonly reset: (
     options: ResetStorageOptions,

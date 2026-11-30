@@ -600,6 +600,18 @@ List planned storage and unused volumes without starting the runtime.
 
 Aliases: `lando storage:list`
 
+## `lando app:storage:prune`
+
+Delete this app's volumes that no service in the Landofile mounts.
+
+Aliases: `lando storage:prune`
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--yes, -y` | Skip confirmation. Lando takes no snapshot; export wanted data first. |
+
 ## `lando app:storage:reset`
 
 Replace selected services' data volumes and start on fresh storage.

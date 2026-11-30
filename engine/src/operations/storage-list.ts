@@ -17,6 +17,7 @@ import { sameVolumeLocation } from "../lifecycle/volume-location.ts";
 import { requireOwningEngine, resolveAppPlacement } from "../providers/app-placement.ts";
 import { observeRuntime } from "../providers/runtime-observation.ts";
 import { reconcileAppDataIdentity } from "./data-identity-reconcile.ts";
+import { ownedContainers } from "./stop-selection.ts";
 import { mountedVolumes, selectedStore } from "./storage-reset-planned.ts";
 import { classifyServiceStorageReset, selectStorageReset } from "./storage-reset-selection.ts";
 
@@ -32,7 +33,7 @@ const metadataLookup = { metadataOnly: true } as const;
 export const resolveStorageOwner = Effect.fn("AppStorage.resolveOwner")(function* (input: {
   readonly app: AppRef;
   readonly plan: AppPlan;
-  readonly command: "storage:list";
+  readonly command: "storage:list" | "storage:prune";
 }) {
   const { app, plan, command } = input;
   const placement = yield* resolveAppPlacement(app, plan.provider);
@@ -54,11 +55,30 @@ export const resolveStorageOwner = Effect.fn("AppStorage.resolveOwner")(function
   return { provider, applied: owner !== undefined, plan: { ...plan, provider: providerId } };
 });
 
+type Holder = Effect.Success<ReturnType<RuntimeProviderShape["volumeHolders"]>>[number];
+
+/**
+ * `app` when every holder other than a Lando data helper is a container of this app on this
+ * provider: `lando start` removes the containers of services the Landofile no longer defines and
+ * recreates drifted ones. Helpers carry no app labels and have their own wait advice.
+ */
+export const heldByOf = Effect.fnUntraced(function* (
+  plan: AppPlan,
+  provider: Pick<RuntimeProviderShape, "list">,
+  holders: readonly Holder[],
+) {
+  const observed = yield* provider.list({ app: plan.id, includeUnplanned: true });
+  const appContainers = new Set(ownedContainers(plan, observed).map(({ containerId }) => containerId));
+  return holders.every(({ id, helper }) => helper === true || appContainers.has(id))
+    ? ("app" as const)
+    : ("other" as const);
+});
+
 export const unusedAppVolumes = Effect.fn("AppStorage.unusedVolumes")(function* (
   plan: AppPlan,
-  provider: Pick<RuntimeProviderShape, "listVolumes" | "locateVolume" | "volumeHolders">,
+  provider: Pick<RuntimeProviderShape, "list" | "listVolumes" | "locateVolume" | "volumeHolders">,
 ) {
-  const volumes = yield* provider.listVolumes({ app: planDataId(plan) });
+  const volumes = yield* provider.listVolumes({ app: planDataId(plan) }, { requireComplete: true });
   const registry = yield* RuntimeProviderRegistry;
   const readOwnership = registry.resourceOwnership;
   const receipts =
@@ -93,44 +113,21 @@ export const unusedAppVolumes = Effect.fn("AppStorage.unusedVolumes")(function* 
           !matches(binding.nativeName, binding.labels)
         )
           return unproven;
-        const [first, ...rest] = yield* provider.volumeHolders(ref);
+        const holders = yield* provider.volumeHolders(ref);
+        const [first, ...rest] = holders.map(({ name }) => name);
         const usage: Unused["usage"] =
           first === undefined
             ? { kind: "unheld" }
-            : { kind: "held", holders: [first.name, ...rest.map(({ name }) => name)] };
-        return { volume, listed: { ...listed, usage } };
+            : holders.every(({ helper }) => helper === true)
+              ? { kind: "helpers", holders: [first, ...rest] }
+              : { kind: "held", holders: [first, ...rest], heldBy: yield* heldByOf(plan, provider, holders) };
+        return { volume, binding, listed: { ...listed, usage } };
       }),
   );
 });
 
-/** A reset naming only a service that mounts `store` either replaces it or keeps it for a reason. */
-const serviceResetOf = (
-  selection: ReturnType<typeof classifyServiceStorageReset> | undefined,
-  store: string,
-): Store["mounts"][number]["serviceReset"] => {
-  const kept = selection?.kept.find((entry) => entry.store.name === store);
-  switch (kept?.disposition) {
-    case "protected":
-      return kept.reason;
-    case undefined:
-      if (selection?.reset.some((entry) => entry.store.name === store) === true) return "replaced";
-      break;
-    case "not-targeted":
-      break;
-    default:
-      return kept satisfies never;
-  }
-  throw new TypeError(`A reset naming one service that mounts ${store} neither replaced nor kept it.`);
-};
-
-const plannedStores = (plan: AppPlan): readonly Omit<Store, "presence">[] => {
-  const selection = new Map(
-    Object.values(plan.services).map(({ name }) => [
-      name,
-      classifyServiceStorageReset(plan, new Set([name])),
-    ]),
-  );
-  return plan.stores.map((store) => {
+const plannedStores = (plan: AppPlan): readonly Omit<Store, "presence">[] =>
+  plan.stores.map((store) => {
     const mounts = mountedVolumes(plan, store.name);
     const [first] = mounts;
     const entry = first === undefined ? undefined : selectedStore({ plan, store, roleFrom: first, mounts });
@@ -147,14 +144,17 @@ const plannedStores = (plan: AppPlan): readonly Omit<Store, "presence">[] => {
         return {
           service,
           target,
-          serviceReset: serviceResetOf(selection.get(service), store.name),
+          // A reset naming only this service replaces the store unless a protection keeps it.
+          serviceReset:
+            classifyServiceStorageReset(plan, new Set([service])).kept.find(
+              (entry) => entry.store.name === store.name,
+            )?.reason ?? "replaced",
           pathReset:
             Result.isSuccess(path) && path.success.reset.some((entry) => entry.store.name === store.name),
         };
       }),
     };
   });
-};
 
 export const listAppStorage = Effect.fn("AppStorage.list")(function* (target?: ResolvedAppTarget) {
   const desired = yield* reconcileAppDataIdentity(target ?? (yield* resolveDesiredAppTargetReadOnly), {

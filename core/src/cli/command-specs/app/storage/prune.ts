@@ -1,0 +1,45 @@
+import { previewStoragePrune, pruneAppStorage } from "@lando/engine/operations/storage-prune";
+import { RedactionService } from "@lando/redaction/service";
+import { StoragePruneResult } from "@lando/sdk/schema";
+import { DateTime, Effect } from "effect";
+import { CliInvocation } from "../../../../runtime/invocation-context";
+import { renderStoragePruneResult, storagePruneConfirmation } from "../../../commands/storage-prune";
+import { canRequestConfirmation, requireConfirmation } from "../../../require-confirmation";
+import { type LandoCommandSpec, extractSpecAbortSignal } from "../../../spec/command-base";
+import { yesFlag } from "../../../spec/confirmation-flag";
+import { booleanFlag, specFlagsOf } from "../../../spec/input-coercion";
+
+const runStoragePruneCommand = Effect.fn("StoragePruneCommand.run")(function* (input: unknown) {
+  const signal = extractSpecAbortSignal(input);
+  const options = signal === undefined ? {} : { signal };
+  if (booleanFlag(specFlagsOf(input), "yes")) return yield* pruneAppStorage(options);
+  // Only a preview that can end in a prompt may prepare the runtime, and it releases the app
+  // lock before the prompt.
+  const interactive = yield* canRequestConfirmation;
+  const preview = yield* previewStoragePrune(undefined, interactive ? { prepare: true } : undefined);
+  if (preview.volumes.length === 0) return { app: preview.app, removed: [], skipped: [] };
+  const approved = preview.volumes.flatMap(({ candidate }) => (candidate === undefined ? [] : [candidate]));
+  if (approved.length > 0) {
+    const redaction = yield* RedactionService;
+    const redactor = yield* redaction.forProfile("secrets", { sourceEnv: (yield* CliInvocation).env });
+    yield* requireConfirmation({
+      yes: false,
+      message: storagePruneConfirmation(preview, redactor, DateTime.zoneMakeLocal()),
+    });
+  }
+  return yield* pruneAppStorage({ ...options, approved }, preview.target);
+});
+
+export const storagePruneSpec = {
+  id: "app:storage:prune",
+  namespace: "app",
+  topLevelAlias: true,
+  bootstrap: "app",
+  summary: "Delete this app's volumes that no service in the Landofile mounts.",
+  flags: {
+    yes: yesFlag("Skip confirmation. Lando takes no snapshot; export wanted data first."),
+  },
+  resultSchema: StoragePruneResult,
+  run: runStoragePruneCommand,
+  render: renderStoragePruneResult,
+} satisfies LandoCommandSpec<StoragePruneResult>;
