@@ -101,9 +101,18 @@ const runtime = (input: {
     ),
   );
 
-const notices = (published: ReadonlyArray<LandoEvent>) =>
-  published.flatMap((event) =>
-    event._tag === "message.info" || event._tag === "message.warn" ? [[event._tag, event.body] as const] : [],
+type Notice =
+  | readonly ["message.info", string]
+  | readonly ["message.warn", string, string | undefined, Readonly<Record<string, string>> | undefined];
+
+const notices = (published: ReadonlyArray<LandoEvent>): ReadonlyArray<Notice> =>
+  published.flatMap(
+    (event): ReadonlyArray<Notice> =>
+      event._tag === "message.info"
+        ? [[event._tag, event.body]]
+        : event._tag === "message.warn"
+          ? [[event._tag, event.body, event.code, event.context]]
+          : [],
   );
 
 describe("resolveLandofileEventPlan", () => {
@@ -209,7 +218,17 @@ describe("resolveLandofileEventPlan", () => {
       [
         "message.warn",
         `Skipping Landofile events for hooked: the Landofile in ${root} could not be loaded. bad indentation.`,
+        "LANDO_EVENTS_SKIPPED",
+        { app: "hooked", reason: `the Landofile in ${root} could not be loaded. bad indentation` },
       ],
+    ]);
+    // The warning carries recovery guidance, not just the reason.
+    expect(published.filter((event) => event._tag === "message.warn")).toMatchObject([
+      {
+        code: "LANDO_EVENTS_SKIPPED",
+        remediation:
+          "Check the reported reason and the Landofile at the recorded app root before retrying the lifecycle command.",
+      },
     ]);
     expect(resolved.outcome).toEqual({
       status: "skipped",
@@ -270,10 +289,20 @@ describe("resolveLandofileEventPlan", () => {
       [
         "message.warn",
         `Skipping Landofile events for hooked: the Landofile in ${root} could not be loaded. expression \${env.DB_PASSWORD} resolved to [redacted].`,
+        "LANDO_EVENTS_SKIPPED",
+        {
+          app: "hooked",
+          reason: `the Landofile in ${root} could not be loaded. expression \${env.DB_PASSWORD} resolved to [redacted]`,
+        },
       ],
     ]);
     expect(notices(bare)).toEqual([
-      ["message.warn", `Skipping Landofile events for hooked: the Landofile in ${root} could not be loaded.`],
+      [
+        "message.warn",
+        `Skipping Landofile events for hooked: the Landofile in ${root} could not be loaded.`,
+        "LANDO_EVENTS_SKIPPED",
+        { app: "hooked", reason: `the Landofile in ${root} could not be loaded` },
+      ],
     ]);
   });
 
@@ -295,6 +324,11 @@ describe("resolveLandofileEventPlan", () => {
       [
         "message.warn",
         `Skipping Landofile events for hooked: the Landofile in ${root} could not be loaded. Both ${join(root, ".lando.yml")} and ${join(root, ".lando.ts")} are present for the canonical Landofile layer.`,
+        "LANDO_EVENTS_SKIPPED",
+        {
+          app: "hooked",
+          reason: `the Landofile in ${root} could not be loaded. Both ${join(root, ".lando.yml")} and ${join(root, ".lando.ts")} are present for the canonical Landofile layer`,
+        },
       ],
     ]);
     expect(resolved.outcome).toEqual({
@@ -321,6 +355,8 @@ describe("resolveLandofileEventPlan", () => {
       [
         "message.warn",
         `Skipping Landofile events for hooked: the Landofile in ${root} describes app renamed but hooked is applied.`,
+        "LANDO_EVENTS_SKIPPED",
+        { app: "hooked", reason: `the Landofile in ${root} describes app renamed but hooked is applied` },
       ],
     ]);
     expect(resolved.outcome).toEqual({
@@ -347,6 +383,8 @@ describe("resolveLandofileEventPlan", () => {
       [
         "message.warn",
         `Skipping Landofile events for hooked: the Landofile in ${root} selects provider docker but test is applied.`,
+        "LANDO_EVENTS_SKIPPED",
+        { app: "hooked", reason: `the Landofile in ${root} selects provider docker but test is applied` },
       ],
     ]);
     expect(resolved.outcome).toEqual({

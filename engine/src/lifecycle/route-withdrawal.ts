@@ -1,6 +1,6 @@
 import type { ProxyApplyError, ProxyError } from "@lando/sdk/errors";
 import type { AppRouteOwner, RoutePlan } from "@lando/sdk/schema";
-import { EventService, RouterService } from "@lando/sdk/services";
+import { type EventService, RouterService } from "@lando/sdk/services";
 import type { TaskTreeController } from "@lando/sdk/task-progress";
 import { Effect, Option, Result } from "effect";
 

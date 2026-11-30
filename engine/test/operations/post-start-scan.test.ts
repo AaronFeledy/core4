@@ -58,7 +58,7 @@ const project = (events: ReadonlyArray<LandoEvent>) =>
       case "task.tree.complete":
         return [event._tag, event.summary, event.succeeded, event.failed];
       case "message.warn":
-        return [event._tag, event.body];
+        return [event._tag, event.body, event.code, event.context];
       default:
         throw new Error(`Unexpected event: ${event._tag}`);
     }
@@ -104,7 +104,11 @@ describe("runPostStartScan", () => {
     );
     expect(result[0]?.detail).toBe(detail);
     expect(events.published.filter((event) => event._tag === "message.warn")).toMatchObject([
-      { body: `Lando could not reach ${url}: ${detail}` },
+      {
+        code: "LANDO_URL_UNREACHABLE",
+        body: `Lando could not reach ${url}: ${detail}`,
+        context: { url },
+      },
     ]);
   });
   test("publishes the exact all-green task lifecycle and forwards plan and singleton URL", async () => {
@@ -166,7 +170,12 @@ describe("runPostStartScan", () => {
       ["task.complete", ids[1], summaries[1], "warn"],
       ["task.start", ids[2], `api ${url}red`],
       ["task.complete", ids[2], summaries[2], "warn"],
-      ["message.warn", `Lando could not reach ${url}red: connection refused`],
+      [
+        "message.warn",
+        `Lando could not reach ${url}red: connection refused`,
+        "LANDO_URL_UNREACHABLE",
+        { url: `${url}red` },
+      ],
       ["task.tree.complete", `${plan.name} checked · 1 URL returned errors, 1 unreachable`, 3, 0],
     ]);
   });
@@ -226,7 +235,7 @@ describe("runPostStartScan", () => {
       ],
       ["task.start", taskId, label],
       ["task.complete", taskId, `${label} · unreachable: scan blew up`, "warn"],
-      ["message.warn", `Lando could not reach ${url}: scan blew up`],
+      ["message.warn", `Lando could not reach ${url}: scan blew up`, "LANDO_URL_UNREACHABLE", { url }],
       ["task.start", `${parentId}:web-2`, `web ${url}ready`],
       ["task.complete", `${parentId}:web-2`, `web ${url}ready · 200`, undefined],
       ["task.tree.complete", `${plan.name} checked · 1 unreachable`, 2, 0],

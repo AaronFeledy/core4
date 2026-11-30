@@ -30,7 +30,16 @@ const coded = {
   context: { service: "db" },
 } satisfies LandoCommandWarning;
 
-const uncoded = (message: string, remediation?: string): LandoCommandWarning => ({
+/** A raw, uncoded publication: what a third party that supplies no code sends. */
+const uncodedEvent = (message: string, remediation?: string): MessageWarnEvent =>
+  MessageWarnEvent.make({
+    body: message,
+    ...(remediation === undefined ? {} : { remediation }),
+    timestamp,
+  });
+
+/** What the collector reports for an uncoded publication. */
+const uncodedWarning = (message: string, remediation?: string): CommandWarning => ({
   code: UNCODED_WARNING_CODE,
   message,
   ...(remediation === undefined ? {} : { remediation }),
@@ -221,19 +230,18 @@ describe("one warning publisher", () => {
     const lists = await Effect.runPromise(
       Effect.gen(function* () {
         const retained = yield* EventService;
-        const publishInto = (collector: CommandWarningsShape, warning: LandoCommandWarning) =>
-          publishCommandWarnings([warning], { events: retained }).pipe(
-            Effect.provideService(CommandWarnings, collector),
-          );
-        yield* Effect.all([publishInto(first, uncoded("first")), publishInto(second, uncoded("second"))], {
-          concurrency: 2,
-        });
+        const publishInto = (collector: CommandWarningsShape, event: MessageWarnEvent) =>
+          retained.publish(event).pipe(Effect.provideService(CommandWarnings, collector));
+        yield* Effect.all(
+          [publishInto(first, uncodedEvent("first")), publishInto(second, uncodedEvent("second"))],
+          { concurrency: 2 },
+        );
         return { first: yield* first.list, second: yield* second.list };
       }).pipe(Effect.provide(Events.layerRuntime)),
     );
     // Then
-    expect(lists.first).toEqual([uncoded("first")]);
-    expect(lists.second).toEqual([uncoded("second")]);
+    expect(lists.first).toEqual([uncodedWarning("first")]);
+    expect(lists.second).toEqual([uncodedWarning("second")]);
   });
 
   test("a refused duplicate is absent from the invocation's event history", async () => {
@@ -362,11 +370,14 @@ describe("warning identity", () => {
     // Given
     const collector = makeCommandWarnings();
     // When
-    const { recorded } = await runInvocation(collector, () =>
-      publishCommandWarnings([uncoded("notice"), uncoded("notice", "Fix it.")]),
+    const { recorded } = await runInvocation(collector, (events) =>
+      Effect.andThen(
+        events.publish(uncodedEvent("notice")),
+        events.publish(uncodedEvent("notice", "Fix it.")),
+      ),
     );
     // Then
-    expect(recorded).toEqual([uncoded("notice"), uncoded("notice", "Fix it.")]);
+    expect(recorded).toEqual([uncodedWarning("notice"), uncodedWarning("notice", "Fix it.")]);
   });
 
   test("the first of two warnings with the same code and context wins", async () => {
@@ -382,12 +393,12 @@ describe("warning identity", () => {
 
   test("a warning round-trips through the event in its encoded and decoded shape", () => {
     // Given: one warning with every field, and one with none beyond its message
-    const bare = uncoded("Free-form notice.");
+    const bare = uncodedEvent("Free-form notice.");
     const decoded = commandWarningEvent(coded, timestamp);
     // When / Then: both event shapes decode back to the warning that was published
     expect(commandWarningFromEvent(decoded)).toEqual(coded);
     expect(commandWarningFromEvent({ ...decoded, timestamp: DateTime.formatIso(timestamp) })).toEqual(coded);
-    expect(commandWarningFromEvent(commandWarningEvent(bare, timestamp))).toEqual(bare);
+    expect(commandWarningFromEvent(bare)).toEqual(uncodedWarning("Free-form notice."));
     expect(commandWarningFromEvent({ ...decoded, context: {} })).toEqual({
       ...coded,
       context: {},
@@ -406,9 +417,17 @@ describe("warning bound", () => {
   test("a command reports the cap and one coded omission warning past it", async () => {
     // Given: more distinct warnings than one invocation reports
     const collector = makeCommandWarnings();
-    const warnings = Array.from({ length: warningLimit + 1 }, (_, index) => uncoded(`warning ${index}`));
+    const warnings = Array.from({ length: warningLimit + 1 }, (_, index) =>
+      uncodedWarning(`warning ${index}`),
+    );
     // When
-    const { recorded } = await runInvocation(collector, () => publishCommandWarnings(warnings));
+    const { recorded } = await runInvocation(collector, (events) =>
+      Effect.forEach(
+        warnings,
+        (warning) => events.publish(uncodedEvent(warning.message)).pipe(Effect.asVoid),
+        { discard: true },
+      ),
+    );
     // Then
     expect(recorded).toEqual(warnings.slice(0, warningLimit));
     expect(await Effect.runPromise(collector.omitted)).toBe(1);
