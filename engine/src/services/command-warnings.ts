@@ -184,16 +184,12 @@ const ownedWarning = (event: {
 });
 
 /** Event delivery can carry either the encoded or the decoded timestamp; delivery uses an instant. */
-const deliveredEvent = (event: typeof WarningEvent.Type): MessageWarnEvent =>
-  MessageWarnEvent.make({
-    body: event.body,
-    timestamp: DateTime.isDateTime(event.timestamp)
-      ? DateTime.toUtc(event.timestamp)
-      : DateTime.makeUnsafe(event.timestamp),
-    ...(event.code === undefined ? {} : { code: event.code }),
-    ...(event.remediation === undefined ? {} : { remediation: event.remediation }),
-    ...(event.context === undefined ? {} : { context: event.context }),
-  });
+const deliveredEvent = (event: typeof WarningEvent.Type): MessageWarnEvent => ({
+  ...event,
+  timestamp: DateTime.isDateTime(event.timestamp)
+    ? DateTime.toUtc(event.timestamp)
+    : DateTime.makeUnsafe(event.timestamp),
+});
 
 /**
  * Decodes one warning publication once: the value this runtime delivers, with its timestamp
