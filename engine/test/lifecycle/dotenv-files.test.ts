@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
+import { join } from "node:path";
 import { type TestManagedFileStore, makeTestManagedFileStore } from "@lando/managed-file/testing";
-import { ManagedFileError } from "@lando/sdk/errors";
+import { FileNotFoundError, ManagedFileError } from "@lando/sdk/errors";
 import { AppPlan, type ServicePlan } from "@lando/sdk/schema";
 import { EventService, FileSystem, type LandoEvent, ManagedFileService } from "@lando/sdk/services";
 import { Cause, Effect, Exit, Layer, Option, Schema, Stream } from "effect";
@@ -79,12 +80,41 @@ const fileSystemWith = (files: ReadonlyArray<string>) =>
     }),
   );
 
+const fileSystemWithStats = (
+  paths: ReadonlyArray<string>,
+  stats: Readonly<Record<string, { readonly dev: number; readonly ino: number }>>,
+) =>
+  Layer.succeed(
+    FileSystem,
+    FileSystem.of({
+      exists: (path) => Effect.succeed(paths.includes(path)),
+      read: () => Stream.die("unused"),
+      readText: () => Effect.die("unused"),
+      write: () => Effect.die("unused"),
+      append: () => Effect.die("unused"),
+      writeAtomic: () => Effect.die("unused"),
+      stat: (path) => {
+        const found = stats[path];
+        return found === undefined
+          ? Effect.fail(new FileNotFoundError({ message: `File not found: ${path}`, path }))
+          : Effect.succeed({ size: 0, mtimeMs: 0, isFile: true, isDirectory: false, ...found });
+      },
+      lstat: () => Effect.die("unused"),
+      mkdir: () => Effect.die("unused"),
+      remove: () => Effect.die("unused"),
+      readDir: () => Effect.die("unused"),
+      readFile: () => Effect.die("unused"),
+      writeFile: () => Effect.die("unused"),
+    }),
+  );
+
 const run = <A>(
   effect: Effect.Effect<A, ManagedFileError, ManagedFileService>,
   options: {
     readonly store?: TestManagedFileStore;
     readonly events?: Array<LandoEvent>;
     readonly files?: ReadonlyArray<string>;
+    readonly fileSystem?: Layer.Layer<FileSystem>;
   } = {},
 ): Promise<{ readonly store: TestManagedFileStore; readonly value: A }> => {
   const events = options.events ?? [];
@@ -94,7 +124,10 @@ const run = <A>(
       store,
       value: yield* Effect.provideService(effect, ManagedFileService, store.service),
     };
-  }).pipe(Effect.provide(eventService(events)), Effect.provide(fileSystemWith(options.files ?? [])));
+  }).pipe(
+    Effect.provide(eventService(events)),
+    Effect.provide(options.fileSystem ?? fileSystemWith(options.files ?? [])),
+  );
   return Effect.runPromise(program);
 };
 
@@ -555,4 +588,65 @@ test("does not retire anything without an applied plan", async () => {
   // When an app whose file already holds a block is planned with no applied record.
   await run(reconcileDotenvFiles(planWith({ appserver: service("appserver") })), { store });
   expect(store.read(".env")).toBe(written);
+});
+
+const removedMessages = (events: ReadonlyArray<LandoEvent>): ReadonlyArray<string> =>
+  events
+    .flatMap(
+      (event): ReadonlyArray<string> =>
+        event._tag === "message.info" && typeof event.body === "string" ? [event.body] : [],
+    )
+    .filter((body) => body.startsWith("Lando removed its settings block"));
+
+test("a case-renamed declaration retires the old file on a case-sensitive host", async () => {
+  // Given an applied plan that declared .env and a plan that now declares .ENV,
+  // where .ENV is a distinct path that does not exist yet.
+  const store = await Effect.runPromise(makeTestManagedFileStore({ base }));
+  store.seed(".env", "USER=1\n");
+  const events: Array<LandoEvent> = [];
+  const applied = planWith({ appserver: service("appserver", { file: ".env", values: { A: "1" } }) });
+  const current = planWith({ appserver: service("appserver", { file: ".ENV", values: { A: "1" } }) });
+  await run(reconcileDotenvFiles(applied), { store, events });
+  events.length = 0;
+  // When the declaration moves to the other spelling.
+  await run(reconcileDotenvFiles(current, applied), {
+    store,
+    events,
+    fileSystem: fileSystemWithStats([join(base, ".env")], {
+      [join(base, ".env")]: { dev: 1, ino: 42 },
+    }),
+  });
+  // Then the old file loses its block and the new one gains it.
+  expect(store.read(".env")).toBe("USER=1\n");
+  expect(store.read(".ENV")).toContain("# >>> lando:dotenv >>>");
+  expect(removedMessages(events)).toEqual(["Lando removed its settings block from .env."]);
+});
+
+test.each([
+  ["the same device and inode", { dev: 1, ino: 42 }, { dev: 1, ino: 42 }, false],
+  ["distinct inodes", { dev: 1, ino: 42 }, { dev: 1, ino: 43 }, true],
+  ["inode 0, as Windows reports", { dev: 0, ino: 0 }, { dev: 0, ino: 0 }, false],
+] as const)("a case-renamed declaration sharing %s", async (_label, left, right, retires) => {
+  // Given both spellings exist and the host reports these identities.
+  const store = await Effect.runPromise(makeTestManagedFileStore({ base }));
+  store.seed(".env", "USER=1\n");
+  const events: Array<LandoEvent> = [];
+  const applied = planWith({ appserver: service("appserver", { file: ".env", values: { A: "1" } }) });
+  const current = planWith({ appserver: service("appserver", { file: ".ENV", values: { A: "1" } }) });
+  await run(reconcileDotenvFiles(applied), { store, events });
+  const written = store.read(".env");
+  events.length = 0;
+  // When the declaration moves to the other spelling.
+  await run(reconcileDotenvFiles(current, applied), {
+    store,
+    events,
+    fileSystem: fileSystemWithStats([join(base, ".env"), join(base, ".ENV")], {
+      [join(base, ".env")]: left,
+      [join(base, ".ENV")]: right,
+    }),
+  });
+  // Then the block is retired only when the host proves a distinct file.
+  expect(store.read(".env")).toBe(retires ? "USER=1\n" : written);
+  expect(store.read(".ENV")).toContain("# >>> lando:dotenv >>>");
+  expect(removedMessages(events).length).toBe(retires ? 1 : 0);
 });

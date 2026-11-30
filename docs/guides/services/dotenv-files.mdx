@@ -92,7 +92,7 @@ If you delete the block, the next start appends it again.
 
 ## Remove a declaration
 
-Delete the `dotenv:` block from the last service that declares a file, or point that service at a different file, and the next start removes Lando's block from the old file. Lando keeps your own lines, removes the one blank line it inserted before the block, and reports `Lando removed its settings block from .env.` A file that held only the block is left as an empty file. The block goes away because Lando compares the plan it applied last time with the plan it is starting.
+Delete the `dotenv:` block from the last service that declares a file, or point that service at a different file, and the next start removes Lando's block from the old file. Lando keeps your own lines, removes the one blank line it inserted before the block, and reports `Lando removed its settings block from .env.` Changing only the letter case of the file name is a rename to the same file on the default macOS and Windows filesystems, so Lando leaves the block in place; on a case-sensitive filesystem such as Linux, it is a different file and Lando retires the old one. A file that held only the block is left as an empty file. The block goes away because Lando compares the plan it applied last time with the plan it is starting.
 
 This does not reach back to a plan Lando never applied. After `lando destroy`, or on a checkout where Lando has no record of the app, the old block stays. Delete the fenced block and any leftover `NAME=value` lines Lando wrote yourself.
 
