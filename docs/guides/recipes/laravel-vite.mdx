@@ -61,7 +61,7 @@ On port 443, the first prints `https://vite-demo.lndo.site`, and the second prin
 
 ## Point Laravel at the proxy
 
-Lando already wrote Laravel's `DB_*` settings into a block in `.env`, so the app reaches MariaDB without edits. Each start appends that block if `.env` has none, updates it in place if its values changed, and leaves the file untouched otherwise. See [Write service settings to a dotenv file](../services/dotenv-files.mdx). Clear any cached Laravel configuration, then make sure the session and cache tables the skeleton expects exist:
+Lando already wrote Laravel's `DB_*` settings into a block in `.env` and set `DB_PASSWORD` in the `appserver` environment, so the app reaches MariaDB without edits. Each start appends that block if `.env` has none, updates it in place if its values changed, and leaves the file untouched otherwise. See [Write service settings to a dotenv file](../services/dotenv-files.mdx). Clear any cached Laravel configuration, then make sure the session and cache tables the skeleton expects exist:
 
 ```sh
 lando artisan config:clear

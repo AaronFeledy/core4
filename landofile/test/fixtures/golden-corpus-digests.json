@@ -899,15 +899,19 @@
     },
     {
       "fixture": "docs/guides/laravel-horizon/fixtures/laravel-horizon",
-      "digest": "a0d5c731401687c4e85db88c881022560d67a2f8b7b4a35cadac33824b49370d"
+      "digest": "d025d79514b52c3d444c088e3ae91444c869365ef52b253d00db232570e85374"
     },
     {
       "fixture": "docs/guides/laravel-reverb/fixtures/laravel-reverb",
-      "digest": "6a57bb0669f4767bc1602ce63141822971c20e7565616d65db9e8784b09de9b3"
+      "digest": "f79767d8142b69339792c5ae0c1df8a2149e654b0e282b2d0a9ce0abf3df7b2a"
+    },
+    {
+      "fixture": "docs/guides/laravel-testing/fixtures/phpunit-shadow",
+      "digest": "2125ceddce2be83d02c5f95b5941ff8c979431657f09cb4897a00050f82a9289"
     },
     {
       "fixture": "docs/guides/laravel-vite/fixtures/laravel-vite",
-      "digest": "0560635c7276a7a0cf71384fc7a0b10f4079165ae6e1d2dc87429d7bf60ecc25"
+      "digest": "347b8b8fb65b38d64deab04251cfb7b46ccb5f7de362e2ebaf5cb2fc37ec378a"
     },
     {
       "fixture": "docs/guides/list-and-info/fixtures/scratch-info-web",

@@ -1,0 +1,7 @@
+name: phpunit-shadow
+services:
+  appserver:
+    type: "php:8.4"
+    primary: true
+    environment:
+      DB_CONNECTION: mysql

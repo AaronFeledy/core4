@@ -176,14 +176,19 @@ Timed runs write their output to the job's sidecar, which shares the code and en
 
 The database settings are already in `.env`. Lando keeps a block in that file
 with `DB_CONNECTION` (`mysql` for MariaDB, `pgsql` for PostgreSQL), `DB_HOST`,
-`DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, and `DB_PASSWORD` from the database
-service. Each start appends the block if `.env` has none, updates it in place if
+`DB_PORT`, `DB_DATABASE`, and `DB_USERNAME` from the database service. Each start appends the block if `.env` has none, updates it in place if
 its values changed, and leaves the file untouched otherwise. The block comes after the `DB_CONNECTION=sqlite` line a
 fresh Laravel app ships, and Laravel uses the last line for a name, so your recipe
 choice wins. None of these are set in the container's environment, which is why
 [tests can use their own database](./laravel-testing.mdx).
 
-To change one, add your own line below the block. Lando rewrites the block itself
+`DB_PASSWORD` is the exception. Lando sets it in the environment of `appserver`
+and the worker and never writes it to `.env`, so a password you keep in a
+[secret store](../config/secret-stores.mdx) stays out of your project files. A
+`DB_PASSWORD` line in `.env` has no effect, because Laravel doesn't let `.env`
+replace a variable the container already has.
+
+To change one of the block's values, add your own line below the block. Lando rewrites the block itself
 on every start. [Write service settings to a dotenv file](../services/dotenv-files.mdx)
 covers the block in full. Point your Redis client at `cache`.
 

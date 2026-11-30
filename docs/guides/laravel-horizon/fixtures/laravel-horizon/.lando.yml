@@ -10,6 +10,7 @@ services:
     port: 80
     environment:
       APP_URL: "{{ services.appserver.url }}"
+      DB_PASSWORD: "{{ services.database.creds.password }}"
     build:
       artifact:
         - run: a2enmod rewrite
@@ -22,7 +23,6 @@ services:
         DB_PORT: "{{ services.database.port }}"
         DB_DATABASE: "{{ services.database.creds.database }}"
         DB_USERNAME: "{{ services.database.creds.user }}"
-        DB_PASSWORD: "{{ services.database.creds.password }}"
     depends_on:
       - database
       - cache
@@ -40,6 +40,7 @@ services:
     command: "php artisan horizon"
     environment:
       APP_URL: "{{ services.appserver.url }}"
+      DB_PASSWORD: "{{ services.database.creds.password }}"
     restart: unless-stopped
     dotenv:
       seed: .env.example
@@ -49,7 +50,6 @@ services:
         DB_PORT: "{{ services.database.port }}"
         DB_DATABASE: "{{ services.database.creds.database }}"
         DB_USERNAME: "{{ services.database.creds.user }}"
-        DB_PASSWORD: "{{ services.database.creds.password }}"
     depends_on:
       database:
         condition: service_healthy

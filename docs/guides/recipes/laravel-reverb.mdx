@@ -44,7 +44,7 @@ lando create-project laravel/laravel
 lando artisan --version
 ```
 
-`lando create-project` preserves `.lando.yml`, installs dependencies, and runs Laravel's Composer hooks to generate the application key and run the first migration. `.env` already holds the recipe's MariaDB settings by then, in a block Lando keeps there. Each start appends that block if `.env` has none, updates it in place if its values changed, and leaves the file untouched otherwise, as [Write service settings to a dotenv file](../services/dotenv-files.mdx) describes. On Linux with the default managed provider, it and Apache's PHP workers use `www-data`, mapped to your host user. For permission errors on another platform or provider, see [Who owns your app files](../services/file-ownership.mdx).
+`lando create-project` preserves `.lando.yml`, installs dependencies, and runs Laravel's Composer hooks to generate the application key and run the first migration. `.env` already holds the recipe's MariaDB settings by then, in a block Lando keeps there. Each start appends that block if `.env` has none, updates it in place if its values changed, and leaves the file untouched otherwise, as [Write service settings to a dotenv file](../services/dotenv-files.mdx) describes. The password isn't in that block: Lando sets `DB_PASSWORD` in the service's environment. On Linux with the default managed provider, it and Apache's PHP workers use `www-data`, mapped to your host user. For permission errors on another platform or provider, see [Who owns your app files](../services/file-ownership.mdx).
 
 ## Send Laravel's log to Lando
 

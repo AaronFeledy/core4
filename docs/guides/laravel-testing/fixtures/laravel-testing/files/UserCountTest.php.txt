@@ -10,9 +10,14 @@ class UserCountTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function beforeRefreshingDatabase(): void
+    {
+        $this->assertSame('sqlite', config('database.default'), 'Refusing to migrate: tests must use the sqlite connection.');
+        $this->assertSame(':memory:', config('database.connections.sqlite.database'), 'Refusing to migrate: tests must use an in-memory database.');
+    }
+
     public function test_it_starts_from_an_empty_database(): void
     {
-        $this->assertSame('sqlite', config('database.default'));
         $this->assertSame(0, User::count());
 
         User::factory()->create();
