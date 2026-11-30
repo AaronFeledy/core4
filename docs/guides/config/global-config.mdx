@@ -489,15 +489,17 @@ const { tmpdir } = yield* Effect.promise(() => import("node:os"));
 const { join } = yield* Effect.promise(() => import("node:path"));
 const { config } = yield* Effect.promise(() => import("@lando/engine/operations/config"));
 const { GlobalConfigSources } = yield* Effect.promise(() => import("@lando/engine/services/config"));
-const { CommandWarnings, makeCommandWarnings } = yield* Effect.promise(() => import("@lando/engine/landofile/command-warnings"));
+const { CommandWarnings, makeCommandWarnings } = yield* Effect.promise(() => import("@lando/engine/services/command-warnings"));
+const { layer: eventLayer } = yield* Effect.promise(() => import("@lando/engine/services/event-service"));
 const root = yield* Effect.promise(() => fs.mkdtemp(join(tmpdir(), "lando-guide-repair-")));
 try {
   const file = join(root, "config.yml");
   yield* Effect.promise(() => fs.writeFile(file, "# my comment\nrouter:\n  httpPort: 99999\ndefaultProvidreId: docker\ntracing:\n  otlp:\n    headers: scalar\n"));
-  const warnings = makeCommandWarnings(true);
+  const warnings = makeCommandWarnings();
   const result = yield* config({ subcommand: "unset", key: "router.httpPort" }).pipe(
     Effect.provideService(GlobalConfigSources, { env: {}, sources: { user: true, env: false }, rootOverrides: { userConfRoot: root } }),
     Effect.provideService(CommandWarnings, warnings),
+    Effect.provide(eventLayer),
   );
   expect(result.changed).toBe(true);
   const recorded = yield* warnings.list;

@@ -20,6 +20,8 @@
  * once: the consumer is rebuilt when the last one gives it back.
  */
 import { type CommandWarningsShape, EventSubscriptionSeed } from "@lando/engine/services/command-warnings";
+import { projectRetainedEvent } from "@lando/engine/services/event-service";
+import type { Redactor } from "@lando/sdk/secrets";
 import { EventService, type LandoEvent } from "@lando/sdk/services";
 import { Context, Effect, Exit, Layer, Queue, References, Scope, Semaphore } from "effect";
 import type { CommandProgressSuspension } from "./command-progress.ts";
@@ -34,14 +36,19 @@ interface CommandProgressConsumer {
 
 interface NarrationWarnings {
   /** The invocation's warnings, seeded into each narration subscription. */
-  readonly collector: CommandWarningsShape;
+  readonly collector?: CommandWarningsShape;
   /** Receives how many admitted warnings the consumers have drained. */
   readonly coverage: { value: number };
+  /**
+   * Re-projects a replayed event with the invocation's registry as it is now, so a token
+   * registered after a warning was published is still masked where a consumer paints it.
+   */
+  readonly redactor: Redactor;
 }
 
 export const startCommandProgressConsumer = Effect.fnUntraced(function* (
   layer: Layer.Layer<never, never, EventService>,
-  warnings?: NarrationWarnings,
+  options: NarrationWarnings,
 ): Effect.fn.Return<CommandProgressConsumer, never, EventService | Scope.Scope> {
   const events = yield* EventService;
   const parent = yield* Effect.scope;
@@ -49,7 +56,7 @@ export const startCommandProgressConsumer = Effect.fnUntraced(function* (
   const lock = yield* Semaphore.make(1);
   const openTrees = new Map<string, number>();
   const subscriptions = new Set<Queue.Queue<unknown, unknown>>();
-  const collector = warnings?.collector;
+  const { collector, redactor } = options;
   let captured: LandoEvent[] | undefined;
   let retired = false;
   let lent = 0;
@@ -63,7 +70,10 @@ export const startCommandProgressConsumer = Effect.fnUntraced(function* (
    */
   const seed: EventSubscriptionSeed = {
     ...(collector === undefined ? {} : { owner: collector }),
-    events: () => captured ?? collector?.ledger.eventsBetween(0, collector.ledger.count()) ?? [],
+    events: () =>
+      (captured ?? collector?.ledger.eventsBetween(0, collector.ledger.count()) ?? []).map((event) =>
+        projectRetainedEvent(redactor, event),
+      ),
   };
 
   // The engine reads the cut and seeds inside this acquisition; the wrapper only remembers the
@@ -109,7 +119,7 @@ export const startCommandProgressConsumer = Effect.fnUntraced(function* (
       return snapshot;
     });
     yield* Scope.close(generation, Exit.void);
-    if (warnings !== undefined) warnings.coverage.value = cut;
+    options.coverage.value = cut;
   });
 
   const finish = lock.withPermits(1)(

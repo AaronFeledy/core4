@@ -9,6 +9,7 @@
  * orchestrator builds one emitter bundle per command run.
  */
 
+import type { CommandWarningsShape } from "@lando/engine/services/command-warnings";
 import { RedactionService } from "@lando/redaction/service";
 import type { CommandResultEnvelopeFormat, EncodeCommandResultOptions } from "@lando/sdk/command-result";
 import {
@@ -24,7 +25,6 @@ import type { CommandTrace, DeprecationUse } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
 import type { LandoEvent } from "@lando/sdk/services";
 import { Effect, Result, type Schema } from "effect";
-import type { CommandWarningsShape } from "./command-warnings";
 import { applyJqToRedactedJsonLine } from "./jq/eval.ts";
 import type { OutputRouting } from "./output-routing";
 
@@ -195,11 +195,15 @@ export const makeMachineResultEmitters = <A>(deps: MachineResultEmitterDeps<A>) 
     const { outcome } = input;
     const redactor = yield* jsonRedactor(input.redactionTokens);
     const warnings = yield* commandWarnings.list;
+    const omitted = yield* commandWarnings.omitted;
+    const droppedEventFrames = yield* commandWarnings.droppedEventFrames;
     const trace = deps.trace === undefined ? undefined : yield* deps.trace;
     const envelope = {
       command,
       redactor,
       warnings,
+      omitted,
+      droppedEventFrames,
       deprecations: input.deprecations,
       ...(trace === undefined ? {} : { trace }),
       ...projection,

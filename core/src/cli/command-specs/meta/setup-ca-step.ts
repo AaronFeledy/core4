@@ -7,12 +7,9 @@
  * authority still issues certificates.
  */
 
-import {
-  commandWarningsUseMachineOutput,
-  recordCommandWarning,
-} from "@lando/engine/landofile/command-warnings";
 import { CertificateAuthorityResolver } from "@lando/engine/plugins/certificate-authority-resolver";
-import { MessageInfoEvent, MessageWarnEvent } from "@lando/sdk/events";
+import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
+import { MessageInfoEvent } from "@lando/sdk/events";
 import type { CommandWarning, TrustStoreChange } from "@lando/sdk/schema";
 import {
   CertificateAuthority,
@@ -131,7 +128,7 @@ export const runCaSetupStep = Effect.fn("SetupCommand.runCaSetupStep")(function*
   if (ca === undefined) return undefined;
   const events = yield* Effect.serviceOption(EventService);
   // Narration is best-effort: a renderer failure must not fail the step it describes.
-  const narrate = (event: MessageInfoEvent | MessageWarnEvent) =>
+  const narrate = (event: MessageInfoEvent) =>
     events._tag === "Some" ? events.value.publish(event).pipe(Effect.ignore) : Effect.void;
   if (platform === "win32" && !skipTrustInstall && hostChanges.trustApproved) {
     yield* narrate(
@@ -157,14 +154,7 @@ export const runCaSetupStep = Effect.fn("SetupCommand.runCaSetupStep")(function*
   const warnings = skipTrustInstall
     ? []
     : trustStores.filter(({ state }) => state !== "trusted").map(trustIncompleteWarning);
-  // Machine output carries warnings in the result envelope; people read them as they happen.
-  for (const warning of warnings) yield* recordCommandWarning(warning);
-  if (!(yield* commandWarningsUseMachineOutput)) {
-    for (const { message, remediation } of warnings) {
-      const body = remediation === undefined ? message : `${message} ${remediation}`;
-      yield* narrate(MessageWarnEvent.make({ body, timestamp: yield* DateTime.now }));
-    }
-  }
+  yield* publishCommandWarnings(warnings);
   const firstWarning = warnings[0];
   yield* recorder.record({
     id: "ca",

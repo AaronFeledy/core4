@@ -1,3 +1,8 @@
+import {
+  CommandWarnings,
+  admitWarning,
+  commandWarningFromEvent,
+} from "@lando/engine/services/command-warnings";
 import { createStandaloneRedactor } from "@lando/redaction/service";
 import { EventError } from "@lando/sdk/errors";
 import {
@@ -67,15 +72,17 @@ export const makeTestEventService = (recorded: LandoEvent[], deliveryCapacity = 
   }, Effect.scoped);
   return EventService.of({
     publish: (event) =>
-      Effect.sync(() => {
+      Effect.map(CommandWarnings, (collector) => {
         const safe = redact(event);
+        const warning = commandWarningFromEvent(event);
+        if (warning !== undefined && !admitWarning(collector, warning, safe)) return;
         recorded.push(event);
         history = Object.freeze([...history.slice(-63), safe]);
-        for (const queue of queues) Queue.offerUnsafe(queue, event);
+        for (const queue of queues) Queue.offerUnsafe(queue, safe);
         for (const [queue, counter] of historyQueues) {
           if (!Queue.offerUnsafe(queue, safe)) counter.dropped += 1;
         }
-        PubSub.publishUnsafe(pubsub, event);
+        PubSub.publishUnsafe(pubsub, safe);
       }).pipe(
         Effect.catchCauseIf(Cause.hasDies, (cause) =>
           Effect.fail(eventError(event._tag, `Failed to publish event: ${event._tag}`, cause)),
