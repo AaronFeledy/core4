@@ -17,19 +17,15 @@ import {
   type ProviderError,
 } from "@lando/sdk/services";
 import { Clock, DateTime, Duration, Effect, Option, Ref, type Scope, Stream } from "effect";
-import type {
-  EngineHttpApi,
-  EngineHttpRequest,
-  EngineHttpResponse,
-  ProviderErrorContext,
-} from "../engine-api.ts";
 import {
-  missingApi,
-  missingService,
-  parseEngineJson,
-  serviceContainerAbsent,
-  serviceNotRunning,
-} from "../engine-errors.ts";
+  type EngineHttpApi,
+  type EngineHttpRequest,
+  type EngineHttpResponse,
+  type ProviderErrorContext,
+  isSuccessStatus,
+} from "../engine-api.ts";
+import { missingApi, missingService, parseEngineJson, serviceNotRunning } from "../engine-errors.ts";
+import { observeExecTarget } from "../exec-refusal.ts";
 import { serviceContainerName } from "../plan.ts";
 import { httpResponseDetails, redactDetails, redactorFor } from "../redact.ts";
 import { makeAttachDecoder as makeRuntimeAttachDecoder } from "../streams.ts";
@@ -180,19 +176,30 @@ const createExec = Effect.fnUntraced(function* (
     },
   });
 
-  // Docker and Podman answer exec create on a container that is not running with 409, and on
-  // one that does not exist with 404.
-  if (response.status === 409)
-    return yield* Effect.fail(serviceNotRunning(session.ctx, session.service.name, "not-running"));
+  // A container that does not exist answers 404. A stopped one is refused with 409 by Docker and
+  // 500 by Podman, so only its observed state tells it apart from any other refusal.
   if (response.status === 404)
-    return yield* Effect.fail(serviceContainerAbsent(session.ctx, session.service.name));
-  if (response.status < 200 || response.status >= 300) {
-    yield* Effect.fail(
-      execFailure(session, {
-        message: `provider-${session.ctx.providerId} failed to create an exec session.`,
-        details: httpResponseDetails(response),
-      }),
+    return yield* Effect.fail(serviceNotRunning(session.ctx, session.service.name, "absent"));
+  if (!isSuccessStatus(response.status)) {
+    const observed = yield* observeExecTarget(
+      session.api,
+      session.containerId ?? containerName(plan, session.service),
     );
+    switch (observed._tag) {
+      case "not-running":
+        return yield* Effect.fail(
+          serviceNotRunning(session.ctx, session.service.name, observed.containerState),
+        );
+      case "inconclusive":
+        return yield* Effect.fail(
+          execFailure(session, {
+            message: `provider-${session.ctx.providerId} failed to create an exec session.`,
+            details: httpResponseDetails(response),
+          }),
+        );
+      default:
+        return observed satisfies never;
+    }
   }
 
   const decoded = (yield* parseEngineJson(response, session.ctx, "exec.create")) as ExecCreateResponse;
@@ -373,22 +380,23 @@ const rawExecCommand = (command: ReadonlyArray<string>): CommandSpec => ({
   raw: true,
 });
 
-const inspectContainerId = (session: ExecSession, plan: AppPlan): Effect.Effect<string | undefined, never> =>
-  request(session, {
-    method: "GET",
-    path: `/containers/${encodeURIComponent(containerName(plan, session.service))}/json`,
-  }).pipe(
-    Effect.map((response): string | undefined => {
-      if (response.status < 200 || response.status >= 300) return undefined;
-      try {
-        const decoded = JSON.parse(response.body) as { readonly Id?: unknown };
-        return typeof decoded.Id === "string" && decoded.Id.length > 0 ? decoded.Id : undefined;
-      } catch {
-        return undefined;
-      }
-    }),
-    Effect.catch(() => Effect.succeed(undefined)),
-  );
+/** The inspection a wrapped exec already makes for its umask cache also refuses a stopped container. */
+const inspectExecTarget = Effect.fnUntraced(function* (
+  session: ExecSession,
+  plan: AppPlan,
+): Effect.fn.Return<string | undefined, ServiceExecError> {
+  const observed = yield* observeExecTarget(session.api, containerName(plan, session.service));
+  switch (observed._tag) {
+    case "not-running":
+      return yield* Effect.fail(
+        serviceNotRunning(session.ctx, session.service.name, observed.containerState),
+      );
+    case "inconclusive":
+      return observed.containerId;
+    default:
+      return observed satisfies never;
+  }
+});
 
 const probeUmask = (
   plan: AppPlan,
@@ -460,12 +468,12 @@ const resolveExecCommand = Effect.fnUntraced(function* (
   target: ExecTarget,
   command: CommandSpec,
   options: ExecOptions,
-): Effect.fn.Return<CommandSpec, never, Scope.Scope> {
+): Effect.fn.Return<CommandSpec, ServiceExecError, Scope.Scope> {
   if (options.raw === true || command.raw === true || isWrappedExecCommand(command.command)) {
     return command;
   }
 
-  const containerId = options.containerId ?? (yield* inspectContainerId(session, plan));
+  const containerId = options.containerId ?? (yield* inspectExecTarget(session, plan));
   const umaskResult = yield* resolveExecUmask(session, plan, target, options, containerId);
   if (umaskResult.status !== "ok" || !isWorldWritableUmask(umaskResult.umask)) {
     return command;
