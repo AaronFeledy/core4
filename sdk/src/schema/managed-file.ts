@@ -93,6 +93,10 @@ export const ManagedFile = Schema.Struct({
       notice: Schema.optionalKey(Schema.String).annotate({
         description: "One comment line placed first inside the block. It cannot contain a line break.",
       }),
+      retire: Schema.optionalKey(Schema.Boolean).annotate({
+        description:
+          "Remove Lando's block from the target instead of writing one, keeping every other byte and the file itself. A missing file or a file without the block is a no-op.",
+      }),
     }).annotate({
       description: "Opt-in reserved-block semantics for `block` mode.",
     }),
