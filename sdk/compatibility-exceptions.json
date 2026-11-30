@@ -3804,5 +3804,31 @@
       }
     ],
     "justification": "MessageWarnEvent gains optional code, remediation, and string-valued context, all additive. No event tag, required field, or previous event shape changes, so existing publishers and consumers keep working; the renderer's event view widens by the same optional fields."
+  },
+  {
+    "fingerprint": "sha256:4bab921571f22709b0858b9209d88bfdc1622276dc5df93194d9cc1a1df6fc6d",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:CommandWarningCode",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. The warning-code catalog gains LANDO_DOTENV_NOT_WRITTEN, so the CommandWarningCode literal union gains one arm. Every previously published warning code remains valid; only a scratch or global app that declares a dotenv file emits the new one."
+  },
+  {
+    "fingerprint": "sha256:1e7fabaae9fa098d2e8c8c8a09f18cdf4857e26fee8bcb767374158c6a99b2db",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf"
+      }
+    ],
+    "justification": "Unreleased. LandoEvent and the renderer panel context carry CommandWarningCode, which gains the LANDO_DOTENV_NOT_WRITTEN arm. Existing event payloads decode unchanged."
   }
 ]
