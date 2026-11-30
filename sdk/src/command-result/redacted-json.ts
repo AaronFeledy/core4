@@ -8,15 +8,44 @@ import {
 
 const maskedToken = JSON.stringify(REDACTED);
 
+const REDACTION_PASSES = 4;
+
+type RedactionPass = {
+  readonly text: string;
+  readonly stable: boolean;
+};
+
+const redactOnce = (decoded: string, redactor: Pick<Redactor, "redactString">): RedactionPass => {
+  try {
+    const redacted = redactor.redactString(decoded);
+    const encoded = JSON.stringify(redacted);
+    const encodedRedacted = redactor.redactString(encoded);
+    if (encodedRedacted === encoded) return { text: redacted, stable: redacted === decoded };
+    const checked: unknown = JSON.parse(encodedRedacted);
+    return { text: typeof checked === "string" ? checked : REDACTED, stable: false };
+  } catch {
+    return { text: REDACTED, stable: false };
+  }
+};
+
+// Redacting a JSON token can expose a new secret when the token is decoded.
+const redactStableString = (text: string, redactor: Pick<Redactor, "redactString">): string => {
+  let current = text;
+  for (let pass = 0; pass < REDACTION_PASSES; pass += 1) {
+    const result = redactOnce(current, redactor);
+    if (result.stable) return result.text;
+    // A token-only change that decodes back to the same string must not ship.
+    if (result.text === current) return REDACTED;
+    current = result.text;
+  }
+  return REDACTED;
+};
+
 const redactStringToken = (token: string, redactor: Pick<Redactor, "redactString">): string => {
   try {
     const decoded: unknown = JSON.parse(token);
     if (typeof decoded !== "string") return maskedToken;
-    const encoded = JSON.stringify(redactor.redactString(decoded));
-    const redacted = redactor.redactString(encoded);
-    if (redacted === encoded) return encoded;
-    const checked: unknown = JSON.parse(redacted);
-    return typeof checked === "string" ? JSON.stringify(checked) : maskedToken;
+    return JSON.stringify(redactStableString(decoded, redactor));
   } catch {
     return maskedToken;
   }
@@ -62,10 +91,6 @@ export const encodeRedactedJson = (
   if (json === undefined) throw new Error("Expected a JSON document.");
   if (policy === undefined) return redactTokens(json, redactor);
   if (!json.includes('"')) return json;
-  // Walk the serialized representation so a schema-fixed literal keeps its
-  // serialized spelling and a secret-named field applies the shared rule.
-  // Keep the token path's decoded + JSON-escaped double redaction.
-  const redact = (text: string): string =>
-    JSON.parse(redactStringToken(JSON.stringify(text), redactor)) as string;
+  const redact = (text: string): string => redactStableString(text, redactor);
   return JSON.stringify(redactValueWith(redact, isSecretFieldName, JSON.parse(json), policy));
 };

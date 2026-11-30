@@ -127,6 +127,56 @@ test("redacts literal escape values in encoded string tokens", () => {
   });
 });
 
+// #2888: the escaped pass unescaped its own masked text and restored `Ax`.
+const escapeRepro = { value: "Q\\\\u0041x" };
+const escapeReproValues = ["Q\\\\\\", "Ax"];
+const DOUBLE_REDACTED = `${REDACTED}${REDACTED}`;
+
+test("redacts an escape-reconstructed secret in the JSON and YAML envelope", () => {
+  const redactor = createRedactor("secrets", { values: escapeReproValues });
+  const input = options(escapeRepro, redactor);
+  const json = envelope(Effect.runSync(encodeCommandResult(input)));
+  expect(json.result).toEqual({ value: DOUBLE_REDACTED });
+  expect(Bun.YAML.parse(Effect.runSync(encodeCommandResult({ ...input, format: "yaml" })))).toEqual(json);
+});
+
+test("redacts an escape-reconstructed secret in an event frame", () => {
+  const redactor = createRedactor("secrets", { values: escapeReproValues });
+  expect(
+    frame(Effect.runSync(encodeStreamEventFrame({ event: "task.detail", payload: escapeRepro, redactor }))),
+  ).toEqual({ _tag: "event", event: "task.detail", payload: { value: DOUBLE_REDACTED } });
+});
+
+test("redacts an escape-reconstructed secret in a result frame", () => {
+  const redactor = createRedactor("secrets", { values: escapeReproValues });
+  const input = options(escapeRepro, redactor);
+  expect(frame(Effect.runSync(encodeStreamResultFrame(input)))).toMatchObject({
+    _tag: "result",
+    envelope: { result: { value: DOUBLE_REDACTED } },
+  });
+});
+
+test("redacts an escape-reconstructed secret in a failure message", () => {
+  const redactor = createRedactor("secrets", { values: escapeReproValues });
+  const line = Effect.runSync(
+    encodeCommandResult({
+      command: "cli:unknown-command",
+      resultSchema: Schema.Void,
+      outcome: {
+        _tag: "failure" as const,
+        error: {
+          _tag: "UnknownCommandError",
+          message: escapeRepro.value,
+          remediation: "Run lando help.",
+        },
+        additionalErrors: [],
+      },
+      redactor,
+    }),
+  );
+  expect(envelope(line).error?.message).toBe(DOUBLE_REDACTED);
+});
+
 test("uses the last serialized property when redacted keys collide", () => {
   const redactor = createRedactor("secrets", { values: ["first-canary", "second-canary"] });
   const input = options({ "first-canary": "first", "second-canary": "second" }, redactor);
