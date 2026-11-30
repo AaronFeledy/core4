@@ -48,6 +48,7 @@ import type {
   LandofileTimeoutError,
   LandofileValidationError,
   LandofileVersionConstraintError,
+  ManagedFileError,
   ManagedFileTransactionError,
   NoProviderInstalledError,
   NotImplementedError,
@@ -267,6 +268,7 @@ export type StartAppError =
   | AppPlannerError
   | ProviderSelectionError
   | BuildAppError
+  | ManagedFileError
   | LandofileEventLifecycleReentryError
   | LandofileEventInvocationDepthError
   | LandofileEventStepFailedError

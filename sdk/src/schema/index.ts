@@ -97,6 +97,8 @@ export {
   validateDeprecationNotice,
 } from "./deprecation.ts";
 export * from "./docs.ts";
+export * from "./dotenv.ts";
+export * from "./dotenv-plan.ts";
 export * from "./downloader.ts";
 export * from "./editor.ts";
 export * from "./embedding-plugin-policy.ts";
