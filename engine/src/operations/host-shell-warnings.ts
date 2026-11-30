@@ -1,18 +1,15 @@
-import { MessageWarnEvent } from "@lando/sdk/events";
 import {
   type AppPlan,
   type CommandWarning,
   type EventStep,
   formatValidationIssuePath,
 } from "@lando/sdk/schema";
-import { EventService } from "@lando/sdk/services";
-import { DateTime, Effect, Option } from "effect";
-import { commandWarningsUseMachineOutput, recordCommandWarning } from "../landofile/command-warnings.ts";
 import { effectiveToolingForPlan } from "../planner/effective-tooling.ts";
 import { RESERVED_EVENT_NAMES } from "../planner/event-names.ts";
 import { hostEventCommands, hostToolingCommands } from "../planner/host-shell-issues.ts";
 import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
 import { bunShellDialectIssues, describeBunShellIssue } from "../services/bun-shell-dialect.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 
 /**
  * Host tooling tasks and task-bracket event steps that Bun Shell can't run. Planning doesn't
@@ -46,18 +43,6 @@ export const selectHostShellWarnings = (plan: AppPlan): readonly CommandWarning[
   });
 };
 
-/** Records each warning for machine output and, for people, prints it when an event bus is present. */
-export const publishHostShellWarnings = Effect.fnUntraced(function* (plan: AppPlan) {
-  const machineOutput = yield* commandWarningsUseMachineOutput;
-  const events = Option.getOrUndefined(yield* Effect.serviceOption(EventService));
-  for (const warning of selectHostShellWarnings(plan)) {
-    yield* recordCommandWarning(warning);
-    if (!machineOutput && events !== undefined)
-      yield* events.publish(
-        MessageWarnEvent.make({
-          body: `${warning.message} ${warning.remediation}`,
-          timestamp: yield* DateTime.now,
-        }),
-      );
-  }
-});
+/** Publishes each warning for machine output and for people, once per command. */
+export const publishHostShellWarnings = (plan: AppPlan) =>
+  publishCommandWarnings(selectHostShellWarnings(plan));

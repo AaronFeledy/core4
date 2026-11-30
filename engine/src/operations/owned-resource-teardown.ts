@@ -1,5 +1,4 @@
 import { engineIdentityId, foreignEngineDiagnosis } from "@lando/container-runtime/engine-identity";
-import { orDieWithRole } from "@lando/sdk/command-result";
 import { destroyCommand } from "@lando/sdk/engine-placement";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
@@ -15,15 +14,11 @@ import {
   noVolumesRemoved,
   volumesRemovedAny,
 } from "@lando/sdk/schema";
-import {
-  EventService,
-  type OwnedResourcesCleanupOptions,
-  RuntimeProviderRegistry,
-} from "@lando/sdk/services";
+import { type OwnedResourcesCleanupOptions, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
-import { publishCommandWarnings, recordCommandWarning } from "../landofile/command-warnings.ts";
 import { runAllAndMergeFailures } from "../lifecycle/failure-compensation.ts";
 import { EngineRecords, type ForgottenEngineRecords } from "../providers/engine-records.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 
 /**
  * What the caller knows about the teardown. Without `forgetForeign`, records another engine holds
@@ -178,19 +173,10 @@ export const prepareOwnedResourceCleanupFrom = Effect.fnUntraced(function* (
             root,
             appIds: hints.appIds,
           });
-          if (forgotten.length > 0) {
-            const warnings = forgotten.map((entry) =>
-              forgottenWarning({ providerId: hints.providerId, root, entry }),
+          if (forgotten.length > 0)
+            yield* publishCommandWarnings(
+              forgotten.map((entry) => forgottenWarning({ providerId: hints.providerId, root, entry })),
             );
-            // A setup or sweep caller may have no event stream; the warning is still recorded.
-            const events = yield* Effect.serviceOption(EventService);
-            yield* Option.isSome(events)
-              ? publishCommandWarnings(warnings).pipe(
-                  Effect.provideService(EventService, events.value),
-                  orDieWithRole("cleanup"),
-                )
-              : Effect.forEach(warnings, recordCommandWarning, { discard: true });
-          }
         }
         if (!holdsOwn) return undefined;
       }

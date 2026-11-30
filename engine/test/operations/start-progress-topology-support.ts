@@ -44,6 +44,7 @@ import { applyTreeId } from "../../src/operations/start-progress.ts";
 import * as EnvironmentValueResolverLayer from "../../src/services/environment-value-resolver.ts";
 import { makeEnvSecretStore } from "../../src/services/secret-store.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
+import { admitPublishedEvent } from "../_support/event-service-double.ts";
 import * as TestLandofileLayers from "../services/landofile-layer.ts";
 import * as BunShellRunner from "../shell-runner.ts";
 import { emptySnapshotsLayer } from "./data-mover-support.ts";
@@ -471,15 +472,22 @@ export const makeHarness = (
       EventService.of({
         publish: (event) =>
           Schema.is(LandoEventSchema)(event)
-            ? Effect.sync(() => {
-                events.push(event);
-                if (
-                  event._tag === "task.tree.start" &&
-                  event.parentId === applyTreeId(String(plannedApp.id))
-                ) {
-                  signalApplyTreeStart();
-                }
-              }).pipe(Effect.andThen(options.onPublish?.(event) ?? Effect.void))
+            ? // The double reuses the production admission, so a repeated warning is refused here too.
+              admitPublishedEvent(event).pipe(
+                Effect.flatMap((admitted) =>
+                  admitted
+                    ? Effect.sync(() => {
+                        events.push(event);
+                        if (
+                          event._tag === "task.tree.start" &&
+                          event.parentId === applyTreeId(String(plannedApp.id))
+                        ) {
+                          signalApplyTreeStart();
+                        }
+                      }).pipe(Effect.andThen(options.onPublish?.(event) ?? Effect.void))
+                    : Effect.void,
+                ),
+              )
             : Effect.die(new TypeError(`Unexpected event in start progress topology test: ${event._tag}`)),
         subscribe: () => Stream.die("not used"),
         subscribeQueue: Effect.die("not used"),

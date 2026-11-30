@@ -3,9 +3,10 @@ import { ServiceNotReadyError } from "@lando/sdk/errors";
 import { AppId, PortablePath } from "@lando/sdk/schema";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { DateTime, Effect, Stream } from "effect";
-import { CommandWarnings, makeCommandWarnings } from "../../src/landofile/command-warnings.ts";
 import { waitForServiceReadiness } from "../../src/operations/service-readiness.ts";
 import { failReadiness } from "../../src/operations/service-readiness-error.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
+import * as Events from "../../src/services/event-service.ts";
 import { failureOf, runExitUnderClock, successOf } from "../subsystems/healthcheck/support.ts";
 import { plan, web } from "./start-progress-topology-support.ts";
 
@@ -245,7 +246,7 @@ test("global supervised warnings use global logs", async () => {
       [web.name]: { ...web, extensions: { compose: { restart: "always" } } },
     },
   };
-  const warnings = makeCommandWarnings(true);
+  const warnings = makeCommandWarnings();
   const provider = {
     ...TestRuntimeProvider,
     inspect: () =>
@@ -263,11 +264,13 @@ test("global supervised warnings use global logs", async () => {
       provider,
       plan: plannedApp,
       services: [web.name],
-    }).pipe(Effect.provideService(CommandWarnings, warnings)),
+    }).pipe(Effect.provideService(CommandWarnings, warnings), Effect.provide(Events.layerRuntime)),
     "0 seconds",
   );
   expect(successOf(timed.exit)[0]?.state).toBe("restarting");
-  expect(await Effect.runPromise(warnings.list)).toMatchObject([{ remediation: "lando global:logs -s web" }]);
+  expect(await Effect.runPromise(warnings.list)).toMatchObject([
+    { remediation: "Run `lando global:logs -s web`." },
+  ]);
 });
 
 test.each(["current", "stale", "replaced"] as const)(

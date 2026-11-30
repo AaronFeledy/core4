@@ -2,9 +2,14 @@ import { expect, test } from "bun:test";
 import { parseMinimalYaml } from "@lando/paths/yaml-min";
 import { type ValidationIssue, validationIssue } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
-import { recordConfigWarning } from "../../src/config/config-warnings.ts";
 import { runSetVerb, runUnsetVerb } from "../../src/config-write/verbs.ts";
-import { CommandWarnings, makeCommandWarnings } from "../../src/landofile/command-warnings.ts";
+import {
+  CommandWarnings,
+  MAX_COMMAND_WARNINGS,
+  makeCommandWarnings,
+  publishCommandWarnings,
+} from "../../src/services/command-warnings.ts";
+import * as Events from "../../src/services/event-service.ts";
 
 const io = {
   file: "/unused/config.yml",
@@ -13,6 +18,13 @@ const io = {
   editCommand: "lando config edit",
   writeText: () => Effect.die("No-op/preview must not persist"),
 };
+
+/** One distinct warning per slot, so a document's capture bound drops exactly the overflow. */
+const overflow = (label: string) =>
+  Array.from({ length: MAX_COMMAND_WARNINGS + 1 }, (_, index) => ({
+    code: "LANDO_MESSAGE_WARN" as const,
+    message: `${label} ${index}`,
+  }));
 
 test.each(["set", "unset"] as const)(
   "%s does not conflate equal diagnostics from different sources",
@@ -47,15 +59,17 @@ test.each([true, false])(
   "only the selected interpretation emits diagnostics (accepted=%s)",
   async (accepted) => {
     // Given a decoder that emits a warning for every speculative interpretation and baseline.
-    const warnings = makeCommandWarnings(true);
+    const warnings = makeCommandWarnings();
     const decode = (tree: unknown) =>
       Effect.gen(function* () {
         const port = typeof tree === "object" && tree !== null && "port" in tree ? tree.port : undefined;
-        yield* recordConfigWarning({
-          code: "LANDO_MESSAGE_WARN",
-          message: String(port),
-          context: { kind: typeof port, port: String(port) },
-        });
+        yield* publishCommandWarnings([
+          {
+            code: "LANDO_MESSAGE_WARN",
+            message: String(port),
+            context: { kind: typeof port, port: String(port) },
+          },
+        ]);
         return port === 80 || (accepted && port === 90)
           ? Result.succeed(tree)
           : Result.fail([validationIssue(["port"], "Invalid port")]);
@@ -64,6 +78,7 @@ test.each([true, false])(
     const result = await Effect.runPromise(
       Effect.result(runSetVerb({ ...io, decode, key: "port", raw: "90", dryRun: true })).pipe(
         Effect.provideService(CommandWarnings, warnings),
+        Effect.provide(Events.layerRuntime),
       ),
     );
     // Then failed candidates and baselines cannot leak warnings.
@@ -76,7 +91,7 @@ test.each([true, false])(
 
 test("an unchanged set emits its selected warning once", async () => {
   // Given a valid no-op whose validator reports a warning.
-  const warnings = makeCommandWarnings(true);
+  const warnings = makeCommandWarnings();
   // When the authored number remains unchanged.
   const result = await Effect.runPromise(
     runSetVerb({
@@ -86,16 +101,60 @@ test("an unchanged set emits its selected warning once", async () => {
       type: "number",
       dryRun: false,
       decode: (tree) =>
-        recordConfigWarning({
-          code: "LANDO_MESSAGE_WARN",
-          message: "Selected",
-          context: { selected: "true" },
-        }).pipe(Effect.as(Result.succeed(tree))),
-    }).pipe(Effect.provideService(CommandWarnings, warnings)),
+        publishCommandWarnings([
+          { code: "LANDO_MESSAGE_WARN", message: "Selected", context: { selected: "true" } },
+        ]).pipe(Effect.as(Result.succeed(tree))),
+    }).pipe(Effect.provideService(CommandWarnings, warnings), Effect.provide(Events.layerRuntime)),
   );
   // Then diagnostics survive the no-op without persistence.
   expect(result.changed).toBe(false);
   expect((await Effect.runPromise(warnings.list)).map((warning) => warning.context)).toEqual([
     { selected: "true" },
   ]);
+});
+
+test("a winning evaluation charges its own bound overflow to the invocation", async () => {
+  // Given a document whose one winning evaluation overflows its capture bound
+  const warnings = makeCommandWarnings();
+  // When the verb persists that evaluation
+  const result = await Effect.runPromise(
+    runSetVerb({
+      ...io,
+      key: "port",
+      raw: "90",
+      type: "number",
+      dryRun: true,
+      decode: (tree) => publishCommandWarnings(overflow("kept")).pipe(Effect.as(Result.succeed(tree))),
+    }).pipe(Effect.provideService(CommandWarnings, warnings), Effect.provide(Events.layerRuntime)),
+  );
+  // Then the dropped warning is reported once, with the retained ones republished
+  expect(result.changed).toBe(true);
+  expect(await Effect.runPromise(warnings.omitted)).toBe(1);
+  expect(await Effect.runPromise(warnings.list)).toHaveLength(MAX_COMMAND_WARNINGS);
+});
+
+test("a rejected candidate never charges its bound overflow to the invocation", async () => {
+  // Given a decoder that overflows its capture for every rejected interpretation and the baseline
+  const warnings = makeCommandWarnings();
+  const decode = (tree: unknown) =>
+    Effect.gen(function* () {
+      const port = typeof tree === "object" && tree !== null && "port" in tree ? tree.port : undefined;
+      yield* publishCommandWarnings(
+        port === 90
+          ? [{ code: "LANDO_MESSAGE_WARN" as const, message: "selected", context: { port: "90" } }]
+          : overflow(String(port)),
+      );
+      return port === 90 ? Result.succeed(tree) : Result.fail([validationIssue(["port"], "Invalid port")]);
+    });
+  // When the number interpretation wins after the text one and the baseline are rejected
+  const result = await Effect.runPromise(
+    Effect.result(runSetVerb({ ...io, decode, key: "port", raw: "90", dryRun: true })).pipe(
+      Effect.provideService(CommandWarnings, warnings),
+      Effect.provide(Events.layerRuntime),
+    ),
+  );
+  // Then only the winner's warning reaches the invocation, and no drop is charged to it
+  expect(Result.isSuccess(result)).toBe(true);
+  expect(await Effect.runPromise(warnings.omitted)).toBe(0);
+  expect((await Effect.runPromise(warnings.list)).map((warning) => warning.message)).toEqual(["selected"]);
 });
