@@ -141,6 +141,13 @@ export const runPostStartScan = Effect.fnUntraced(function* (
           const detail = redact(outcome.detail);
           const diagnostic = outcome.finding;
           const remediation = outcome.remediation === undefined ? undefined : redact(outcome.remediation);
+          // A Lando failure's next step is its remediation; an idle result has its own.
+          const nextStep =
+            verdict === "lando-error"
+              ? remediation
+              : verdict === "expected" && endpoint.next !== undefined
+                ? redact(endpoint.next)
+                : undefined;
           const status = endpoint.statusCode ?? "HTTP response";
           let message: string;
           switch (verdict) {
@@ -149,7 +156,7 @@ export const runPostStartScan = Effect.fnUntraced(function* (
               yield* tree.completeTask(target.id, redact(message));
               break;
             case "expected":
-              message = `${target.label} · expected: ${detail}`;
+              message = `${target.label} · expected: ${detail}${nextStep === undefined ? "" : `; ${nextStep.charAt(0).toLowerCase()}${nextStep.slice(1)}`}`;
               yield* tree.infoTask(target.id, redact(message));
               break;
             case "app-error":
@@ -195,7 +202,7 @@ export const runPostStartScan = Effect.fnUntraced(function* (
             ...(cause === undefined ? {} : { cause }),
             message: redact(message),
             ...(verdict === "ready" && endpoint.detail === undefined ? {} : { detail }),
-            ...(remediation === undefined ? {} : { next: remediation }),
+            ...(nextStep === undefined ? {} : { next: nextStep }),
             ...(listener === undefined
               ? {}
               : {

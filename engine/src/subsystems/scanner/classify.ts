@@ -15,6 +15,8 @@ export type AttemptStatus =
 export interface ScanClassification {
   readonly verdict: ScanVerdict;
   readonly detail?: string;
+  /** Redacted next step the user can take, such as starting an idle service's server. */
+  readonly next?: string;
   readonly cause?: ScanFailureCause;
   readonly trustKind?: TransportFailure["trustKind"];
 }
@@ -127,7 +129,8 @@ const classifyVerdict = (
   const { idlePort } = context;
   const expected = (): ScanClassification => ({
     verdict: "expected",
-    detail: `nothing is listening on port ${idlePort} yet; start your server or set \`command:\` in your Landofile`,
+    detail: `nothing is listening on port ${idlePort} yet`,
+    next: "Start your server or set `command:` in your Landofile.",
   });
   switch (observation._tag) {
     case "transport": {

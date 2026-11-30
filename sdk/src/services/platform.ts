@@ -177,11 +177,16 @@ export interface ScanEndpoint {
    */
   readonly outcome?: ProbeOutcome;
   /**
-   * Optional diagnostic detail (e.g. a redirect, transport error, or next
-   * step for an `expected` verdict). Scanners MUST redact this through the
-   * canonical redaction primitive before returning it.
+   * Optional diagnostic detail (e.g. a redirect or a transport error). Scanners MUST redact this
+   * through the canonical redaction primitive before returning it.
    */
   readonly detail?: string;
+  /**
+   * Optional next step for the user on an `expected` verdict, such as starting an idle service's
+   * server; consumers ignore it on other verdicts. Scanners MUST redact this through the canonical
+   * redaction primitive before returning it.
+   */
+  readonly next?: string;
 }
 
 /** One completed probe attempt; detail is redacted by the scanner before notification. */

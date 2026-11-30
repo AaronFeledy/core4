@@ -622,27 +622,33 @@ describe("runPostStartScan", () => {
     ]);
   });
 
-  test("settles an idle check as info and forwards the next step without a warning", async () => {
+  test("settles an idle check as info and carries the next step without a warning", async () => {
     const events = collector();
-    const detail = "lando npm start";
+    const detail = "nothing is listening on port 3000 yet";
+    const next = "Start your server or set `command:` in your Landofile.";
     const checks = await Effect.runPromise(
       runPostStartScan({
         scanner: scannerReturning([
-          endpoint({ verdict: "expected", statusCode: 502, detail, routerMarker: "upstream-unreachable" }),
+          endpoint({
+            verdict: "expected",
+            statusCode: 502,
+            detail,
+            next,
+            routerMarker: "upstream-unreachable",
+          }),
         ]),
         plan,
         events,
         urls: [target],
       }),
     );
-    expect(checks[0]).toMatchObject({ verdict: "expected", statusCode: 502, detail });
-    expect(
-      project(events.published)
-        .map(([tag, id, , tone]) => [tag, id, tone])
-        .slice(1, 3),
-    ).toEqual([
-      ["task.start", taskId, undefined],
-      ["task.complete", taskId, "info"],
+    expect(checks[0]).toMatchObject({ verdict: "expected", statusCode: 502, detail, next });
+    const rows = project(events.published);
+    expect(rows[2]).toEqual([
+      "task.complete",
+      taskId,
+      `${label} · expected: ${detail}; start your server or set \`command:\` in your Landofile.`,
+      "info",
     ]);
     expect(events.published.some((event) => event._tag === "message.warn")).toBe(false);
   });

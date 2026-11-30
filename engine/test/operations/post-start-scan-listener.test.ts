@@ -377,6 +377,7 @@ test("never reattributes an expected result", async () => {
         verdict: "expected",
         statusCode: 502,
         detail: "nothing is listening on port 3000 yet",
+        next: "Start your server or set `command:` in your Landofile.",
       }),
       observeListener: () => {
         observations++;
@@ -385,9 +386,13 @@ test("never reattributes an expected result", async () => {
       events: { publish: () => Effect.void },
     }),
   );
-  // Then expected stays neutral and carries no cause or evidence.
+  // Then expected stays neutral, keeps its own next step, and carries no cause or evidence.
   expect(observations).toBe(0);
-  expect(checks[0]).toMatchObject({ verdict: "expected", statusCode: 502 });
+  expect(checks[0]).toMatchObject({
+    verdict: "expected",
+    statusCode: 502,
+    next: "Start your server or set `command:` in your Landofile.",
+  });
   expect(checks[0]?.cause).toBeUndefined();
   expect(checks[0]?.listener).toBeUndefined();
 });

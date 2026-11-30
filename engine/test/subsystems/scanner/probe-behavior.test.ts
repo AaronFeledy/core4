@@ -379,9 +379,17 @@ describe("makeUrlScanner probe behavior", () => {
     );
     // When the scan finishes.
     const scanned = await drive(scanner.scan(appId));
-    // Then only a refused loopback connection is idle, and an idle result carries no cause.
+    // Then only a refused loopback connection is idle, with its own next step and no cause.
     expect(scanned.endpoints[0]?.verdict).toBe(verdict);
-    expect(scanned.endpoints[0]?.cause).toBe(verdict === "expected" ? undefined : "dns");
+    if (verdict === "expected") {
+      expect(scanned.endpoints[0]?.detail).toBe("nothing is listening on port 8080 yet");
+      expect(scanned.endpoints[0]?.next).toBe("Start your server or set `command:` in your Landofile.");
+      expect(scanned.endpoints[0]?.cause).toBeUndefined();
+    } else {
+      expect(scanned.endpoints[0]?.detail).toContain("ENOTFOUND");
+      expect(scanned.endpoints[0]?.next).toBeUndefined();
+      expect(scanned.endpoints[0]?.cause).toBe("dns");
+    }
   });
 
   test("redacts transport failures before they leave the scanner", async () => {

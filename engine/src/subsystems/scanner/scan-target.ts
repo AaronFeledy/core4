@@ -240,6 +240,7 @@ export const scanTarget = Effect.fnUntraced(function* (
     ? `deadline exceeded after ${result.elapsedMs}ms`
     : (observed.detail ??
       (verdict === "ready" ? undefined : redactor.redactString(redDetail(finalStatus, result.elapsedMs))));
+  const next = deadline || observed.next === undefined ? undefined : redactor.redactString(observed.next);
   const response = !deadline && finalStatus._tag === "response";
   return {
     service: target.service,
@@ -254,5 +255,6 @@ export const scanTarget = Effect.fnUntraced(function* (
       : {}),
     outcome: response ? (verdict === "ready" ? "green" : "yellow") : "red",
     ...(detail === undefined ? {} : { detail }),
+    ...(next === undefined ? {} : { next }),
   };
 });
