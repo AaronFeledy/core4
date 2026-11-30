@@ -907,7 +907,7 @@
     },
     {
       "fixture": "docs/guides/laravel-testing/fixtures/phpunit-shadow",
-      "digest": "2125ceddce2be83d02c5f95b5941ff8c979431657f09cb4897a00050f82a9289"
+      "digest": "5b2d996de6c201e244ca311a177bf7ad8db90fb62bba4036ae665ba37d62d192"
     },
     {
       "fixture": "docs/guides/laravel-vite/fixtures/laravel-vite",
