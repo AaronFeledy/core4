@@ -168,6 +168,7 @@ If you are looking for a public surface or policy:
 | Canonical Landofile parser and serializer | 07 | §7.8.1 |
 | Command kinds and namespaces | 08 | §8.1 |
 | Top-level aliases and collision errors | 08 | §8.1.2 |
+| Tooling tasks shadowed by built-ins, `built-in-command-id`/`built-in-alias`, `LANDO_TOOLING_SHADOWED` | 07 + 08 | §7.8 + §8.1.2 + §8.2.1 + §8.11.1 |
 | Built-in command registry | 08 | §8.2 |
 | App config, global config, shell, Bun, open, and MCP commands | 08 | §8.2.1 + §8.2.6 |
 | `LandoCommandSpec`, command input, and command errors | 08 | §8.3 |

@@ -43,6 +43,7 @@ import { serviceUrlLintFacts, serviceUrlLintIssues } from "../planner/service-ur
 import { toolingDeclarationIssues } from "../planner/tooling-declaration-issues.ts";
 import { toolingDynamicIssues } from "../planner/tooling-dynamic-issues.ts";
 import { toolingAndEventIssues } from "../planner/tooling-event-issues.ts";
+import { toolingNameShadowIssues } from "../planner/tooling-name-shadows.ts";
 import { FileSyncPolicy, fileSyncMetadata, makeFileSyncPolicy } from "../plugins/file-sync-policy.ts";
 import { lintLandofileSnapshot } from "../services/landofile-live.ts";
 import { lintBunShellScripts } from "./app-config-lint-scripts.ts";
@@ -203,6 +204,7 @@ export const appConfigLint = Effect.fn("AppOperation.configLint")(function* (
   const issues = [
     ...(resolved._tag === "Invalid" ? resolved.issues : []),
     ...toolingAndEventIssues(resolution),
+    ...toolingNameShadowIssues(resolution),
     ...toolingDeclarationIssues(resolution),
     ...toolingDynamicIssues(resolution, invocationSites),
     ...hostShellIssues(resolution, invocationSites),
