@@ -158,12 +158,8 @@ Your development rows are still there.
     </Hidden>
     <Hidden reason="DB_URL changes the resolved connection even though phpunit.xml sets DB_CONNECTION, so the guard refuses before migrating and the seeded row survives">
       <Step name="guard-stops-url-override">
-        <Run command="lando exec appserver -- cp files/lando.local.url.yml.txt /app/.lando.local.yml" />
-        <Run command="lando restart" />
-        <Verify command="lando artisan test --filter=UserCountTest" expectExit={1} expect={{ stdout: { regex: "Refusing to migrate: tests must use the sqlite connection" } }} />
+        <Verify command="lando exec appserver -- env DB_URL=mysql://lando:lando@database:3306/laravel-testing php artisan test --filter=UserCountTest" expectExit={1} expect={{ stdout: { regex: "Refusing to migrate: tests must use the sqlite connection" } }} />
         <Verify command={`lando mariadb -e "SELECT email FROM users"`} expect={{ stdout: { regex: "test@example\\.com" } }} />
-        <Run command="lando exec appserver -- rm /app/.lando.local.yml" />
-        <Run command="lando restart" />
       </Step>
     </Hidden>
     <Step name="run-suite">
