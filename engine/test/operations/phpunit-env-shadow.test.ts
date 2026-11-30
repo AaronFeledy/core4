@@ -106,6 +106,8 @@ test("falls back to phpunit.xml.dist when phpunit.xml is absent", async () => {
     expect(warnings).toEqual([
       {
         ...warningFor(root),
+        message:
+          "phpunit.xml.dist sets DB_CONNECTION for tests, but services.appserver sets it in the container environment, where it wins, so tests read the container's value.",
         context: { service: "appserver", name: "DB_CONNECTION", file: join(root, "phpunit.xml.dist") },
       },
     ]);

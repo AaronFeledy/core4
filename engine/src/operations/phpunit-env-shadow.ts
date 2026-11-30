@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { AppPlan, CommandWarning, ConfigLintViolation, ServiceName } from "@lando/sdk/schema";
 import type { FileSystem } from "@lando/sdk/services";
 import { type Context, Effect, Result } from "effect";
@@ -78,7 +78,7 @@ export const selectPhpunitEnvShadows = (
         service: service.name,
         name,
         file: declaration.file,
-        message: `phpunit.xml sets ${name} for tests, but services.${service.name} sets it in the container environment, where it wins, so tests read the container's value.`,
+        message: `${basename(declaration.file)} sets ${name} for tests, but services.${service.name} sets it in the container environment, where it wins, so tests read the container's value.`,
         remediation: `Move ${name} into services.${service.name}.dotenv.values, which Lando writes to .env where phpunit.xml overrides it, or remove it from the service's environment.`,
       }));
   });
