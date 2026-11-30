@@ -94,3 +94,10 @@ export const encodeRedactedJson = (
   const redact = (text: string): string => redactStableString(text, redactor);
   return JSON.stringify(redactValueWith(redact, isSecretFieldName, JSON.parse(json), policy));
 };
+
+/** The wire model whose string tokens have already passed the serializer's redaction checks. */
+export const canonicalRedactedValue = (
+  value: unknown,
+  redactor: Pick<Redactor, "redactString">,
+  policy: ValueRedactionScope,
+): unknown => JSON.parse(encodeRedactedJson(value, redactor, policy));
