@@ -3,7 +3,7 @@ import { isLocalProbeHost } from "@lando/http-client/local-ca-trust";
 import { CertificateAuthority } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
 
-import { LOCAL_CA_UNTRUSTED_CODE, layer, warnIfLocalCaUntrusted } from "../../src/http/local-ca-trust.ts";
+import { layer, warnIfLocalCaUntrusted } from "../../src/http/local-ca-trust.ts";
 import { CertificateAuthorityResolver } from "../../src/plugins/certificate-authority-resolver.ts";
 import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import * as Events from "../../src/services/event-service.ts";
@@ -45,7 +45,7 @@ describe("local CA trust", () => {
       ),
     );
     const recorded = await Effect.runPromise(warnings.list);
-    expect(recorded.map((warning) => warning.code)).toEqual([LOCAL_CA_UNTRUSTED_CODE]);
+    expect(recorded.map((warning) => warning.code)).toEqual(["LANDO_LOCAL_CA_UNTRUSTED"]);
     expect(recorded[0]?.remediation).toContain("--skip-install-ca");
   });
 

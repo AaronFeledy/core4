@@ -3,14 +3,14 @@
  * host changes with the rest of setup's plan, runs its `setup` with the run's
  * approved changes, and reports each host trust store it manages. A
  * trust-installing run turns every store left without the local CA into a
- * `CA_TRUST_INCOMPLETE` warning; readiness stays satisfied because the
+ * `LANDO_CA_TRUST_INCOMPLETE` warning; readiness stays satisfied because the
  * authority still issues certificates.
  */
 
 import { CertificateAuthorityResolver } from "@lando/engine/plugins/certificate-authority-resolver";
 import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import { MessageInfoEvent } from "@lando/sdk/events";
-import type { CommandWarning, TrustStoreChange } from "@lando/sdk/schema";
+import type { LandoCommandWarning, TrustStoreChange } from "@lando/sdk/schema";
 import {
   CertificateAuthority,
   EventService,
@@ -32,19 +32,25 @@ const SKIP_CA_TRUST_EVIDENCE = "Certificate authority trust installation skipped
 
 const sentence = (text: string): string => (/[.!?]$/u.test(text) ? text : `${text}.`);
 
+type TrustWarning = Extract<LandoCommandWarning, { code: "LANDO_CA_TRUST_INCOMPLETE" }>;
+
 /** One warning per store a trust-installing run left without the local CA. */
-const trustIncompleteWarning = (store: TrustStoreChange): CommandWarning => {
+const trustIncompleteWarning = (store: TrustStoreChange): TrustWarning => {
   const where = store.location === undefined ? "" : ` at ${store.location}`;
   const why = store.detail === undefined ? "" : `: ${store.detail}`;
   return {
-    code: "CA_TRUST_INCOMPLETE",
+    code: "LANDO_CA_TRUST_INCOMPLETE",
     message: sentence(`${store.name}${where} does not trust the local CA${why}`),
     ...(store.remediation === undefined ? {} : { remediation: store.remediation }),
     context: {
       store: store.id,
-      ...(store.location === undefined ? {} : { location: store.location }),
+      ...(store.location === undefined
+        ? {}
+        : ({ location: store.location } satisfies Partial<TrustWarning["context"]>)),
       state: store.state,
-      ...(store.reason === undefined ? {} : { reason: store.reason }),
+      ...(store.reason === undefined
+        ? {}
+        : ({ reason: store.reason } satisfies Partial<TrustWarning["context"]>)),
     },
   };
 };
