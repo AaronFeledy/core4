@@ -211,10 +211,12 @@ export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): Resolv
     inspect: Effect.fn("RuntimeProvider.inspect")(function* (target) {
       return yield* resolveTarget(target, "inspect", (plan) => input.service.inspect(plan, target));
     }),
-    locateVolume: (ref) =>
+    locateVolume: (ref, options) =>
       requireDataPlane("locateVolume").pipe(
         Effect.flatMap((dataPlane) =>
-          before("locateVolume").pipe(Effect.flatMap(() => dataPlane.locateVolume(ref))),
+          (options?.metadataOnly ? Effect.void : before("locateVolume")).pipe(
+            Effect.andThen(dataPlane.locateVolume(ref, options)),
+          ),
         ),
       ),
     volumeHolders: (ref, lookup) =>

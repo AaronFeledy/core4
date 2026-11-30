@@ -3,7 +3,7 @@ import type { AppPlan } from "@lando/sdk/schema";
 import type { ServiceRuntimeInfo } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
 import { startApp } from "../../src/operations/start.ts";
-import { resetAppStorage } from "../../src/operations/storage-reset-app.ts";
+import { previewAppStorageReset, resetAppStorage } from "../../src/operations/storage-reset-app.ts";
 import * as BuildOrchestrator from "../../src/services/build-orchestrator.ts";
 import { byTag, web } from "./start-progress-topology-support.ts";
 import {
@@ -212,4 +212,77 @@ test("reset refuses an approval when the selected stores changed after preview",
   expect(await app.generations()).toEqual(before);
   expect(await Promise.all([db, queue, web.name].map(app.inspect))).toEqual(containers);
   expect(byTag(app.events, "pre-service-stop")).toEqual([]);
+});
+
+test.each(["replaced", "created"] as const)(
+  "a confirmation refuses a volume %s while its prompt was open and keeps the new volume",
+  async (change) => {
+    const app = fixture();
+    await app.seed();
+    const recreateDb = Effect.gen(function* () {
+      const holder = yield* app.provider.inspect(container(db));
+      yield* app.provider.bringDownObserved(holder, "remove");
+      const located = yield* app.provider.locateVolume(volume(dbStore));
+      if (located.identity === undefined) throw new TypeError("expected the seeded volume");
+      yield* app.provider.removeVolume(volume(dbStore), located.identity.generation);
+    });
+    if (change === "created") await Effect.runPromise(recreateDb);
+    const preview = await app.preview();
+    // While the prompt is open, another start replaces or creates the volume and its holder.
+    if (change === "replaced") await Effect.runPromise(recreateDb);
+    await Effect.runPromise(Effect.scoped(app.provider.apply(desired, { reconcile: false })));
+    const replacement = await app.generation(dbStore);
+    const holder = await app.inspect(db);
+
+    const error = await Effect.runPromise(
+      Effect.flip(
+        resetAppStorage(resetDb, app.target, undefined, { reviewed: preview }).pipe(
+          Effect.provide(app.layer),
+        ),
+      ),
+    );
+
+    expect(preview.volumes).toMatchObject([
+      { store: dbStore, previous: { kind: change === "created" ? "absent" : "present" } },
+    ]);
+    expect(error).toMatchObject({ _tag: "ServiceStorageResetError", reason: "selection-changed" });
+    expect(await app.generation(dbStore)).toBe(replacement);
+    expect(await app.inspect(db)).toEqual(holder);
+    expect(holder.status).toBe("running");
+    expect(byTag(app.events, "pre-service-stop")).toEqual([]);
+  },
+);
+
+test("a confirmation whose volumes are unchanged under the lock resets them", async () => {
+  const app = fixture();
+  await app.seed();
+  const before = await app.generation(dbStore);
+  const preview = await app.preview();
+
+  const result = await Effect.runPromise(
+    resetAppStorage(resetDb, app.target, undefined, { reviewed: preview }).pipe(Effect.provide(app.layer)),
+  );
+
+  expect(result.storage.reset).toMatchObject([{ store: dbStore, previous: "removed", fresh: "created" }]);
+  expect(await app.generation(dbStore)).not.toBe(before);
+});
+
+test("a preview that cannot establish a volume's presence refuses instead of treating it as absent", async () => {
+  const provider = resetProvider();
+  const app = fixture({
+    provider,
+    harness: {
+      locateVolume: (ref, options) =>
+        options?.metadataOnly === true
+          ? Effect.succeed({ coordinationKey: `test:${ref.store}`, nativeName: ref.store })
+          : provider.locateVolume(ref),
+    },
+  });
+  await app.seed();
+
+  const error = await Effect.runPromise(
+    Effect.flip(previewAppStorageReset(resetDb, app.target).pipe(Effect.provide(app.layer))),
+  );
+
+  expect(error).toMatchObject({ _tag: "ProviderUnavailableError", operation: "locateVolume" });
 });

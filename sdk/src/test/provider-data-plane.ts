@@ -825,7 +825,7 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
         volume.treeBytes = cloneBytes(snapshot.treeBytes);
       }),
     listVolumes: (filter) => Effect.sync(() => volumes.list(filter)),
-    locateVolume: (ref) => Effect.sync(() => volumes.locate(ref)),
+    locateVolume: (ref, lookup) => Effect.sync(() => volumes.locate(ref, lookup)),
     volumeHolders: (ref) => Effect.sync(() => volumes.holders(ref)),
     observeBoundVolume: (target, destination) =>
       containers

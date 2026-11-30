@@ -1,9 +1,12 @@
 import { mapFailures } from "@lando/sdk/command-result";
-import { type AppPlan, type ServiceName, StorageResetRequest } from "@lando/sdk/schema";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { type AppPlan, type ServiceName, StorageResetRequest, planDataId } from "@lando/sdk/schema";
+import { RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { type ResolvedAppTarget, resolveDesiredAppTarget } from "../landofile/app-resolution.ts";
 import { reconcileAppDataIdentity } from "./data-identity-reconcile.ts";
 import { validateRequested } from "./service-selection.ts";
+import type { StorageResetProof } from "./storage-reset.ts";
 import { invalidRequest, selectionChanged } from "./storage-reset-refusals.ts";
 import {
   type StorageResetScope,
@@ -18,20 +21,96 @@ const select = (plan: AppPlan, services: ReadonlyArray<ServiceName>, scope: Stor
     ),
   );
 
-/** Uses the same selection and read-only data-name reconciliation as locked admission. */
+/** What the preview saw of one reset volume; a legacy volume without a generation never matches the proof. */
+interface VolumeReceipt {
+  readonly store: string;
+  readonly previous:
+    | { readonly kind: "absent" }
+    | { readonly kind: "present"; readonly generation: string | undefined };
+}
+
+const volumeReceipt = Effect.fnUntraced(function* (
+  plan: AppPlan,
+  provider: Pick<RuntimeProviderShape, "id" | "locateVolume">,
+  store: StorageResetSelection["reset"][number]["store"],
+) {
+  const ref = { app: planDataId(plan), store: store.name, scope: store.scope };
+  const located = yield* provider.locateVolume(ref, { metadataOnly: true });
+  switch (located.presence) {
+    case "absent":
+      return { store: store.name, previous: { kind: "absent" } } satisfies VolumeReceipt;
+    case "present":
+      return {
+        store: store.name,
+        previous: { kind: "present", generation: located.identity?.generation },
+      } satisfies VolumeReceipt;
+    case undefined:
+      // Unknown is not absent: a confirmation must name the volumes that exist when it is given.
+      return yield* new ProviderUnavailableError({
+        providerId: provider.id,
+        operation: "locateVolume",
+        message: `Lando could not read volume ${store.name} from the container engine, so it cannot show what the reset would delete. Nothing was deleted.`,
+        remediation:
+          "Make sure the container runtime is running (`lando start` starts it), then run the reset again.",
+      });
+    default:
+      return located satisfies never;
+  }
+});
+
+/**
+ * Uses the same selection and read-only data-name reconciliation as locked admission, plus a
+ * metadata-only receipt of each reset volume's presence and generation, which never starts a helper.
+ */
 export const previewSelectedStorageReset = Effect.fn("StorageReset.preview")(function* (
   request: { readonly services: ReadonlyArray<ServiceName>; readonly scope: StorageResetScope },
   target?: ResolvedAppTarget,
 ) {
   const reconciled = yield* reconcileAppDataIdentity(target ?? (yield* resolveDesiredAppTarget));
-  const { relaunchPlan: _, ...selection } = yield* select(reconciled.plan, request.services, request.scope);
-  return { app: reconciled.plan.name, target: reconciled, ...selection };
+  const plan = reconciled.plan;
+  const { relaunchPlan: _, ...selection } = yield* select(plan, request.services, request.scope);
+  const provider = yield* (yield* RuntimeProviderRegistry).select(plan);
+  const volumes = yield* Effect.forEach(selection.reset, ({ store }) => volumeReceipt(plan, provider, store));
+  return { app: plan.name, target: reconciled, ...selection, volumes };
 });
 
 export type ReviewedStorageReset = Pick<
   Effect.Success<ReturnType<typeof previewSelectedStorageReset>>,
-  "target" | "reset" | "holders" | "startScope"
+  "target" | "reset" | "holders" | "startScope" | "volumes"
 >;
+
+/**
+ * Refuses when a volume the reviewer confirmed was replaced, created, or removed while the prompt
+ * was open. Runs on the locked proof, before any holder stops.
+ */
+export const requireReviewedVolumes = (
+  plan: AppPlan,
+  selection: StorageResetSelection,
+  reviewed: ReviewedStorageReset,
+  proven: StorageResetProof,
+) => {
+  const unchanged =
+    proven.length === reviewed.volumes.length &&
+    proven.every(({ store, previous }) => {
+      const seen = reviewed.volumes.find((volume) => volume.store === store)?.previous;
+      switch (previous.kind) {
+        case "absent":
+          return seen?.kind === "absent";
+        case "present":
+          return seen?.kind === "present" && seen.generation === previous.generation;
+        default:
+          return previous satisfies never;
+      }
+    });
+  return unchanged
+    ? Effect.void
+    : Effect.fail(
+        selectionChanged(plan, {
+          stores: selection.reset.map(({ store }) => store.name).sort(),
+          holders: selection.holders,
+        }),
+      );
+};
 
 const disclosedMounts = (entries: StorageResetSelection["reset"]): ReadonlyArray<string> =>
   entries

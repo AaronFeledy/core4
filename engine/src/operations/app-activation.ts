@@ -34,7 +34,11 @@ import { type PreparedStartOverlays, prepareStartOverlays } from "./start-overla
 import { launchAdmittedSelectedStart } from "./start-selected.ts";
 import { preflightStopApp } from "./stop-internal.ts";
 import { type StorageResetProof, preflightStorageReset } from "./storage-reset.ts";
-import { type ReviewedStorageReset, planReviewedStorageReset } from "./storage-reset-approval.ts";
+import {
+  type ReviewedStorageReset,
+  planReviewedStorageReset,
+  requireReviewedVolumes,
+} from "./storage-reset-approval.ts";
 import { selectionRequired } from "./storage-reset-refusals.ts";
 import type { StorageResetSelection } from "./storage-reset-selection.ts";
 import { retireSupersededRealizations, validateSelectedRename } from "./superseded-realizations.ts";
@@ -333,6 +337,8 @@ export function withAppActivation<A, E, R>(
                         provider,
                       })).proof,
                     };
+              if (admittedReset !== undefined && reviewed !== undefined)
+                yield* requireReviewedVolumes(plan, admittedReset.selection, reviewed, admittedReset.proven);
               yield* reconcileDotenvFiles(plan, previouslyAppliedPlan);
               if (resumed === undefined) yield* runAppInitEvents(plan);
               const dataVersionChanges = () => {

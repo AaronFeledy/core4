@@ -184,7 +184,7 @@ export const makeTestProviderVolumes = (options: TestProviderVolumesOptions = {}
             (filter.scope === undefined || ref.scope === filter.scope) &&
             Object.entries(filter.labels ?? {}).every(([key, value]) => labels?.[key] === value),
         ),
-    locate: (ref: VolumeRef) => {
+    locate: (ref: VolumeRef, _options?: Parameters<RuntimeProviderShape["locateVolume"]>[1]) => {
       const volume = get(ref);
       return volume === undefined
         ? { ...locator(ref), presence: "absent" as const }

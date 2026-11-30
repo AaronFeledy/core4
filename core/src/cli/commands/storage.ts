@@ -9,7 +9,10 @@ import { buildStartSummary, renderStartAppResult } from "./start-result";
 
 type ResetStore = StorageResetAppResult["storage"]["reset"][number];
 type KeptStore = StorageResetAppResult["storage"]["kept"][number];
-type StorageResetPreview = Omit<Effect.Success<ReturnType<typeof previewAppStorageReset>>, "target">;
+type StorageResetPreview = Omit<
+  Effect.Success<ReturnType<typeof previewAppStorageReset>>,
+  "target" | "volumes"
+>;
 
 export const storageLabel = (store: Pick<ResetStore, "role" | "databaseFamily">): string => {
   // Product names belong to plugin diagnostics; the shared storage result carries the family identifier.
