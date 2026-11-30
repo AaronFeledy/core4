@@ -7,7 +7,7 @@ import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { makeLandoPaths } from "@lando/paths";
-import type { LoadScopedLandofile } from "@lando/sdk/schema";
+import { type LoadScopedLandofile, ServiceName } from "@lando/sdk/schema";
 import { Effect, Layer } from "effect";
 import { BUILTIN_RECIPE_DECOMPOSERS } from "../../src/recipes/builtin/decomposers.ts";
 import { BUNDLED_RECIPES } from "../../src/recipes/bundled.ts";
@@ -263,6 +263,17 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
 
           const appPlan = await planLandofile(landofile);
           if (sqlite) expectSqliteRecipePlan(appPlan, recipeId);
+          if (recipeId === "laravel") {
+            const appserver = appPlan.services[ServiceName.make("appserver")];
+            const worker = appPlan.services[ServiceName.make("worker")];
+            expect(appserver?.dotenv).toBeDefined();
+            expect(worker?.dotenv).toEqual(appserver?.dotenv);
+            for (const planned of [appserver, worker]) {
+              expect(Object.keys(planned?.environment ?? {}).filter((key) => key.startsWith("DB_"))).toEqual(
+                [],
+              );
+            }
+          }
           if (recipeId === "hugo" || recipeId === "jekyll") {
             const builder = Object.values(appPlan.services).find((service) => service.name === "builder");
             expect(builder?.command).toBe(

@@ -45,13 +45,16 @@ const expected = {
       allowOverride: true,
       port: 80,
       depends_on: ["cache", "database"],
-      environment: {
-        DB_CONNECTION: "mysql",
-        DB_HOST: "database",
-        DB_PORT: "{{ json(services.database.port) }}",
-        DB_DATABASE: "{{ services.database.creds.database }}",
-        DB_USERNAME: "{{ services.database.creds.user }}",
-        DB_PASSWORD: "{{ services.database.creds.password }}",
+      dotenv: {
+        seed: ".env.example",
+        values: {
+          DB_CONNECTION: "mysql",
+          DB_HOST: "database",
+          DB_PORT: "{{ services.database.port }}",
+          DB_DATABASE: "{{ services.database.creds.database }}",
+          DB_USERNAME: "{{ services.database.creds.user }}",
+          DB_PASSWORD: "{{ services.database.creds.password }}",
+        },
       },
       routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
     },
@@ -110,7 +113,10 @@ describe("Laravel deterministic decomposition", () => {
         ...expected.services,
         appserver: {
           ...expected.services.appserver,
-          environment: { ...expected.services.appserver.environment, DB_CONNECTION: "pgsql" },
+          dotenv: {
+            seed: ".env.example",
+            values: { ...expected.services.appserver.dotenv.values, DB_CONNECTION: "pgsql" },
+          },
           schedule: [
             {
               name: "laravel-scheduler",
@@ -127,7 +133,10 @@ describe("Laravel deterministic decomposition", () => {
           command: "php artisan queue:work",
           restart: "unless-stopped",
           depends_on: ["cache", "database"],
-          environment: { ...expected.services.appserver.environment, DB_CONNECTION: "pgsql" },
+          dotenv: {
+            seed: ".env.example",
+            values: { ...expected.services.appserver.dotenv.values, DB_CONNECTION: "pgsql" },
+          },
         },
       },
     });
@@ -164,8 +173,8 @@ describe("Laravel deterministic decomposition", () => {
     );
     expect(fragment).toMatchObject({
       services: {
-        appserver: { environment: expected.services.appserver.environment },
-        worker: { environment: expected.services.appserver.environment },
+        appserver: { dotenv: expected.services.appserver.dotenv },
+        worker: { dotenv: expected.services.appserver.dotenv },
       },
     });
   });
