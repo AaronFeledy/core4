@@ -1,10 +1,16 @@
 import { runProbeDetailed } from "@lando/sdk/probe";
+import type { LandoCommandWarning } from "@lando/sdk/schema";
 import { Duration, Effect } from "effect";
 import {
   type DatabaseCredentialCheckInput,
   checkDatabaseCredentials,
 } from "../operations/database-credentials.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
+
+type LoginContext = Extract<
+  LandoCommandWarning,
+  { code: "LANDO_DATABASE_CREDENTIALS_REJECTED" | "LANDO_DATABASE_MISSING" }
+>["context"];
 
 export const observeUnmanagedCredentials = Effect.fn("Activation.observeUnmanagedCredentials")(function* (
   input: DatabaseCredentialCheckInput,
@@ -37,7 +43,9 @@ export const observeUnmanagedCredentials = Effect.fn("Activation.observeUnmanage
         service,
         family,
         login,
-        ...(changedMembers.length === 0 ? {} : { changedMembers: changedMembers.join(",") }),
+        ...(changedMembers.length === 0
+          ? {}
+          : ({ changedMembers: changedMembers.join(",") } satisfies Partial<LoginContext>)),
       },
     },
   ]);

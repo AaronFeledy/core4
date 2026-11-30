@@ -2,7 +2,7 @@ import { LandofileWriteValidationError } from "@lando/sdk/errors";
 import { type CommandWarning, type ValidationIssue, validationIssue } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
 import { preexistingConfigIssuesWarning } from "../config/config-warnings.ts";
-import { publishCommandWarnings } from "../services/command-warnings.ts";
+import { republishCommandWarnings } from "../services/republish-command-warnings.ts";
 import type { ConfigSchemaName } from "./key-schema.ts";
 
 export interface ConfigDocument<
@@ -55,7 +55,7 @@ export const persistMutation = Effect.fnUntraced(function* <
   const afterError = input.afterDecode?.(mutation.decoded);
   if (afterError !== undefined) return yield* Effect.fail(afterError);
   if (mutation.shouldWrite) yield* input.writeText(input.file, mutation.text);
-  yield* publishCommandWarnings(
+  yield* republishCommandWarnings(
     [
       ...(mutation.warnings ?? []),
       ...(Result.isFailure(mutation.decoded)

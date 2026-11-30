@@ -1,6 +1,6 @@
 import { RedactionService } from "@lando/redaction/service";
 import { ProviderCapabilityError } from "@lando/sdk/errors";
-import { type AppPlan, type ServiceName, planDataId } from "@lando/sdk/schema";
+import { type AppPlan, type LandoCommandWarning, type ServiceName, planDataId } from "@lando/sdk/schema";
 import {
   type ApplyResult,
   type EnvironmentValueResolverSession,
@@ -34,6 +34,11 @@ import { coordinatedServiceVolume } from "./volume-coordination.ts";
 type CredentialPhase =
   | { readonly kind: "inline"; readonly containerId: string }
   | { readonly kind: "residual" | "observe-only" };
+
+type ConvergenceContext = Extract<
+  LandoCommandWarning,
+  { code: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED" }
+>["context"];
 
 export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredentialWorker")(function* (input: {
   readonly plan: AppPlan;
@@ -237,10 +242,10 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
                 service: service.name,
                 family: connection.family,
                 reason,
-                ...(mutation === undefined ? {} : { mutation }),
+                ...(mutation === undefined ? {} : ({ mutation } satisfies Partial<ConvergenceContext>)),
                 ...(completed === undefined || completed.length === 0
                   ? {}
-                  : { completed: completed.join(",") }),
+                  : ({ completed: completed.join(",") } satisfies Partial<ConvergenceContext>)),
               },
             },
           ]);

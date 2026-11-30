@@ -1,4 +1,4 @@
-import type { AppPlan, CommandWarning } from "@lando/sdk/schema";
+import type { AppPlan, LandoCommandWarning } from "@lando/sdk/schema";
 import { boundRouteFacts, changedRouteFacts, recordedRouteFacts } from "../lifecycle/route-url-evidence.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import type { RouteFacts } from "./connection-url.ts";
@@ -14,7 +14,7 @@ export const ROUTE_URL_DRIFT_CODE = "LANDO_ROUTE_URL_DRIFT";
 export const routeFactDriftWarnings = (
   applied: AppPlan,
   current: Readonly<Record<string, RouteFacts>>,
-): readonly CommandWarning[] =>
+): readonly LandoCommandWarning[] =>
   Object.values(applied.services).flatMap((consumer) =>
     [...boundRouteFacts(consumer)].flatMap(([target, bound]) => {
       const now = Object.hasOwn(current, target) ? current[target] : undefined;
@@ -38,7 +38,7 @@ export const routeFactDriftWarnings = (
             recorded: recorded.url,
             current: now.url,
           },
-        },
+        } satisfies LandoCommandWarning,
       ];
     }),
   );

@@ -5,12 +5,17 @@ import {
   mapFailures,
 } from "@lando/sdk/command-result";
 import type { EventError } from "@lando/sdk/errors";
-import { MessageWarnEvent } from "@lando/sdk/events";
+import { MessageWarnEvent, commandWarningEvent } from "@lando/sdk/events";
 import type { CommandWarning } from "@lando/sdk/schema";
 import type { LandoEvent } from "@lando/sdk/services";
 import { Cause, Context, DateTime, Effect, Schema } from "effect";
 import { eventError } from "./event-validation.ts";
-import { CommandWarnings, UNCODED_WARNING_CODE, externalWarningEvent } from "./republish-command-warnings.ts";
+import {
+  CommandWarnings,
+  UNCODED_WARNING_CODE,
+  externalWarningEvent,
+  warningPublisher,
+} from "./republish-command-warnings.ts";
 
 export { CommandWarnings, MAX_COMMAND_WARNINGS, UNCODED_WARNING_CODE };
 
@@ -225,7 +230,7 @@ export const admitWarning = (
 ): { readonly reservedBy?: object } | undefined =>
   collector === undefined ? {} : collector.admit(warning, safe) ? { reservedBy: collector } : undefined;
 
-export { republishCommandWarnings as publishCommandWarnings } from "./republish-command-warnings.ts";
+export const publishCommandWarnings = warningPublisher(commandWarningEvent);
 
 /**
  * Runs `effect` in a collector of its own that records warnings without delivering them, so a

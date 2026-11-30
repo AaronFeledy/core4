@@ -29,7 +29,7 @@ import type {
   SubscriberLevelMismatchError,
   ToolingCompileError,
 } from "@lando/sdk/errors";
-import { ValidationIssue } from "@lando/sdk/schema";
+import { type LandoCommandWarning, ValidationIssue } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import {
   AppPlanner,
@@ -197,7 +197,7 @@ export const refreshAppCache = Effect.fn("AppCacheRefresh.refresh")(function* (
         path: finding.source?.path ?? plan.metadata.source,
         task: finding.task,
       },
-    };
+    } satisfies LandoCommandWarning;
     yield* publishCommandWarnings([warning]);
   }
   for (const problem of inspection.problems) {
@@ -209,7 +209,7 @@ export const refreshAppCache = Effect.fn("AppCacheRefresh.refresh")(function* (
       message: diagnostic.message,
       ...(diagnostic.remediation === undefined ? {} : { remediation: diagnostic.remediation }),
       context: { path: problem.file },
-    };
+    } satisfies LandoCommandWarning;
     yield* publishCommandWarnings([warning]);
   }
   const manifests = yield* pluginRegistry.list;

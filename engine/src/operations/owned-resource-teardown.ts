@@ -6,6 +6,7 @@ import {
   type AppId,
   type AppRef,
   type EngineIdentity,
+  type LandoCommandWarning,
   type OwnedResourcesCleanupResult,
   type ProviderId,
   type ResourceOwnership,
@@ -92,7 +93,7 @@ const forgottenWarning = (input: {
   readonly providerId: ProviderId;
   readonly root: AbsolutePath;
   readonly entry: ForgottenEngineRecords;
-}) => ({
+}): LandoCommandWarning => ({
   code: "LANDO_ENGINE_RECORDS_FORGOTTEN",
   message: `Forgot Lando's records for ${input.root} on ${input.providerId} engine ${engineIdentityId(input.entry.engine)} at ${input.entry.engine.endpoint}.`,
   remediation:

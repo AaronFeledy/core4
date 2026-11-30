@@ -6,7 +6,7 @@ import {
   RouterPortsExhausted,
   RouterWatcherError,
 } from "@lando/sdk/errors";
-import { MessageWarnEvent } from "@lando/sdk/events";
+import { MessageWarnEvent, commandWarningEvent } from "@lando/sdk/events";
 import { runProbe } from "@lando/sdk/probe";
 import { EventService } from "@lando/sdk/services";
 import { DateTime, Duration, Effect } from "effect";
@@ -110,18 +110,19 @@ export const assertAdvertisedForward = Effect.fn("TraefikRouter.assertAdvertised
   if (events === undefined) return false;
   yield* events
     .publish(
-      MessageWarnEvent.make({
-        _tag: "message.warn",
-        body: `At least one advertised proxy port did not answer HTTP (${String(advertised.http)}/${String(advertised.https)}).`,
-        code: "LANDO_ROUTER_PORTS_UNANSWERED",
-        remediation,
-        context: {
-          httpPort: String(advertised.http),
-          httpsPort: String(advertised.https),
-          check: context,
+      commandWarningEvent(
+        {
+          message: `At least one advertised proxy port did not answer HTTP (${String(advertised.http)}/${String(advertised.https)}).`,
+          code: "LANDO_ROUTER_PORTS_UNANSWERED",
+          remediation,
+          context: {
+            httpPort: String(advertised.http),
+            httpsPort: String(advertised.https),
+            check: context,
+          },
         },
-        timestamp: DateTime.nowUnsafe(),
-      }),
+        DateTime.nowUnsafe(),
+      ),
     )
     .pipe(Effect.catch(() => Effect.void));
   return false;

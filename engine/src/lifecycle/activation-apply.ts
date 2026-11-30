@@ -7,6 +7,7 @@ import {
 import { Effect, Option } from "effect";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
+import { republishCommandWarnings } from "../services/republish-command-warnings.ts";
 import { makeActivationCredentialWorker } from "./activation-credentials.ts";
 import { HostMountPoints, prepareHostMountPoints } from "./host-mount-points.ts";
 import { recreatedVolumeWarnings } from "./recreated-volumes.ts";
@@ -50,7 +51,7 @@ export const applyActivation = Effect.fn("Activation.apply")(
       Effect.gen(function* () {
         const stamped = yield* stampPreparedCertificates(request.plan, request.certificates);
         const plan = yield* Effect.fromResult(lowerRouteUrls(stamped, request.routeUrls));
-        yield* publishCommandWarnings(request.provider.advisories ?? []);
+        yield* republishCommandWarnings(request.provider.advisories ?? []);
         const record = request.recordedPlan ?? (plan === stamped ? undefined : stamped);
         const recordedPlan =
           record === undefined ? undefined : recordRouteUrlEvidence(record, stamped, request.routeUrls);
