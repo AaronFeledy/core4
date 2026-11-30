@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ManagedFileError } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
@@ -8,7 +9,12 @@ import {
   PortablePath,
   planAppIdentity,
 } from "@lando/sdk/schema";
-import { EventService, ManagedFileService } from "@lando/sdk/services";
+import {
+  EventService,
+  FileSystem,
+  type FileSystem as FileSystemShape,
+  ManagedFileService,
+} from "@lando/sdk/services";
 import { DateTime, Effect, Option } from "effect";
 import { markStartMutation } from "../operations/start-incomplete-notice.ts";
 import { dotenvFilesForPlan } from "../planner/dotenv.ts";
@@ -81,6 +87,29 @@ const dotenvEntry = (
 });
 
 /**
+ * Whether two app-relative paths name one file on this host. A missing
+ * counterpart is a distinct path; when the host reports inode 0 (Windows), the
+ * case-insensitive spelling is the only identity it offers.
+ */
+const sharesFileIdentity = (
+  fileSystem: FileSystemShape["Service"],
+  appRoot: string,
+  left: string,
+  right: string,
+): Effect.Effect<boolean> =>
+  Effect.gen(function* () {
+    const exists = (relPath: string) => fileSystem.exists(join(appRoot, relPath));
+    if (!(yield* exists(left)) || !(yield* exists(right))) return false;
+    const [leftStat, rightStat] = yield* Effect.all([
+      fileSystem.stat(join(appRoot, left)),
+      fileSystem.stat(join(appRoot, right)),
+    ]);
+    const comparable =
+      leftStat.ino !== undefined && rightStat.ino !== undefined && leftStat.ino !== 0 && rightStat.ino !== 0;
+    return comparable ? leftStat.dev === rightStat.dev && leftStat.ino === rightStat.ino : true;
+  }).pipe(Effect.catch(() => Effect.succeed(false)));
+
+/**
  * Reconcile every dotenv file the plan declares before any container exists:
  * one fenced block per file, holding the merged values of every service that
  * names it. Files are reconciled one at a time so a committed file is reported
@@ -91,11 +120,25 @@ export const reconcileDotenvFiles = Effect.fn("AppOperation.reconcileDotenvFiles
   applied?: AppPlan,
 ) {
   const files = dotenvFilesForPlan(plan);
-  const current = new Set(files.map((file) => file.file.toLowerCase()));
-  const retired =
-    applied === undefined
-      ? []
-      : dotenvFilesForPlan(applied).filter((file) => !current.has(file.file.toLowerCase()));
+  const appRoot = planAppIdentity(plan).appRoot;
+  const declared = new Set(files.map((file) => file.file));
+  const byFoldedPath = new Map(files.map((file) => [file.file.toLowerCase(), file.file]));
+  const fileSystem = yield* Effect.serviceOption(FileSystem);
+  const retired: Array<ReturnType<typeof dotenvFilesForPlan>[number]> = [];
+  for (const candidate of applied === undefined ? [] : dotenvFilesForPlan(applied)) {
+    if (declared.has(candidate.file)) continue;
+    const sameSpellingOtherCase = byFoldedPath.get(candidate.file.toLowerCase());
+    // A move that changes only letter case may be the same file on a
+    // case-insensitive host. Retire it only when the host proves a distinct file.
+    if (
+      sameSpellingOtherCase !== undefined &&
+      sameSpellingOtherCase !== candidate.file &&
+      (Option.isNone(fileSystem) ||
+        (yield* sharesFileIdentity(fileSystem.value, appRoot, candidate.file, sameSpellingOtherCase)))
+    )
+      continue;
+    retired.push(candidate);
+  }
   const [first] = files.length === 0 ? retired : files;
   if (first === undefined) return;
   const managedFile = yield* Effect.serviceOption(ManagedFileService);
@@ -113,7 +156,6 @@ export const reconcileDotenvFiles = Effect.fn("AppOperation.reconcileDotenvFiles
       }),
     );
   }
-  const appRoot = planAppIdentity(plan).appRoot;
   const events = yield* Effect.serviceOption(EventService);
   for (const file of files) {
     const service = file.services[0] ?? "this app";
