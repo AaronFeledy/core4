@@ -1,13 +1,14 @@
 import { expect, test } from "bun:test";
 import { parseMinimalYaml } from "@lando/paths/yaml-min";
+import { MessageWarnEvent } from "@lando/sdk/events";
 import { type ValidationIssue, validationIssue } from "@lando/sdk/schema";
-import { Effect, Result } from "effect";
+import { EventService } from "@lando/sdk/services";
+import { DateTime, Effect, Result } from "effect";
 import { runSetVerb, runUnsetVerb } from "../../src/config-write/verbs.ts";
 import {
   CommandWarnings,
   MAX_COMMAND_WARNINGS,
   makeCommandWarnings,
-  publishCommandWarnings,
 } from "../../src/services/command-warnings.ts";
 import * as Events from "../../src/services/event-service.ts";
 
@@ -21,10 +22,12 @@ const io = {
 
 /** One distinct warning per slot, so a document's capture bound drops exactly the overflow. */
 const overflow = (label: string) =>
-  Array.from({ length: MAX_COMMAND_WARNINGS + 1 }, (_, index) => ({
-    code: "LANDO_MESSAGE_WARN" as const,
-    message: `${label} ${index}`,
-  }));
+  Array.from({ length: MAX_COMMAND_WARNINGS + 1 }, (_, index) => `${label} ${index}`);
+
+const warn = (body: string, context?: Readonly<Record<string, string>>) =>
+  Effect.flatMap(EventService, (events) =>
+    events.publish(MessageWarnEvent.make({ body, context, timestamp: DateTime.nowUnsafe() })),
+  );
 
 test.each(["set", "unset"] as const)(
   "%s does not conflate equal diagnostics from different sources",
@@ -63,13 +66,7 @@ test.each([true, false])(
     const decode = (tree: unknown) =>
       Effect.gen(function* () {
         const port = typeof tree === "object" && tree !== null && "port" in tree ? tree.port : undefined;
-        yield* publishCommandWarnings([
-          {
-            code: "LANDO_MESSAGE_WARN",
-            message: String(port),
-            context: { kind: typeof port, port: String(port) },
-          },
-        ]);
+        yield* warn(String(port), { kind: typeof port, port: String(port) });
         return port === 80 || (accepted && port === 90)
           ? Result.succeed(tree)
           : Result.fail([validationIssue(["port"], "Invalid port")]);
@@ -100,10 +97,7 @@ test("an unchanged set emits its selected warning once", async () => {
       raw: "80",
       type: "number",
       dryRun: false,
-      decode: (tree) =>
-        publishCommandWarnings([
-          { code: "LANDO_MESSAGE_WARN", message: "Selected", context: { selected: "true" } },
-        ]).pipe(Effect.as(Result.succeed(tree))),
+      decode: (tree) => warn("Selected", { selected: "true" }).pipe(Effect.as(Result.succeed(tree))),
     }).pipe(Effect.provideService(CommandWarnings, warnings), Effect.provide(Events.layerRuntime)),
   );
   // Then diagnostics survive the no-op without persistence.
@@ -124,7 +118,10 @@ test("a winning evaluation charges its own bound overflow to the invocation", as
       raw: "90",
       type: "number",
       dryRun: true,
-      decode: (tree) => publishCommandWarnings(overflow("kept")).pipe(Effect.as(Result.succeed(tree))),
+      decode: (tree) =>
+        Effect.forEach(overflow("kept"), (body) => warn(body), { discard: true }).pipe(
+          Effect.as(Result.succeed(tree)),
+        ),
     }).pipe(Effect.provideService(CommandWarnings, warnings), Effect.provide(Events.layerRuntime)),
   );
   // Then the dropped warning is reported once, with the retained ones republished
@@ -139,11 +136,9 @@ test("a rejected candidate never charges its bound overflow to the invocation", 
   const decode = (tree: unknown) =>
     Effect.gen(function* () {
       const port = typeof tree === "object" && tree !== null && "port" in tree ? tree.port : undefined;
-      yield* publishCommandWarnings(
-        port === 90
-          ? [{ code: "LANDO_MESSAGE_WARN" as const, message: "selected", context: { port: "90" } }]
-          : overflow(String(port)),
-      );
+      yield* port === 90
+        ? warn("selected", { port: "90" })
+        : Effect.forEach(overflow(String(port)), (body) => warn(body), { discard: true });
       return port === 90 ? Result.succeed(tree) : Result.fail([validationIssue(["port"], "Invalid port")]);
     });
   // When the number interpretation wins after the text one and the baseline are rejected

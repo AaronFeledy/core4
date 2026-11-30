@@ -1,9 +1,5 @@
 import { expect, test } from "bun:test";
-import {
-  CommandWarnings,
-  makeCommandWarnings,
-  publishCommandWarnings,
-} from "@lando/engine/services/command-warnings";
+import { CommandWarnings, makeCommandWarnings } from "@lando/engine/services/command-warnings";
 import * as LandoEventService from "@lando/engine/services/event-service";
 import { RedactionService } from "@lando/redaction/service";
 import { type RendererIO, createBufferedRendererIO } from "@lando/renderer/io";
@@ -19,6 +15,11 @@ import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 
 const timestamp = DateTime.makeUnsafe("2026-11-29T00:00:00.000Z");
 const ResultSchema = Schema.Struct({ done: Schema.Boolean });
+
+const fixtureEvent = ({ message: body, ...fields }: CommandWarning) =>
+  MessageWarnEvent.make({ ...fields, body, timestamp });
+const publishFixtureWarning = (warning: CommandWarning) =>
+  Effect.flatMap(EventService, (events) => events.publish(fixtureEvent(warning))).pipe(Effect.orDie);
 
 const quota: CommandWarning = {
   code: "FIXTURE_QUOTA_LOW",
@@ -38,26 +39,15 @@ const pluginLayer = Layer.effect(
   Effect.gen(function* () {
     const events = yield* EventService;
     return PluginPublisher.of({
-      warn: (warning) =>
-        events
-          .publish(
-            MessageWarnEvent.make({
-              body: warning.message,
-              code: warning.code,
-              remediation: warning.remediation,
-              context: warning.context,
-              timestamp,
-            }),
-          )
-          .pipe(Effect.ignore),
+      warn: (warning) => events.publish(fixtureEvent(warning)).pipe(Effect.orDie),
     });
   }),
 ).pipe(Layer.provideMerge(LandoEventService.layerRuntime));
 
-/** One command that reports the same warning through the helper twice and through a plugin once. */
+/** One command that reports the same warning on the command bus twice and through a retained plugin publisher once. */
 const reportQuota = Effect.gen(function* () {
-  yield* publishCommandWarnings([quota]);
-  yield* publishCommandWarnings([quota]);
+  yield* publishFixtureWarning(quota);
+  yield* publishFixtureWarning(quota);
   yield* (yield* PluginPublisher).warn(quota);
   return { done: true };
 });
@@ -113,14 +103,12 @@ test("machine output redacts a warning's registered token and secret-named conte
   const secret = "warning-cli-secret-token";
   const io = createBufferedRendererIO();
   await runWithRendererHandling(
-    publishCommandWarnings([
-      {
-        code: "FIXTURE_SECRET",
-        message: `Failed with ${secret}.`,
-        remediation: `Rotate ${secret}.`,
-        context: { password: "hunter2", token: secret },
-      },
-    ]).pipe(Effect.as({ done: true })),
+    publishFixtureWarning({
+      code: "FIXTURE_SECRET",
+      message: `Failed with ${secret}.`,
+      remediation: `Rotate ${secret}.`,
+      context: { password: "hunter2", token: secret },
+    }).pipe(Effect.as({ done: true })),
     {
       runtime: pluginLayer,
       rendererMode: "plain",
@@ -158,7 +146,7 @@ test("a late token that expands a warning past the bound folds into the omission
   expect(Buffer.byteLength(message)).toBeLessThan(64 * 1024);
   const io = createBufferedRendererIO();
   await runWithRendererHandling(
-    publishCommandWarnings([{ code: "FIXTURE_EXPANDS", message }]).pipe(Effect.as({ done: true })),
+    publishFixtureWarning({ code: "FIXTURE_EXPANDS", message }).pipe(Effect.as({ done: true })),
     {
       runtime: pluginLayer,
       rendererMode: "plain",
@@ -195,7 +183,7 @@ const stdoutFrames = (output: string): ReadonlyArray<StreamFrame> =>
     .map((line) => Schema.decodeUnknownSync(StreamFrame)(JSON.parse(line)));
 
 test("a warning published three ways is one notice, one frame, and one envelope entry", async () => {
-  // Given: the same coded warning reported by the helper twice and by a plugin once
+  // Given: the same coded warning reported on the command bus twice and by a retained publisher once
   const text = await run(reportQuota, { resultFormat: "text", runtime: pluginLayer });
   expect(text.io.stderr()).toBe("⚠ Quota is nearly used. Run `lando quota:raise`.\n");
   expect(text.io.stdout()).toBe("done\n");
@@ -226,7 +214,7 @@ test("a warning published three ways is one notice, one frame, and one envelope 
 
 test("a warning admitted while the runtime is built is painted once when the consumer starts", async () => {
   // Given: a warning no live consumer could have seen, admitted while the runtime was built
-  const runtime = Layer.effectDiscard(publishCommandWarnings([quota])).pipe(Layer.provideMerge(pluginLayer));
+  const runtime = Layer.effectDiscard(publishFixtureWarning(quota)).pipe(Layer.provideMerge(pluginLayer));
   // When: a text command runs
   const { io } = await run(Effect.succeed({ done: true }), { resultFormat: "text", runtime });
   // Then: it is replayed once instead of being lost to the dedupe
@@ -236,11 +224,11 @@ test("a warning admitted while the runtime is built is painted once when the con
 
 test("a bootstrap warning repeated during the command is painted once", async () => {
   // Given: the same warning admitted during runtime build and again during the command
-  const runtime = Layer.effectDiscard(publishCommandWarnings([quota])).pipe(Layer.provideMerge(pluginLayer));
+  const runtime = Layer.effectDiscard(publishFixtureWarning(quota)).pipe(Layer.provideMerge(pluginLayer));
   // When: a text command repeats it
   const { io } = await run(
     Effect.gen(function* () {
-      yield* publishCommandWarnings([quota]);
+      yield* publishFixtureWarning(quota);
       return { done: true };
     }),
     { resultFormat: "text", runtime },
@@ -249,9 +237,9 @@ test("a bootstrap warning repeated during the command is painted once", async ()
   expect(io.stderr()).toBe("⚠ Quota is nearly used. Run `lando quota:raise`.\n");
 });
 
-const withTeardownWarning = Layer.effectDiscard(
-  Effect.addFinalizer(() => publishCommandWarnings([quota])),
-).pipe(Layer.provideMerge(pluginLayer));
+const withTeardownWarning = Layer.effectDiscard(Effect.addFinalizer(() => publishFixtureWarning(quota))).pipe(
+  Layer.provideMerge(pluginLayer),
+);
 
 test("replay and live painting print the redacted warning, once", async () => {
   // Given: a warning whose text carries a credential, admitted before subscription and repeated live
@@ -260,11 +248,11 @@ test("replay and live painting print the redacted warning, once", async () => {
     message: "PASSWORD=hunter2 worker is not installed",
     remediation: "Reinstall the worker.",
   };
-  const runtime = Layer.effectDiscard(publishCommandWarnings([risky])).pipe(Layer.provideMerge(pluginLayer));
+  const runtime = Layer.effectDiscard(publishFixtureWarning(risky)).pipe(Layer.provideMerge(pluginLayer));
   // When: a text command repeats it
   const { io } = await run(
     Effect.gen(function* () {
-      yield* publishCommandWarnings([risky]);
+      yield* publishFixtureWarning(risky);
       return { done: true };
     }),
     { resultFormat: "text", runtime },
@@ -280,7 +268,7 @@ test("a redacted live warning is not painted a second time after the result", as
     message: "PASSWORD=hunter2 worker is not installed",
   };
   // When: a text command publishes it once, while its consumer is subscribed
-  const { io } = await run(publishCommandWarnings([risky]).pipe(Effect.as({ done: true })), {
+  const { io } = await run(publishFixtureWarning(risky).pipe(Effect.as({ done: true })), {
     resultFormat: "text",
     runtime: pluginLayer,
   });
@@ -294,7 +282,9 @@ test("100 warnings admitted during runtime build are each painted exactly once",
     code: `FIXTURE_FLOOD_${index}`,
     message: `Warning ${index}.`,
   }));
-  const runtime = Layer.effectDiscard(publishCommandWarnings(warnings)).pipe(Layer.provideMerge(pluginLayer));
+  const runtime = Layer.effectDiscard(
+    Effect.forEach(warnings, publishFixtureWarning, { discard: true }),
+  ).pipe(Layer.provideMerge(pluginLayer));
   // When: a text command runs
   const { io } = await run(Effect.succeed({ done: true }), { resultFormat: "text", runtime });
   // Then: every admitted warning is painted once, whether live or at the finish
@@ -312,10 +302,9 @@ test("two warnings whose redacted text collides are both painted and both listed
     code: "FIXTURE_CREDENTIALS",
     message: "PASSWORD=[redacted] worker is not installed",
   };
-  const publishBoth = Effect.andThen(
-    publishCommandWarnings([leaking]),
-    publishCommandWarnings([masked]),
-  ).pipe(Effect.as({ done: true }));
+  const publishBoth = Effect.andThen(publishFixtureWarning(leaking), publishFixtureWarning(masked)).pipe(
+    Effect.as({ done: true }),
+  );
 
   // When: a text command publishes both, then a JSON one
   const text = await run(publishBoth, { resultFormat: "text", runtime: pluginLayer });
@@ -339,7 +328,7 @@ test.each([true, false])(
       ? { ...base, externalOutputStream: { write: () => true } as unknown as NodeJS.WriteStream }
       : base;
     // When: a text command publishes one coded warning
-    await runWithRendererHandling(publishCommandWarnings([quota]).pipe(Effect.as({ done: true })), {
+    await runWithRendererHandling(publishFixtureWarning(quota).pipe(Effect.as({ done: true })), {
       runtime: pluginLayer,
       rendererMode: "lando",
       resultFormat: "text",
@@ -374,13 +363,13 @@ const handoffRun = (options: { readonly before?: boolean; readonly inWindow?: bo
   const io = createBufferedRendererIO();
   const coverage = { value: 0 };
   const run = Effect.gen(function* () {
-    if (options.before === true) yield* publishCommandWarnings([quota]);
+    if (options.before === true) yield* publishFixtureWarning(quota);
     const consumer = yield* startCommandProgressConsumer(RendererRuntime.layerPlain(io), {
       collector,
       coverage,
       redactor: identityRedactor,
     });
-    if (options.inWindow === true) yield* publishCommandWarnings([quota]);
+    if (options.inWindow === true) yield* publishFixtureWarning(quota);
     yield* consumer.finish;
     return { stderr: io.stderr(), coverage: coverage.value, admitted: collector.ledger.count() };
   });
@@ -432,7 +421,7 @@ test("100 bootstrap warnings at live capacity 1 all precede the first live event
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        yield* Effect.forEach(warnings, (warning) => publishCommandWarnings([warning]), {
+        yield* Effect.forEach(warnings, publishFixtureWarning, {
           discard: true,
         });
         const consumer = yield* startCommandProgressConsumer(RendererRuntime.layerPlain(io), {
@@ -503,10 +492,10 @@ test("warnings that redact identically on both sides of the cut are both painted
     },
   };
   const runtime = Layer.effectDiscard(
-    Effect.acquireRelease(Effect.void, () => publishCommandWarnings([teardown])),
+    Effect.acquireRelease(Effect.void, () => publishFixtureWarning(teardown)),
   ).pipe(Layer.provideMerge(pluginLayer));
   // When
-  await runWithRendererHandling(publishCommandWarnings([live]).pipe(Effect.as({ done: true })), {
+  await runWithRendererHandling(publishFixtureWarning(live).pipe(Effect.as({ done: true })), {
     runtime,
     rendererMode: "plain",
     resultFormat: "text",
@@ -543,7 +532,7 @@ test("publications around the subscription registration are each covered once", 
     Effect.scoped(
       Effect.gen(function* () {
         const publisher = yield* Effect.forkChild(
-          Effect.forEach(warnings, (warning) => publishCommandWarnings([warning]), { discard: true }),
+          Effect.forEach(warnings, publishFixtureWarning, { discard: true }),
         );
         const consumer = yield* startCommandProgressConsumer(RendererRuntime.layerPlain(io), {
           collector,
@@ -584,7 +573,7 @@ test("a warning admitted while the terminal is lent is painted once when the com
   const { log, io } = combinedLog();
   const command = suspendCommandProgress(
     Effect.gen(function* () {
-      yield* publishCommandWarnings([quota]);
+      yield* publishFixtureWarning(quota);
       yield* finishCommandProgress();
     }),
   ).pipe(Effect.as({ done: true }));
@@ -612,7 +601,7 @@ test("a warning admitted while the terminal is lent is painted once when the com
 test("a warning admitted while the terminal is lent is not repeated when the consumer resumes", async () => {
   // Given: the same warning, and a handoff that resumes normally
   const { log, io } = combinedLog();
-  const command = suspendCommandProgress(publishCommandWarnings([quota])).pipe(Effect.as({ done: true }));
+  const command = suspendCommandProgress(publishFixtureWarning(quota)).pipe(Effect.as({ done: true }));
   // When
   await runWithRendererHandling(command, {
     runtime: pluginLayer,
@@ -643,7 +632,7 @@ test("the one omission notice is painted after the result when the cap drops war
   }));
   const command = suspendCommandProgress(
     Effect.gen(function* () {
-      yield* publishCommandWarnings(flood);
+      yield* Effect.forEach(flood, publishFixtureWarning, { discard: true });
       yield* finishCommandProgress();
     }),
   ).pipe(Effect.as({ done: true }));
@@ -685,12 +674,12 @@ test("a trace-header token is masked in a warning painted live, replayed, and af
     message: `Request to ${token} failed (${phase}).`,
   });
   const runtime = Layer.mergeAll(
-    Layer.effectDiscard(publishCommandWarnings([warn("replay")])),
-    Layer.effectDiscard(Effect.addFinalizer(() => publishCommandWarnings([warn("suffix")]))),
+    Layer.effectDiscard(publishFixtureWarning(warn("replay"))),
+    Layer.effectDiscard(Effect.addFinalizer(() => publishFixtureWarning(warn("suffix")))),
   ).pipe(Layer.provideMerge(pluginLayer));
 
   // When: a text command publishes the live warning
-  const { io } = await run(publishCommandWarnings([warn("live")]).pipe(Effect.as({ done: true })), {
+  const { io } = await run(publishFixtureWarning(warn("live")).pipe(Effect.as({ done: true })), {
     resultFormat: "text",
     runtime,
     extraRedactionTokens: [token],
@@ -703,7 +692,7 @@ test("a trace-header token is masked in a warning painted live, replayed, and af
     expect(io.stderr().includes(`Request to [redacted] failed (${phase}).`)).toBe(true);
 
   // And the machine document masks the same value
-  const json = await run(publishCommandWarnings([warn("json")]).pipe(Effect.as({ done: true })), {
+  const json = await run(publishFixtureWarning(warn("json")).pipe(Effect.as({ done: true })), {
     resultFormat: "json",
     runtime: pluginLayer,
     extraRedactionTokens: [token],
@@ -718,7 +707,7 @@ test("a warning replayed after its token is registered is masked in text", async
   const token = "late-registered-token";
   const runtime = Layer.effectDiscard(
     Effect.gen(function* () {
-      yield* publishCommandWarnings([{ code: "FIXTURE_LATE_TOKEN", message: `Worker exposed ${token}.` }]);
+      yield* publishFixtureWarning({ code: "FIXTURE_LATE_TOKEN", message: `Worker exposed ${token}.` });
       yield* registerToken(token);
     }),
   ).pipe(Layer.provideMerge(pluginLayer));
@@ -739,7 +728,7 @@ test("a warning painted after the result is masked with a token registered after
       // Finalizers run in reverse order, so the token is registered after the warning publishes.
       yield* Effect.addFinalizer(() => registerToken(token));
       yield* Effect.addFinalizer(() =>
-        publishCommandWarnings([{ code: "FIXTURE_TEARDOWN_TOKEN", message: `Left behind ${token}.` }]),
+        publishFixtureWarning({ code: "FIXTURE_TEARDOWN_TOKEN", message: `Left behind ${token}.` }),
       );
     }),
   ).pipe(Layer.provideMerge(pluginLayer));
@@ -761,9 +750,7 @@ test.each(["json", "verbose"] as const)(
       Layer.effectDiscard(registerToken("message.warn", secret)),
       Layer.effectDiscard(
         Effect.addFinalizer(() =>
-          publishCommandWarnings([
-            { code: "FIXTURE_STRUCTURED_SUFFIX", message: `Worker rejected ${secret}.` },
-          ]),
+          publishFixtureWarning({ code: "FIXTURE_STRUCTURED_SUFFIX", message: `Worker rejected ${secret}.` }),
         ),
       ),
     ).pipe(Layer.provideMerge(pluginLayer));
