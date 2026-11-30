@@ -4050,7 +4050,7 @@
     "justification": "Unreleased. `app:config:lint` registers the `service.phpunit-env` rule, so `ConfigLintRuleId` gains one arm and every command result that embeds a validation issue's rule widens with it. Previously published rules and findings remain valid; consumers that switch on known rules can ignore the new one."
   },
   {
-    "fingerprint": "sha256:2a3d2df6d1e9a80a299e7e18758ee1480b15ab8d973f13a96857e68ea04d5299",
+    "fingerprint": "sha256:e435dc4449946a398b95b68aa58928e35c94620c5cf164443ef1733e927699b4",
     "changeKind": "unsupported-construct",
     "locations": [
       {
