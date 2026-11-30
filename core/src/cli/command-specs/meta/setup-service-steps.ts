@@ -14,15 +14,16 @@ import {
   installShellProfileBlock,
   landoShellenvBlock,
 } from "@lando/engine/host/shell-profile";
+import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import {
   SSH_SIDECAR_READINESS_POLICY,
   awaitRuntimeSshAgent,
 } from "@lando/engine/subsystems/ssh-agent/session";
 import { mapFailures } from "@lando/sdk/command-result";
 import { SshAgentUnavailableError } from "@lando/sdk/errors";
-import { MessageWarnEvent } from "@lando/sdk/events";
-import { EventService, type HostChangeApplier, RouterService, SshService } from "@lando/sdk/services";
-import { DateTime, Duration, Effect, Result } from "effect";
+import type { LandoCommandWarning } from "@lando/sdk/schema";
+import { type HostChangeApplier, RouterService, SshService } from "@lando/sdk/services";
+import { Duration, Effect, Result } from "effect";
 import { CliInvocation } from "../../../runtime/invocation-context";
 import { resolveSecretsRedactor } from "../../commands/secrets-redactor";
 import { ShellenvInstallRecordError, renderPosixShellenv } from "../../commands/shellenv";
@@ -123,17 +124,19 @@ export const runShellServiceSetupStep = Effect.fn("SetupCommand.runShellServiceS
           : "lando setup";
       const remediation = `Apps still start without SSH agent forwarding. Fix the cause, then rerun \`${setupCommand}\`.`;
       yield* recorder.record({ id: "shell", status: "unavailable", evidence, remediation });
-      const events = yield* Effect.serviceOption(EventService);
-      if (events._tag === "Some") {
-        yield* events.value
-          .publish(
-            MessageWarnEvent.make({
-              body: `${evidence}${/[.!?]$/.test(evidence) ? "" : "."} ${remediation}`,
-              timestamp: yield* DateTime.now,
-            }),
-          )
-          .pipe(Effect.ignore);
-      }
+      const failure = setup.failure;
+      yield* publishCommandWarnings([
+        {
+          code: "LANDO_SSH_AGENT_UNAVAILABLE",
+          message: `${evidence}${/[.!?]$/.test(evidence) ? "" : "."}`,
+          remediation,
+          context: {
+            phase: "setup",
+            error: failure._tag,
+            ...(failure._tag === "SshAgentUnavailableError" ? { reason: failure.reason } : {}),
+          },
+        } satisfies LandoCommandWarning,
+      ]);
       return;
     }
     yield* recorder.record({
