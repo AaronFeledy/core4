@@ -1,8 +1,9 @@
 import { type AppPlan, LANDO_DATA_ROOT_LABEL, planAppIdentity, planDataId } from "@lando/sdk/schema";
 import { Effect, Option, Schema } from "effect";
-import { type AdoptionReceipt, dataRootRefusal, decideDataRootOwnership } from "../data-root-ownership.ts";
-import { STORE_LABEL, VOLUME_INSTANCE_LABEL } from "../labels.ts";
+import { type AdoptionReceipt, dataRootRefusal } from "../data-root-ownership.ts";
+import { STORE_LABEL } from "../labels.ts";
 import { NativeVolumeSchema } from "../native-volume-identity.ts";
+import { plannedStoreVolumeMatcher, plannedVolumeMatcher } from "../planned-volume-proof.ts";
 import {
   type SkippedVolume,
   type TeardownVolumeRuntime,
@@ -16,19 +17,16 @@ import {
 import {
   STORAGE_SCOPE_LABEL,
   type TeardownVolumeSelection,
-  isGlobalScopedVolume,
   teardownVolumeClasses,
   volumeClassForStore,
   volumeClassFromLabels,
 } from "../volume-classes.ts";
 import {
   GLOBAL_CACHE_OWNER,
-  coherentVolumeOwnership,
   isGlobalCacheStore,
   ownedVolumeLockTier,
   planVolumeFilters,
 } from "../volume-ownership.ts";
-import { volumeMatchesFilters } from "./volume-prune.ts";
 
 const NativeVolumes = Schema.Array(NativeVolumeSchema);
 const VolumeList = Schema.fromJsonString(
@@ -43,24 +41,20 @@ export const planVolumeDeletions = Effect.fnUntraced(function* (
   if (!selection.volumes && !selection.purgeCaches) return { candidates: [], skipped: [] };
   const classes = teardownVolumeClasses(selection);
   const appId = planDataId(plan);
-  const filters = classes.map((volumeClass) => planVolumeFilters(plan, [volumeClass]));
+  const receipts = selection.adoptionReceipts ?? [];
+  const matchesApp = plannedVolumeMatcher(
+    plan,
+    classes.map((volumeClass) => planVolumeFilters(plan, [volumeClass])),
+    receipts,
+  );
   const dataRoot = plan.identity?.dataRoot;
-  const matchesApp = (name: string, labels: Readonly<Record<string, string>>) =>
-    !isGlobalScopedVolume(labels) &&
-    (dataRoot === undefined
-      ? labels[LANDO_DATA_ROOT_LABEL] === undefined
-      : decideDataRootOwnership(
-          { kind: "volume", nativeName: name, labels, volumeInstance: labels[VOLUME_INSTANCE_LABEL] },
-          { dataRoot, receipts: selection.adoptionReceipts ?? [] },
-        ) === "owned") &&
-    coherentVolumeOwnership(labels, plan.provider) &&
-    filters.some((filter) => volumeMatchesFilters(labels, filter));
   const names = new Map<string, VolumeDeletion>();
   for (const store of plan.stores) {
     const volumeClass = volumeClassForStore(store);
     if (!classes.includes(volumeClass)) continue;
     const shared = isGlobalCacheStore(store);
     if (store.scope === "global" && !shared) continue;
+    const matchesStore = shared ? undefined : plannedStoreVolumeMatcher(plan, store, receipts);
     names.set(store.name, {
       appId,
       name: store.name,
@@ -69,12 +63,9 @@ export const planVolumeDeletions = Effect.fnUntraced(function* (
       ownerRoot: shared ? GLOBAL_CACHE_OWNER : planAppIdentity(plan).appRoot,
       tier: ownedVolumeLockTier(plan.id, shared),
       matches: (labels) =>
-        shared
+        matchesStore === undefined
           ? matchesSharedCache(plan.provider, store.name, labels)
-          : matchesApp(store.name, labels) &&
-            labels[STORE_LABEL] === store.name &&
-            labels[STORAGE_SCOPE_LABEL] === store.scope &&
-            volumeClassFromLabels(labels) === volumeClass,
+          : matchesStore(store.name, labels),
     });
   }
   const response = yield* runtime.request({ method: "GET", path: "/volumes" });
