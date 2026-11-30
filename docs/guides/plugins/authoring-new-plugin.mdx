@@ -604,7 +604,9 @@ run: Effect.fn("Quota.check")(function* () {
 
 `body` says what happened. The other three fields are optional: `remediation`
 says what to do about it, `code` names the condition for scripts, and `context`
-identifies what the warning is about.
+identifies what the warning is about. Start your code with your plugin's name
+in upper snake case, as in `ACME_QUOTA_LOW` for `acme`. Lando reserves `LANDO_`
+for its own codes.
 
 A person at a terminal sees one notice on stderr, the body followed by the
 remediation. `--format=json` and `--format=yaml` list the warning in the

@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import * as LandoEventService from "@lando/engine/services/event-service";
 import { createBufferedRendererIO, createStdioRendererIO } from "@lando/renderer/io";
 import {
@@ -103,12 +102,14 @@ test("a frame-loss notice survives a warning list at its cap and is not counted 
       const events = yield* EventService;
       yield* events.publish(event("in-flight"));
       yield* Effect.promise(() => output.started);
-      yield* publishCommandWarnings(
-        Array.from({ length: 101 }, (_, index) => ({
-          code: `FIXTURE_CAP_${index}`,
-          message: "capped",
-        })),
-      );
+      for (let index = 0; index < 101; index++)
+        yield* events.publish(
+          MessageWarnEvent.make({
+            code: `FIXTURE_CAP_${index}`,
+            body: "capped",
+            timestamp: yield* DateTime.now,
+          }),
+        );
       for (let index = 0; index < 1500; index++) yield* events.publish(event(`queued ${index}`));
       published.resolve();
       return {};

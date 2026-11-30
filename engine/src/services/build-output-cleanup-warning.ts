@@ -1,4 +1,4 @@
-import type { CommandWarning } from "@lando/sdk/schema";
+import type { LandoCommandWarning } from "@lando/sdk/schema";
 import type { Effect } from "effect";
 import { publishCommandWarnings } from "./command-warnings.ts";
 
@@ -30,7 +30,7 @@ type BuildOutputCleanupFailure =
 
 const cleanupRetryRemediation = "Fix the reported error; the next build or sweep retries cleanup.";
 
-const cleanupFailureWarning = (input: BuildOutputCleanupFailure): CommandWarning => {
+const cleanupFailureWarning = (input: BuildOutputCleanupFailure): LandoCommandWarning => {
   const message = input.redact === undefined ? input.message : input.redact(input.message);
   const base = { code: "LANDO_BUILD_OUTPUT_CLEANUP_FAILED" as const, message };
   switch (input.kind) {

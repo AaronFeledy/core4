@@ -9,7 +9,7 @@ import { publishCommandWarnings } from "@lando/engine/services/command-warnings"
 import { makeLandoPaths } from "@lando/paths";
 import { hasC0OrDel, hyperlink } from "@lando/renderer/console-layout";
 import type { AppLockTimeoutError, CacheError, LandoCommandError, StateStoreError } from "@lando/sdk/errors";
-import { AbsolutePath, type CommandWarning } from "@lando/sdk/schema";
+import { AbsolutePath, type LandoCommandWarning } from "@lando/sdk/schema";
 import type { FileSystem, LandoPaths, StateStoreShape } from "@lando/sdk/services";
 import { ConfigService, PathsService, ProcessRunner, StateStore } from "@lando/sdk/services";
 import { makePluginStateStore } from "@lando/state-store/plugin";
@@ -205,7 +205,7 @@ const listServicesInternal = Effect.fnUntraced(function* <E, R>(
         ...(app.appRoot === "" ? {} : { appRoot: app.appRoot }),
       }),
     );
-  const ownershipWarnings = new Map<string, CommandWarning>();
+  const ownershipWarnings = new Map<string, LandoCommandWarning>();
   const discoverEvidence = (): Effect.Effect<AppsDiscoveryEvidence> =>
     Effect.tryPromise(async () => {
       if (options.discoverContainersEvidence !== undefined) {

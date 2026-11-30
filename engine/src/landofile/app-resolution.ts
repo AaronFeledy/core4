@@ -15,7 +15,12 @@ import {
   isVersionConstraintSkipped,
 } from "@lando/landofile/version-constraint";
 import { AppResolveError, LandofileParseError, LandofileVersionConstraintError } from "@lando/sdk/errors";
-import type { AbsolutePath, LandofileShape, LoadScopedLandofile } from "@lando/sdk/schema";
+import type {
+  AbsolutePath,
+  LandoCommandWarning,
+  LandofileShape,
+  LoadScopedLandofile,
+} from "@lando/sdk/schema";
 import { AppPlanner, LandofileService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
@@ -42,18 +47,20 @@ const VERSION_CONSTRAINT_REMEDIATION =
 
 const warnConstraintSkipped = (unsatisfied: ReadonlyArray<VersionConstraintEntry>, runningVersion: string) =>
   publishCommandWarnings(
-    unsatisfied.map((entry) => ({
-      code: "LANDO_VERSION_CONSTRAINT_SKIPPED",
-      message: `Skipping unsatisfied Lando version constraint "${entry.range}" from ${entry.source} (running ${runningVersion}); LANDO_SKIP_VERSION_CONSTRAINT is set.`,
-      remediation: VERSION_CONSTRAINT_REMEDIATION,
-      context: {
-        range: entry.range,
-        source: entry.source,
-        layer: entry.layer,
-        order: String(entry.order),
-        runningVersion,
-      },
-    })),
+    unsatisfied.map(
+      (entry): LandoCommandWarning => ({
+        code: "LANDO_VERSION_CONSTRAINT_SKIPPED",
+        message: `Skipping unsatisfied Lando version constraint "${entry.range}" from ${entry.source} (running ${runningVersion}); LANDO_SKIP_VERSION_CONSTRAINT is set.`,
+        remediation: VERSION_CONSTRAINT_REMEDIATION,
+        context: {
+          range: entry.range,
+          source: entry.source,
+          layer: entry.layer,
+          order: String(entry.order),
+          runningVersion,
+        },
+      }),
+    ),
   );
 
 export const assertLandoVersionConstraint = (

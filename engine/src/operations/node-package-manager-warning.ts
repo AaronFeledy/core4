@@ -1,5 +1,5 @@
 import { isPlainRecord } from "@lando/sdk/landofile";
-import type { ServicePlan } from "@lando/sdk/schema";
+import type { LandoCommandWarning, ServicePlan } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 
@@ -51,6 +51,6 @@ export const publishNodePackageManagerWarning = Effect.fnUntraced(function* (
         : `Service ${desired.name} was built with ${built}, but package.json now selects ${declared}.`,
     remediation: "Run `lando start` to rebuild it.",
     context: { service: desired.name, built, declared },
-  };
+  } satisfies LandoCommandWarning;
   yield* publishCommandWarnings([warning]);
 });

@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import * as LandoEventService from "@lando/engine/services/event-service";
 import { type McpAppGenerationsSource, singleAppGenerations } from "@lando/mcp/apps";
 import { type McpDispatchDeps, type McpDispatchResult, dispatchTool } from "@lando/mcp/dispatch";
@@ -28,7 +27,10 @@ const command = (id: string, run: Effect.Effect<unknown, unknown, unknown>): Com
   spec: { id, summary: `${id} fixture`, resultSchema: Schema.Unknown, run: () => run.pipe(Effect.as({})) },
 });
 
-const warn = (warning: CommandWarning) => publishCommandWarnings([warning]);
+const warningEvent = ({ message: body, ...fields }: CommandWarning) =>
+  MessageWarnEvent.make({ ...fields, body, timestamp: DateTime.makeUnsafe(timestamp) });
+const warn = (warning: CommandWarning) =>
+  Effect.flatMap(EventService, (events) => events.publish(warningEvent(warning)));
 
 const warningsOf = (response: unknown) => callResult(response).structuredContent.warnings;
 
@@ -52,7 +54,8 @@ test("concurrent calls using one retained event publisher each report only their
       const retained = Layer.effect(
         QuotaReporter,
         Effect.map(EventService, (events) => ({
-          report: (call: string) => publishCommandWarnings([{ ...quota, context: { call } }], { events }),
+          report: (call: string) =>
+            events.publish(warningEvent({ ...quota, context: { call } })).pipe(Effect.orDie),
         })),
       ).pipe(Layer.provide(LandoEventService.layerRuntime));
       const first = command(
@@ -183,9 +186,7 @@ test("a warning raised while the shared generation is built belongs to no call",
   const buildWarning: CommandWarning = { code: "FIXTURE_BUILD_WARNING", message: "Built the generation." };
   const generationLayer = Layer.merge(
     LandoEventService.layerRuntime,
-    Layer.effectDiscard(publishCommandWarnings([buildWarning])).pipe(
-      Layer.provide(LandoEventService.layerRuntime),
-    ),
+    Layer.effectDiscard(warn(buildWarning)).pipe(Layer.provide(LandoEventService.layerRuntime)),
   );
   const apps: McpAppGenerationsSource = Effect.gen(function* () {
     const startup = singleAppGenerations(Context.empty());
@@ -225,7 +226,7 @@ test("format rejection returns no command warnings", async () => {
 
 test("the invocation's omitted count survives projection even when its code is a registered token", async () => {
   const flood = Array.from({ length: 4000 }, (_, i) => ({ code: `PLUGIN_${i}`, message: "quota low" }));
-  const entry = command("app:warns", publishCommandWarnings(flood));
+  const entry = command("app:warns", Effect.forEach(flood, warn, { discard: true }));
   const response = await Effect.runPromise(
     serve([entry], (client) => client.request("tools/call", { name: entry.spec.id }), {
       secrets: ["LANDO_WARNINGS_OMITTED"],
@@ -252,7 +253,7 @@ test("a warning published by the call hooks belongs to no call", async () => {
       yield* control.install({
         hasSubscribers: (name) => name === "pre-mcp-call" || name === "post-mcp-call",
         dispatch: (event) =>
-          publishCommandWarnings([hookWarning], { events }).pipe(
+          events.publish(warningEvent(hookWarning)).pipe(
             Effect.andThen(
               Effect.sync(() => {
                 fired.push(event._tag);

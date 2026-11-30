@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import * as LandoEventService from "@lando/engine/services/event-service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import type { EventError } from "@lando/sdk/errors";
@@ -53,9 +52,14 @@ for (const resultFormat of ["json", "yaml"] as const) {
           let output = "";
           const plugin = yield* PluginPublisher;
           const events = yield* EventService;
-          yield* publishCommandWarnings([
-            { code: "EXISTING_WARNING", message: "coded warning", remediation: "Keep this." },
-          ]);
+          yield* events.publish(
+            MessageWarnEvent.make({
+              code: "EXISTING_WARNING",
+              body: "coded warning",
+              remediation: "Keep this.",
+              timestamp,
+            }),
+          );
           yield* plugin.warn(`early warning ${secret}`);
           for (let index = 0; index < 80; index++) {
             yield* events.publish({ _tag: "message.info", body: `later event ${index}`, timestamp });

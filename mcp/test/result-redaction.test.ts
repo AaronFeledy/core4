@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
-import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import * as LandoEventService from "@lando/engine/services/event-service";
 import { makeRedactionService } from "@lando/redaction/service";
 import { resolveCommandCompletion } from "@lando/sdk/command-result";
+import { MessageWarnEvent } from "@lando/sdk/events";
 import { SecretRef } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { EventService } from "@lando/sdk/services";
-import { Effect, Schema } from "effect";
+import { DateTime, Effect, Schema } from "effect";
 import { dispatchTool } from "../src/dispatch.ts";
 import { commandResult } from "../src/tool-result.ts";
 
@@ -38,9 +38,15 @@ test("a retained publisher masks selected input tokens before storing call warni
           redactor: createRedactor("secrets"),
           resultRedactor: (tokens) => Effect.succeed(createRedactor("secrets", { values: tokens })),
           execute: () =>
-            publishCommandWarnings([{ code: "FIXTURE_LABEL", message: value }], { events }).pipe(
-              Effect.as({ _tag: "success", value: {} } as const),
-            ),
+            events
+              .publish(
+                MessageWarnEvent.make({
+                  code: "FIXTURE_LABEL",
+                  body: value,
+                  timestamp: DateTime.nowUnsafe(),
+                }),
+              )
+              .pipe(Effect.orDie, Effect.as({ _tag: "success", value: {} } as const)),
         },
       );
       return yield* events.query("message.warn");

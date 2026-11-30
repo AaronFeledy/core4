@@ -169,21 +169,21 @@ describe("CA setup resolver", () => {
       ),
     ).toEqual([
       {
-        code: "CA_TRUST_INCOMPLETE",
+        code: "LANDO_CA_TRUST_INCOMPLETE",
         body: "Homebrew CA bundle at /b/cert.pem does not trust the local CA: `brew postinstall ca-certificates` failed: Permission denied.",
       },
-      { code: "CA_TRUST_INCOMPLETE", body: "NSS database does not trust the local CA." },
+      { code: "LANDO_CA_TRUST_INCOMPLETE", body: "NSS database does not trust the local CA." },
     ]);
     expect(await Effect.runPromise(commandWarnings.list)).toEqual([
       {
-        code: "CA_TRUST_INCOMPLETE",
+        code: "LANDO_CA_TRUST_INCOMPLETE",
         message:
           "Homebrew CA bundle at /b/cert.pem does not trust the local CA: `brew postinstall ca-certificates` failed: Permission denied.",
         remediation: "Fix the Homebrew error, then run `lando setup` again.",
         context: { store: "homebrew", location: "/b/cert.pem", state: "untrusted", reason: "refresh-failed" },
       },
       {
-        code: "CA_TRUST_INCOMPLETE",
+        code: "LANDO_CA_TRUST_INCOMPLETE",
         message: "NSS database does not trust the local CA.",
         context: { store: "nss", state: "unknown", reason: "inspection-failed" },
       },
@@ -225,7 +225,7 @@ describe("CA setup resolver", () => {
     // Then: the setup step itself still succeeds and the warning is recorded
     expect(exit._tag).toBe("Success");
     expect((await Effect.runPromise(commandWarnings.list)).map(({ code }) => code)).toEqual([
-      "CA_TRUST_INCOMPLETE",
+      "LANDO_CA_TRUST_INCOMPLETE",
     ]);
     expect(steps[0]).toMatchObject({ id: "ca", status: "satisfied" });
   });

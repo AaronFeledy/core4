@@ -1,7 +1,7 @@
 import type { ScheduleOutcome } from "@lando/container-runtime/dependency-schedule";
 import { failureOutcomeFromCause, taggedErrorJson } from "@lando/sdk/command-result";
 import { BuildStepFailedError, type EventError } from "@lando/sdk/errors";
-import type { AbsolutePath, CommandWarning } from "@lando/sdk/schema";
+import type { AbsolutePath, LandoCommandWarning } from "@lando/sdk/schema";
 import type { BuildAppError, StateBucket } from "@lando/sdk/services";
 import { Cause, type Effect } from "effect";
 import { buildAppKind } from "./build-app-kind.ts";
@@ -57,7 +57,7 @@ export const appBuildResultWarning = (
   input: AppBuildInput,
   appStep: AppStep,
   cause: Cause.Cause<BuildAppError>,
-): CommandWarning => ({
+): LandoCommandWarning => ({
   code: "LANDO_BUILD_RESULT_NOT_RECORDED",
   message: input.redaction.redactor.redactString(
     `Unable to record the failed build result for ${appStep.step.id}. ${Cause.pretty(cause)}`,

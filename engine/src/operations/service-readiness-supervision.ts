@@ -1,5 +1,6 @@
 import { restartVerdict } from "@lando/container-runtime/supervision";
 import type { HealthcheckTargetUnsupportedError, ServiceNotReadyError } from "@lando/sdk/errors";
+import type { LandoCommandWarning } from "@lando/sdk/schema";
 import type { ServiceRuntimeInfo } from "@lando/sdk/services";
 import { Deferred, Effect } from "effect";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
@@ -27,6 +28,7 @@ const inspectSameIncarnation = (target: ReadinessTarget, initial: ServiceRuntime
   );
 
 type ReadinessRow = ObservedService & { readonly initial: ServiceRuntimeInfo };
+type RestartContext = Extract<LandoCommandWarning, { code: "LANDO_SERVICE_RESTARTING" }>["context"];
 interface SupervisedActor {
   readonly target: ReadinessTarget;
   readonly initial: ServiceRuntimeInfo;
@@ -53,8 +55,10 @@ const warnRestarting = Effect.fn("ServiceReadiness.warnRestarting")(function* (
       context: {
         service: error.service,
         reason: error.reason,
-        ...(error.exitCode === undefined ? {} : { exitCode: String(error.exitCode) }),
-        ...(tail.length === 0 ? {} : { logTail: tail }),
+        ...(error.exitCode === undefined
+          ? {}
+          : ({ exitCode: String(error.exitCode) } satisfies Partial<RestartContext>)),
+        ...(tail.length === 0 ? {} : ({ logTail: tail } satisfies Partial<RestartContext>)),
       },
     },
   ]);

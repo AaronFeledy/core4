@@ -2,8 +2,8 @@ import { engineEndpointDisplay } from "@lando/sdk/engine-placement";
 import type {
   AppPlan,
   AppliedAppPlan,
-  CommandWarning,
   EngineIdentity,
+  LandoCommandWarning,
   ServicePlan,
   VolumeCreationFact,
   VolumeMountPlan,
@@ -17,6 +17,8 @@ import { Schema } from "effect";
 import { isDependencyEnvironmentStore } from "../planner/dependency-environments.ts";
 
 export const RECREATED_DATA_VOLUME_CODE = "LANDO_DATA_VOLUME_RECREATED";
+
+type VolumeContext = Extract<LandoCommandWarning, { code: typeof RECREATED_DATA_VOLUME_CODE }>["context"];
 
 export type RecreatedVolumeBaseline = AppPlan & Pick<AppliedAppPlan, "engineIdentity">;
 
@@ -54,14 +56,14 @@ const remediation = (service: ServicePlan): string =>
  * dependency-environment store is managed state, and an adopted volume produces no creation fact,
  * so neither can claim the user's data was lost.
  */
-export const recreatedVolumeWarnings = (input: RecreatedVolumeInput): readonly CommandWarning[] => {
+export const recreatedVolumeWarnings = (input: RecreatedVolumeInput): readonly LandoCommandWarning[] => {
   const root = planAppIdentity(input.baseline).appRoot;
   const recorded = input.baseline.engineIdentity;
   const replacedEngine =
     recorded !== undefined && input.engine !== undefined && recorded.fingerprint !== input.engine.fingerprint
       ? recorded
       : undefined;
-  const warnings: CommandWarning[] = [];
+  const warnings: LandoCommandWarning[] = [];
   for (const fact of input.facts) {
     if (fact.ownerRoot !== root) continue;
     const store = input.baseline.stores.find(({ name, kind }) => name === fact.nativeName && kind === "data");
@@ -84,7 +86,7 @@ export const recreatedVolumeWarnings = (input: RecreatedVolumeInput): readonly C
         volume: store.name,
         target: mounted.mount.target,
         engineReplaced: recordedEngine === undefined ? "false" : "true",
-        ...(recordedEngine === undefined ? {} : { recordedEngine }),
+        ...(recordedEngine === undefined ? {} : ({ recordedEngine } satisfies Partial<VolumeContext>)),
       },
     });
   }

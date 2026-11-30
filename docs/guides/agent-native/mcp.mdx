@@ -609,6 +609,7 @@ Schema resources return full public JSON Schema documents on demand.
 | `lando://app/info` | Services, connections, and routes for that app |
 | `lando://apps` | Known apps and their services |
 | `lando://doctor` | Host-safe diagnostics, no fixes applied |
+| `lando://warning-codes` | Lando warning codes, remediation, context keys, and owners |
 | `lando://diagnostics` | Commands this session could not publish as tools, and why |
 | `lando://schemas/{name}` | A public Lando JSON schema by name |
 
@@ -835,7 +836,7 @@ const listed = Schema.decodeUnknownSync(Schema.Struct({
   resources: Schema.Array(Schema.Struct({ uri: Schema.String, mimeType: Schema.String })),
 }))((yield* receive(3)).result);
 expect(listed.resources).toEqual([
-  "lando://app/config", "lando://app/info", "lando://apps", "lando://doctor", "lando://diagnostics",
+  "lando://app/config", "lando://app/info", "lando://apps", "lando://doctor", "lando://warning-codes", "lando://diagnostics",
 ].map((uri) => ({ uri, mimeType: "application/json" })));
 yield* child.write('{"jsonrpc":"2.0","id":4,"method":"resources/templates/list"}\n');
 expect(yield* receive(4)).toMatchObject({
@@ -852,6 +853,26 @@ const read = Schema.decodeUnknownSync(Schema.Struct({
 expect(read.contents.map((content) => content.uri)).toEqual(["lando://diagnostics"]);
 expect(JSON.parse(read.contents[0]?.text ?? "null")).toEqual({
   revision: expect.any(Number), diagnostics: [], omittedDiagnosticCount: 0,
+});
+yield* child.closeInput;
+expect(yield* child.result).toMatchObject({ exitCode: 0, stderr: "" });`} />
+    </Step>
+  </Scenario>
+  <Scenario id="warning-codes" render={false} reason="Look up a warning descriptor before making any tool calls">
+    <Step name="read-warning-codes">
+      <Run runtime="library" displayCode="" code={`const child = yield* context.startCli("lando mcp", { stdin: "pipe" });
+const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
+const receive = (id: number) => child.stdoutLine((line) => decode(line).id === id).pipe(Effect.map(decode));
+yield* child.write('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"guide","version":"1"}}}\n');
+yield* receive(1);
+yield* child.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
+yield* child.write('{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"lando://warning-codes"}}\n');
+const { contents: [catalog] } = Schema.decodeUnknownSync(Schema.Struct({
+  contents: Schema.Tuple([Schema.Struct({ text: Schema.String })]),
+}))((yield* receive(2)).result);
+expect(decode(catalog.text).LANDO_WARNINGS_OMITTED).toEqual({
+  owner: "@lando/sdk", summary: expect.any(String), remediation: expect.any(String),
+  context: { omitted: expect.any(String) },
 });
 yield* child.closeInput;
 expect(yield* child.result).toMatchObject({ exitCode: 0, stderr: "" });`} />

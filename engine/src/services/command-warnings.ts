@@ -5,15 +5,19 @@ import {
   mapFailures,
 } from "@lando/sdk/command-result";
 import type { EventError } from "@lando/sdk/errors";
-import { MessageWarnEvent } from "@lando/sdk/events";
+import { MessageWarnEvent, commandWarningEvent } from "@lando/sdk/events";
 import type { CommandWarning } from "@lando/sdk/schema";
-import { EventService, type EventServiceShape, type LandoEvent } from "@lando/sdk/services";
-import { Cause, Context, DateTime, Effect, Option, Schema } from "effect";
+import type { LandoEvent } from "@lando/sdk/services";
+import { Cause, Context, DateTime, Effect, Schema } from "effect";
 import { eventError } from "./event-validation.ts";
+import {
+  CommandWarnings,
+  UNCODED_WARNING_CODE,
+  externalWarningEvent,
+  warningPublisher,
+} from "./republish-command-warnings.ts";
 
-export const UNCODED_WARNING_CODE = "LANDO_MESSAGE_WARN";
-
-export { MAX_COMMAND_WARNINGS };
+export { CommandWarnings, MAX_COMMAND_WARNINGS, UNCODED_WARNING_CODE };
 
 /** One admitted warning: the raw report for machines, the redacted event for people. */
 interface WarningEntry {
@@ -65,11 +69,6 @@ export interface CommandWarningsShape {
   readonly failureNotices: Effect.Effect<ReadonlyArray<string>>;
   readonly ledger: CommandWarningsLedger;
 }
-
-export const CommandWarnings = Context.Reference<CommandWarningsShape | undefined>(
-  "@lando/engine/CommandWarnings",
-  { defaultValue: () => undefined },
-);
 
 /** Ordinal comparison, so distinct Unicode keys never compare equal by locale rules. */
 const byKey = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
@@ -157,21 +156,11 @@ export const makeCommandWarnings = (options?: CommandWarningsOptions): CommandWa
         const omissionNotice = materializeOmission();
         return omissionNotice === undefined
           ? undefined
-          : commandWarningEvent(omissionNotice, DateTime.nowUnsafe());
+          : externalWarningEvent(omissionNotice, DateTime.nowUnsafe());
       },
     },
   };
 };
-
-/** The event a warning publishes as, so people and machines read one shape. */
-export const commandWarningEvent = (warning: CommandWarning, timestamp: DateTime.Utc): MessageWarnEvent =>
-  MessageWarnEvent.make({
-    body: warning.message,
-    ...(warning.code === UNCODED_WARNING_CODE ? {} : { code: warning.code }),
-    ...(warning.remediation === undefined ? {} : { remediation: warning.remediation }),
-    ...(warning.context === undefined ? {} : { context: warning.context }),
-    timestamp,
-  });
 
 const WarningEvent = Schema.Union([Schema.toEncoded(MessageWarnEvent), Schema.toType(MessageWarnEvent)]);
 
@@ -195,16 +184,12 @@ const ownedWarning = (event: {
 });
 
 /** Event delivery can carry either the encoded or the decoded timestamp; delivery uses an instant. */
-const deliveredEvent = (event: typeof WarningEvent.Type): MessageWarnEvent =>
-  MessageWarnEvent.make({
-    body: event.body,
-    timestamp: DateTime.isDateTime(event.timestamp)
-      ? DateTime.toUtc(event.timestamp)
-      : DateTime.makeUnsafe(event.timestamp),
-    ...(event.code === undefined ? {} : { code: event.code }),
-    ...(event.remediation === undefined ? {} : { remediation: event.remediation }),
-    ...(event.context === undefined ? {} : { context: event.context }),
-  });
+const deliveredEvent = (event: typeof WarningEvent.Type): MessageWarnEvent => ({
+  ...event,
+  timestamp: DateTime.isDateTime(event.timestamp)
+    ? DateTime.toUtc(event.timestamp)
+    : DateTime.makeUnsafe(event.timestamp),
+});
 
 /**
  * Decodes one warning publication once: the value this runtime delivers, with its timestamp
@@ -241,28 +226,7 @@ export const admitWarning = (
 ): { readonly reservedBy?: object } | undefined =>
   collector === undefined ? {} : collector.admit(warning, safe) ? { reservedBy: collector } : undefined;
 
-/** A publication failure must not fail the command it advises. */
-export const publishCommandWarnings = Effect.fnUntraced(function* (
-  warnings: ReadonlyArray<CommandWarning>,
-  options?: {
-    readonly events?: Pick<EventServiceShape, "publish">;
-    /** What a republished capture dropped beyond the warnings it returned. */
-    readonly omitted?: number;
-  },
-): Effect.fn.Return<void, never, never> {
-  const omitted = options?.omitted ?? 0;
-  if (omitted > 0) {
-    const collector = yield* CommandWarnings;
-    if (collector !== undefined) yield* collector.noteOmitted(omitted);
-  }
-  if (warnings.length === 0) return;
-  const events = options?.events ?? Option.getOrUndefined(yield* Effect.serviceOption(EventService));
-  if (events === undefined) return;
-  const timestamp = yield* DateTime.now;
-  for (const warning of warnings) {
-    yield* events.publish(commandWarningEvent(warning, timestamp)).pipe(Effect.ignore);
-  }
-});
+export const publishCommandWarnings = warningPublisher(commandWarningEvent);
 
 /**
  * Runs `effect` in a collector of its own that records warnings without delivering them, so a

@@ -1,5 +1,6 @@
-import { Schema } from "effect";
+import { type DateTime, Record, Schema } from "effect";
 
+import type { LandoCommandWarning } from "../schema/command-warning-codes.ts";
 import { Timestamp } from "./_shared.ts";
 
 export const MessageInfoEvent = Schema.TaggedStruct("message.info", {
@@ -22,6 +23,21 @@ export const MessageWarnEvent = Schema.TaggedStruct("message.warn", {
   timestamp: Timestamp,
 });
 export type MessageWarnEvent = typeof MessageWarnEvent.Type;
+
+/** Lando publishers pass a checked warning; plugins with their own codes use MessageWarnEvent.make. */
+export const commandWarningEvent = (
+  warning: LandoCommandWarning,
+  timestamp: DateTime.Utc,
+): MessageWarnEvent => {
+  const context: Readonly<Record<string, string | undefined>> | undefined = warning.context;
+  return MessageWarnEvent.make({
+    body: warning.message,
+    ...(warning.code === "LANDO_MESSAGE_WARN" ? {} : { code: warning.code }),
+    ...(warning.remediation === undefined ? {} : { remediation: warning.remediation }),
+    ...(context === undefined ? {} : { context: Record.filter(context, (value) => value !== undefined) }),
+    timestamp,
+  });
+};
 
 export const MessageErrorEvent = Schema.TaggedStruct("message.error", {
   body: Schema.String,

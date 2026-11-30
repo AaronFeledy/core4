@@ -5,7 +5,6 @@ import {
   CommandWarnings,
   EventSubscriptionSeed,
   makeCommandWarnings,
-  publishCommandWarnings,
 } from "@lando/engine/services/command-warnings";
 import * as LandoEventService from "@lando/engine/services/event-service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
@@ -23,7 +22,7 @@ import {
   TaskTreeStartEvent,
 } from "@lando/sdk/events";
 import { EventService, Renderer } from "@lando/sdk/services";
-import { Effect, Layer, Schema } from "effect";
+import { DateTime, Effect, Layer, Schema } from "effect";
 
 import { renderLandoLine } from "../src/format.ts";
 import {
@@ -334,12 +333,13 @@ describe("lando renderer visual language", () => {
     const collector = makeCommandWarnings();
     const controller = new RecordingLiveRegion();
     const tty = substrateIo(createBufferedRendererIO({ isTTY: true, terminalColumns: 100 }));
-    const warning = {
+    const warning = MessageWarnEvent.make({
       code: "FIXTURE_QUOTA_LOW",
-      message: "Quota is nearly used.",
+      body: "Quota is nearly used.",
       remediation: "Run `lando quota:raise`.",
       context: { used: "95" },
-    };
+      timestamp: DateTime.makeUnsafe(ts),
+    });
     const program = Effect.gen(function* () {
       const events = yield* EventService;
       const scope = yield* Effect.scope;
@@ -348,7 +348,7 @@ describe("lando renderer visual language", () => {
       if (notifications === undefined) throw new Error("Expected the Lando notification consumer.");
       yield* Layer.buildWithScope(notifications, scope);
       yield* events.publish(messageInfo("before the tree"));
-      yield* publishCommandWarnings([warning]);
+      yield* events.publish(warning);
       yield* Layer.buildWithScope(
         makeLandoEventConsumer(tty, { createLiveRegion: () => Promise.resolve(controller) }),
         scope,

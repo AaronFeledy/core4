@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { LandoEvent } from "@lando/sdk/events";
+import { LandoEvent, commandWarningEvent } from "@lando/sdk/events";
 import { DateTime, Result, Schema } from "effect";
 
 const timestamp = "2026-11-29T00:00:00.000Z";
@@ -12,6 +12,50 @@ const decode = (fields: Record<string, unknown>) =>
   );
 
 describe("message.warn", () => {
+  test("a Lando warning publishes its notice fields and leaves the uncoded fallback off the wire", () => {
+    const when = DateTime.makeUnsafe(timestamp);
+    const event = commandWarningEvent(
+      {
+        code: "LANDO_SERVICE_NOT_RESUMED",
+        message: "Database remains stopped.",
+        remediation: "Start it.",
+        context: { service: "db" },
+      },
+      when,
+    );
+    expect(Schema.encodeSync(LandoEvent)(event)).toEqual({
+      _tag: "message.warn",
+      body: "Database remains stopped.",
+      code: "LANDO_SERVICE_NOT_RESUMED",
+      remediation: "Start it.",
+      context: { service: "db" },
+      timestamp,
+    });
+    expect(
+      Schema.encodeSync(LandoEvent)(
+        commandWarningEvent({ code: "LANDO_MESSAGE_WARN", message: "Notice." }, when),
+      ),
+    ).toEqual({
+      _tag: "message.warn",
+      body: "Notice.",
+      timestamp,
+    });
+  });
+
+  test("omits undefined context entries from a Lando warning", () => {
+    const pluginFields: Record<string, string | undefined> = { provider: undefined };
+    const event = commandWarningEvent(
+      {
+        code: "LANDO_BUILT_IMAGE_CLEANUP_FAILED",
+        message: "Could not clean up the image index.",
+        context: { phase: "index", ...pluginFields },
+      },
+      DateTime.makeUnsafe(timestamp),
+    );
+
+    expect(event.context).toStrictEqual({ phase: "index" });
+  });
+
   test("carries a coded warning's code, remediation, and string context", () => {
     const fields = {
       code: "FIXTURE_QUOTA_LOW",

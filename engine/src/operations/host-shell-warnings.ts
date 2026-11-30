@@ -1,7 +1,7 @@
 import {
   type AppPlan,
-  type CommandWarning,
   type EventStep,
+  type LandoCommandWarning,
   formatValidationIssuePath,
 } from "@lando/sdk/schema";
 import { effectiveToolingForPlan } from "../planner/effective-tooling.ts";
@@ -15,7 +15,7 @@ import { publishCommandWarnings } from "../services/command-warnings.ts";
  * Host tooling tasks and task-bracket event steps that Bun Shell can't run. Planning doesn't
  * fail on them, because they only run on request, so these warnings tell people early.
  */
-export const selectHostShellWarnings = (plan: AppPlan): readonly CommandWarning[] => {
+export const selectHostShellWarnings = (plan: AppPlan): readonly LandoCommandWarning[] => {
   const sites = invocationAuthorityForPlan(plan)?.sites ?? [];
   // Project steps keep their authored index so a warning points at `events.<name>[i]`.
   const taskHooks: Record<string, EventStep[]> = {};
@@ -38,7 +38,7 @@ export const selectHostShellWarnings = (plan: AppPlan): readonly CommandWarning[
         message: `${path}: ${describeBunShellIssue(issue)} The command fails when it runs.`,
         remediation: `${issue.suggestion} Run lando app:config:lint to see every finding.`,
         context: { path },
-      },
+      } satisfies LandoCommandWarning,
     ];
   });
 };
