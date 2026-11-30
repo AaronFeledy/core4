@@ -112,7 +112,14 @@ export const assertAdvertisedForward = Effect.fn("TraefikRouter.assertAdvertised
     .publish(
       MessageWarnEvent.make({
         _tag: "message.warn",
-        body: `Advertised proxy ports ${String(advertised.http)}/${String(advertised.https)} did not answer HTTP. ${remediation}`,
+        body: `At least one advertised proxy port did not answer HTTP (${String(advertised.http)}/${String(advertised.https)}).`,
+        code: "LANDO_ROUTER_PORTS_UNANSWERED",
+        remediation,
+        context: {
+          httpPort: String(advertised.http),
+          httpsPort: String(advertised.https),
+          check: context,
+        },
         timestamp: DateTime.nowUnsafe(),
       }),
     )

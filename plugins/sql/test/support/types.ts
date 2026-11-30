@@ -9,6 +9,7 @@ import type {
   SnapshotRestoreOptions,
   VolumeRef,
 } from "@lando/sdk/schema";
+import type { LandoEvent } from "@lando/sdk/services";
 import type { SqlCommandDeps } from "../../src/run.ts";
 
 export type ExtraSqlService = { readonly name: string; readonly type: string };
@@ -69,6 +70,8 @@ export type SqlTestHarness = {
   }>;
   readonly execs: () => ReadonlyArray<RecordedExec>;
   readonly published: () => ReadonlyArray<string>;
+  /** Every published event; `published` keeps only their tags. */
+  readonly events: () => ReadonlyArray<LandoEvent>;
   readonly lifecycle: () => ReadonlyArray<SqlLifecycleStep>;
   readonly snapshotFilters: () => ReadonlyArray<SnapshotFilter>;
   readonly countAttempts: () => number;

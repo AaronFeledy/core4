@@ -43,7 +43,10 @@ export const withSuspendedSqlite = Effect.fnUntraced(function* <A, E, R>(
                 ? deps
                     .publish(
                       MessageWarnEvent.make({
-                        body: `Service ${target.name} did not resume after the failed SQLite operation. Run lando start to bring it back.`,
+                        body: `Lando could not confirm that service ${target.name} resumed and became ready after the failed SQLite operation.`,
+                        code: "LANDO_SERVICE_NOT_RESUMED",
+                        remediation: "Run `lando start` to bring it back.",
+                        context: { service: target.name },
                         timestamp: DateTime.nowUnsafe(),
                       }),
                     )
