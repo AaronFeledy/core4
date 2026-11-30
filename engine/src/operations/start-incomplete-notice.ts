@@ -13,10 +13,6 @@ import { type ServiceObservation, observeServices } from "./service-observation.
 
 interface IncompleteStartState {
   readonly plan?: AppPlan;
-  /** Stores this attempt tried to delete, which the provider may have deleted without an answer. */
-  readonly storageDeleteAttempted: ReadonlyArray<string>;
-  readonly storageDeleted: ReadonlyArray<string>;
-  readonly storageCreated: ReadonlyArray<string>;
 }
 
 /**
@@ -28,9 +24,6 @@ const IncompleteStartAttempt = Context.Reference<Ref.Ref<IncompleteStartState> |
   { defaultValue: () => undefined },
 );
 
-const appendOnce = (names: ReadonlyArray<string>, name: string): ReadonlyArray<string> =>
-  names.includes(name) ? names : [...names, name];
-
 const markAttempt = (update: (state: IncompleteStartState) => IncompleteStartState): Effect.Effect<void> =>
   Effect.flatMap(IncompleteStartAttempt, (attempt) =>
     attempt === undefined ? Effect.void : Ref.update(attempt, update),
@@ -39,24 +32,6 @@ const markAttempt = (update: (state: IncompleteStartState) => IncompleteStartSta
 /** Records that this attempt is about to change app resources. */
 export const markStartMutation = (plan: AppPlan): Effect.Effect<void> =>
   markAttempt((state) => (state.plan === undefined ? { ...state, plan } : state));
-
-export const markStorageDeleteAttempted = (store: string): Effect.Effect<void> =>
-  markAttempt((state) => ({
-    ...state,
-    storageDeleteAttempted: appendOnce(state.storageDeleteAttempted, store),
-  }));
-
-export const markStorageDeleteRefused = (store: string): Effect.Effect<void> =>
-  markAttempt((state) => ({
-    ...state,
-    storageDeleteAttempted: state.storageDeleteAttempted.filter((name) => name !== store),
-  }));
-
-export const markStorageDeleted = (store: string): Effect.Effect<void> =>
-  markAttempt((state) => ({ ...state, storageDeleted: appendOnce(state.storageDeleted, store) }));
-
-export const markStorageCreated = (store: string): Effect.Effect<void> =>
-  markAttempt((state) => ({ ...state, storageCreated: appendOnce(state.storageCreated, store) }));
 
 const listed = (names: ReadonlyArray<string>): string => (names.length === 0 ? "none" : names.join(", "));
 
@@ -106,17 +81,24 @@ const unchangedNotice = (command: IncompleteStartCommand, failure: unknown): str
   }`;
 };
 
-// Repeating a partial reset could delete a fresh volume again.
-const storageAdvice = (state: IncompleteStartState): string | undefined => {
-  const unconfirmed = state.storageDeleteAttempted.filter((store) => !state.storageDeleted.includes(store));
-  if (state.storageDeleted.length === 0 && unconfirmed.length === 0 && state.storageCreated.length === 0)
-    return undefined;
+type FailureContext = ReturnType<typeof failureOutcomeFromCause>["failureContext"];
+
+const contextStores = (context: FailureContext, key: string): ReadonlyArray<string> => {
+  const value = context?.[key];
+  return value === undefined ? [] : typeof value === "string" ? [value] : value;
+};
+
+// The reset ledger annotates its failure with this evidence. Repeating a partial reset could
+// delete a fresh volume again.
+const storageAdvice = (context: FailureContext): string | undefined => {
+  const deleted = contextStores(context, "storageDeleted");
+  const unconfirmed = contextStores(context, "storageDeleteUnconfirmed");
+  const created = contextStores(context, "storageCreated");
+  if (deleted.length === 0 && unconfirmed.length === 0 && created.length === 0) return undefined;
   return [
-    ...(state.storageDeleted.length === 0
-      ? []
-      : [`Storage already deleted: ${listed(state.storageDeleted)}.`]),
+    ...(deleted.length === 0 ? [] : [`Storage already deleted: ${listed(deleted)}.`]),
     ...(unconfirmed.length === 0 ? [] : [`Storage may already be deleted: ${listed(unconfirmed)}.`]),
-    ...(state.storageCreated.length === 0 ? [] : [`New volumes exist for: ${listed(state.storageCreated)}.`]),
+    ...(created.length === 0 ? [] : [`New volumes exist for: ${listed(created)}.`]),
     storageResetStartRemediation,
   ].join(" ");
 };
@@ -124,13 +106,13 @@ const storageAdvice = (state: IncompleteStartState): string | undefined => {
 const inventoryNotice = Effect.fnUntraced(function* (
   plan: AppPlan,
   {
-    state,
     command,
     failure,
+    context,
   }: {
-    readonly state: IncompleteStartState;
     readonly command: IncompleteStartCommand;
     readonly failure: unknown;
+    readonly context: FailureContext;
   },
 ) {
   const services = Object.values(plan.services).map((service) => service.name);
@@ -178,7 +160,7 @@ const inventoryNotice = Effect.fnUntraced(function* (
     }
   }
   const inspection = "Inspect `lando info` and `lando logs`";
-  const storage = storageAdvice(state);
+  const storage = storageAdvice(context);
   const rerun = permittedRerun(command, failure);
   const advice =
     storage !== undefined
@@ -200,11 +182,7 @@ export const withIncompleteStartNotice = Effect.fnUntraced(function* <A, E, R>(
   const owner = yield* IncompleteStartAttempt;
   const notices = Option.getOrUndefined(yield* Effect.serviceOption(CommandWarnings));
   if (owner !== undefined || notices === undefined || !notices.printsFailureNotices) return yield* effect;
-  const mutated = yield* Ref.make<IncompleteStartState>({
-    storageDeleteAttempted: [],
-    storageDeleted: [],
-    storageCreated: [],
-  });
+  const mutated = yield* Ref.make<IncompleteStartState>({});
   return yield* effect.pipe(
     Effect.provideService(IncompleteStartAttempt, mutated),
     Effect.onExit((exit) =>
@@ -212,10 +190,10 @@ export const withIncompleteStartNotice = Effect.fnUntraced(function* <A, E, R>(
         ? Effect.void
         : Ref.get(mutated).pipe(
             Effect.flatMap((state) => {
-              const { error: failure } = failureOutcomeFromCause(exit.cause);
+              const { error: failure, failureContext: context } = failureOutcomeFromCause(exit.cause);
               return state.plan === undefined
                 ? Effect.succeed(unchangedNotice(command, failure))
-                : inventoryNotice(state.plan, { state, command, failure });
+                : inventoryNotice(state.plan, { command, failure, context });
             }),
             Effect.flatMap(notices.addFailureNotice),
             // Even a defective notice sink must not append to the original command cause.

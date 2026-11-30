@@ -12,12 +12,6 @@ import { DateTime, Effect } from "effect";
 import { withHeldVolumesRemoved } from "../lifecycle/volume-coordination.ts";
 import type { AdmittedStorageReset } from "./app-activation.ts";
 import { bringDownSelectedServices } from "./selected-relaunch.ts";
-import {
-  markStorageCreated,
-  markStorageDeleteAttempted,
-  markStorageDeleteRefused,
-  markStorageDeleted,
-} from "./start-incomplete-notice.ts";
 import { preflightStorageReset } from "./storage-reset.ts";
 import {
   recordStorageCreated,
@@ -66,7 +60,7 @@ export const withStorageResetExecution = Effect.fnUntraced(function* <A, E, R>(
       : { ...appliedPlan, stores: appliedPlan.stores.filter(({ name }) => !resetStores.has(name)) };
   const onVolumeCreated = (fact: VolumeCreationFact) =>
     resetStores.has(fact.nativeName) && fact.ownerRoot === resetOwnerRoot
-      ? recordStorageCreated(fact.nativeName).pipe(Effect.andThen(markStorageCreated(fact.nativeName)))
+      ? recordStorageCreated(fact.nativeName)
       : Effect.void;
 
   const revalidated = yield* preflightStorageReset({
@@ -110,12 +104,9 @@ export const withStorageResetExecution = Effect.fnUntraced(function* <A, E, R>(
         )
         .pipe(Effect.catchTag("EventError", () => Effect.void));
     },
-    onAttempt: (ref: VolumeRef) =>
-      recordStorageDeleteAttempted(ref.store).pipe(Effect.andThen(markStorageDeleteAttempted(ref.store))),
-    onInUse: (ref: VolumeRef) =>
-      recordStorageDeleteRefused(ref.store).pipe(Effect.andThen(markStorageDeleteRefused(ref.store))),
-    recordRemoval: (ref: VolumeRef) =>
-      recordStorageDeleted(ref.store).pipe(Effect.andThen(markStorageDeleted(ref.store))),
+    onAttempt: (ref: VolumeRef) => recordStorageDeleteAttempted(ref.store),
+    onInUse: (ref: VolumeRef) => recordStorageDeleteRefused(ref.store),
+    recordRemoval: (ref: VolumeRef) => recordStorageDeleted(ref.store),
     body: Effect.suspend(() =>
       input.apply({ ...(volumeBaseline === undefined ? {} : { volumeBaseline }), onVolumeCreated }),
     ),

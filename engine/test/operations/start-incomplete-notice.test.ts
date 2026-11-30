@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { annotateFailureContext } from "@lando/sdk/command-result";
 import {
   ProviderUnavailableError,
   RouteUrlBindingError,
@@ -26,9 +27,6 @@ import { TestClock } from "effect/testing";
 import {
   type IncompleteStartCommand,
   markStartMutation,
-  markStorageCreated,
-  markStorageDeleteAttempted,
-  markStorageDeleted,
   withIncompleteStartNotice,
 } from "../../src/operations/start-incomplete-notice.ts";
 import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
@@ -112,6 +110,12 @@ const makeRegistry = (observations: Readonly<Record<string, Observed>>, inspecte
 
 const failing = Effect.fail("start failed" as const);
 const mutated = markStartMutation(plan);
+/** A reset failure as its ledger reports it. */
+const failingAfterStorage = (context: {
+  readonly storageDeleted?: readonly string[];
+  readonly storageCreated?: readonly string[];
+  readonly storageDeleteUnconfirmed?: readonly string[];
+}) => Effect.failCause(annotateFailureContext(Cause.fail("start failed" as const), context));
 
 const run = <A, E>(
   effect: Effect.Effect<A, E>,
@@ -426,9 +430,7 @@ describe("incomplete start notice", () => {
   test("after a reset deleted storage the footer names it and advises lando start", async () => {
     // Given a reset that deleted a volume and recorded the fresh one.
     const reset = mutated.pipe(
-      Effect.andThen(markStorageDeleted("db-data")),
-      Effect.andThen(markStorageCreated("db-data")),
-      Effect.andThen(failing),
+      Effect.andThen(failingAfterStorage({ storageDeleted: ["db-data"], storageCreated: ["db-data"] })),
     );
     // When the footer is written.
     const { notices } = await run(reset, {
@@ -445,8 +447,7 @@ describe("incomplete start notice", () => {
   test("after an unanswered delete the footer says the storage may already be deleted", async () => {
     // Given a reset that sent a delete and never saw it return.
     const reset = mutated.pipe(
-      Effect.andThen(markStorageDeleteAttempted("db-data")),
-      Effect.andThen(failing),
+      Effect.andThen(failingAfterStorage({ storageDeleteUnconfirmed: ["db-data"] })),
     );
     // When the footer is written.
     const { notices } = await run(reset, {
@@ -460,13 +461,12 @@ describe("incomplete start notice", () => {
     expect(notices[0]).not.toContain("lando storage:reset");
   });
 
-  test("a confirmed delete supersedes its own attempt in the footer", async () => {
-    // Given an attempted delete that then returned, next to one still unanswered.
+  test("the footer reports confirmed and uncertain deletes separately", async () => {
+    // Given a confirmed delete next to one still unanswered.
     const reset = mutated.pipe(
-      Effect.andThen(markStorageDeleteAttempted("db-data")),
-      Effect.andThen(markStorageDeleted("db-data")),
-      Effect.andThen(markStorageDeleteAttempted("cache-data")),
-      Effect.andThen(failing),
+      Effect.andThen(
+        failingAfterStorage({ storageDeleted: ["db-data"], storageDeleteUnconfirmed: ["cache-data"] }),
+      ),
     );
     // When the footer is written.
     const { notices } = await run(reset, { observations: {} });
