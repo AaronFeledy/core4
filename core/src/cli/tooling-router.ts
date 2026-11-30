@@ -60,7 +60,7 @@ export const resolveAppCommandHelpAliases = Effect.fnUntraced(function* (
   const cache = yield* readFreshAppCommandCacheForCwd({
     cwd: appRoot,
     env,
-    cacheRoot: options.cacheRoot ?? roots.userCacheRoot,
+    ...(options.cacheRoot === undefined ? {} : { cacheRoot: options.cacheRoot }),
     roots,
   }).pipe(Effect.catchTag("LandofileFormConflictError", () => Effect.succeed(null)));
   if (cache === null) return undefined;
