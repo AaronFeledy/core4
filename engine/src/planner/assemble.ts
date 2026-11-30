@@ -112,6 +112,7 @@ export interface PlanAppInput {
   readonly providerCapabilities: ProviderCapabilities;
   readonly appRoot: string;
   readonly mode?: "validate";
+  readonly readOnly?: boolean;
   readonly resolution?: ResolvedLandofile;
 }
 function* assemblePlan(
@@ -577,7 +578,11 @@ function* assemblePlan(
   yield* assertComposeFieldsSupported(capabilityContext, plan);
   yield* validateRouteUrls({ ...routeUrlContext, plan });
   yield* assertProjectUserSupported(provider, providerCapabilities, plan.services);
-  if (planCache !== undefined && !hasSkippedUnsatisfiedVersionConstraint(versionConstraints, CORE_VERSION)) {
+  if (
+    planCache !== undefined &&
+    input.readOnly !== true &&
+    !hasSkippedUnsatisfiedVersionConstraint(versionConstraints, CORE_VERSION)
+  ) {
     yield* writeCachedAppPlan({
       cacheRoot,
       appName: appSlug,

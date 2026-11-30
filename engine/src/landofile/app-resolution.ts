@@ -25,7 +25,7 @@ import { AppPlanner, LandofileService, RuntimeProviderRegistry } from "@lando/sd
 import { Effect } from "effect";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { HostExecutionDefaults } from "../services/host-execution-context.ts";
-import { scopedLandofileRuntimeInputs } from "../services/landofile-live.ts";
+import { scopedLandofileRuntimeInputs, withReadOnlyLandofile } from "../services/landofile-live.ts";
 import { CORE_VERSION } from "../version.ts";
 
 export type { ResolvedAppTarget, UserLandofileError } from "@lando/landofile/app-resolution";
@@ -139,21 +139,27 @@ export const loadUserLandofileFile = (filePath: string) =>
     makeEngineUserAppResolution(inputs).loadUserLandofileFile(filePath),
   );
 
-export const planDesiredApp = Effect.gen(function* () {
+const planDesired = Effect.fnUntraced(function* (readOnly: boolean) {
   const landofileService = yield* LandofileService;
   const registry = yield* RuntimeProviderRegistry;
   const planner = yield* AppPlanner;
   const landofile = yield* loadUserLandofile(landofileService);
   const capabilities = yield* registry.capabilities;
-  const plan = yield* planner.plan(landofile, capabilities);
+  const plan = yield* planner.plan(landofile, capabilities, readOnly ? { readOnly } : undefined);
   return { plan, landofile };
 });
 
-export const resolveDesiredAppTarget = Effect.map(
-  planDesiredApp,
-  ({ plan, landofile }) =>
-    ({ plan, root: plan.root, app: userAppRef(plan), landofile }) satisfies ResolvedAppTarget,
-);
+export const planDesiredApp = planDesired(false);
+
+const desiredTarget = (readOnly: boolean) =>
+  Effect.map(
+    planDesired(readOnly),
+    ({ plan, landofile }) =>
+      ({ plan, root: plan.root, app: userAppRef(plan), landofile }) satisfies ResolvedAppTarget,
+  );
+
+export const resolveDesiredAppTarget = desiredTarget(false);
+export const resolveDesiredAppTargetReadOnly = withReadOnlyLandofile(desiredTarget(true));
 
 /**
  * Loads the Landofile at exactly `root` and plans it. A Landofile in a parent folder

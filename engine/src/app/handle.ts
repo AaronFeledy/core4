@@ -204,6 +204,7 @@ export const makeAppHandle = (
       },
     },
     storage: {
+      list: Effect.fn("App.storage.list")(() => ops.listAppStorage(target).pipe(provide)),
       reset: Effect.fn("App.storage.reset")(function* (options: ResetStorageOptions) {
         const current = yield* lifecycle.current;
         if (current !== undefined)

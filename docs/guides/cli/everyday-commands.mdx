@@ -27,6 +27,7 @@ Use the URLs and connection details from `lando info` to reach your services. Wh
 | `lando stop` | Stop this app. Keeps its containers and named volumes. Alias of `app:stop`. Pass `-s` / `--service` to stop only the services you name. |
 | `lando restart` | Stop then start, keeping unchanged containers. Alias of `app:restart`. Pass `-s` / `--service` to restart only the services you name. |
 | `lando rebuild` | Force an image pull, cache refresh, and app-build rerun, then recreate containers. Asks first. Alias of `app:rebuild`. |
+| `lando storage:list` | Show each service's volumes, what a reset would replace, and the app's volumes the Landofile no longer uses. Read-only; never starts the runtime. Alias of `app:storage:list`. |
 | `lando storage:reset -s <service>` | Delete the selected service's resettable volumes without a snapshot and start it on fresh storage. Asks first. Use `--path` to target a container mount path. Alias of `app:storage:reset`. |
 | `lando destroy -y` | Remove this app's containers and networks. Named volumes stay unless you pass `--volumes` or `--purge`. Alias of `app:destroy`. |
 | `lando doctor` | Report setup, provider, proxy, and cert health. Alias of `meta:doctor`. |

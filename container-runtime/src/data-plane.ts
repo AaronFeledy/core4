@@ -39,6 +39,7 @@ import {
   VOLUME_SNAPSHOT_LABEL,
 } from "./labels.ts";
 import { requiresLongMountSyntax } from "./mount-syntax.ts";
+import { NativeVolumeSchema } from "./native-volume-identity.ts";
 import { serviceContainerName as namedServiceContainer } from "./plan.ts";
 import { redactDetails } from "./redact.ts";
 import { listNativeSnapshots } from "./snapshot-images.ts";
@@ -120,7 +121,19 @@ import type {
   RuntimeProviderShape,
   VolumeArchiveImportSpec,
 } from "@lando/sdk/services";
-import { Cause, Deferred, Duration, Effect, Exit, Fiber, Option, Queue, type Scope, Stream } from "effect";
+import {
+  Cause,
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Fiber,
+  Option,
+  Queue,
+  Schema,
+  type Scope,
+  Stream,
+} from "effect";
 
 export interface DataPlaneHttpRequest {
   readonly method: "GET" | "POST" | "PUT" | "DELETE";
@@ -381,6 +394,11 @@ interface EngineVolume {
   readonly Labels?: Readonly<Record<string, string>>;
   readonly CreatedAt?: string;
 }
+
+const NativeVolumeList = Schema.Array(NativeVolumeSchema);
+const EngineVolumeList = Schema.fromJsonString(
+  Schema.Union([NativeVolumeList, Schema.Struct({ Volumes: Schema.NullOr(NativeVolumeList) })]),
+);
 
 const landoVolumeLabels = {
   app: APP_LABEL,
@@ -1915,38 +1933,31 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
       request(options, "listVolumes", { method: "GET", path: "/volumes" }).pipe(
         Effect.tap((response) => ensure2xx(options, "listVolumes", response, filter.store)),
         Effect.flatMap((response) =>
-          response.body.length === 0
-            ? Effect.succeed({ Volumes: [] })
-            : tryParseJson(response.body, (cause) =>
-                volumeError(
-                  options,
-                  "listVolumes",
-                  "Lando couldn't read the container engine's storage volume list.",
-                  undefined,
-                  cause,
-                  filter.store,
-                ),
-              ).pipe(
-                Effect.map(
-                  (value) => value as EngineVolume[] | { readonly Volumes?: ReadonlyArray<EngineVolume> },
-                ),
+          Schema.decodeUnknownEffect(EngineVolumeList)(response.body).pipe(
+            mapFailures((cause) =>
+              volumeError(
+                options,
+                "listVolumes",
+                "Lando couldn't read the container engine's storage volume list.",
+                undefined,
+                cause,
+                filter.store,
               ),
+            ),
+          ),
         ),
         Effect.flatMap((parsed) => {
-          const volumes = Array.isArray(parsed) ? parsed : (parsed.Volumes ?? []);
+          const volumes = "Volumes" in parsed ? (parsed.Volumes ?? []) : parsed;
           return Effect.forEach(volumes, (volume) => {
+            const { Labels, ...fields } = volume;
+            const entry = Labels === null || Labels === undefined ? fields : { ...fields, Labels };
             const info =
-              volumeInfoFromEngineVolume(volume, filter) ?? legacyVolumeInfoFromEngineVolume(volume, filter);
-            if (info === undefined || volume.Name === undefined) return Effect.succeed(info);
+              volumeInfoFromEngineVolume(entry, filter) ?? legacyVolumeInfoFromEngineVolume(entry, filter);
+            if (info === undefined) return Effect.succeed(info);
             const exact = filter.app !== undefined && filter.store !== undefined;
             return resolveNativeVolumeIdentity(
               observation,
-              {
-                Name: volume.Name,
-                ...(volume.Driver === undefined ? {} : { Driver: volume.Driver }),
-                ...(volume.Options === undefined ? {} : { Options: volume.Options }),
-                ...(volume.Labels === undefined ? {} : { Labels: volume.Labels }),
-              },
+              volume,
               exact ? { _tag: "named" } : undefined,
             ).pipe(
               Effect.map((resolution) =>

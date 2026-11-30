@@ -1071,6 +1071,29 @@ describe("provider data plane", () => {
     expect(volumes[0]?.provenance).toBe("known");
   });
 
+  test.each([
+    ["", "Failure"],
+    ["{", "Failure"],
+    ["{}", "Failure"],
+    ['{"Volumes":[{}]}', "Failure"],
+    ['{"Volumes":null}', "Success"],
+    ['{"Volumes":[]}', "Success"],
+    ["[]", "Success"],
+  ] as const)("distinguishes an empty inventory from an invalid response: %j", async (body, tag) => {
+    const provider = makeProviderDataPlane({
+      providerId: "test",
+      api: { request: () => Effect.succeed({ status: 200, body }) },
+      capabilities: { volumeSnapshot: "none" },
+      redactor: passthroughRedactor,
+    });
+    const result = await Effect.runPromise(Effect.result(provider.listVolumes({ app: AppId.make("app") })));
+    expect(result).toMatchObject(
+      tag === "Success"
+        ? { _tag: "Success", success: [] }
+        : { _tag: "Failure", failure: { _tag: "VolumeOperationError", operation: "listVolumes" } },
+    );
+  });
+
   test("reads Podman bare-array volume listings", async () => {
     const engine = new FakeEngine();
     engine.assets.volumeListFormat = "podman";

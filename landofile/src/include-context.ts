@@ -18,6 +18,8 @@ import type {
   ArchiveTransport,
   GitTransport,
   NpmRegistryTransport,
+  SourceAcquisitionError,
+  SourceCacheReader,
   SourceKey,
   SourceSession,
 } from "@lando/source-acquisition";
@@ -125,6 +127,7 @@ export interface ResolveContext {
   readonly loadPolicy: LandofileLoadPolicy;
   readonly ports?: LandofileRuntimePorts;
   readonly sourceSession?: SourceSession;
+  readonly readOnlyCache?: Effect.Effect<SourceCacheReader, SourceAcquisitionError>;
   readonly onRelaxedRead?: ResolveLandofileIncludesOptions["onRelaxedRead"];
 }
 

@@ -56,6 +56,13 @@ const fullRegistry = (): McpCommandRegistry => mcpRegistryFromBuiltIns(builtInCo
 
 const resetId = "app:storage:reset";
 
+test("storage list is in the default MCP tool catalog", async () => {
+  const result = await Effect.runPromise(
+    mcpListResult(fullRegistry(), {}).pipe(Effect.provide(configLayer({}))),
+  );
+  expect(result.tools.find(({ id }) => id === "app:storage:list")?.source).toBe("default");
+});
+
 test.each([
   { config: {}, exposes: false },
   { config: { allow: [resetId] }, exposes: true },

@@ -4,7 +4,36 @@ provider: test
 tags: [docs, cli, storage]
 ---
 
-# Reset service storage
+# Inspect and reset service storage
+
+<Guide>
+
+## See what your app stores
+
+Run `lando storage:list` from your app directory before choosing what to reset. It shows each planned volume, the service and path that mount it, and whether naming that service alone would replace it. When the table says `--path replaces it`, use the exact path in that row to target the volume.
+
+```sh
+lando storage:list
+```
+
+The list doesn't start the runtime. If Lando can't inspect a volume, it reports its presence as `unknown`. The **Unused volumes** section lists app-owned data volumes no longer in the plan. A stopped container can still hold one. An unavailable inventory isn't the same as an empty one.
+
+Use `lando storage:list --format=json` for scripts. Read the planned volumes from `result.stores`. Check `result.unused.observed` before reading `result.unused.volumes`.
+
+  <Scenario id="list-app-storage" render>
+    <Step name="start">
+      <UseFixture name="storage-reset" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="list">
+      <Run command="lando storage:list" />
+    </Step>
+    <Hidden reason="After a start the database volume exists and nothing is unused">
+      <Step name="list-json">
+        <Verify command="lando storage:list --format=json" expect={{ stdout: { regex: "\"databaseFamily\":\\s*\"mysql\"[\\s\\S]*?\"presence\":\\s*\"present\"[\\s\\S]*\"unused\":\\s*\\{\\s*\"observed\":\\s*true,\\s*\"volumes\":\\s*\\[\\]" } }} />
+      </Step>
+    </Hidden>
+  </Scenario>
 
 Use `lando storage:reset` to replace a service's data volumes and start it on fresh storage. Run it from your app directory. **Lando deletes the selected volumes without taking a snapshot.** For a database, [export the data you want to keep](../tooling/db-import-export.mdx#export-or-import-a-dump) first:
 
@@ -40,7 +69,47 @@ services:
     type: redis
 ```
 
-<Guide>
+  <Scenario id="list-planned-storage" render={false} reason="Check the JSON inventory before the first app start">
+    <Step name="list-before-start">
+      <UseFixture name="storage-reset" />
+      <Run runtime="library" displayCode="" code={`const { StorageListResult } = yield* Effect.promise(() => import("@lando/core/schema"));
+const run = yield* context.runCli("lando storage:list --format=json");
+expect(run.exitCode).toBe(0);
+const { result } = yield* Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ result: StorageListResult })),
+)(run.stdout);
+expect(result.stores.find(({ databaseFamily }) => databaseFamily === "mysql")).toMatchObject({
+  presence: "absent",
+  mounts: [{ service: "db", target: "/var/lib/mysql", serviceReset: "replaced", pathReset: true }],
+});
+expect(result.unused).toEqual({ observed: true, volumes: [] });`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="list-storage-through-app-handle" render={false} reason="Exercise the typed library inventory on an isolated app">
+    <Step name="list-through-app-handle">
+      <UseFixture name="storage-reset" />
+      <Run runtime="library" displayCode="" code={`const registry = LandoTesting.makeTestRuntimeProviderRegistry();
+const runtime = yield* LandoCore.openLandoRuntime({
+  cwd: join(context.testDir, "storage-reset"),
+  config: {
+    userConfRoot: join(context.testDir, "conf"),
+    userDataRoot: join(context.testDir, "data"),
+    userCacheRoot: join(context.testDir, "cache"),
+  },
+  configSources: { user: false, env: false },
+  plugins: { policy: "bundled-only", layers: [
+    LandoTesting.withService(LandoCore.RuntimeProviderRegistry, registry),
+  ] },
+});
+const app = yield* runtime.app();
+const storage = yield* app.storage.list();
+expect(storage.stores.find((store) => store.databaseFamily === "mysql")?.mounts).toEqual([
+  { service: "db", target: "/var/lib/mysql", serviceReset: "replaced", pathReset: true },
+]);`} />
+    </Step>
+  </Scenario>
+
   <Scenario id="reset-one-service-storage" render>
     <Step name="start">
       <UseFixture name="storage-reset" />

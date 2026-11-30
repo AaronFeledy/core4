@@ -16,6 +16,7 @@ import type {
   AppLockTimeoutError,
   AppPlacementError,
   AppResolveError,
+  AppliedStateVersionError,
   BunShellScriptEmptyError,
   BunShellScriptFrontMatterError,
   CaError,
@@ -116,6 +117,7 @@ import type {
   ShareStopAppResult,
   StartAppResult,
   StopAppResult,
+  StorageListResult,
   StorageResetAppResult,
   StorageResetRequest,
   SyncResult,
@@ -146,6 +148,7 @@ export type {
   StartAppResult,
   StartedService,
   StopAppResult,
+  StorageListResult,
   StorageResetAppResult,
   StorageResetApproval,
   StorageResetRequest,
@@ -376,8 +379,16 @@ export interface ResetStorageOptions extends StorageResetRequest {
 }
 
 export type StorageResetAppError = StartAppError | AppResolveError | ServiceStorageResetError;
+export type StorageListError =
+  | AppPlanResolutionError
+  | AppliedStateVersionError
+  | AppPlacementError
+  | AppResolveError
+  | StateStoreError;
 
 export interface AppStorageApi {
+  /** Read the desired stores and observe unused volumes without preparing the runtime. */
+  readonly list: () => Effect.Effect<StorageListResult, StorageListError>;
   /** Reset the selected stores without a snapshot, then start the affected services. */
   readonly reset: (
     options: ResetStorageOptions,
