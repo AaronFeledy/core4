@@ -5,6 +5,7 @@ import * as references from "../src/secret-reference.ts";
 test.each([
   [["services", "x", "environment", "K"], true],
   [["services", "x", "creds", "password"], true],
+  [["services", "a", "dotenv", "values", "K"], false],
   [["services", "x", "creds", "rootPassword"], true],
   [["services", "x", "password"], false],
   [["tooling", "t", "env", "K"], true],

@@ -76,6 +76,8 @@ export const makeTestManagedFileStore = Effect.fnUntraced(function* (
         : Effect.succeed(abs);
     },
     readMaybe: (abs) => Effect.succeed(files.get(abs) ?? null),
+    readRawMaybe: (abs) => Effect.succeed(files.get(abs) ?? null),
+    modeOf: () => Effect.succeed(undefined),
     writeAtomic: (abs, content) => Effect.sync(() => void files.set(abs, content)),
     removeFile: (abs) => Effect.sync(() => void files.delete(abs)),
     peekLedger: (_operation, ledgerBase) => Effect.succeed(ledgers.get(ledgerBase ?? base) ?? []),

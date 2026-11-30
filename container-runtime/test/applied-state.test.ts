@@ -123,6 +123,14 @@ describe("applied plan state layouts", () => {
     expect(migrated).toBeDefined();
     expect(migrated?.plannedPort).toBeUndefined();
   });
+  test("reads a v15 service plan without inventing a dotenv file", () => {
+    const encoded = Schema.encodeSync(AppPlan)(legacyPlan());
+    const service = Object.values(encoded.services)[0];
+    if (service === undefined) throw new Error("The historical plan fixture must contain a service.");
+    const migrated = migrateAppliedPlan(encoded, 15)?.services[ServiceName.make(service.name)];
+    expect(migrated).toBeDefined();
+    expect(migrated?.dotenv).toBeUndefined();
+  });
   test.each([
     { version: 12, part: {}, fact: "the URL" },
     { version: 13, part: { member: "origin" }, fact: "the origin" },
@@ -629,7 +637,7 @@ describe("applied plan records", () => {
       layout === "per-app"
         ? Schema.decodeUnknownSync(AppliedPlan)(raw)
         : Schema.decodeUnknownSync(AppliedPlans)(raw)[plan.id];
-    expect(APPLIED_STATE_VERSION).toBe(15);
+    expect(APPLIED_STATE_VERSION).toBe(16);
     expect(decoded).toEqual(Schema.decodeUnknownSync(AppliedAppPlan)(historicalWriterValue));
     expect(decoded).toEqual(record);
   });

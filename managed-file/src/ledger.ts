@@ -26,6 +26,9 @@ export const LEDGER_VERSION = 1;
 
 export const ledgerTransitions = defineTransitions<"absent" | LedgerEntry["state"]>()({
   manage: { from: ["absent", "managed"], to: "managed", settledIn: ["adopted"] },
+  // An ensured block reclaims a file from any prior state: removing its fences is
+  // how a user opts out of ordinary block mode, which this opt-in replaces.
+  declare: { from: ["absent", "managed", "adopted"], to: "managed" },
   "detect-adoption": { from: ["absent", "managed"], to: "adopted", settledIn: ["adopted"] },
   adopt: { from: ["managed"], to: "adopted", settledIn: ["adopted", "absent"] },
   release: { from: ["managed"], to: "adopted", settledIn: ["adopted", "absent"] },
@@ -33,7 +36,10 @@ export const ledgerTransitions = defineTransitions<"absent" | LedgerEntry["state
 });
 
 type LedgerCommand =
-  | { readonly operation: "manage" | "detect-adoption"; readonly body: Omit<LedgerEntry, "state"> }
+  | {
+      readonly operation: "manage" | "declare" | "detect-adoption";
+      readonly body: Omit<LedgerEntry, "state">;
+    }
   | { readonly operation: "adopt" | "release"; readonly updatedAt: string }
   | { readonly operation: "remove" };
 
@@ -50,7 +56,9 @@ export const planLedgerWrite = (
         new ManagedFileError({
           reason: "conflict",
           operation:
-            command.operation === "manage" || command.operation === "detect-adoption"
+            command.operation === "manage" ||
+            command.operation === "declare" ||
+            command.operation === "detect-adoption"
               ? "apply"
               : command.operation,
           remediation: illegalTransitionMessage("Managed-file ledger entry", command.operation, verdict),
@@ -60,6 +68,7 @@ export const planLedgerWrite = (
       if (verdict.to === "absent") return Effect.succeed(undefined);
       switch (command.operation) {
         case "manage":
+        case "declare":
         case "detect-adoption":
           return Effect.succeed({ ...command.body, state: verdict.to });
         case "adopt":

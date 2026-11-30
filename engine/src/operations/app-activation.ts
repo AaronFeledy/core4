@@ -4,6 +4,7 @@ import type { AppPlan, PreparedFileSyncTarget, ServiceName } from "@lando/sdk/sc
 import { EventService, RouterService, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
 import { DateTime, Effect } from "effect";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
+import { reconcileDotenvFiles } from "../lifecycle/dotenv-files.ts";
 import { routeUrlRouterError } from "../lifecycle/route-url-bindings.ts";
 import { withLaunchVolumeCoordination } from "../lifecycle/volume-coordination.ts";
 import { ensureAppPlacementState, requireOwningEngine } from "../providers/app-placement.ts";
@@ -248,6 +249,7 @@ export function withAppActivation<A, E, R>(
                     ? placement.plan
                     : yield* preflightSelectedRelaunch(target, selectedPlan, request.operation);
               }
+              yield* reconcileDotenvFiles(plan);
               if (resumed === undefined) yield* runAppInitEvents(plan);
               const dataVersionChanges = () => {
                 const changes = [

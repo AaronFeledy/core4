@@ -275,6 +275,8 @@ import {
   DeprecationUse,
   getSchemaDeprecation,
 } from "./deprecation.ts";
+import { ServiceDotenvConfig } from "./dotenv.ts";
+import { ServiceDotenvPlan } from "./dotenv-plan.ts";
 import {
   ArtifactManifestEntry,
   DownloadRequest,
@@ -854,6 +856,8 @@ const basePublicSchemaRegistry = schemaRegistry({
   ServiceConfigInput,
   ServiceFileConfig,
   SqliteTargetConfig,
+  ServiceDotenvConfig,
+  ServiceDotenvPlan,
   PhpComposerConfig,
   CronExpression,
   ScheduleConfig,
