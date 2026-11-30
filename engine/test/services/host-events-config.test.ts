@@ -31,14 +31,17 @@ afterEach(async () => {
   previous.clear();
 });
 
-const withConfRoot = async (write: (dir: string) => Promise<void>, run: () => void | Promise<void>) => {
+const withConfRoot = async (
+  write: (dir: string) => Promise<void>,
+  run: (dir: string) => void | Promise<void>,
+) => {
   const dir = await mkdtemp(join(tmpdir(), "lando-host-events-config-"));
   process.env.LANDO_USER_CONF_ROOT = dir;
   process.env.LANDO_USER_DATA_ROOT = join(dir, "data");
   process.env.LANDO_USER_CACHE_ROOT = join(dir, "cache");
   try {
     await write(dir);
-    await run();
+    await run(dir);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -103,18 +106,49 @@ describe("config.yml hostEvents load", () => {
     );
   });
 
-  test("warns when a path-like root value decodes with control characters", async () => {
+  test("warns with the file and key when a path-like root value decodes with control characters", async () => {
     await withConfRoot(
       (dir) => writeFile(join(dir, "config.yml"), 'userDataRoot: "C:\\temp\\new"\n'),
-      () => {
+      (dir) => {
         const parsed = parseMinimalYaml('userDataRoot: "C:\\temp\\new"\n');
         expect(String(parsed.userDataRoot)).toMatch(/\t|\n/);
         const snapshot = Effect.runSync(
           Effect.flatMap(GlobalConfigSnapshot, Effect.succeed).pipe(Effect.provide(layer)),
         );
-        const warnings = snapshot.warnings;
-        expect(warnings.some((warning) => warning.includes("userDataRoot"))).toBe(true);
-        expect(warnings.some((warning) => warning.includes("control characters"))).toBe(true);
+        expect(snapshot.warnings).toEqual([
+          {
+            code: "LANDO_CONFIG_CONTROL_CHARACTER",
+            message:
+              "config.yml userDataRoot decoded with control characters. Double-quoted YAML treats \\t and \\n as escapes.",
+            remediation: "Use single quotes or \\\\.",
+            context: { path: "userDataRoot", file: join(dir, "config.yml") },
+          },
+        ]);
+        expect(JSON.stringify(snapshot.warnings)).not.toContain("temp");
+      },
+    );
+  });
+
+  test("attributes a control-character warning to the env layer, never to a made-up file", async () => {
+    // Given a root value the environment supplies with a decoded control character.
+    await withConfRoot(
+      () => Promise.resolve(),
+      () => {
+        process.env.LANDO_USER_DATA_ROOT = "/tmp/lando\tdata";
+        // When the snapshot decodes the source stack.
+        const snapshot = Effect.runSync(
+          Effect.flatMap(GlobalConfigSnapshot, Effect.succeed).pipe(Effect.provide(layer)),
+        );
+        // Then the warning names the env layer and carries no file.
+        expect(snapshot.warnings).toEqual([
+          {
+            code: "LANDO_CONFIG_CONTROL_CHARACTER",
+            message: expect.stringContaining("userDataRoot"),
+            remediation: expect.stringContaining("LANDO_USER_DATA_ROOT"),
+            context: { path: "userDataRoot", layer: "env" },
+          },
+        ]);
+        expect(JSON.stringify(snapshot.warnings)).not.toMatch(/YAML|single quotes|lando\\tdata/u);
       },
     );
   });
@@ -126,14 +160,20 @@ describe("config.yml hostEvents load", () => {
           join(dir, "config.yml"),
           'hostEvent:\n  pre-start:\n    - cmd: echo host\n      service: ":host"\n',
         ),
-      () => {
+      (dir) => {
         const snapshot = Effect.runSync(
           Effect.flatMap(GlobalConfigSnapshot, Effect.succeed).pipe(Effect.provide(layer)),
         );
         expect(snapshot.config.hostEvents).toBeUndefined();
         const warnings = snapshot.warnings;
-        expect(warnings.some((warning) => warning.includes('Unknown config.yml key "hostEvent"'))).toBe(true);
-        expect(warnings.some((warning) => warning.includes("hostEvents"))).toBe(true);
+        expect(warnings).toEqual([
+          {
+            code: "LANDO_CONFIG_UNKNOWN_KEY",
+            message: 'Unknown config.yml key "hostEvent".',
+            remediation: 'Did you mean "hostEvents"?',
+            context: { path: "hostEvent", file: join(dir, "config.yml") },
+          },
+        ]);
         expect(Effect.runSync(snapshot.takeWarnings)).toEqual(warnings);
         expect(Effect.runSync(snapshot.takeWarnings)).toEqual([]);
         expect(snapshot.warnings).toEqual(warnings);

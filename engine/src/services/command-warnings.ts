@@ -17,7 +17,7 @@ import {
   warningPublisher,
 } from "./republish-command-warnings.ts";
 
-export { CommandWarnings, MAX_COMMAND_WARNINGS, UNCODED_WARNING_CODE };
+export { CommandWarnings, MAX_COMMAND_WARNINGS };
 
 /** One admitted warning: the raw report for machines, the redacted event for people. */
 interface WarningEntry {

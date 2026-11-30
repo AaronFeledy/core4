@@ -9,7 +9,7 @@
 
 import { resolveProxyDefaultDomain } from "@lando/engine/config/proxy-default-domain";
 import type { CommandWarningsShape } from "@lando/engine/services/command-warnings";
-import { UNCODED_WARNING_CODE, publishCommandWarnings } from "@lando/engine/services/command-warnings";
+import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import { GlobalConfigSnapshot } from "@lando/engine/services/config";
 import { EventCommitObserver, EventPublicationObserver } from "@lando/engine/services/event-service";
 import type { RedactionService } from "@lando/redaction/service";
@@ -153,12 +153,7 @@ export const runCommandInScope = <A, E, R, RE>(
   const flushConfigWarnings = Effect.gen(function* () {
     const snapshot = yield* Effect.serviceOption(GlobalConfigSnapshot);
     if (Option.isNone(snapshot)) return;
-    yield* publishCommandWarnings(
-      (yield* snapshot.value.takeWarnings).map((message) => ({
-        code: UNCODED_WARNING_CODE,
-        message,
-      })),
-    );
+    yield* publishCommandWarnings(yield* snapshot.value.takeWarnings);
   });
   const executeWithLiveSink = (finishFrames: Effect.Effect<void>) =>
     Effect.andThen(

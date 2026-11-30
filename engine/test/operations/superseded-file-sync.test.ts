@@ -45,7 +45,8 @@ test.each([false, true])(
       );
       expect(harness.applied()).toEqual(failDrain ? oldPlan : undefined);
       expect(harness.cleanedPlans).toEqual(failDrain ? [] : [oldPlan]);
-      expect(harness.events.filter((event) => event._tag === "message.warn")).toHaveLength(failDrain ? 0 : 1);
+      expect(harness.events.filter((event) => event._tag === "message.info")).toHaveLength(failDrain ? 0 : 1);
+      expect(harness.events.filter((event) => event._tag === "message.warn")).toHaveLength(0);
     } finally {
       rmSync(harness.userDataRoot, { recursive: true, force: true });
     }

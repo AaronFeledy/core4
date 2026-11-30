@@ -537,8 +537,10 @@ describe("destroy progress topology", () => {
     ]);
     const warnings = byTag(harness.events, "message.warn");
     expect(warnings).toHaveLength(1);
-    expect(warnings[0]?.body).toContain("not withdrawn");
-    expect(warnings[0]?.body).toContain(plan.id);
+    expect(warnings[0]).toMatchObject({
+      code: "LANDO_ROUTES_NOT_WITHDRAWN",
+      context: { owner: String(plan.id), cause: "no-router" },
+    });
   });
 
   test("#2138 an unavailable router settles the routes step as a warning and destroy succeeds", async () => {
@@ -562,10 +564,12 @@ describe("destroy progress topology", () => {
     );
     const warnings = byTag(harness.events, "message.warn");
     expect(warnings).toHaveLength(1);
-    expect(warnings[0]?.body).toContain("not withdrawn");
-    expect(warnings[0]?.body).toContain(plan.id);
+    expect(warnings[0]).toMatchObject({
+      code: "LANDO_ROUTES_NOT_WITHDRAWN",
+      context: { owner: String(plan.id), cause: "no-router" },
+      remediation: reason.remediation,
+    });
     expect(warnings[0]?.body).toContain(reason.message);
-    expect(warnings[0]?.body).toContain(reason.remediation);
   });
 
   test("#2138 an unavailable router withdraws through the installed routers and completes the routes step", async () => {

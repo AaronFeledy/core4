@@ -85,11 +85,16 @@ test.each(["ready", "lando-error"] as const)(
             listening: [{ port: 3000, address: "127.0.0.1" }],
           },
     );
-    expect(byTag(harness.events, "message.warn").map((event) => event.body)).toEqual(
+    expect(byTag(harness.events, "message.warn")).toMatchObject(
       verdict === "ready"
         ? []
         : [
-            "Lando could not reach http://localhost:3000/: connection refused. Only loopback TCP bindings observed on 3000, so other services can't reach it. Bind it to all interfaces (0.0.0.0) instead of loopback.",
+            {
+              code: "LANDO_URL_UNREACHABLE",
+              body: "Lando could not reach http://localhost:3000/: connection refused. Only loopback TCP bindings observed on 3000, so other services can't reach it.",
+              remediation: "Bind it to all interfaces (0.0.0.0) instead of loopback.",
+              context: { url: "http://localhost:3000/" },
+            },
           ],
     );
   },

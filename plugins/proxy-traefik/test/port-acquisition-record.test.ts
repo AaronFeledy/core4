@@ -93,7 +93,13 @@ test.each(["direct", "occupied-hop"] as const)("round-trips fresh %s acquisition
   const state = await Effect.runPromise(readAcquisitionState(dependencies.fileSystem, dependencies.paths));
 
   expect(decision.mode).toBe(mode);
-  expect(state).toEqual({ ...decision, mode, helperInstalled: false, socketsActive: false });
+  expect(state).toEqual({
+    ...decision,
+    mode,
+    notices: mode === "occupied-hop" ? [expect.stringMatching(/8080.*8443.*lando info/)] : [],
+    helperInstalled: false,
+    socketsActive: false,
+  });
   expect(resolveTraefikPublication(state, "127.0.0.1")).toEqual({
     http: mode === "direct" ? 80 : 8080,
     https: mode === "direct" ? 443 : 8443,
@@ -125,7 +131,11 @@ test.each(["direct", "occupied-hop", "needs-helper"] as const)(
     const state = await Effect.runPromise(readAcquisitionState(dependencies.fileSystem, dependencies.paths));
 
     expect(decision).toMatchObject({ mode, httpPort: 8080, httpsPort: 8443 });
-    expect(state).toEqual({ ...record, notices: decision.notices, helperInstalled: false });
+    expect(state).toEqual({
+      ...record,
+      notices: mode === "occupied-hop" ? [expect.stringMatching(/8080.*8443.*lando info/)] : [],
+      helperInstalled: false,
+    });
   },
 );
 

@@ -171,15 +171,15 @@ export const makeDownloaderService = (
         }),
       );
 
-    const retryWarning = Effect.fnUntraced(function* (
+    const retryNotice = Effect.fnUntraced(function* (
       reason: string,
       nextAttempt: number,
       maxAttempts: number,
     ) {
       const sink = yield* CurrentTaskDetail;
       const timestamp = yield* DateTime.now;
-      const warning = build.retryWarning({ reason, nextAttempt, maxAttempts, timestamp });
-      yield* sink === undefined ? events.publish(warning) : sink(warning.body);
+      const notice = build.retryNotice({ reason, nextAttempt, maxAttempts, timestamp });
+      yield* sink === undefined ? events.publish(notice) : sink(notice.body);
     });
 
     // One complete attempt: a fresh GET, verification, and atomic write, with
@@ -225,7 +225,7 @@ export const makeDownloaderService = (
         enabled,
         attempts,
         attempt: transfer(destinationPath),
-        onRetry: retryWarning,
+        onRetry: retryNotice,
       });
 
     const core = Effect.gen(function* () {

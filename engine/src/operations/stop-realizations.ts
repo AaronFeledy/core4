@@ -1,5 +1,4 @@
 import type { StopAppResult } from "@lando/sdk/app";
-import { orDieWithRole } from "@lando/sdk/command-result";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import type {
   AbsolutePath,
@@ -13,11 +12,15 @@ import {
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
 } from "@lando/sdk/services";
-import { DateTime, Effect, Option } from "effect";
+import { DateTime, Effect } from "effect";
 
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
 import { cleanupAppWorkers } from "./destroy-provider.ts";
-import { isProtectedAppliedState, orphanSelectionPlan } from "./orphan-teardown.ts";
+import {
+  isProtectedAppliedState,
+  orphanSelectionPlan,
+  publishProtectedOrphanWarning,
+} from "./orphan-teardown.ts";
 import { withShutdownObservations } from "./shutdown-observations.ts";
 import { mergeContainerReceipts, servicesTakenDown, withContainerReceipts } from "./stop-receipts.ts";
 
@@ -89,17 +92,7 @@ export const stopOrphans = Effect.fn("AppOperation.stopOrphans")(function* (inpu
           }),
         ).pipe(
           Effect.catchIf(isProtectedAppliedState, (error) =>
-            Effect.gen(function* () {
-              const events = yield* Effect.serviceOption(EventService);
-              if (Option.isSome(events))
-                yield* events.value
-                  .publish({
-                    _tag: "message.warn",
-                    body: `Skipped resources for app ${group.appId}: ${error.message} ${error.remediation}`,
-                    timestamp: DateTime.nowUnsafe(),
-                  })
-                  .pipe(orDieWithRole("cleanup"));
-            }),
+            publishProtectedOrphanWarning(group, error, false),
           ),
         );
       }

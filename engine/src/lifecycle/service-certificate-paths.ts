@@ -10,8 +10,9 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 
 import { makeLandoPaths } from "@lando/paths";
+import { orDieWithRole } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
-import { MessageWarnEvent } from "@lando/sdk/events";
+import { commandWarningEvent } from "@lando/sdk/events";
 import { EventService, PathsService } from "@lando/sdk/services";
 import { DateTime, Effect, Option } from "effect";
 
@@ -61,10 +62,17 @@ export const removeServiceCertificates = Effect.fn("ServiceCertificates.remove")
   );
   if (removed) return;
   const events = yield* EventService;
-  yield* events.publish(
-    MessageWarnEvent.make({
-      body: `Unable to remove generated service certificates at ${dir}. Remove that directory manually.`,
-      timestamp: DateTime.nowUnsafe(),
-    }),
-  );
+  yield* events
+    .publish(
+      commandWarningEvent(
+        {
+          code: "LANDO_SERVICE_CERTIFICATES_NOT_REMOVED",
+          message: `Unable to remove generated service certificates at ${dir}.`,
+          remediation: "Remove that directory manually.",
+          context: { path: dir },
+        },
+        DateTime.nowUnsafe(),
+      ),
+    )
+    .pipe(orDieWithRole("cleanup"));
 });

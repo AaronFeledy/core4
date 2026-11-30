@@ -3,7 +3,7 @@ import { makeLandoPaths } from "@lando/paths";
 import { type ConfigLayer, configRecord, readGlobalConfigSources } from "@lando/paths/config-sources";
 import { ConfigError } from "@lando/sdk/errors";
 import { Effect, Result } from "effect";
-import { UNCODED_WARNING_CODE, publishCommandWarnings } from "../services/command-warnings.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { GlobalConfigSources } from "../services/config.ts";
 import { configCommandIds } from "./config-command-ids.ts";
 import { decodeGlobalConfigFile, decodeGlobalConfigSources } from "./global-config.ts";
@@ -74,9 +74,7 @@ export const validateConfigCandidate = Effect.fnUntraced(function* (
       },
     ]);
   } else {
-    yield* publishCommandWarnings(
-      full.success.warnings.map((message) => ({ code: UNCODED_WARNING_CODE, message })),
-    );
+    yield* publishCommandWarnings(full.success.warnings);
   }
   return candidate;
 });
