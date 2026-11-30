@@ -1,5 +1,10 @@
 import { type TerminalPalette, terminalPalette } from "@lando/renderer/palette";
-import { formatLockWaitNotice, isLockWaitEvent, renderPlainLine } from "@lando/sdk/renderer";
+import {
+  formatLockWaitNotice,
+  isLockWaitEvent,
+  renderPlainLine,
+  warningNoticeText,
+} from "@lando/sdk/renderer";
 import type { LandoEvent } from "@lando/sdk/services";
 import { truncateToWidth, wrapWordsToWidth } from "./terminal-width.ts";
 
@@ -39,7 +44,7 @@ export const renderLandoLine = (
   color: boolean,
 ): string | null => {
   if (isTTY && (event._tag === "message.info" || event._tag === "message.warn")) {
-    const body = Reflect.get(event, "body");
+    const body = event._tag === "message.warn" ? warningNoticeText(event) : Reflect.get(event, "body");
     return renderNotice(
       typeof body === "string" ? body : "",
       event._tag === "message.info" ? "info" : "warn",

@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 
-import { TaskCompleteEvent } from "@lando/sdk/events";
-import { renderJsonLine, renderPlainLine, renderVerboseLine } from "@lando/sdk/renderer";
+import { MessageInfoEvent, MessageWarnEvent, TaskCompleteEvent } from "@lando/sdk/events";
+import { renderJsonLine, renderPlainLine, renderVerboseLine, warningNoticeText } from "@lando/sdk/renderer";
 import type { LandoEvent } from "@lando/sdk/services";
-import { Schema } from "effect";
+import { DateTime, Schema } from "effect";
 
 const logLine = (fields: Record<string, unknown>): LandoEvent =>
   ({ _tag: "log.line", timestamp: "2026-05-19T12:00:00.000Z", ...fields }) as unknown as LandoEvent;
@@ -144,5 +144,63 @@ describe("image pull progress presentation", () => {
     const verbose = renderVerboseLine(event);
     expect(verbose).toContain("Copying blob sha256:abc123\\n");
     expect(verbose).toContain('"current":1');
+  });
+});
+
+describe("warning notice composition", () => {
+  const warn = (fields: Omit<MessageWarnEvent, "_tag" | "timestamp">) =>
+    MessageWarnEvent.make({
+      ...fields,
+      timestamp: DateTime.makeUnsafe("2026-11-29T00:00:00.000Z"),
+    });
+
+  test("prints the remediation after the body on one line", () => {
+    const line = renderPlainLine(warn({ body: "Port busy.", remediation: "Run `lando info`." }));
+    expect(line).toBe("⚠ Port busy. Run `lando info`.");
+  });
+
+  test("puts the remediation on its own line when the body spans lines", () => {
+    const line = renderPlainLine(
+      warn({ body: "First line.\nSecond line.", remediation: "Run `lando info`." }),
+    );
+    expect(line).toBe("⚠ First line.\nSecond line.\nRun `lando info`.");
+  });
+
+  test("prints only the body when the warning has no remediation", () => {
+    expect(renderPlainLine(warn({ body: "Free-form notice." }))).toBe("⚠ Free-form notice.");
+  });
+
+  test("JSON lines carry the code and context of a coded warning", () => {
+    const line = renderJsonLine(
+      warn({
+        code: "FIXTURE_QUOTA_LOW",
+        body: "Quota is nearly used.",
+        remediation: "Run `lando quota:raise`.",
+        context: { used: "95" },
+      }),
+    );
+    expect(JSON.parse(line ?? "")).toMatchObject({
+      _tag: "event",
+      event: "message.warn",
+      payload: {
+        code: "FIXTURE_QUOTA_LOW",
+        body: "Quota is nearly used.",
+        remediation: "Run `lando quota:raise`.",
+        context: { used: "95" },
+      },
+    });
+  });
+
+  test("warningNoticeText composes a warning event's body and remediation", () => {
+    const event = warn({ body: "Port busy.", remediation: "Run `lando info`." });
+    expect(warningNoticeText(event)).toBe("Port busy. Run `lando info`.");
+  });
+
+  test("warningNoticeText ignores an event that is not a warning", () => {
+    const info: LandoEvent = MessageInfoEvent.make({
+      body: "Pulling image.",
+      timestamp: DateTime.makeUnsafe("2026-11-29T00:00:00.000Z"),
+    });
+    expect(warningNoticeText(info)).toBeUndefined();
   });
 });

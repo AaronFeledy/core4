@@ -275,6 +275,51 @@ describe("lando renderer visual language", () => {
     }
   });
 
+  test("a coded warning painted inside a live task tree carries its remediation", async () => {
+    const noticePainted = Promise.withResolvers<void>();
+    const controller = new (class extends RecordingLiveRegion {
+      override commitScrollback(text: string): void {
+        super.commitScrollback(text);
+        noticePainted.resolve();
+      }
+    })();
+    const tty = substrateIo(createBufferedRendererIO({ isTTY: true, terminalColumns: 100 }));
+    const warning = Schema.decodeUnknownSync(MessageWarnEvent)({
+      _tag: "message.warn",
+      body: "Quota is nearly used.",
+      code: "FIXTURE_QUOTA_LOW",
+      remediation: "Run `lando quota:raise`.",
+      context: { used: "95" },
+      timestamp: ts,
+    });
+    const program = Effect.gen(function* () {
+      const service = yield* EventService;
+      yield* service.publish(taskTreeStart("Starting app", ["appserver"]));
+      yield* service.publish(taskStart("appserver", "appserver"));
+      yield* service.publish(warning);
+      yield* Effect.promise(() => noticePainted.promise).pipe(Effect.timeout("1 second"));
+      yield* service.publish(taskComplete("appserver", "appserver online"));
+      yield* service.publish(taskTreeComplete("App online", 1, 0));
+    });
+    await Effect.runPromise(
+      Effect.scoped(
+        program.pipe(
+          Effect.provide(
+            Layer.provideMerge(
+              makeLandoEventConsumer(tty, { createLiveRegion: () => Promise.resolve(controller) }),
+              LandoEventService.layer,
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(controller.footers.some((lines) => stripAnsi(lines.join("\n")).includes("appserver"))).toBe(true);
+    const scrollback = controller.scrollback.map(stripAnsi).join("");
+    expect(scrollback).toContain("╭─ WARNING");
+    expect(scrollback).toContain("│ Quota is nearly used. Run `lando quota:raise`.");
+    expect(stripAnsi(tty.stderr())).not.toContain("Quota is nearly used.");
+  });
+
   test.each([
     ["info", messageInfo, "INFO", "ℹ"],
     ["warn", messageWarn, "WARNING", "⚠"],
