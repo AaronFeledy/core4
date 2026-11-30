@@ -112,6 +112,8 @@ Lando tells you why when it replaces one: `Lando replaced web's container becaus
 
 `lando rebuild -s <name>` goes further: it refreshes the images of the named services, the services they depend on, and their sidecars, reruns their build steps, and recreates their containers. It builds before it stops anything, so a failed build leaves those services running. They rejoin the host proxy the running app already uses, so `lando` and `open` inside a rebuilt `type: lando` service still reach your host, and the services you did not rebuild keep working. Route changes on the rebuilt services publish with the rebuild; the other services' routes stay as they were published. Running `lando start` again reuses that session, socket, and credentials while the proxy is healthy and your Lando roots, provider, and Lando install are unchanged. Every call runs a fresh host Lando process that reads current global config and installed plugins, so those changes need no proxy restart. The worker retains the host environment from the start that launched it. See [host callbacks](../subsystems/host-open.mdx) for output, cancellation, and URL-scheme policy.
 
+Both commands then check the URLs of the services they relaunched, the way `lando start` checks the whole app, so `result.checks` in `--format=json` output covers only those services.
+
 ## Recover from a failed start
 
 ```sh
