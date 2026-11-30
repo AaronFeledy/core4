@@ -63,8 +63,10 @@ test("registered warning codes use Lando's prefix and document their condition, 
   { code: "LANDO_TYPO", message: "notice" },
   // @ts-expect-error Only declared context keys are allowed.
   { code: "LANDO_SERVICE_NOT_RESUMED", message: "notice", context: { service: "db", typo: "db" } },
+  // @ts-expect-error Only uncoded external events receive the fallback code.
+  { code: "LANDO_MESSAGE_WARN", message: "notice" },
   // @ts-expect-error This warning uses message identity and has no context.
-  { code: "LANDO_MESSAGE_WARN", message: "notice", context: {} },
+  { code: "LANDO_CONFIG_PREEXISTING_ISSUES", message: "notice", context: {} },
   // @ts-expect-error Without the service two independent failures could collapse into one.
   { code: "LANDO_SERVICE_NOT_RESUMED", message: "notice", context: {} },
   // @ts-expect-error Only the result boundary reports omissions.

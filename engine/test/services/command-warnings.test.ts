@@ -8,7 +8,6 @@ import {
   CommandWarnings,
   type CommandWarningsShape,
   EventSubscriptionSeed,
-  UNCODED_WARNING_CODE,
   captureCommandWarnings,
   commandWarningFromEvent,
   makeCommandWarnings,
@@ -30,7 +29,6 @@ const coded = {
   context: { service: "db" },
 } satisfies LandoCommandWarning;
 
-/** A raw, uncoded publication: what a third party that supplies no code sends. */
 const uncodedEvent = (message: string, remediation?: string): MessageWarnEvent =>
   MessageWarnEvent.make({
     body: message,
@@ -38,9 +36,8 @@ const uncodedEvent = (message: string, remediation?: string): MessageWarnEvent =
     timestamp,
   });
 
-/** What the collector reports for an uncoded publication. */
 const uncodedWarning = (message: string, remediation?: string): CommandWarning => ({
-  code: UNCODED_WARNING_CODE,
+  code: "LANDO_MESSAGE_WARN",
   message,
   ...(remediation === undefined ? {} : { remediation }),
 });
@@ -201,7 +198,7 @@ describe("one warning publisher", () => {
       timestamp,
     });
     const warning = {
-      code: UNCODED_WARNING_CODE,
+      code: "LANDO_MESSAGE_WARN",
       message: "Check quota.",
       context: { account: "workspace" },
     };

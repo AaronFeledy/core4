@@ -536,7 +536,10 @@ export const CommandWarningCode = Schema.Union(
 });
 export type CommandWarningCode = typeof CommandWarningCode.Type;
 
-type Publishable = Exclude<CommandWarningCode, "LANDO_WARNINGS_OMITTED" | "LANDO_EVENT_FRAMES_DROPPED">;
+type Publishable = Exclude<
+  CommandWarningCode,
+  "LANDO_WARNINGS_OMITTED" | "LANDO_EVENT_FRAMES_DROPPED" | "LANDO_MESSAGE_WARN"
+>;
 type ContextFor<C extends Publishable> = Readonly<
   Record<keyof (typeof COMMAND_WARNING_CODES)[C]["context"], string>
 >;
