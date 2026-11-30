@@ -58,6 +58,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "doctor-unused-volumes",
+    guide: "docs/guides/subsystems/doctor-walkthrough.mdx",
+    sources: ["core/src/cli/commands/doctor-unused-volumes.ts"],
+  },
+  {
     feature: "storage-reset",
     guide: "docs/guides/cli/storage.mdx",
     sources: [

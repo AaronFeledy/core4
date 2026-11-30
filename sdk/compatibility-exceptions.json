@@ -3852,5 +3852,20 @@
       }
     ],
     "justification": "Unreleased. LandoEvent and the renderer panel context carry CommandWarningCode, which gains the LANDO_DOTENV_NOT_WRITTEN arm. Existing event payloads decode unchanged."
+  },
+  {
+    "fingerprint": "sha256:16eab5777d9f91a615aa72dd3d667f3057c5fd3e7aa5466bf5e7fe08ddf65bdc",
+    "changeKind": "enum-widened",
+    "locations": [
+      {
+        "surface": "command:meta:doctor",
+        "path": "$.checks.items.section"
+      },
+      {
+        "surface": "command:meta:doctor",
+        "path": "$.skipped.items.section"
+      }
+    ],
+    "justification": "Unreleased. Doctor gains the app-only unused-volumes section, which reports volumes the app owns that no Landofile service mounts. Existing section ids are unchanged, so consumers that filter on known sections keep working and can ignore the new id."
   }
 ]
