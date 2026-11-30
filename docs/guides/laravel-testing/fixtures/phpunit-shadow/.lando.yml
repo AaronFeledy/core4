@@ -5,3 +5,4 @@ services:
     primary: true
     environment:
       DB_CONNECTION: mysql
+      DB_URL: mysql://lando:lando@database:3306/phpunit-shadow

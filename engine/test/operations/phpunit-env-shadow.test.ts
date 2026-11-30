@@ -82,23 +82,65 @@ const withRoot = async <T>(run: (root: string) => Promise<T>): Promise<T> => {
 
 const phpunit = (body: string): string => `<phpunit><php>${body}</php></phpunit>`;
 
+/** Laravel 13's stock phpunit.xml (laravel/laravel:13.x), including its empty DB_URL entry. */
+const LARAVEL_13_PHPUNIT = `<?xml version="1.0" encoding="UTF-8"?>
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="vendor/autoload.php"
+         colors="true"
+>
+    <testsuites>
+        <testsuite name="Unit">
+            <directory>tests/Unit</directory>
+        </testsuite>
+        <testsuite name="Feature">
+            <directory>tests/Feature</directory>
+        </testsuite>
+    </testsuites>
+    <source>
+        <include>
+            <directory>app</directory>
+        </include>
+    </source>
+    <php>
+        <env name="APP_ENV" value="testing"/>
+        <env name="APP_MAINTENANCE_DRIVER" value="file"/>
+        <env name="BCRYPT_ROUNDS" value="4"/>
+        <env name="BROADCAST_CONNECTION" value="null"/>
+        <env name="CACHE_STORE" value="array"/>
+        <env name="DB_CONNECTION" value="sqlite"/>
+        <env name="DB_DATABASE" value=":memory:"/>
+        <env name="DB_URL" value=""/>
+        <env name="MAIL_MAILER" value="array"/>
+        <env name="QUEUE_CONNECTION" value="sync"/>
+        <env name="SESSION_DRIVER" value="array"/>
+        <env name="PULSE_ENABLED" value="false"/>
+        <env name="TELESCOPE_ENABLED" value="false"/>
+        <env name="NIGHTWATCH_ENABLED" value="false"/>
+    </php>
+</phpunit>`;
+
 const expectedWarning = (input: {
   readonly root: string;
   readonly file: string;
   readonly name: string;
   readonly forced?: boolean;
+  readonly empty?: boolean;
   readonly remediation?: string;
-}) => ({
-  code: "LANDO_PHPUNIT_ENV_SHADOWED",
-  message:
-    input.forced === true
-      ? `${input.file} forces ${input.name} for tests, but services.appserver also sets it in the container environment, and PHP keeps the container's value in $_SERVER, which Laravel and other frameworks read before getenv().`
-      : `${input.file} sets ${input.name} for tests, but services.appserver sets it in the container environment, where it wins, so tests read the container's value.`,
-  remediation:
-    input.remediation ??
-    `Move ${input.name} into services.appserver.dotenv.values, which Lando writes to .env where ${input.file} overrides it, or remove it from the service's environment.`,
-  context: { service: "appserver", name: input.name, file: join(input.root, input.file) },
-});
+}) => {
+  const subject = input.empty === true ? `${input.name} to an empty value` : input.name;
+  return {
+    code: "LANDO_PHPUNIT_ENV_SHADOWED",
+    message:
+      input.forced === true
+        ? `${input.file} forces ${subject} for tests, but services.appserver also sets it in the container environment, and PHP keeps the container's value in $_SERVER, which Laravel and other frameworks read before getenv().`
+        : `${input.file} sets ${subject} for tests, but services.appserver sets it in the container environment, where it wins, so tests read the container's value.`,
+    remediation:
+      input.remediation ??
+      `Move ${input.name} into services.appserver.dotenv.values, which Lando writes to .env where ${input.file} overrides it, or remove it from the service's environment.`,
+    context: { service: "appserver", name: input.name, file: join(input.root, input.file) },
+  };
+};
 
 test.each([
   {
@@ -166,10 +208,74 @@ test.each([
   });
 });
 
-test("ignores an empty placeholder value", async () => {
+test("does not treat an <env> without a value attribute as a declaration", async () => {
+  await withRoot(async (root) => {
+    await writeFile(join(root, "phpunit.xml"), phpunit('<env name="DB_CONNECTION"/>'));
+    expect(await publish(planWith({ root }))).toEqual([]);
+  });
+});
+
+test("warns for an explicitly empty value outside Drupal's placeholders", async () => {
+  await withRoot(async (root) => {
+    await writeFile(join(root, "phpunit.xml"), phpunit('<env name="DB_URL" value=""/>'));
+    const warnings = await publish(
+      planWith({
+        root,
+        services: {
+          appserver: service("appserver", "php:8.3", { DB_URL: "mysql://lando@database/app" }),
+        },
+      }),
+    );
+    expect(warnings).toEqual([expectedWarning({ root, file: "phpunit.xml", name: "DB_URL", empty: true })]);
+  });
+});
+
+test("uses the forced empty-value message", async () => {
+  await withRoot(async (root) => {
+    await writeFile(join(root, "phpunit.xml"), phpunit('<env name="DB_URL" value="" force="true"/>'));
+    const warnings = await publish(
+      planWith({
+        root,
+        services: {
+          appserver: service("appserver", "php:8.3", { DB_URL: "mysql://lando@database/app" }),
+        },
+      }),
+    );
+    expect(warnings).toEqual([
+      expectedWarning({ root, file: "phpunit.xml", name: "DB_URL", empty: true, forced: true }),
+    ]);
+  });
+});
+
+test.each([
+  "SIMPLETEST_BASE_URL",
+  "SIMPLETEST_DB",
+  "BROWSERTEST_OUTPUT_BASE_URL",
+  "MINK_DRIVER_CLASS",
+  "MINK_DRIVER_ARGS",
+  "MINK_DRIVER_ARGS_WEBDRIVER",
+])("ignores an empty Drupal placeholder %s", async (name) => {
   // Given Drupal's convention: the file declares the name but the environment supplies the value.
   await withRoot(async (root) => {
-    await writeFile(join(root, "phpunit.xml"), phpunit('<env name="SIMPLETEST_DB" value=""/>'));
+    await writeFile(join(root, "phpunit.xml"), phpunit(`<env name="${name}" value=""/>`));
+    const warnings = await publish(
+      planWith({
+        root,
+        services: {
+          appserver: service("appserver", "php:8.3", { [name]: "supplied-by-environment" }),
+        },
+      }),
+    );
+    expect(warnings).toEqual([]);
+  });
+});
+
+test("warns when a Drupal placeholder name has a non-empty value", async () => {
+  await withRoot(async (root) => {
+    await writeFile(
+      join(root, "phpunit.xml"),
+      phpunit('<env name="SIMPLETEST_DB" value="mysql://lando@database/test"/>'),
+    );
     const warnings = await publish(
       planWith({
         root,
@@ -178,7 +284,24 @@ test("ignores an empty placeholder value", async () => {
         },
       }),
     );
-    expect(warnings).toEqual([]);
+    expect(warnings).toEqual([expectedWarning({ root, file: "phpunit.xml", name: "SIMPLETEST_DB" })]);
+  });
+});
+
+test("warns for stock Laravel 13's empty DB_URL when the service environment sets DB_URL", async () => {
+  await withRoot(async (root) => {
+    await writeFile(join(root, "phpunit.xml"), LARAVEL_13_PHPUNIT);
+    const warnings = await publish(
+      planWith({
+        root,
+        services: {
+          appserver: service("appserver", "php:8.4", {
+            DB_URL: "mysql://lando:lando@database:3306/laravel-testing",
+          }),
+        },
+      }),
+    );
+    expect(warnings).toEqual([expectedWarning({ root, file: "phpunit.xml", name: "DB_URL", empty: true })]);
   });
 });
 
@@ -343,19 +466,10 @@ test("emits no warning without a readable PHPUnit file", async () => {
   });
 });
 
-test("earns no warning for the recipe's password-only environment beside a stock Laravel phpunit.xml", async () => {
+test("earns no warning for the recipe's password-only environment beside stock Laravel 13", async () => {
   // Given the Laravel recipe after DB_* moved to .env: only DB_PASSWORD stays in the environment.
   await withRoot(async (root) => {
-    await writeFile(
-      join(root, "phpunit.xml"),
-      phpunit(
-        [
-          '<env name="APP_ENV" value="testing"/>',
-          '<env name="DB_CONNECTION" value="sqlite"/>',
-          '<env name="DB_DATABASE" value=":memory:"/>',
-        ].join(""),
-      ),
-    );
+    await writeFile(join(root, "phpunit.xml"), LARAVEL_13_PHPUNIT);
     const warnings = await publish(
       planWith({
         root,

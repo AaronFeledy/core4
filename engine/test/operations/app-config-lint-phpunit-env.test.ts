@@ -114,3 +114,38 @@ test("suggests removing a secret binding instead of moving it into dotenv values
     ]);
   });
 });
+
+test("reports stock Laravel's empty DB_URL when the environment sets DB_URL", async () => {
+  // Given Laravel's stock phpunit.xml declares DB_URL with an empty value and the service sets it.
+  await withRoot(async (root) => {
+    await writeFile(
+      join(root, ".lando.yml"),
+      [
+        "name: phpunit-lint-db-url",
+        "services:",
+        "  appserver:",
+        "    type: php:8.3",
+        "    environment:",
+        "      DB_URL: mysql://lando:lando@database:3306/laravel-testing",
+        "",
+      ].join("\n"),
+    );
+    await writeFile(join(root, "phpunit.xml"), '<phpunit><php><env name="DB_URL" value=""/></php></phpunit>');
+    // Then the empty declaration earns exactly one warning for DB_URL.
+    const violations = (await lint(root)).violations.filter(
+      (violation) => violation.rule === "service.phpunit-env",
+    );
+    expect(violations).toEqual([
+      {
+        rule: "service.phpunit-env",
+        severity: "warning",
+        path: ["services", "appserver", "environment", "DB_URL"],
+        message:
+          "phpunit.xml sets DB_URL to an empty value for tests, but services.appserver sets it in the container environment, where it wins, so tests read the container's value.",
+        suggestion:
+          "Move DB_URL into services.appserver.dotenv.values, which Lando writes to .env where phpunit.xml overrides it, or remove it from the service's environment.",
+        scopes: ["effective"],
+      },
+    ]);
+  });
+});

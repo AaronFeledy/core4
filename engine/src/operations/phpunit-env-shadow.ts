@@ -14,12 +14,25 @@ const PHPUNIT_FILE_NAME = "phpunit.xml";
 const PHPUNIT_FALLBACK_FILE_NAME = "phpunit.xml.dist";
 /** A PHPUnit configuration larger than this is not inspected. */
 const MAX_PHPUNIT_BYTES = 1_048_576;
+/**
+ * Drupal core's `core/phpunit.xml.dist` declares these names with an empty value
+ * as placeholders for values the environment supplies.
+ */
+const DRUPAL_EMPTY_ENV_PLACEHOLDERS: ReadonlySet<string> = new Set([
+  "SIMPLETEST_BASE_URL",
+  "SIMPLETEST_DB",
+  "BROWSERTEST_OUTPUT_BASE_URL",
+  "MINK_DRIVER_CLASS",
+  "MINK_DRIVER_ARGS",
+  "MINK_DRIVER_ARGS_WEBDRIVER",
+]);
 
 type PhpunitEnvShadowWarning = Extract<LandoCommandWarning, { code: "LANDO_PHPUNIT_ENV_SHADOWED" }>;
 
 interface PhpunitEnvEntry {
   readonly name: string;
   readonly forced: boolean;
+  readonly empty: boolean;
 }
 
 interface PhpunitEnvDeclaration {
@@ -113,9 +126,10 @@ const readTag = (xml: string, start: number): XmlTag | undefined => {
 };
 
 /**
- * The non-empty `<env>` entries a PHPUnit configuration declares inside
- * `<phpunit><php>`. Comments and CDATA are inert, an empty value is a
- * placeholder that sets nothing, and malformed markup declares nothing.
+ * The `<env>` entries a PHPUnit configuration declares inside `<phpunit><php>`.
+ * Comments and CDATA are inert, an `<env>` without a `value` attribute declares
+ * nothing, an explicit empty value declares a placeholder unless it is one of
+ * Drupal's environment-supplied names, and malformed markup declares nothing.
  */
 const phpunitEnvEntries = (xml: string): ReadonlyArray<PhpunitEnvEntry> | undefined => {
   const stack: string[] = [];
@@ -163,11 +177,15 @@ const phpunitEnvEntries = (xml: string): ReadonlyArray<PhpunitEnvEntry> | undefi
     if (tag.name === "env" && stack.length === 2 && stack[0] === "phpunit" && stack[1] === "php") {
       const name = tag.attributes.get("name");
       const value = tag.attributes.get("value");
-      if (name !== undefined && name.length > 0 && value !== undefined && value.length > 0) {
-        entries.set(name, {
-          name,
-          forced: (tag.attributes.get("force") ?? "") === "true",
-        });
+      if (name !== undefined && name.length > 0 && value !== undefined) {
+        const empty = value.length === 0;
+        if (!empty || !DRUPAL_EMPTY_ENV_PLACEHOLDERS.has(name)) {
+          entries.set(name, {
+            name,
+            forced: (tag.attributes.get("force") ?? "") === "true",
+            empty,
+          });
+        }
       }
     }
     if (!tag.selfClosing) stack.push(tag.name);
@@ -207,10 +225,12 @@ export const readPhpunitEnv = Effect.fnUntraced(function* (
   return yield* readSelectedPhpunitFile(fileSystem, fallback, fallbackStat.success);
 });
 
-const shadowMessage = (service: ServiceName, entry: PhpunitEnvEntry, file: string): string =>
-  entry.forced
-    ? `${file} forces ${entry.name} for tests, but services.${service} also sets it in the container environment, and PHP keeps the container's value in $_SERVER, which Laravel and other frameworks read before getenv().`
-    : `${file} sets ${entry.name} for tests, but services.${service} sets it in the container environment, where it wins, so tests read the container's value.`;
+const shadowMessage = (service: ServiceName, entry: PhpunitEnvEntry, file: string): string => {
+  const subject = entry.empty ? `${entry.name} to an empty value` : entry.name;
+  return entry.forced
+    ? `${file} forces ${subject} for tests, but services.${service} also sets it in the container environment, and PHP keeps the container's value in $_SERVER, which Laravel and other frameworks read before getenv().`
+    : `${file} sets ${subject} for tests, but services.${service} sets it in the container environment, where it wins, so tests read the container's value.`;
+};
 
 const shadowRemediation = (
   service: ServiceName,
