@@ -189,7 +189,7 @@ If you are looking for a public surface or policy:
 | Command completion, result projection, machine envelopes, bounded output capture, streams, closed pipes, and shared stdio descriptors | 08 + 11 | §8.3 + §8.11 + §10.14 |
 | `apps:list --prune` selection, `pruneFailures`, and partial-failure completion with a retained result | 05 + 08 | §5.5.2 + §8.2 + §8.11.1 |
 | Output routing table, JSON frame-stream events, and dropped-event warnings | 08 | §8.11.3 |
-| Command warnings: publication, identity, limits, renderer catch-up, and SDK fitting | 03 + 08 | §11.1 + §8.9 + §8.11.1 |
+| Command warnings: publication, identity, limits, renderer catch-up, SDK fitting, and MCP call isolation | 03 + 08 + 11 | §11.1 + §8.9 + §8.11.1 + §10.14 |
 | History-plus-live event subscriptions (`subscribeWithHistory`) | 03 | §11.1 |
 | Library entry points and runtime factory | 09 | §16.2 + §16.3 |
 | Standard Schema and Standard JSON Schema input views | 07 + 09 | §7.8 + §16.2 |

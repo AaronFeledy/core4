@@ -622,6 +622,7 @@
       "projectEventStepRefusal",
       "projectToolingDiagnostic",
       "raceJoined",
+      "redactStableString",
       "redactValueWithPolicy",
       "resolveCommandCompletion",
       "structuralRedaction",
