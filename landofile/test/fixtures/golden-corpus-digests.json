@@ -52,6 +52,18 @@
       }
     },
     {
+      "fixture": "docs/guides/bun-shell-scripts/fixtures/alias-conflict-disabled",
+      "digest": "f9d3464426058740ff91a7998d78b7395b5f67becf4a982e56093ebd99a23589"
+    },
+    {
+      "fixture": "docs/guides/bun-shell-scripts/fixtures/alias-conflict-remapped",
+      "digest": "c3079eefb15917f215ff937becbcd8fcc129890e7bb171765b6ba2ab5fa6efb5"
+    },
+    {
+      "fixture": "docs/guides/bun-shell-scripts/fixtures/alias-conflict",
+      "digest": "0973b3dd2741fe54d2dc9699e0dbb57b38fb89f1d62366a06688979f09955623"
+    },
+    {
       "fixture": "docs/guides/bun-shell-scripts/fixtures/command-conflict",
       "digest": "d8542d338b4e92526b12db77475a61875368fb034ee7326a55c15154c677f18a"
     },
@@ -78,6 +90,10 @@
     {
       "fixture": "docs/guides/bun-shell-scripts/fixtures/raw-help",
       "digest": "fab07a0f379902450c5926603a2858069d4c12018e4208646164bdadf8d2a4f4"
+    },
+    {
+      "fixture": "docs/guides/bun-shell-scripts/fixtures/reserved-name-script",
+      "digest": "98dc3cefd4ed76398fca5eb0b513b9c4b27b357f912e0e96584ade30cc5ea793"
     },
     {
       "fixture": "docs/guides/bun-shell-scripts/fixtures/route-fact-refusal",
