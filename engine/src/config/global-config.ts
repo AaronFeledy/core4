@@ -4,6 +4,7 @@ import {
   GlobalConfig,
   HostEvents,
   LOG_LEVELS,
+  type LandoCommandWarning,
   RENDERER_MODES,
   type ValidationIssue,
   formatHostEventsIssueMessage,
@@ -35,10 +36,19 @@ const excessPaths = (issue: SchemaIssue.Issue, path: readonly PropertyKey[] = []
   }
 };
 
+const sourceLabel = (layer: ConfigLayer): string =>
+  "file" in layer ? (layer.layer === "config-file" ? "config.yml" : layer.file) : layer.layer;
+
+const sourceContext = (layer: ConfigLayer, path: string) =>
+  "file" in layer ? { path, file: layer.file } : { path, layer: layer.layer };
+
 export const decodeGlobalConfigSources = (
   stack: readonly ConfigLayer[],
   options: { readonly excessKeys: "warn" | "error"; readonly commandIds?: ReadonlySet<string> },
-): Result.Result<{ readonly config: GlobalConfig; readonly warnings: readonly string[] }, ConfigError> => {
+): Result.Result<
+  { readonly config: GlobalConfig; readonly warnings: readonly LandoCommandWarning[] },
+  ConfigError
+> => {
   const file = stack.find((layer) => layer.layer === "config-file");
   const path = file !== undefined && "file" in file ? file.file : "";
   for (const layer of stack) {
@@ -54,7 +64,7 @@ export const decodeGlobalConfigSources = (
   }
   const merged = mergeGlobalConfigSources(stack);
   const tree = merged.tree;
-  const warnings: string[] = [];
+  const warnings: LandoCommandWarning[] = [];
   for (const layer of stack) {
     for (const [key, value] of Object.entries(layer.tree)) {
       if (
@@ -62,9 +72,23 @@ export const decodeGlobalConfigSources = (
         [...value].some((char) => char.charCodeAt(0) < 32) &&
         (key.endsWith("Root") || /^[A-Za-z]:/.test(value))
       ) {
-        warnings.push(
-          `config.yml ${key} decoded with control characters. Double-quoted YAML treats \\t and \\n as escapes. Use single quotes or \\\\.`,
-        );
+        const path = formatValidationIssuePath([key]);
+        const fileBacked = "file" in layer;
+        const variable = layer.layer === "env" ? layer.variables.get(JSON.stringify([key])) : undefined;
+        warnings.push({
+          code: "LANDO_CONFIG_CONTROL_CHARACTER",
+          message: fileBacked
+            ? `${sourceLabel(layer)} ${path} decoded with control characters. Double-quoted YAML treats \\t and \\n as escapes.`
+            : `${sourceLabel(layer)} ${path} contains control characters.`,
+          remediation: fileBacked
+            ? "Use single quotes or \\\\."
+            : layer.layer === "env"
+              ? `Correct or unset ${variable ?? `the environment setting for ${path}`}.`
+              : layer.layer === "host"
+                ? `Correct ${path} in the host runtime configuration.`
+                : `Check the host environment that supplies the default for ${path}.`,
+          context: sourceContext(layer, path),
+        } satisfies LandoCommandWarning);
       }
     }
   }
@@ -103,11 +127,13 @@ export const decodeGlobalConfigSources = (
     for (const issue of validationIssuesFromCause(strict.failure, { input: schemaTree })) {
       if (!paths.has(JSON.stringify(issue.path))) continue;
       const origin = merged.originAt(issue.path).layer;
-      const label =
-        "file" in origin ? (origin.layer === "config-file" ? "config.yml" : origin.file) : origin.layer;
-      warnings.push(
-        `Unknown ${label} key "${formatValidationIssuePath(issue.path)}".${issue.suggestion === undefined ? "" : ` ${issue.suggestion}`}`,
-      );
+      const path = formatValidationIssuePath(issue.path);
+      warnings.push({
+        code: "LANDO_CONFIG_UNKNOWN_KEY",
+        message: `Unknown ${sourceLabel(origin)} key "${path}".`,
+        ...(issue.suggestion === undefined ? {} : { remediation: issue.suggestion }),
+        context: sourceContext(origin, path),
+      } satisfies LandoCommandWarning);
     }
   }
   const decoded =
