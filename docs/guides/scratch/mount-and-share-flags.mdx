@@ -68,7 +68,7 @@ Isolation decides where the app mount and every mount with a relative source, su
 | `baked` on a fork | Not mounted. |
 | `cwd` | The directory you ran the command from, in every service. |
 
-Mounts with absolute sources pass through in every mode. Under `full` and recipe `baked`, a relative mount that leads outside the scratch's directory, for example `../shared` or a symlink pointing elsewhere, is not mounted, and Lando warns with the service and path. Use an absolute source when a scratch really needs that directory.
+Mounts with absolute sources pass through in every mode. Under `full` and recipe `baked`, a relative mount that leads outside the scratch's directory, for example `../shared` or a symlink pointing elsewhere, is not mounted. Lando warns with code `LANDO_SCRATCH_MOUNT_DROPPED`, and `--format=json` names the service and container path in the warning's `context.service` and `context.target`, with the fix in its `remediation`. Use an absolute source when a scratch really needs that directory.
 
 ## Control a full fork copy
 
@@ -148,6 +148,17 @@ Recipe scratches skip post-init hooks by default. Add `--run-post-init` when the
       <Cleanup />
       <Run command="lando scratch:destroy {{capture:scratchId}}" />
       <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="full-fork-drops-escaping-mount" render={false} reason="A full fork drops a relative mount that leaves the scratch directory and reports it as a coded warning">
+    <Step name="fork">
+      <UseFixture name="cwd-destroy-source" />
+      <Run command={`lando app:config:set services.web.mounts '[{source: ../shared, target: /shared}]' --type yaml`} />
+      <Verify command="lando scratch:start --fork --isolate=full --name dropped-mount --detach --format=json" expect={{ stdout: { regex: "\"code\":\\s*\"LANDO_SCRATCH_MOUNT_DROPPED\",\\s*\"message\":\\s*\"Scratch isolation dropped mount web:/shared because its source escapes the scratch root[.]\",\\s*\"remediation\":\\s*\"Use a mount source inside the scratch root if the service needs this mount[.]\",\\s*\"context\":\\s*\\{\\s*\"service\":\\s*\"web\",\\s*\"target\":\\s*\"/shared\"\\s*\\}" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando scratch:destroy dropped-mount" />
     </Step>
   </Scenario>
 </Guide>

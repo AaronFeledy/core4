@@ -1,7 +1,6 @@
 import { listenerDiagnostic } from "@lando/container-runtime/listener-diagnostic";
 import { expectedTcpListener } from "@lando/container-runtime/listener-observation";
 import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
-import { MessageWarnEvent } from "@lando/sdk/events";
 import {
   type AppPlan,
   type CheckResult,
@@ -13,8 +12,9 @@ import {
 } from "@lando/sdk/schema";
 import type { EventServiceShape, ScanEndpoint, UrlScannerShape } from "@lando/sdk/services";
 import { makeTaskTree } from "@lando/sdk/task-progress";
-import { DateTime, Effect } from "effect";
+import { Effect } from "effect";
 import { warnIfLocalCaUntrusted } from "../http/local-ca-trust.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { endpointScanPolicy } from "../services/endpoint-scan.ts";
 import { appendScanPath } from "../subsystems/scanner/connection-targets.ts";
 import { activeHostHttpAddresses } from "./service-connections.ts";
@@ -175,13 +175,24 @@ export const runPostStartScan = Effect.fnUntraced(function* (
             case "lando-error":
               message = `${target.label} · unreachable: ${detail}`;
               yield* tree.warnTask(target.id, redact(message));
-              yield* events.publish(
-                MessageWarnEvent.make({
-                  body: redact(
-                    `Lando could not reach ${target.url}: ${detail}${diagnostic === undefined ? "" : `. ${diagnostic.finding.charAt(0).toUpperCase()}${diagnostic.finding.slice(1)}. ${diagnostic.action}${diagnostic.authority === undefined ? "" : ` ${diagnostic.authority}`}`}`,
-                  ),
-                  timestamp: yield* DateTime.now,
-                }),
+              yield* publishCommandWarnings(
+                [
+                  {
+                    code: "LANDO_URL_UNREACHABLE",
+                    message: redact(
+                      `Lando could not reach ${target.url}: ${detail}${diagnostic === undefined ? "" : `. ${diagnostic.finding.charAt(0).toUpperCase()}${diagnostic.finding.slice(1)}.`}`,
+                    ),
+                    ...(diagnostic === undefined
+                      ? {}
+                      : {
+                          remediation: redact(
+                            `${diagnostic.action}${diagnostic.authority === undefined ? "" : ` ${diagnostic.authority}`}`,
+                          ),
+                        }),
+                    context: { url: redact(target.url) },
+                  },
+                ],
+                { events },
               );
               break;
             default: {

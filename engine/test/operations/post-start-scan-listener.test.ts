@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
-import { LandoEvent } from "@lando/sdk/events";
+import { LandoEvent, type MessageWarnEvent } from "@lando/sdk/events";
 import { type ListenerObservation, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import type { ScanEndpoint, UrlScannerShape } from "@lando/sdk/services";
 import { Cause, Deferred, Effect, Exit, Fiber, Schema } from "effect";
@@ -64,7 +64,7 @@ test.each(
   ].flatMap((row) => ["not-listening", "listening"].map((state) => ({ ...row, state }))),
 )("adds listener evidence and a warning action for %j", async ({ state, ...row }) => {
   // Given an unreachable expected listener and available socket evidence.
-  const warnings: string[] = [];
+  const warnings: MessageWarnEvent[] = [];
   const observed: ListenerObservation = {
     ...listener,
     state: state === "listening" ? "listening" : "not-listening",
@@ -80,7 +80,7 @@ test.each(
       events: {
         publish: (event) =>
           Effect.sync(() => {
-            if (Schema.is(LandoEvent)(event) && event._tag === "message.warn") warnings.push(event.body);
+            if (Schema.is(LandoEvent)(event) && event._tag === "message.warn") warnings.push(event);
           }),
       },
     }),
@@ -88,8 +88,20 @@ test.each(
   // Then failure remains a warning, with evidence and authority advice.
   expect(checks[0]).toMatchObject({ verdict: "lando-error", listener: observed });
   const detail = row.routerMarker === undefined ? "connection refused" : "the router could not reach web";
-  expect(warnings).toEqual([
-    `Lando could not reach ${target.url}: ${detail}. ${state === "listening" ? "TCP 3000 has a non-loopback binding, but this endpoint remains unreachable. Check the network path and HTTP/TLS configuration for this endpoint." : "No TCP listener observed on 3000; observed ports: none. Make web listen on 3000. Make your server listen on 0.0.0.0:3000; your application owns this listener and Lando sets `PORT` to 3000."}`,
+  expect(warnings).toMatchObject([
+    {
+      code: "LANDO_URL_UNREACHABLE",
+      body: `Lando could not reach ${target.url}: ${detail}. ${
+        state === "listening"
+          ? "TCP 3000 has a non-loopback binding, but this endpoint remains unreachable."
+          : "No TCP listener observed on 3000; observed ports: none."
+      }`,
+      remediation:
+        state === "listening"
+          ? "Check the network path and HTTP/TLS configuration for this endpoint."
+          : "Make web listen on 3000. Make your server listen on 0.0.0.0:3000; your application owns this listener and Lando sets `PORT` to 3000.",
+      context: { url: target.url },
+    },
   ]);
 });
 
@@ -175,7 +187,7 @@ test("missing scan results do not imply a connection-level failure", async () =>
 
 test("unavailable observation preserves the original warning", async () => {
   // Given a best-effort observer without evidence.
-  const warnings: string[] = [];
+  const warnings: MessageWarnEvent[] = [];
   // When an upstream cannot be reached.
   const checks = await Effect.runPromise(
     runPostStartScan({
@@ -186,19 +198,26 @@ test("unavailable observation preserves the original warning", async () => {
       events: {
         publish: (event) =>
           Effect.sync(() => {
-            if (Schema.is(LandoEvent)(event) && event._tag === "message.warn") warnings.push(event.body);
+            if (Schema.is(LandoEvent)(event) && event._tag === "message.warn") warnings.push(event);
           }),
       },
     }),
   );
   // Then absence is not diagnosed as an absent listener.
   expect(checks[0]?.listener).toBeUndefined();
-  expect(warnings).toEqual([`Lando could not reach ${target.url}: the router could not reach web`]);
+  expect(warnings).toMatchObject([
+    {
+      code: "LANDO_URL_UNREACHABLE",
+      body: `Lando could not reach ${target.url}: the router could not reach web`,
+      context: { url: target.url },
+    },
+  ]);
+  expect(warnings[0]).not.toHaveProperty("remediation");
 });
 
 test("redacts authority advice in scan warnings", async () => {
   // Given a secret-bearing authority supplied by a service type.
-  const warnings: string[] = [];
+  const warnings: MessageWarnEvent[] = [];
   const redaction = makeRedactionService();
   await Effect.runPromise(redaction.registerValues(["authority-canary"]));
   // When the diagnostic is published.
@@ -224,14 +243,15 @@ test("redacts authority advice in scan warnings", async () => {
       events: {
         publish: (event) =>
           Effect.sync(() => {
-            if (Schema.is(LandoEvent)(event) && event._tag === "message.warn") warnings.push(event.body);
+            if (Schema.is(LandoEvent)(event) && event._tag === "message.warn") warnings.push(event);
           }),
       },
     }).pipe(Effect.provideService(RedactionService, redaction)),
   );
   // Then the action cannot leak the authority's secret.
-  expect(warnings[0]).toContain("--token [redacted]");
-  expect(warnings[0]).not.toContain("authority-canary");
+  expect(warnings[0]?.remediation).toContain("--token [redacted]");
+  expect(warnings[0]?.remediation).not.toContain("authority-canary");
+  expect(warnings[0]?.body).not.toContain("authority-canary");
 });
 
 test("interruption during listener observation propagates and settles the scan", async () => {

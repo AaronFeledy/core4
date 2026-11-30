@@ -284,7 +284,25 @@ describe("destroy and global summary lines", () => {
 describe("shutdown warnings", () => {
   test("warns on an explicit OOMKilled report with the runtime as the source", () => {
     expect(shutdownWarnings([exited("worker", 137, { oomKilled: true })])).toEqual([
-      "worker: runtime reported OOMKilled (exit 137).",
+      {
+        code: "LANDO_SERVICE_OOM_KILLED",
+        message: "worker: runtime reported OOMKilled (exit 137).",
+        remediation: "Check the service's memory usage and container memory limit.",
+        context: { app: "shop", provider: "lando", service: "worker" },
+      },
+    ]);
+  });
+
+  test("carries the exact inspected container alongside app and provider", () => {
+    expect(
+      shutdownWarnings([exited("worker", 137, { oomKilled: true, containerId: "web-current" })]),
+    ).toEqual([
+      {
+        code: "LANDO_SERVICE_OOM_KILLED",
+        message: "worker: runtime reported OOMKilled (exit 137).",
+        remediation: "Check the service's memory usage and container memory limit.",
+        context: { app: "shop", provider: "lando", service: "worker", containerId: "web-current" },
+      },
     ]);
   });
 
@@ -305,16 +323,29 @@ describe("shutdown warnings", () => {
       inspectFailed("web", "Container inspect timed out\u001b[31m.", "Retry once the runtime answers."),
     ]);
     expect(warnings).toEqual([
-      "web: shutdown state could not be inspected (ProviderRequestError): Container inspect timed out\\u001b[31m. Retry once the runtime answers.",
+      {
+        code: "LANDO_SHUTDOWN_STATE_UNKNOWN",
+        message:
+          "web: shutdown state could not be inspected (ProviderRequestError): Container inspect timed out\\u001b[31m.",
+        remediation: "Retry once the runtime answers.",
+        context: { app: "shop", provider: "lando", service: "web", error: "ProviderRequestError" },
+      },
     ]);
-    expect(warnings[0]).not.toContain("\u001b");
+    expect(JSON.stringify(warnings)).not.toContain("\u001b");
   });
 
   test("attributes warnings by app only when observations span several apps", () => {
     const oldShop = AppId.make("old-shop");
     expect(
       shutdownWarnings([exited("web", 137, { oomKilled: true, appId: oldShop }), exited("web", 0)]),
-    ).toEqual(["web (old-shop): runtime reported OOMKilled (exit 137)."]);
+    ).toEqual([
+      {
+        code: "LANDO_SERVICE_OOM_KILLED",
+        message: "web (old-shop): runtime reported OOMKilled (exit 137).",
+        remediation: "Check the service's memory usage and container memory limit.",
+        context: { app: "old-shop", provider: "lando", service: "web" },
+      },
+    ]);
   });
 });
 
@@ -388,7 +419,14 @@ describe("renderer boundary", () => {
           },
         ],
       },
-      warnings: [{ code: "LANDO_MESSAGE_WARN", message: "worker: runtime reported OOMKilled (exit 137)." }],
+      warnings: [
+        {
+          code: "LANDO_SERVICE_OOM_KILLED",
+          message: "worker: runtime reported OOMKilled (exit 137).",
+          remediation: "Check the service's memory usage and container memory limit.",
+          context: { app: "shop", provider: "lando", service: "worker" },
+        },
+      ],
     });
     expect(Schema.decodeUnknownSync(StopAppResultSchema)(envelope.result)).toEqual(oom);
     expect(stderr).toBe("");

@@ -10,8 +10,9 @@ import {
   DESIRED_HTTP_PORT,
   defaultAcquisitionFingerprint,
 } from "./port-acquisition.ts";
+import type { AcquisitionNotice, HelperNotice } from "./port-acquisition-notices.ts";
 import type { SocketProxyDependencies } from "./proxy-types.ts";
-import { type SocketProxyArtifactClassification, foreignSocketProxyNotice } from "./socket-proxy-helper.ts";
+import { type SocketProxyArtifactClassification, foreignHelperNotice } from "./socket-proxy-helper.ts";
 import {
   classifySocketProxy,
   hopsMatchTargets,
@@ -36,18 +37,12 @@ const helperDecision = (mode: "needs-helper" | "socket-helper"): AcquisitionDeci
   fingerprint: defaultAcquisitionFingerprint(),
 });
 
-/** `lando start` never installs the helper; setup or `doctor --fix` does, after asking. */
-const HELPER_SETUP_NOTICE =
-  "Ports 80 and 443 need Lando's port helper, which only `lando setup` or `lando doctor --fix` installs, after asking. Lando keeps its fallback ports until then.";
-
-/** Starting the helper never elevates; repairing it as root is the approved helper change. */
-const HELPER_START_FAILED_NOTICE =
-  "Lando's port helper is installed, but its sockets did not start with the access it grants this account, so Lando keeps its fallback ports. Run `lando doctor --fix` to repair it, after asking.";
-
-const foreignNotice = (
-  ownership: SocketProxyArtifactClassification,
-  intent: SocketProxySetupIntent,
-): string => foreignSocketProxyNotice(ownership, intent === "configure" ? "commands" : "brief");
+const HELPER_SETUP_NOTICE: HelperNotice = {
+  kind: "helper",
+  reason: "setup-needed",
+  message: "Ports 80 and 443 need Lando's port helper. Lando keeps its fallback ports until then.",
+  remediation: "Only `lando setup` or `lando doctor --fix` installs it, after asking.",
+};
 
 type HelperResolution = {
   readonly decision: AcquisitionDecision;
@@ -55,8 +50,8 @@ type HelperResolution = {
   readonly socketsActive: boolean;
 };
 
-const fallback = (notices: ReadonlyArray<string>, helperInstalled = false): HelperResolution => ({
-  decision: { ...helperDecision("needs-helper"), notices: notices.filter((notice) => notice.length > 0) },
+const fallback = (notices: readonly AcquisitionNotice[], helperInstalled = false): HelperResolution => ({
+  decision: { ...helperDecision("needs-helper"), notices },
   helperInstalled,
   socketsActive: false,
 });
@@ -84,15 +79,31 @@ const activate = Effect.fnUntraced(function* (
   const started = yield* installedNow ? probeSocketProxy(socketProxy) : startSockets(socketProxy);
   if (started.kind === "started" && started.http.kind === "success" && started.https.kind === "success") {
     return {
-      decision: { ...helperDecision("socket-helper"), notices: notice === undefined ? [] : [notice] },
+      decision: {
+        ...helperDecision("socket-helper"),
+        notices: notice === undefined ? [] : [{ kind: "info", message: notice }],
+      },
       helperInstalled: true,
       socketsActive: true,
     };
   }
-  if (!installedNow) return fallback([HELPER_START_FAILED_NOTICE], true);
+  const startFailed = started.kind === "failed";
+  const reason = startFailed
+    ? `Socket start exited with code ${started.exitCode}.`
+    : `Forward probe failed: ${[started.http.kind === "failure" && "HTTP", started.https.kind === "failure" && "HTTPS"].filter(Boolean).join(", ")}.`;
+  const problem = startFailed
+    ? "Lando's port helper is installed, but its sockets did not start with the access it grants this account, so Lando keeps its fallback ports."
+    : "The helper is installed but its sockets are not active yet.";
   return fallback(
     [
-      `${notice === undefined ? "" : `${notice} `}The helper is installed but its sockets are not active yet; run \`lando setup\` again.`,
+      {
+        kind: "helper",
+        reason,
+        message: `${problem} ${reason}`,
+        remediation: installedNow
+          ? "Run `lando setup` again."
+          : "Run `lando doctor --fix` to repair it, after asking.",
+      },
     ],
     true,
   );
@@ -120,7 +131,8 @@ export const resolveNeedsHelper = Effect.fnUntraced(
     const foreign = ownership.kind === "foreign" || ownership.kind === "unmarked";
     const alreadyInstalled = !foreign && (yield* isSocketProxyInstalled(socketProxy));
     if (approved === undefined) {
-      if (foreign) return fallback([foreignNotice(ownership, intent)]);
+      if (foreign)
+        return fallback([foreignHelperNotice(ownership, intent === "configure" ? "commands" : "brief")]);
       if (alreadyInstalled && (yield* hopsMatchTargets(socketProxy, hops.httpTarget, hops.httpsTarget))) {
         return yield* activate(socketProxy, false, undefined);
       }
@@ -129,7 +141,14 @@ export const resolveNeedsHelper = Effect.fnUntraced(
     const applied = yield* approved.apply(SOCKET_HELPER_CHANGE).pipe(Effect.result);
     if (Result.isFailure(applied)) {
       const error = applied.failure;
-      return fallback([`${error.message} ${error.remediation}`], alreadyInstalled);
+      const reason =
+        "exitCode" in error && error.exitCode !== undefined
+          ? `${error.message} (exit ${error.exitCode})`
+          : error.message;
+      return fallback(
+        [{ kind: "helper", reason, message: error.message, remediation: error.remediation }],
+        alreadyInstalled,
+      );
     }
     return yield* activate(
       socketProxy,

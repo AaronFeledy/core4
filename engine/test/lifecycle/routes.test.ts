@@ -44,7 +44,7 @@ const recordingEvents = () => {
   const events: LandoEvent[] = [];
   return {
     emitter: { publish: (event: LandoEvent) => Effect.sync(() => void events.push(event)) },
-    warnings: () => events.flatMap((event) => (event._tag === "message.warn" ? [event.body] : [])),
+    warnings: () => events.flatMap((event) => (event._tag === "message.warn" ? [event] : [])),
   };
 };
 
@@ -87,7 +87,13 @@ describe("applyAppRoutes", () => {
       expect(recorded.warnings()).toEqual(
         fails
           ? [
-              "Routes that demo published earlier were not withdrawn, so its old URLs may still resolve. router unavailable Install or repair the `test` router plugin and ensure `defaultRouterService` points at an installed id.",
+              expect.objectContaining({
+                code: "LANDO_ROUTES_NOT_WITHDRAWN",
+                body: "Routes that demo published earlier were not withdrawn, so its old URLs may still resolve. router unavailable",
+                remediation:
+                  "Install or repair the `test` router plugin and ensure `defaultRouterService` points at an installed id.",
+                context: { owner: String(routeOwnerFromPlan(plan).id), cause: "router-failed" },
+              }),
             ]
           : [],
       );

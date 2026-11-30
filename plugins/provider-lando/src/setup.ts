@@ -10,14 +10,7 @@ import {
 } from "@lando/container-runtime/podman/version-floor";
 import { redactDetails, redactString, standaloneSecretsRedactor } from "@lando/container-runtime/redact";
 import { mapFailures } from "@lando/sdk/command-result";
-import { Cause, DateTime, Effect, Exit, Result, Schema } from "effect";
-import { managedRuntimePodmanArgv0 } from "./managed-runtime-service.ts";
-import { RecordedMachineOwnership, SetupMachineOwnership } from "./setup-machine-ownership.ts";
-
-const hostSecretsRedactor = () => standaloneSecretsRedactor({ ...process.env });
-
 import { ProviderUnavailableError, StateStoreError, isErrnoCode } from "@lando/sdk/errors";
-import { MessageWarnEvent } from "@lando/sdk/events";
 import {
   type HostPlatform,
   type HostPlatformFamily,
@@ -33,7 +26,7 @@ import {
 } from "@lando/sdk/task-progress";
 import { storeErrorRemediation } from "@lando/state-store";
 import { writeFileAtomic } from "@lando/state-store/atomic";
-
+import { Cause, Effect, Exit, Result, Schema } from "effect";
 import { rejectIntelMacHost } from "./host-support.ts";
 import {
   buildManagedMachineInitArgs,
@@ -41,6 +34,13 @@ import {
   resolveMachineTrustImport,
   windowsHyperVPrepRemediation,
 } from "./machine-trust.ts";
+import { managedRuntimePodmanArgv0 } from "./managed-runtime-service.ts";
+import {
+  RecordedMachineOwnership,
+  providerStatePath,
+  readExistingMachineOwnership,
+  reportUnverifiedOwnership,
+} from "./setup-machine-ownership.ts";
 
 export {
   INTEL_MAC_UNSUPPORTED_REMEDIATION,
@@ -57,7 +57,9 @@ import { writeManagedRuntimeContainersConf } from "./runtime-config.ts";
 import { installRuntimeBundle } from "./runtime-extract.ts";
 import { prepareWindowsDockerCli } from "./windows-docker-cli.ts";
 
-const nowUtc = () => DateTime.nowUnsafe();
+export { providerStatePath } from "./setup-machine-ownership.ts";
+
+const hostSecretsRedactor = () => standaloneSecretsRedactor({ ...process.env });
 
 const PROVIDER_ID = "lando";
 const WINDOWS_MACHINE_HELPERS = ["gvproxy.exe", "win-sshproxy.exe"] as const;
@@ -251,51 +253,6 @@ export interface SetupResult {
   readonly runtimeBinDir?: string;
   readonly statePath?: string;
 }
-
-export const providerStatePath = (stateDir: string): string =>
-  `${stateDir.replace(/\/+$/u, "")}/provider-lando/setup-state.json`;
-
-const readExistingMachineOwnership = Effect.fnUntraced(function* (
-  stateDir: string,
-  eventService?: ProgressEmitter,
-): Effect.fn.Return<RecordedMachineOwnership | undefined, ProviderUnavailableError> {
-  const raw = yield* Effect.tryPromise({
-    try: () => readFile(providerStatePath(stateDir), "utf8"),
-    catch: (cause) =>
-      new ProviderUnavailableError({
-        providerId: PROVIDER_ID,
-        operation: "setup",
-        message: "Unable to read the existing provider-lando setup state.",
-        remediation: `Check permissions for ${providerStatePath(stateDir)} and rerun \`lando setup\`.`,
-        cause,
-      }),
-  }).pipe(
-    Effect.catchIf(
-      (cause) => isErrnoCode(cause.cause, "ENOENT"),
-      () => Effect.succeed(undefined),
-    ),
-  );
-  if (raw === undefined) return undefined;
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch (cause) {
-    if (!(cause instanceof SyntaxError)) return yield* Effect.die(cause);
-    yield* publishWarn(
-      eventService,
-      MessageWarnEvent.make({
-        _tag: "message.warn",
-        body: `Ignoring corrupt provider setup state at ${providerStatePath(stateDir)}.`,
-        timestamp: nowUtc(),
-      }),
-    );
-    return undefined;
-  }
-
-  const decoded = Schema.decodeUnknownResult(SetupMachineOwnership)(parsed);
-  return Result.isSuccess(decoded) ? decoded.success.machine : undefined;
-});
 
 const verifyRecordedMachineOwnership = Effect.fnUntraced(function* (
   recorded: RecordedMachineOwnership | undefined,
@@ -1183,12 +1140,6 @@ export const persistSetupState = (
 
 const SETUP_PARENT_ID = "provider-setup";
 
-const publishWarn = (
-  eventService: ProgressEmitter | undefined,
-  event: typeof MessageWarnEvent.Type,
-): Effect.Effect<void> =>
-  eventService === undefined ? Effect.void : eventService.publish(event).pipe(Effect.ignore);
-
 interface SetupStep {
   readonly taskId: string;
   readonly label: string;
@@ -1322,7 +1273,7 @@ export const setupProviderLando = Effect.fn("ProviderLando.setup")(function* (
       options.stateDir === undefined ||
       (family !== "darwin" && family !== "win32")
         ? undefined
-        : yield* readExistingMachineOwnership(options.stateDir, options.eventService);
+        : yield* readExistingMachineOwnership(options.stateDir);
     const bundle =
       bundleStep === undefined || options.runtimeBundleDownloader === undefined
         ? undefined
@@ -1450,57 +1401,45 @@ export const setupProviderLando = Effect.fn("ProviderLando.setup")(function* (
         ),
       );
 
-    if (family === "darwin" && machineStep !== undefined) {
+    if ((family === "darwin" || family === "win32") && machineStep !== undefined) {
       yield* withStep(
         tree,
         machineStep,
-        resolveSetupMachineRunner("darwin", options).pipe(
-          Effect.flatMap((runner) =>
-            Effect.gen(function* () {
-              const ownership = yield* verifyRecordedMachineOwnership(existingMachineOwnership, runner);
-              const trusted =
-                ownership?.createdByLando === true && ownership.createdAt !== undefined
-                  ? ownership
-                  : undefined;
-              const ensured = yield* ensureMacOSPodmanMachine(runner, trusted, recordCreatedMachine(runner));
-              if (!ensured.createdByLando) {
-                machineOwnership = ownership ?? { name: "lando", createdByLando: false };
+        Effect.gen(function* () {
+          const runner = yield* resolveSetupMachineRunner(family, options);
+          const unverified =
+            existingMachineOwnership !== undefined && "unverifiedPath" in existingMachineOwnership;
+          const ownership = unverified
+            ? undefined
+            : yield* verifyRecordedMachineOwnership(existingMachineOwnership, runner);
+          const observed = unverified
+            ? {
+                ...runner,
+                inspect: runner.inspect.pipe(
+                  Effect.tap((status) =>
+                    reportUnverifiedOwnership(
+                      options.eventService,
+                      existingMachineOwnership.unverifiedPath,
+                      status === "missing",
+                    ),
+                  ),
+                ),
               }
-            }),
-          ),
-        ),
-      );
-    }
-
-    if (family === "win32" && machineStep !== undefined) {
-      yield* withStep(
-        tree,
-        machineStep,
-        resolveSetupMachineRunner("win32", options).pipe(
-          Effect.flatMap((runner) =>
-            Effect.gen(function* () {
-              const ownership = yield* verifyRecordedMachineOwnership(existingMachineOwnership, runner);
-              const trusted =
-                ownership?.createdByLando === true && ownership.createdAt !== undefined
-                  ? ownership
-                  : undefined;
-              const ensured = yield* ensureWindowsPodmanMachine(
-                runner,
-                trusted,
-                recordCreatedMachine(runner),
-              );
-              if (
-                (ensured.createdByLando || trusted !== undefined) &&
-                runner.activateApiSocket !== undefined
-              ) {
-                yield* runner.activateApiSocket;
-              }
-              if (!ensured.createdByLando) {
-                machineOwnership = ownership ?? { name: "lando", createdByLando: false };
-              }
-            }),
-          ),
-        ),
+            : runner;
+          const trusted =
+            ownership?.createdByLando === true && ownership.createdAt !== undefined ? ownership : undefined;
+          const ensure = family === "darwin" ? ensureMacOSPodmanMachine : ensureWindowsPodmanMachine;
+          const ensured = yield* ensure(observed, trusted, recordCreatedMachine(runner));
+          if (
+            family === "win32" &&
+            (ensured.createdByLando || trusted !== undefined) &&
+            runner.activateApiSocket !== undefined
+          ) {
+            yield* runner.activateApiSocket;
+          }
+          if (!ensured.createdByLando)
+            machineOwnership = ownership ?? { name: "lando", createdByLando: false };
+        }),
       );
     }
 

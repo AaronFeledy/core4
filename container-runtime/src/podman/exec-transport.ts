@@ -5,9 +5,9 @@ import {
   ServiceExecError,
   type ServiceNotFoundError,
 } from "@lando/sdk/errors";
-import { MessageWarnEvent } from "@lando/sdk/events";
+import { commandWarningEvent } from "@lando/sdk/events";
 import { runProbe } from "@lando/sdk/probe";
-import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlan, LandoCommandWarning, ServicePlan } from "@lando/sdk/schema";
 import {
   type CommandSpec,
   EventService,
@@ -425,7 +425,18 @@ const warnMissingShell = Effect.fnUntraced(function* (
   const events = yield* Effect.serviceOption(EventService);
   if (Option.isNone(events)) return;
   yield* events.value
-    .publish(MessageWarnEvent.make({ body: message, timestamp: yield* DateTime.now }))
+    .publish(
+      commandWarningEvent(
+        {
+          code: "LANDO_EXEC_SHELL_MISSING",
+          message,
+          remediation:
+            "Check permissions on files created by exec; restore a usable /bin/sh for umask compensation.",
+          context: { service: session.service.name },
+        } satisfies LandoCommandWarning,
+        yield* DateTime.now,
+      ),
+    )
     .pipe(Effect.catch(() => Effect.void));
 });
 

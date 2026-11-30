@@ -35,6 +35,7 @@ import {
   publishAndRunAppEvent,
   publishAndRunPostAppEvent,
   runAppEvent,
+  runPostAppEvent,
 } from "../../src/operations/events.ts";
 import {
   compileEffectiveEvents,
@@ -117,11 +118,85 @@ test("publishes a post event and warns instead of failing when its step fails", 
   );
   // Then the warning says why the step failed, not just which one
   expect(observed.post).toEqual([event]);
-  expect(observed.warnings.map((warning) => warning.body)).toEqual([
-    // The 4,000-byte output tail drops the leading byte of the fake's 4,001-byte output.
-    `Event post-start step 1 failed with exit code 7. ecret-output${"x".repeat(3_988)} Fix post-start step 1, then rerun the lifecycle command.`,
+  expect(observed.warnings).toMatchObject([
+    {
+      _tag: "message.warn",
+      code: "LANDO_EVENT_STEP_FAILED",
+      // The 4,000-byte output tail drops the leading byte of the fake's 4,001-byte output.
+      body: `Event post-start step 1 failed with exit code 7. ecret-output${"x".repeat(3_988)}`,
+      remediation: "Fix post-start step 1, then rerun the lifecycle command.",
+      context: {
+        app: String(plan.id),
+        event: "post-start",
+        error: "LandofileEventStepFailedError",
+        source: "project",
+        index: "0",
+      },
+    },
   ]);
   expect(invocations).toHaveLength(1);
+});
+
+test("attributes a failing loop selector to its own authored step", async () => {
+  // Given a second post-start step whose loop selector resolves an object where it needs a scalar.
+  const plan = await compileAuthoredEventPlan(eventPlan(), {
+    "post-start": [{ cmd: "first" }, { for: ["{{ event.app }}"], cmd: "second-{{ item }}" }],
+  });
+  const event = PostStartEvent.make({
+    scope: "app",
+    app: { kind: "user", id: plan.id, root: plan.root },
+    plan,
+    timestamp: DateTime.makeUnsafe("2026-08-16T00:00:00Z"),
+  });
+  const invocations: ToolingInvocation[] = [];
+  // When the post event runs.
+  const warnings = await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* publishAndRunPostAppEvent(plan, "post-start", event);
+      const events = yield* EventService;
+      return yield* events.query("message.warn");
+    }).pipe(Effect.provide(eventRuntime(invocations))),
+  );
+  // Then the warning names the second authored step, which is where the selector failed.
+  expect(warnings).toMatchObject([
+    {
+      code: "LANDO_EVENT_STEP_FAILED",
+      context: { app: String(plan.id), event: "post-start", source: "project", index: "1" },
+    },
+  ]);
+  expect(invocations).toHaveLength(1);
+});
+
+test("a post event that reenters itself warns with its invocation chain", async () => {
+  // Given: post-start runs a canonical command that starts the same event again
+  const plan = withProjectEvents(eventPlan(), { "post-start": [{ command: "app:start" }] });
+  // When
+  const observed = await Effect.runPromise(
+    Effect.gen(function* () {
+      const events = yield* EventService;
+      yield* runPostAppEvent(plan, "post-start").pipe(
+        Effect.provideService(EventCommandExecutor, {
+          run: () => runAppEvent(plan, "post-start").pipe(Effect.as({ exitCode: 0, stdout: "", stderr: "" })),
+        }),
+      );
+      return yield* events.query("message.warn");
+    }).pipe(Effect.provide(eventRuntime([]))),
+  );
+  // Then: the warning carries the cycle, not a failed step that never ran
+  expect(observed).toMatchObject([
+    {
+      _tag: "message.warn",
+      code: "LANDO_EVENT_STEP_FAILED",
+      context: {
+        app: String(plan.id),
+        event: "post-start",
+        error: "LandofileEventLifecycleReentryError",
+        chain: JSON.stringify(["post-start", "app:start", "post-start"]),
+      },
+    },
+  ]);
+  expect(observed[0]?.body).toContain("reentered event post-start");
+  expect(observed[0]).not.toHaveProperty("context.index");
 });
 
 const runWithFakes = (
@@ -1055,6 +1130,41 @@ describe("hostEvents runtime", () => {
     if (error._tag !== "LandofileEventStepFailedError") throw error;
     expect(error.message).toContain("config.yml hostEvents.pre-stop[0]");
     expect(error.index).toBe(0);
+  });
+
+  test("warns for a failed host post-start step with its authored source and index", async () => {
+    // Given: two host steps where the second one fails.
+    const invocations: ToolingInvocation[] = [];
+    const plan = hostPlan({
+      "post-start": [{ command: "app:info" }, { command: "fatal:cmd" }],
+    });
+    const event = PostStartEvent.make({
+      scope: "app",
+      app: { kind: "user", id: plan.id, root: plan.root },
+      plan,
+      timestamp: DateTime.makeUnsafe("2026-08-16T00:00:00Z"),
+    });
+    // When
+    const observed = await Effect.runPromise(
+      Effect.gen(function* () {
+        const events = yield* EventService;
+        yield* publishAndRunPostAppEvent(plan, "post-start", event);
+        return yield* events.query("message.warn");
+      }).pipe(Effect.provide(eventRuntime(invocations, [], new Set(["fatal:cmd"])))),
+    );
+    // Then: the warning names the authored host position, not the runnable index.
+    expect(observed).toMatchObject([
+      {
+        code: "LANDO_EVENT_STEP_FAILED",
+        context: {
+          app: String(plan.id),
+          event: "post-start",
+          error: "LandofileEventStepFailedError",
+          source: "host",
+          index: "1",
+        },
+      },
+    ]);
   });
 
   test("skips hostEvents when LANDO_HOST_EVENT=1 and still warns on post-start failure policy", async () => {

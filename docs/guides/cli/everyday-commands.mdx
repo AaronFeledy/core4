@@ -97,7 +97,9 @@ With `--format=json`, `result.servicesStarted` lists the services in the start, 
 
 `lando stop --service redis` (or `-s`, repeatable) stops only the services you name. Their dependents keep running. Their containers, named volumes, the app network, and the applied state record stay, so `lando info` lists a stopped service as `stopped` and `lando start` starts just the stopped containers again. Routes for the stopped services come down; routes for services that stay running stay published. A later bare `lando stop` still stops the whole app.
 
-Lando does not run the app's pre-stop or post-stop hooks, and it warns, without failing, when a service you left running depends on one you stopped. With `--format=json`, `result.servicesStopped` lists only services whose running container Lando stopped, `result.servicesKeptRunning` lists the other services that are still running, and `result.containers` says what happened to each selected container. A `stop -s` that finds a service's container already stopped or absent reports it in neither service field.
+Lando skips the app's pre-stop and post-stop hooks. If a running service depends on one you stopped, the command succeeds with a warning. With `--format=json`, look for `LANDO_DEPENDENCY_STOPPED`: `context.service` names the running service and `context.dependencies` lists its stopped dependencies, separated by commas.
+
+The JSON result lists newly stopped services in `result.servicesStopped` and services still running in `result.servicesKeptRunning`. A service that was already stopped or absent appears in neither list. Check `result.containers` for each selected container's outcome.
 
 `lando stop -s` refuses while an accelerated start is unfinished, because the recorded attempt still owns its sessions. The error names the recorded start command; run it to finish the attempt, or run bare `lando stop`. Follow [Stop one service](../tutorial/app-lifecycle.mdx#stop-one-service) for an example.
 

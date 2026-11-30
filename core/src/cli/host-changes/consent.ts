@@ -12,7 +12,7 @@
  */
 import { decideHostChange, hostChangeApprovedBy } from "@lando/engine/host-changes/plan";
 import { HostChangeConsentRequiredError, HostChangeDeclinedError } from "@lando/sdk/errors";
-import type { HostChange, HostChangeId } from "@lando/sdk/schema";
+import type { HostChange, HostChangeId, LandoCommandWarning } from "@lando/sdk/schema";
 import type { InteractionError, InteractionServiceShape } from "@lando/sdk/services";
 import { Effect } from "effect";
 
@@ -63,8 +63,7 @@ export interface HostChangeConsentOptions {
 
 export interface HostChangeConsent {
   readonly approved: ReadonlySet<HostChangeId>;
-  /** One line per recommended change this run skips, saying how to apply it later. */
-  readonly warnings: ReadonlyArray<string>;
+  readonly warnings: ReadonlyArray<LandoCommandWarning>;
 }
 
 const decide = (change: HostChange, options: HostChangeConsentOptions) =>
@@ -112,9 +111,14 @@ const declined = (copy: ConsentCopy, change: HostChange) =>
     remediation: `Rerun ${copy.rerun} and approve it${change.optInFlag === undefined ? "" : ` (or pass \`--${change.optInFlag}\`)`}, or make the change yourself (${manualCommands(change)}) and rerun ${copy.rerun}.`,
   });
 
-const skippedWarning = (copy: ConsentCopy, change: HostChange): string => {
+const skippedWarning = (copy: ConsentCopy, change: HostChange): LandoCommandWarning => {
   const flag = change.optInFlag === undefined ? "" : `, rerun with \`--${change.optInFlag}\``;
-  return `Lando skipped this change: ${change.summary}. ${change.reason} To apply it, rerun ${copy.rerun} in a terminal and approve it${flag}, or run ${manualCommands(change)} yourself.`;
+  return {
+    code: "LANDO_HOST_CHANGE_SKIPPED",
+    message: `Lando skipped this change: ${change.summary}. ${change.reason}`,
+    remediation: `To apply it, rerun ${copy.rerun} in a terminal and approve it${flag}, or run ${manualCommands(change)} yourself.`,
+    context: { change: change.id },
+  } satisfies LandoCommandWarning;
 };
 
 const listChanges = (changes: ReadonlyArray<HostChange>): string =>

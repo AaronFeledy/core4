@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { mapFailures } from "@lando/sdk/command-result";
 import { type SshAgentTransportError, SshAgentUnavailableError } from "@lando/sdk/errors";
-import { MessageInfoEvent, MessageWarnEvent } from "@lando/sdk/events";
+import { MessageInfoEvent } from "@lando/sdk/events";
 import {
   type AppId,
   type AppPlan,
@@ -15,6 +15,7 @@ import { EventService, GlobalAppService, PathsService, SshService } from "@lando
 import { makeTaskTree, runWithTaskTree } from "@lando/sdk/task-progress";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Option, type Scope } from "effect";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import type { SshAgentIntent } from "../subsystems/ssh/intent.ts";
 import { cleanupAgentRelayState } from "../subsystems/ssh-agent/cleanup.ts";
 import { startDetachedAgentRelayWorker } from "../subsystems/ssh-agent/detached-worker.ts";
@@ -256,15 +257,15 @@ export const withStartedSshAgent = Effect.fnUntraced(function* <A, E, R>(
           return Effect.fail(error);
         case "sidecar":
           return Effect.gen(function* () {
-            const events = yield* EventService;
-            yield* events
-              .publish(
-                MessageWarnEvent.make({
-                  body: `SSH agent forwarding is unavailable (${error._tag}: ${error._tag === "SshAgentUnavailableError" ? error.reason : error.stage}); starting without it. ${error.message}${/[.!?]$/.test(error.message) ? "" : "."} ${error.remediation}`,
-                  timestamp: DateTime.nowUnsafe(),
-                }),
-              )
-              .pipe(Effect.catch(() => Effect.void));
+            const reason = error._tag === "SshAgentUnavailableError" ? error.reason : error.stage;
+            yield* publishCommandWarnings([
+              {
+                code: "LANDO_SSH_AGENT_UNAVAILABLE",
+                message: `SSH agent forwarding is unavailable (${error._tag}: ${reason}); starting without it. ${error.message}${/[.!?]$/.test(error.message) ? "" : "."}`,
+                remediation: error.remediation,
+                context: { phase: "start", error: error._tag, reason },
+              },
+            ]);
             return undefined;
           });
         default:

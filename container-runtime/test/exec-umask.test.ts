@@ -8,8 +8,8 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import type { CommandSpec, ExecTarget } from "@lando/sdk/services";
-import { Cause, DateTime, Effect, Stream } from "effect";
+import { type CommandSpec, EventService, type ExecTarget, type LandoEvent } from "@lando/sdk/services";
+import { Cause, DateTime, Effect, Layer, Stream } from "effect";
 
 import type { EngineHttpApi, EngineHttpRequest, EngineHttpResponse } from "../src/engine-api.ts";
 import { exec } from "../src/podman/exec-transport.ts";
@@ -520,8 +520,31 @@ describe("exec umask compensation", () => {
       return { stdout: "raw\n", exitCode: 0 };
     });
 
-    const first = await runExec(fake.api, { command: ["id"] }, target, (message) => warnings.push(message));
-    const second = await runExec(fake.api, { command: ["id"] }, target, (message) => warnings.push(message));
+    const events: LandoEvent[] = [];
+    const run = () =>
+      Effect.runPromise(
+        exec(
+          plan,
+          target,
+          { command: ["id"] },
+          { api: fake.api, ctx, onWarn: (message) => warnings.push(message) },
+        ).pipe(
+          Effect.provide(
+            Layer.mock(EventService, { publish: (event) => Effect.sync(() => void events.push(event)) }),
+          ),
+        ),
+      );
+    const first = await run();
+    const second = await run();
+    expect(events).toMatchObject([
+      {
+        _tag: "message.warn",
+        code: "LANDO_EXEC_SHELL_MISSING",
+        context: { service: "web" },
+        body: expect.stringContaining("world-writable"),
+        remediation: expect.stringContaining("restore a usable /bin/sh"),
+      },
+    ]);
 
     expect(first.stdout).toBe("raw\n");
     expect(second.stdout).toBe("raw\n");
