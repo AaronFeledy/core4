@@ -258,8 +258,6 @@ interface Decision {
   readonly backup?: { readonly content: string; readonly path: string };
   /** When set, apply must fail with this conflict error. */
   readonly failConflict?: boolean;
-  /** Publish the advisory conflict event even though the write proceeds. */
-  readonly conflictNotice?: boolean;
   /** Replacement remediation when a conflict must fail (malformed fences). */
   readonly failRemediation?: string;
   /** Whether the seed file's bytes were copied into this decision's write. */
@@ -284,7 +282,7 @@ const buildEntry = Effect.fnUntraced(function* (
   marker: string,
   lastWrittenChecksum: string,
   sourceHash: string,
-  operation: "manage" | "declare" | "detect-adoption",
+  operation: "manage" | "detect-adoption",
   existing: LedgerEntry | undefined,
   backup?: string,
 ): Effect.fn.Return<LedgerEntry | undefined, ManagedFileError> {
@@ -602,7 +600,6 @@ const decideEnsuredBlock = (
   marker: string,
   base: string,
   disk: string | null,
-  entry: LedgerEntry | undefined,
   operation: ManagedFileOperation,
 ): Effect.Effect<Decision, ManagedFileError> => {
   const relPath = mf.path;
@@ -623,50 +620,27 @@ const decideEnsuredBlock = (
   return renderBody(mf, operation).pipe(
     Effect.flatMap(
       Effect.fnUntraced(function* (body: string): Effect.fn.Return<Decision, ManagedFileError> {
-        const sourceHash = sha256Hex(body);
         const blockBody = notice === undefined ? body : `${prefix} ${notice}\n${body}`;
         const desiredBlock = composeBlock(prefix, marker, blockBody);
-        const desiredChecksum = sha256Hex(desiredBlock);
-        // The seed is read and validated only by a branch that writes its bytes, so a
-        // broken seed never fails a start whose file already holds the block.
-        const seedFor = (): Effect.Effect<string | undefined, ManagedFileError> =>
-          readSeed(backend, base, ensureBlock.seed, operation).pipe(
-            Effect.flatMap((seed) => {
-              if (seed === undefined || !containsBlockFence(prefix, marker, seed))
-                return Effect.succeed(seed);
-              const seedPath = ensureBlock.seed ?? relPath;
-              return fail("conflict", operation, {
-                path: seedPath,
-                remediation: `The seed file ${seedPath} contains a Lando block fence. Remove the lando:${marker} marker lines from ${seedPath}, then run the command again.`,
-              });
-            }),
-          );
-        // A skip that leaves the ledger current writes no entry, so starts stop
-        // bumping the ledger timestamp of an unchanged file.
-        const current = (checksum: string) =>
-          entry !== undefined &&
-          entry.state === "managed" &&
-          entry.lastWrittenChecksum === checksum &&
-          entry.sourceHash === sourceHash;
-        const declare = (action: Decision["action"], write?: string, seedApplied?: boolean) =>
-          action === "skip-unchanged" && current(desiredChecksum)
-            ? Effect.succeed<Decision>({ action, relPath, abs, ledgerNext: entry })
-            : buildEntry(mf, relPath, marker, desiredChecksum, sourceHash, "declare", entry).pipe(
-                Effect.map(
-                  (ledgerNext): Decision => ({
-                    action,
-                    relPath,
-                    abs,
-                    ledgerNext,
-                    ...(write === undefined ? {} : { write, ensure: { observed: disk } }),
-                    ...(seedApplied === true ? { seedApplied: true } : {}),
-                  }),
-                ),
-              );
-
+        // Only a missing target consumes the seed. A block-only file already holds
+        // Lando's block and is spliced like any other file.
         if (disk === null) {
-          const seed = yield* seedFor();
-          return yield* declare("create", appendBlock(seed ?? "", desiredBlock), seed !== undefined);
+          const seed = yield* readSeed(backend, base, ensureBlock.seed, operation);
+          if (seed !== undefined && containsBlockFence(prefix, marker, seed)) {
+            const seedPath = ensureBlock.seed ?? relPath;
+            return yield* fail("conflict", operation, {
+              path: seedPath,
+              remediation: `The seed file ${seedPath} contains a Lando block fence. Remove the lando:${marker} marker lines from ${seedPath}, then run the command again.`,
+            });
+          }
+          return {
+            action: "create",
+            relPath,
+            abs,
+            write: appendBlock(seed ?? "", desiredBlock),
+            ensure: { observed: null },
+            ...(seed === undefined ? {} : { seedApplied: true }),
+          };
         }
 
         const span = locateBlockSpan(prefix, marker, disk);
@@ -679,38 +653,20 @@ const decideEnsuredBlock = (
             failRemediation: `The Lando block markers in ${relPath} are incomplete or duplicated. Delete the marker lines and any leftover lines of the old block, then run the command again; Lando appends a fresh block.`,
           };
         }
-        // Appending after user content never copies the seed.
-        if (span.kind === "absent") return yield* declare("update", appendBlock(disk, desiredBlock));
-
-        // A leading byte-order mark is outside the block and stays where it is.
-        const before = disk.slice(0, span.start);
-        const outside = `${before.replace(/^\uFEFF/u, "")}${disk.slice(span.end)}`;
-        const blockOnly = outside === "" || outside === "\n";
-        const matches = normalizeBlockText(span.text) === normalizeBlockText(desiredBlock);
-        if (matches) {
-          if (!blockOnly) return yield* declare("skip-unchanged");
-          // A block-only file can still gain the seed (a checkout that starts before
-          // its code arrives), but a seed Lando cannot use is ignored: the file is
-          // already Lando's block, so failing the start would be worse.
-          const seed = Option.getOrUndefined(yield* Effect.option(seedFor()));
-          if (seed === undefined) return yield* declare("skip-unchanged");
-          const candidate = `${before}${appendBlock(seed, desiredBlock)}`;
-          if (candidate === disk) return yield* declare("skip-unchanged");
-          return yield* declare("update", candidate, true);
-        }
-        const upgrade = blockOnly;
-        const seed = upgrade ? yield* seedFor() : undefined;
-        const candidate = upgrade
-          ? `${before}${appendBlock(seed ?? "", desiredBlock)}`
-          : spliceBlock(disk, span, desiredBlock);
-        if (candidate === disk) return yield* declare("skip-unchanged");
-        // An advisory conflict means the user edited inside the fence since Lando's
-        // own write. A changed desired block alone is just the Landofile changing.
-        const conflictNotice =
-          entry !== undefined && sha256Hex(normalizeBlockText(span.text)) !== entry.lastWrittenChecksum;
-        return yield* declare("update", candidate, upgrade && seed !== undefined).pipe(
-          Effect.map((decision): Decision => ({ ...decision, conflictNotice })),
-        );
+        if (span.kind === "absent")
+          return {
+            action: "update",
+            relPath,
+            abs,
+            write: appendBlock(disk, desiredBlock),
+            ensure: { observed: disk },
+          };
+        if (normalizeBlockText(span.text) === normalizeBlockText(desiredBlock))
+          return { action: "skip-unchanged", relPath, abs };
+        const write = spliceBlock(disk, span, desiredBlock);
+        return write === disk
+          ? { action: "skip-unchanged", relPath, abs }
+          : { action: "update", relPath, abs, write, ensure: { observed: disk } };
       }),
     ),
   );
@@ -754,12 +710,17 @@ const decideOne = Effect.fnUntraced(function* (
     : yield* ensureBlock !== undefined
         ? backend.readRawMaybe(abs, operation)
         : backend.readMaybe(abs, operation);
-  const entry = entries.find((candidate) => sameLedgerTarget(candidate, mf, defaultBase));
+  // An ensured block is ledger-free: its decision depends only on the file bytes
+  // and the desired block, so it neither reads nor writes an entry.
+  const entry =
+    ensureBlock === undefined
+      ? entries.find((candidate) => sameLedgerTarget(candidate, mf, defaultBase))
+      : undefined;
   const decision =
     mf.mode === "file"
       ? decideFile(mf, mf.path, abs, marker, disk, entry, operation, force)
       : ensureBlock !== undefined
-        ? decideEnsuredBlock(backend, mf, ensureBlock, abs, marker, base, disk, entry, operation)
+        ? decideEnsuredBlock(backend, mf, ensureBlock, abs, marker, base, disk, operation)
         : decideBlock(mf, mf.path, abs, marker, disk, entry, operation, force);
   return yield* decision;
 });
@@ -900,9 +861,15 @@ export const makeManagedFileService = (
       return retried;
     });
 
+    const ledgerFree = (files: ReadonlyArray<ManagedFile>): boolean =>
+      files.every((mf) => mf.mode === "block" && mf.ensureBlock !== undefined);
+
     const plan = Effect.fn("ManagedFileService.plan")(
       (files: ReadonlyArray<ManagedFile>): Effect.Effect<ManagedFilePlan, ManagedFileError> =>
-        backend.peekLedger("plan", scope.ledgerBase).pipe(
+        (ledgerFree(files)
+          ? Effect.succeed<ReadonlyArray<LedgerEntry>>([])
+          : backend.peekLedger("plan", scope.ledgerBase)
+        ).pipe(
           Effect.flatMap((initial) =>
             Effect.gen(function* () {
               let entries = initial;
@@ -933,113 +900,112 @@ export const makeManagedFileService = (
         ),
     );
 
+    const applyDecisions =
+      (files: ReadonlyArray<ManagedFile>, opts: ManagedFileApplyOptions | undefined) =>
+      (initial: ReadonlyArray<LedgerEntry>) =>
+        Effect.gen(function* () {
+          let entries = initial;
+          const pendingDisk = new Map<string, string | null>();
+          const prepared: Array<PreparedDecision> = [];
+          for (const mf of files) {
+            const decision = yield* decideOne(
+              backend,
+              mf,
+              entries,
+              "apply",
+              opts?.force ?? false,
+              pendingDisk,
+              scope.defaultBase,
+            );
+            if (decision.failConflict) {
+              yield* publishLifecycle("managed-file-conflict-detected", mf, decision);
+              return yield* fail("conflict", "apply", {
+                path: decision.relPath,
+                remediation:
+                  decision.failRemediation ??
+                  "The managed file was edited in place; resolve the conflict or pass `force` to overwrite.",
+              });
+            }
+            if (decision.ledgerNext) {
+              entries = upsertEntry(
+                entries,
+                decision.backup
+                  ? { ...decision.ledgerNext, backup: decision.backup.path }
+                  : decision.ledgerNext,
+                scope.defaultBase,
+              );
+            }
+            if (decision.write !== undefined) pendingDisk.set(decision.abs, decision.write);
+            prepared.push({ mf, decision });
+          }
+          const results: Array<ManagedFileResult["entries"][number]> = [];
+          const record = (mf: ManagedFile, decision: Decision) => {
+            const backup = decision.backup?.path as PortablePath | undefined;
+            results.push({
+              id: mf.id,
+              path: decision.relPath as PortablePath,
+              action: decision.action,
+              ...(backup === undefined ? {} : { backup }),
+              ...(decision.seedApplied === true ? { seedApplied: true } : {}),
+            });
+          };
+          for (const preparedEntry of prepared) {
+            const { mf } = preparedEntry;
+            let decision = preparedEntry.decision;
+            if (decision.backup) yield* publishLifecycle("managed-file-conflict-detected", mf, decision);
+            if (decision.write === undefined) {
+              record(mf, decision);
+              if (
+                decision.action === "skip-unchanged" ||
+                decision.action === "skip-adopted" ||
+                decision.action === "adopt-detected"
+              ) {
+                yield* publishLifecycle("managed-file-skipped", mf, decision);
+              } else if (decision.action === "conflict") {
+                yield* publishLifecycle("managed-file-conflict-detected", mf, decision);
+              }
+              continue;
+            }
+            yield* publishLifecycle("pre-managed-file-write", mf, decision);
+            if (decision.backup) {
+              const backupAbs = yield* backend.resolveTarget(
+                yield* backend.resolveBase(mf.base ?? scope.defaultBase, "apply"),
+                decision.backup.path,
+                "apply",
+              );
+              yield* backend.writeAtomic(backupAbs, decision.backup.content, "apply", 0o600);
+            }
+            const settled = yield* settleEnsuredWrite(preparedEntry, entries, pendingDisk);
+            if (settled !== undefined) {
+              decision = settled;
+              if (settled.ledgerNext) entries = upsertEntry(entries, settled.ledgerNext, scope.defaultBase);
+              if (settled.backup) yield* publishLifecycle("managed-file-conflict-detected", mf, settled);
+              if (settled.write === undefined) {
+                record(mf, settled);
+                yield* publishLifecycle("managed-file-skipped", mf, settled);
+                continue;
+              }
+            }
+            record(mf, decision);
+            const write = decision.write;
+            if (write === undefined) continue;
+            // An ensured block keeps the mode of the file it edits; a new file takes the default.
+            const mode =
+              decision.ensure === undefined ? undefined : yield* backend.modeOf(decision.abs, "apply");
+            yield* backend.writeAtomic(decision.abs, write, "apply", mode);
+            yield* publishLifecycle("post-managed-file-write", mf, decision);
+          }
+          return [{ entries: results }, entries] as const;
+        });
+
     const apply = Effect.fn("ManagedFileService.apply")(
       (
         files: ReadonlyArray<ManagedFile>,
         opts?: ManagedFileApplyOptions,
       ): Effect.Effect<ManagedFileResult, ManagedFileError> =>
-        backend.mutateLedger(
-          "apply",
-          (initial) =>
-            Effect.gen(function* () {
-              let entries = initial;
-              const pendingDisk = new Map<string, string | null>();
-              const prepared: Array<PreparedDecision> = [];
-              for (const mf of files) {
-                const decision = yield* decideOne(
-                  backend,
-                  mf,
-                  entries,
-                  "apply",
-                  opts?.force ?? false,
-                  pendingDisk,
-                  scope.defaultBase,
-                );
-                if (decision.failConflict) {
-                  yield* publishLifecycle("managed-file-conflict-detected", mf, decision);
-                  return yield* fail("conflict", "apply", {
-                    path: decision.relPath,
-                    remediation:
-                      decision.failRemediation ??
-                      "The managed file was edited in place; resolve the conflict or pass `force` to overwrite.",
-                  });
-                }
-                if (decision.ledgerNext) {
-                  entries = upsertEntry(
-                    entries,
-                    decision.backup
-                      ? { ...decision.ledgerNext, backup: decision.backup.path }
-                      : decision.ledgerNext,
-                    scope.defaultBase,
-                  );
-                }
-                if (decision.write !== undefined) pendingDisk.set(decision.abs, decision.write);
-                prepared.push({ mf, decision });
-              }
-              const results: Array<ManagedFileResult["entries"][number]> = [];
-              const record = (mf: ManagedFile, decision: Decision) => {
-                const backup = decision.backup?.path as PortablePath | undefined;
-                results.push({
-                  id: mf.id,
-                  path: decision.relPath as PortablePath,
-                  action: decision.action,
-                  ...(backup === undefined ? {} : { backup }),
-                  ...(decision.seedApplied === true ? { seedApplied: true } : {}),
-                });
-              };
-              for (const preparedEntry of prepared) {
-                const { mf } = preparedEntry;
-                let decision = preparedEntry.decision;
-                if (decision.backup || decision.conflictNotice)
-                  yield* publishLifecycle("managed-file-conflict-detected", mf, decision);
-                if (decision.write === undefined) {
-                  record(mf, decision);
-                  if (
-                    decision.action === "skip-unchanged" ||
-                    decision.action === "skip-adopted" ||
-                    decision.action === "adopt-detected"
-                  ) {
-                    yield* publishLifecycle("managed-file-skipped", mf, decision);
-                  } else if (decision.action === "conflict") {
-                    yield* publishLifecycle("managed-file-conflict-detected", mf, decision);
-                  }
-                  continue;
-                }
-                yield* publishLifecycle("pre-managed-file-write", mf, decision);
-                if (decision.backup) {
-                  const backupAbs = yield* backend.resolveTarget(
-                    yield* backend.resolveBase(mf.base ?? scope.defaultBase, "apply"),
-                    decision.backup.path,
-                    "apply",
-                  );
-                  yield* backend.writeAtomic(backupAbs, decision.backup.content, "apply", 0o600);
-                }
-                const settled = yield* settleEnsuredWrite(preparedEntry, entries, pendingDisk);
-                if (settled !== undefined) {
-                  decision = settled;
-                  if (settled.ledgerNext)
-                    entries = upsertEntry(entries, settled.ledgerNext, scope.defaultBase);
-                  if (settled.conflictNotice || settled.backup)
-                    yield* publishLifecycle("managed-file-conflict-detected", mf, settled);
-                  if (settled.write === undefined) {
-                    record(mf, settled);
-                    yield* publishLifecycle("managed-file-skipped", mf, settled);
-                    continue;
-                  }
-                }
-                record(mf, decision);
-                const write = decision.write;
-                if (write === undefined) continue;
-                // An ensured block keeps the mode of the file it edits; a new file takes the default.
-                const mode =
-                  decision.ensure === undefined ? undefined : yield* backend.modeOf(decision.abs, "apply");
-                yield* backend.writeAtomic(decision.abs, write, "apply", mode);
-                yield* publishLifecycle("post-managed-file-write", mf, decision);
-              }
-              return [{ entries: results }, entries] as const;
-            }),
-          scope.ledgerBase,
-        ),
+        ledgerFree(files)
+          ? Effect.map(applyDecisions(files, opts)([]), ([result]) => result)
+          : backend.mutateLedger("apply", applyDecisions(files, opts), scope.ledgerBase),
     );
 
     const remove = Effect.fn("ManagedFileService.remove")(

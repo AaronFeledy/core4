@@ -111,9 +111,10 @@ test("writes one block for two services naming the same file", async () => {
   });
   // When the activation step reconciles the plan.
   const { store } = await run(reconcileDotenvFiles(plan));
-  // Then the file holds one block with the sorted union and the notice line.
+  // Then the file holds one block with the sorted union and the notice line,
+  // and no ledger entry was written.
   expect(store.read(".env")).toBe(`${block({ A: "1", B: "2" })}\n`);
-  expect(store.ledger()[0]).toMatchObject({ owner: "lando:dotenv", state: "managed", mode: "block" });
+  expect(store.ledger()).toEqual([]);
 });
 
 test("copies an existing seed before the block", async () => {

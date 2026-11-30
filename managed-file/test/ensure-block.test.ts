@@ -172,7 +172,7 @@ describe("ensured block writes", () => {
     expect(store.files.get("/lando-memfs/app/.env")).toBe(`APP_KEY=base64:user\n\n${block}\n`);
   });
 
-  test("appends again when the fences were removed, even for an adopted ledger entry", async () => {
+  test("appends again when the fences were removed", async () => {
     const store = seedStore(null);
     store.files.set("/lando-memfs/app/.env", "APP_KEY=base64:user\n");
     await apply(store);
@@ -180,7 +180,6 @@ describe("ensured block writes", () => {
     const result = await apply(store);
     expect(result.entries[0]?.action).toBe("update");
     expect(store.files.get("/lando-memfs/app/.env")).toBe(`APP_KEY=base64:user\n\n${block}\n`);
-    expect(store.ledger()[0]?.state).toBe("managed");
   });
 
   test("splices a changed block and copies every outside byte verbatim", async () => {
@@ -192,7 +191,7 @@ describe("ensured block writes", () => {
     expect(store.files.get("/lando-memfs/app/.env")).toBe(`USER=1\r\n# before\r\n${block}\n# after\r\n`);
   });
 
-  test("reports a stale ledger baseline as an advisory conflict and still writes", async () => {
+  test("never publishes a conflict event for an edited block", async () => {
     const store = makeMemoryStore();
     store.files.set("/lando-memfs/app/.env", "USER=1\n");
     await apply(store);
@@ -201,12 +200,7 @@ describe("ensured block writes", () => {
       `USER=1\n\n${composeBlock("#", "dotenv", "# edited inside the block")}\n`,
     );
     await apply(store);
-    expect(
-      store
-        .events()
-        .filter((event) => event._tag === "managed-file-conflict-detected")
-        .map((event) => event.action),
-    ).toEqual(["update"]);
+    expect(store.events().filter((event) => event._tag === "managed-file-conflict-detected")).toEqual([]);
   });
 
   test("does not report a conflict when only the rendered value changed", async () => {
@@ -265,16 +259,17 @@ describe("ensured block writes", () => {
     expect(store.files.get("/lando-memfs/app/.env")).toBe(`USER=1\n\n${block}\n`);
   });
 
-  test("upgrades a matching block-only file when the seed is usable", async () => {
+  test("leaves a matching block-only file alone even with a usable seed", async () => {
     const store = seedStore("APP_NAME=Laravel\n");
     store.files.set("/lando-memfs/app/.env", `${block}\n`);
     const result = await apply(
       store,
       entry({ ensureBlock: { seed: PortablePath.make(".env.example"), notice } }),
     );
-    expect(result.entries[0]?.action).toBe("update");
-    expect(result.entries[0]?.seedApplied).toBe(true);
-    expect(store.files.get("/lando-memfs/app/.env")).toBe(`APP_NAME=Laravel\n\n${block}\n`);
+    expect(result.entries[0]?.action).toBe("skip-unchanged");
+    expect(result.entries[0]?.seedApplied).toBeUndefined();
+    expect(store.writes()).toBe(0);
+    expect(store.files.get("/lando-memfs/app/.env")).toBe(`${block}\n`);
   });
 
   test("skips a BOM-prefixed block that already matches", async () => {
@@ -298,18 +293,16 @@ describe("ensured block writes", () => {
     expect(store.files.get("/lando-memfs/app/.env")).toBe(`\uFEFF${block}\nAFTER=1\n`);
   });
 
-  test.each([
-    ["a stale block", `${composeBlock("#", "dotenv", "DB_HOST=old")}\n`],
-    ["a matching block", `${block}\n`],
-  ])("keeps a leading BOM when upgrading %s with a seed", async (_label, blockBytes) => {
+  test("keeps a leading BOM when it splices a block-only file", async () => {
     const store = seedStore("APP_NAME=Laravel\n");
-    store.files.set("/lando-memfs/app/.env", `\uFEFF${blockBytes}`);
+    store.files.set("/lando-memfs/app/.env", `\uFEFF${composeBlock("#", "dotenv", "DB_HOST=old")}\n`);
     const result = await apply(
       store,
       entry({ ensureBlock: { seed: PortablePath.make(".env.example"), notice } }),
     );
     expect(result.entries[0]?.action).toBe("update");
-    expect(store.files.get("/lando-memfs/app/.env")).toBe(`\uFEFFAPP_NAME=Laravel\n\n${block}\n`);
+    expect(result.entries[0]?.seedApplied).toBeUndefined();
+    expect(store.files.get("/lando-memfs/app/.env")).toBe(`\uFEFF${block}\n`);
   });
 
   test("reports a hand edit inside the block without writing a backup", async () => {
@@ -327,9 +320,8 @@ describe("ensured block writes", () => {
       store
         .events()
         .slice(before)
-        .filter((event) => event._tag === "managed-file-conflict-detected")
-        .map((event) => event.action),
-    ).toEqual(["update"]);
+        .filter((event) => event._tag === "managed-file-conflict-detected"),
+    ).toEqual([]);
     expect([...store.files.keys()].filter((candidate) => candidate.includes(".lando-backup-"))).toEqual([]);
   });
 
@@ -403,12 +395,12 @@ describe("ensured block writes", () => {
     expect(missing.entries[0]?.seedApplied).toBeUndefined();
   });
 
-  test("does not rewrite the ledger entry of a current block", async () => {
+  test("writes no ledger entry for an ensured block", async () => {
     const store = makeMemoryStore();
     await apply(store);
-    const before = structuredClone(store.ledger());
+    expect(store.ledger()).toEqual([]);
     await apply(store);
-    expect(store.ledger()).toEqual(before);
+    expect(store.ledger()).toEqual([]);
   });
 
   test("skips when the block already matches and bytes exist outside it", async () => {
@@ -420,7 +412,7 @@ describe("ensured block writes", () => {
     expect(store.files.get("/lando-memfs/app/.env")).toBe(`USER=1\n${block}\n`);
   });
 
-  test("rebuilds a block-only file from a seed that now exists", async () => {
+  test("splices a block-only file without copying the seed", async () => {
     const store = seedStore("APP_KEY=\n");
     store.files.set("/lando-memfs/app/.env", `${composeBlock("#", "dotenv", "DB_HOST=old")}\n`);
     const result = await apply(
@@ -428,7 +420,8 @@ describe("ensured block writes", () => {
       entry({ ensureBlock: { seed: PortablePath.make(".env.example"), notice } }),
     );
     expect(result.entries[0]?.action).toBe("update");
-    expect(store.files.get("/lando-memfs/app/.env")).toBe(`APP_KEY=\n\n${block}\n`);
+    expect(result.entries[0]?.seedApplied).toBeUndefined();
+    expect(store.files.get("/lando-memfs/app/.env")).toBe(`${block}\n`);
   });
 
   test.each([{ notice }, { seed: PortablePath.make(".env.example"), notice }])(
