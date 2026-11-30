@@ -20,6 +20,7 @@ import {
   type ScanTargetUrl,
   needsListenerEvidence,
   planScanOutcome,
+  scanCheckId,
   selectScanTargets,
 } from "./post-start-scan-outcome.ts";
 import { activeHostHttpAddresses } from "./service-connections.ts";
@@ -193,7 +194,7 @@ export const runPostStartScan = Effect.fnUntraced(function* (
             }
           }
           return {
-            id: redact(`http:${target.service}:${target.url}`),
+            id: scanCheckId(target, redact),
             kind: "http" as const,
             service: target.service,
             url: redact(target.url),

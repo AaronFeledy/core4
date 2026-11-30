@@ -31,6 +31,12 @@ export interface SelectedScanTarget extends ScanTargetUrl {
   readonly label: string;
 }
 
+/** The id a URL check carries in results and `--only`, redacted like every other check field. */
+export const scanCheckId = (
+  target: Pick<ScanTargetUrl, "service" | "url">,
+  redact: (value: string) => string,
+): string => redact(`http:${target.service}:${target.url}`);
+
 // Use address text so an unparseable HTTP URL still gets a diagnostic.
 export const selectScanTargets = (
   urls: ReadonlyArray<ScanTargetUrl>,

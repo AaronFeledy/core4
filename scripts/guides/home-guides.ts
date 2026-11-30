@@ -290,6 +290,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: [
       "engine/src/operations/post-start-scan.ts",
       "engine/src/operations/post-start-scan-outcome.ts",
+      "engine/src/operations/scan-app-urls.ts",
       "engine/src/subsystems/scanner/classify.ts",
       "engine/src/subsystems/scanner/connection-targets.ts",
       "engine/src/subsystems/scanner/live.ts",
