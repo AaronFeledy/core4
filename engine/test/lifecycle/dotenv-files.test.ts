@@ -258,7 +258,7 @@ test.each([
   [
     "a failed apply after only skips",
     failingManagedFileService("skip-unchanged"),
-    "Resources were left in place.",
+    "No app resources changed.",
   ],
   [
     "a completed apply with only skips",
@@ -345,7 +345,7 @@ test.each([
       remediation: "The file changed while Lando was updating it; run the command again.",
     }),
   ],
-] as const)("marks the attempt when %s", async (_label, service) => {
+] as const)("%s reports the attempt honestly", async (_label, service) => {
   // Given a later failure after the dotenv step may have written.
   const warnings = makeCommandWarnings({ failureNotices: true });
   const later = new ManagedFileError({
@@ -362,9 +362,154 @@ test.each([
       { verb: "start" },
     ).pipe(Effect.provideService(CommandWarnings, warnings), Effect.scoped),
   );
-  // Then the failure narration does not claim nothing changed.
+  // Then the narration matches what was attempted: a committed write is reported,
+  // a refusal or a failed apply that never wrote keeps the no-change notice.
   expect(Exit.isFailure(exit)).toBe(true);
   const notices = await Effect.runPromise(warnings.failureNotices);
   expect(notices).toHaveLength(1);
+  expect(notices[0]).toContain(
+    _label === "apply writes after the preview saw no change"
+      ? "Resources were left in place."
+      : "No app resources changed.",
+  );
+});
+
+test("reports a committed first file and marks the attempt when a later file fails", async () => {
+  // Given a service whose first file writes and whose second file fails.
+  const warnings = makeCommandWarnings({ failureNotices: true });
+  const events: Array<LandoEvent> = [];
+  const partial = ManagedFileService.of({
+    plan: (files) =>
+      Effect.succeed({
+        entries: files.map((file) => ({
+          id: file.id,
+          path: file.path,
+          action: file.path === ".env" ? ("create" as const) : ("skip-unchanged" as const),
+        })),
+      }),
+    apply: (files) =>
+      files[0]?.path === ".env"
+        ? Effect.succeed({
+            entries: [{ id: files[0].id, path: files[0].path, action: "create" as const }],
+          })
+        : Effect.fail(
+            new ManagedFileError({
+              reason: "conflict",
+              operation: "apply",
+              path: "config/app.env",
+              remediation: "config/app.env changed while Lando was updating it; run the command again.",
+            }),
+          ),
+    remove: () => Effect.succeed({ entries: [] }),
+    status: Effect.succeed([]),
+    adopt: () => Effect.void,
+    release: () => Effect.void,
+  });
+  // When the two-file reconciliation runs and then a later step fails.
+  const exit = await Effect.runPromiseExit(
+    withIncompleteStartNotice(
+      reconcileDotenvFiles(twoFilePlan()).pipe(
+        Effect.provideService(ManagedFileService, partial),
+        Effect.andThen(
+          Effect.fail(new ManagedFileError({ reason: "io", operation: "apply", remediation: "later" })),
+        ),
+      ),
+      { verb: "start" },
+    ).pipe(
+      Effect.provideService(CommandWarnings, warnings),
+      Effect.provideService(
+        EventService,
+        EventService.of({
+          publish: (event) => Effect.sync(() => void events.push(event)),
+          subscribe: () => Stream.die("unused subscription"),
+          subscribeQueue: Effect.die("unused queue"),
+          waitFor: () => Effect.never,
+          subscribeWithHistory: () => Effect.never,
+          waitForAny: () => Effect.never,
+          query: () => Effect.succeed([]),
+        }),
+      ),
+      Effect.scoped,
+    ),
+  );
+  // Then the committed file is reported and the narration admits the write.
+  expect(Exit.isFailure(exit)).toBe(true);
+  expect(events.flatMap((event) => (event._tag === "message.info" ? [event.body] : []))).toEqual([
+    "Lando created .env with its settings block.",
+  ]);
+  const notices = await Effect.runPromise(warnings.failureNotices);
   expect(notices[0]).toContain("Resources were left in place.");
+});
+
+test("a malformed first file keeps the no-change notice", async () => {
+  // Given a plan whose only file is refused before any write.
+  const warnings = makeCommandWarnings({ failureNotices: true });
+  const malformed = ManagedFileService.of({
+    plan: (files) =>
+      Effect.succeed({
+        entries: files.map((file) => ({ id: file.id, path: file.path, action: "conflict" as const })),
+      }),
+    apply: () =>
+      Effect.fail(
+        new ManagedFileError({
+          reason: "conflict",
+          operation: "apply",
+          path: ".env",
+          remediation: "The Lando block markers in .env are incomplete or duplicated.",
+        }),
+      ),
+    remove: () => Effect.succeed({ entries: [] }),
+    status: Effect.succeed([]),
+    adopt: () => Effect.void,
+    release: () => Effect.void,
+  });
+  const exit = await Effect.runPromiseExit(
+    withIncompleteStartNotice(
+      reconcileDotenvFiles(twoFilePlan()).pipe(Effect.provideService(ManagedFileService, malformed)),
+      { verb: "start" },
+    ).pipe(Effect.provideService(CommandWarnings, warnings), Effect.scoped),
+  );
+  // Then nothing was marked, so the narration says no resources changed.
+  expect(Exit.isFailure(exit)).toBe(true);
+  const notices = await Effect.runPromise(warnings.failureNotices);
+  expect(notices[0]).toContain("No app resources changed.");
+});
+
+const pathFailureService = (path: string) =>
+  ManagedFileService.of({
+    plan: (files) =>
+      Effect.succeed({
+        entries: files.map((file) => ({ id: file.id, path: file.path, action: "create" as const })),
+      }),
+    apply: () =>
+      Effect.fail(
+        new ManagedFileError({
+          reason: "path",
+          operation: "apply",
+          path,
+          remediation: "Managed-file paths must stay inside the resolved base (app root).",
+        }),
+      ),
+    remove: () => Effect.succeed({ entries: [] }),
+    status: Effect.succeed([]),
+    adopt: () => Effect.void,
+    release: () => Effect.void,
+  });
+
+test.each([
+  [".env", "dotenv.file (.env)"],
+  [".env.example", "dotenv.seed (.env.example)"],
+] as const)("names %s in its path failure", async (path, expected) => {
+  // Given a path failure on the destination or on the seed.
+  const error = await failureOf(
+    reconcileDotenvFiles(
+      planWith({
+        appserver: service("appserver", { file: ".env", seed: ".env.example", values: { A: "1" } }),
+      }),
+    ).pipe(Effect.provideService(ManagedFileService, pathFailureService(path))),
+  );
+  // Then the remediation names the failing declaration and not the other one.
+  expect(error).toMatchObject({ reason: "path", path });
+  expect(error.remediation).toContain(expected);
+  expect(error.remediation).not.toContain(path === ".env" ? "dotenv.seed" : "dotenv.file");
 });

@@ -40,7 +40,7 @@ import {
   ManagedFileService,
   PathsService,
 } from "@lando/sdk/services";
-import { writeFileAtomicScoped } from "@lando/state-store/atomic";
+import { AtomicCommitAborted, writeFileAtomicScoped } from "@lando/state-store/atomic";
 import { findRealpathAncestor } from "@lando/state-store/paths";
 import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
@@ -76,6 +76,16 @@ export type { LedgerEntry, LedgerState } from "./ledger.ts";
 
 // ----- Backend seam (disk vs in-memory) -----------------------------------
 
+/** Commit-time precondition for an ensured-block write. */
+export interface CommitGuard {
+  /** Bytes the decision was computed from. */
+  readonly observed: string | null;
+  /** Resolved base the relative path must still stay inside. */
+  readonly base: string;
+  /** Relative path re-resolved for containment at commit. */
+  readonly relPath: string;
+}
+
 /**
  * The IO + ledger seam the service is built over. The disk `Live` backend and
  * the in-memory test backend implement it so the decision algorithm is shared.
@@ -110,13 +120,19 @@ export interface ManagedFileBackend {
     abs: string,
     operation: ManagedFileOperation,
   ) => Effect.Effect<number | undefined, ManagedFileError>;
-  /** Atomic, interrupt-safe write; `mode` pins exact POSIX perms (e.g. `0o600` backups). */
+  /**
+   * Atomic, interrupt-safe write; `mode` pins exact POSIX perms (e.g. `0o600`
+   * backups). A `guard` revalidates containment and re-reads the target after
+   * staging, immediately before the rename; `stale` means the bytes changed and
+   * nothing was committed.
+   */
   readonly writeAtomic: (
     abs: string,
     content: string,
     operation: ManagedFileOperation,
     mode?: number,
-  ) => Effect.Effect<void, ManagedFileError>;
+    guard?: CommitGuard,
+  ) => Effect.Effect<"committed" | "stale", ManagedFileError>;
   /** Delete a file (no-op when absent). */
   readonly removeFile: (
     abs: string,
@@ -824,43 +840,6 @@ export const makeManagedFileService = (
           ),
         ),
       );
-    /**
-     * Compare-and-swap for an ensured block: the decision is recomputed once from a
-     * fresh read immediately before the atomic write, so a concurrent writer such as
-     * `key:generate` survives. A second change in the same window is a conflict.
-     */
-    const settleEnsuredWrite = Effect.fnUntraced(function* (
-      prepared: PreparedDecision,
-      entries: ReadonlyArray<LedgerEntry>,
-      pendingDisk: Map<string, string | null>,
-    ): Effect.fn.Return<Decision | undefined, ManagedFileError> {
-      const { mf, decision } = prepared;
-      const observed = decision.ensure;
-      if (observed === undefined || decision.write === undefined) return undefined;
-      const fresh = yield* backend.readRawMaybe(decision.abs, "apply");
-      if (fresh === observed.observed) return undefined;
-      const retried = yield* decideOne(
-        backend,
-        mf,
-        entries,
-        "apply",
-        false,
-        new Map([[decision.abs, fresh]]),
-        scope.defaultBase,
-      );
-      const changed = () => {
-        const remediation = `${retried.relPath} changed while Lando was updating it; run the command again.`;
-        return publishLifecycle("managed-file-conflict-detected", mf, retried).pipe(
-          Effect.andThen(fail("conflict", "apply", { path: retried.relPath, remediation })),
-        );
-      };
-      if (retried.failConflict) return yield* changed();
-      const second = yield* backend.readRawMaybe(retried.abs, "apply");
-      if (second !== fresh) return yield* changed();
-      if (retried.write !== undefined) pendingDisk.set(retried.abs, retried.write);
-      return retried;
-    });
-
     const ledgerFree = (files: ReadonlyArray<ManagedFile>): boolean =>
       files.every((mf) => mf.mode === "block" && mf.ensureBlock !== undefined);
 
@@ -975,22 +954,57 @@ export const makeManagedFileService = (
               );
               yield* backend.writeAtomic(backupAbs, decision.backup.content, "apply", 0o600);
             }
-            const settled = yield* settleEnsuredWrite(preparedEntry, entries, pendingDisk);
-            if (settled !== undefined) {
-              decision = settled;
-              if (settled.write === undefined) {
-                record(mf, settled);
-                yield* publishLifecycle("managed-file-skipped", mf, settled);
-                continue;
-              }
-            }
-            record(mf, decision);
             const write = decision.write;
             if (write === undefined) continue;
+            const base = yield* backend.resolveBase(mf.base ?? scope.defaultBase, "apply");
             // An ensured block keeps the mode of the file it edits; a new file takes the default.
             const mode =
               decision.ensure === undefined ? undefined : yield* backend.modeOf(decision.abs, "apply");
-            yield* backend.writeAtomic(decision.abs, write, "apply", mode);
+            if (decision.ensure !== undefined) {
+              // The guard revalidates containment and re-reads the target after staging,
+              // immediately before the rename, so an edit landing during the write wins.
+              const committed = yield* backend.writeAtomic(decision.abs, write, "apply", mode, {
+                observed: decision.ensure.observed,
+                base,
+                relPath: mf.path,
+              });
+              if (committed === "stale") {
+                const fresh = yield* backend.readRawMaybe(decision.abs, "apply");
+                const retried = yield* decideOne(
+                  backend,
+                  mf,
+                  entries,
+                  "apply",
+                  false,
+                  new Map([[decision.abs, fresh]]),
+                  scope.defaultBase,
+                );
+                const changed = () => {
+                  const remediation = `${retried.relPath} changed while Lando was updating it; run the command again.`;
+                  return publishLifecycle("managed-file-conflict-detected", mf, retried).pipe(
+                    Effect.andThen(fail("conflict", "apply", { path: retried.relPath, remediation })),
+                  );
+                };
+                if (retried.failConflict) return yield* changed();
+                if (retried.write === undefined) {
+                  record(mf, retried);
+                  yield* publishLifecycle("managed-file-skipped", mf, retried);
+                  continue;
+                }
+                decision = retried;
+                pendingDisk.set(decision.abs, retried.write);
+                const retryMode = yield* backend.modeOf(decision.abs, "apply");
+                const second = yield* backend.writeAtomic(decision.abs, retried.write, "apply", retryMode, {
+                  observed: retried.ensure?.observed ?? fresh,
+                  base,
+                  relPath: mf.path,
+                });
+                if (second === "stale") return yield* changed();
+              }
+            } else {
+              yield* backend.writeAtomic(decision.abs, write, "apply", mode);
+            }
+            record(mf, decision);
             yield* publishLifecycle("post-managed-file-write", mf, decision);
           }
           return [{ entries: results }, entries] as const;
@@ -1219,6 +1233,22 @@ type RawRead =
   | { readonly kind: "invalid" }
   | { readonly kind: "text"; readonly text: string };
 
+const readRawFile = async (abs: string): Promise<RawRead> => {
+  const { readFile } = await import("node:fs/promises");
+  let bytes: Uint8Array;
+  try {
+    bytes = await readFile(abs);
+  } catch (cause) {
+    if (isMissingPath(cause)) return { kind: "missing" };
+    throw cause;
+  }
+  try {
+    return { kind: "text", text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes) };
+  } catch {
+    return { kind: "invalid" };
+  }
+};
+
 const rawTextResult = (
   read: RawRead,
   operation: ManagedFileOperation,
@@ -1357,24 +1387,7 @@ export const makeDiskBackend = Effect.fnUntraced(function* (options: {
       ),
     readRawMaybe: (abs, operation) =>
       Effect.tryPromise({
-        try: async (): Promise<RawRead> => {
-          const { readFile } = await import("node:fs/promises");
-          let bytes: Uint8Array;
-          try {
-            bytes = await readFile(abs);
-          } catch (cause) {
-            if (isMissingPath(cause)) return { kind: "missing" };
-            throw cause;
-          }
-          try {
-            return {
-              kind: "text",
-              text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
-            };
-          } catch {
-            return { kind: "invalid" };
-          }
-        },
+        try: () => readRawFile(abs),
         catch: (cause) =>
           new ManagedFileError({
             reason: "io",
@@ -1403,20 +1416,44 @@ export const makeDiskBackend = Effect.fnUntraced(function* (options: {
             remediation: remediationForReason("io"),
           }),
       }),
-    writeAtomic: (abs, content, operation, mode) =>
+    writeAtomic: (abs, content, operation, mode, guard) =>
       writeFileAtomicScoped(abs, content, {
         ...(mode === undefined ? {} : { mode }),
         privateFileAccess: options.privateFileAccess.enforce,
-      }).pipe(
-        mapFailures(
-          (cause) =>
-            new ManagedFileError({
-              reason: "io",
-              operation,
-              path: abs,
-              cause,
-              remediation: remediationForReason("io"),
+        ...(guard === undefined
+          ? {}
+          : {
+              beforeCommit: async () => {
+                const resolved = await resolveContained(guard.base, guard.relPath);
+                if (resolved === null || resolved !== abs) throw containmentError(operation, guard.relPath);
+                const read = await readRawFile(abs);
+                if (read.kind === "invalid")
+                  throw new ManagedFileError({
+                    reason: "decode",
+                    operation,
+                    path: abs,
+                    remediation: `${abs} is not valid UTF-8 text; Lando only edits UTF-8 text files.`,
+                  });
+                const fresh = read.kind === "text" ? read.text : null;
+                if (fresh !== guard.observed) throw new AtomicCommitAborted();
+              },
             }),
+      }).pipe(
+        Effect.as("committed" as const),
+        Effect.catchIf(
+          (cause) => cause instanceof AtomicCommitAborted,
+          () => Effect.succeed("stale" as const),
+        ),
+        mapFailures((cause) =>
+          cause instanceof ManagedFileError
+            ? cause
+            : new ManagedFileError({
+                reason: "io",
+                operation,
+                path: abs,
+                cause,
+                remediation: remediationForReason("io"),
+              }),
         ),
       ),
     removeFile: (abs, operation) =>

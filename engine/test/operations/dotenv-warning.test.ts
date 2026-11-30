@@ -55,14 +55,14 @@ test.each(["scratch", "global"] as const)("a %s app earns one warning per declar
     {
       code: "LANDO_DOTENV_NOT_WRITTEN",
       message:
-        "Service appserver declares dotenv file .env, but Lando writes dotenv files only for apps started from their own directory.",
+        "Service appserver declares dotenv file .env, but Lando writes service dotenv files only for user apps.",
       remediation: "Set these values under services.appserver.environment for this app.",
       context: { service: "appserver", file: ".env" },
     },
     {
       code: "LANDO_DOTENV_NOT_WRITTEN",
       message:
-        "Service worker declares dotenv file config/app.env, but Lando writes dotenv files only for apps started from their own directory.",
+        "Service worker declares dotenv file config/app.env, but Lando writes service dotenv files only for user apps.",
       remediation: "Set these values under services.worker.environment for this app.",
       context: { service: "worker", file: "config/app.env" },
     },

@@ -161,8 +161,8 @@ export const COMMAND_WARNING_CODES = {
   },
   LANDO_DOTENV_NOT_WRITTEN: {
     summary:
-      "A scratch or global app declares a dotenv file, but Lando writes dotenv files only for apps started from their own directory.",
-    remediation: "Set these values under the service's environment, or start the app from its own directory.",
+      "A scratch or global app declares a dotenv file, but Lando writes service dotenv files only for user apps.",
+    remediation: "Set these values under services.<name>.environment for this app.",
     context: {
       service: "Service that declares the dotenv file.",
       file: "App-relative dotenv file the service declares.",

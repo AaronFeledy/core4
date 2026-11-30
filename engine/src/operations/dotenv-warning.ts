@@ -16,7 +16,7 @@ export const selectDotenvWarnings = (plan: AppPlan): readonly DotenvWarning[] =>
     return [
       {
         code: "LANDO_DOTENV_NOT_WRITTEN",
-        message: `Service ${service.name} declares dotenv file ${dotenv.file}, but Lando writes dotenv files only for apps started from their own directory.`,
+        message: `Service ${service.name} declares dotenv file ${dotenv.file}, but Lando writes service dotenv files only for user apps.`,
         remediation: `Set these values under services.${service.name}.environment for this app.`,
         context: { service: service.name, file: dotenv.file },
       },
