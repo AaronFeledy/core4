@@ -163,6 +163,17 @@ export type ScanPlan = typeof ScanPlan.Type;
 const ScanVerdictSchema = Schema.Literals(["ready", "expected", "app-error", "service-error", "lando-error"]);
 export type ScanVerdict = typeof ScanVerdictSchema.Type;
 
+const ScanFailureCauseSchema = Schema.Literals([
+  "dns",
+  "connection",
+  "proxy",
+  "tls",
+  "timeout",
+  "upstream",
+  "no-route",
+]);
+export type ScanFailureCause = typeof ScanFailureCauseSchema.Type;
+
 export const CheckResult = Schema.Struct({
   id: Schema.String.annotate({ description: "Stable check identifier: http:<service>:<url>." }),
   kind: Schema.Literal("http").annotate({ description: "Observation kind." }),
@@ -172,6 +183,10 @@ export const CheckResult = Schema.Struct({
     description: "Readiness and ownership of the observation; expected is neutral and has a user next step.",
   }),
   statusCode: Schema.optionalKey(Schema.Int).annotate({ description: "Observed HTTP response status." }),
+  cause: Schema.optionalKey(ScanFailureCauseSchema).annotate({
+    description:
+      "Why the URL was unreachable: dns, connection, proxy, tls, timeout, upstream, or no-route. Absent when Lando could not tell.",
+  }),
   message: Schema.optionalKey(Schema.String).annotate({ description: "Redacted result summary." }),
   detail: Schema.optionalKey(Schema.String).annotate({ description: "Redacted diagnostic detail." }),
   listener: Schema.optionalKey(ListenerObservation).annotate({

@@ -12,11 +12,13 @@ import { publishCommandWarnings } from "../services/command-warnings.ts";
 const ROOT_READ_BUDGET = Duration.seconds(2);
 const DEFAULT_DOMAIN = "lndo.site";
 
+export const LOCAL_CA_TRUST_REMEDIATION = "Run `lando setup` without `--skip-install-ca`.";
+
 export const localCaUntrustedWarning = (): LandoCommandWarning => ({
   code: "LANDO_LOCAL_CA_UNTRUSTED",
   message:
     "This machine's system trust store does not include the local CA, so browsers may warn on this app's HTTPS URLs.",
-  remediation: "Run `lando setup` without `--skip-install-ca`.",
+  remediation: LOCAL_CA_TRUST_REMEDIATION,
   context: { certsTrusted: "false" },
 });
 

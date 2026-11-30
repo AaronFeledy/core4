@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { LocalCaTrustSource } from "@lando/http-client/local-ca-trust";
 import { ScannerError } from "@lando/sdk/errors";
 import { LandoEvent } from "@lando/sdk/events";
-import { ServiceName } from "@lando/sdk/schema";
+import { type ListenerObservation, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import type { EventServiceShape, ScanEndpoint, UrlScannerShape } from "@lando/sdk/services";
 import { Cause, Deferred, Effect, Exit, Fiber, Schema } from "effect";
 
@@ -67,6 +68,382 @@ const opening = [
   ["task.tree.start", parentId, `Checking ${plan.name}`, [{ id: taskId, label }]],
   ["task.start", taskId, label],
 ];
+
+const routedTarget = {
+  service: web.name,
+  url: "http://app.example.test/",
+  via: "route" as const,
+};
+const scannedService: ServicePlan = {
+  ...web,
+  endpoints: [{ kind: "internal", protocol: "http", port: 3000, primary: true }],
+  listenerAuthority: { owner: "application", daemon: "node", port: 3000, variables: ["PORT"] },
+};
+const scannedPlan = { ...plan, services: { [web.name]: scannedService } };
+const routedListenerTarget = {
+  ...routedTarget,
+  endpoint: { port: 3000, transport: "tcp", names: [], primary: true } as const,
+};
+const observedListener: ListenerObservation = {
+  service: "web",
+  port: 3000,
+  transport: "tcp",
+  basis: "primary-endpoint",
+  state: "not-listening",
+  listening: [],
+};
+const warningOf = (events: ReadonlyArray<LandoEvent>) =>
+  events.find((event) => event._tag === "message.warn");
+
+describe("runPostStartScan causes", () => {
+  test.each(["app.example.test", "app.lndo.site"])(
+    "gives DNS advice for %s without reading listeners",
+    async (hostname) => {
+      // Given a route whose hostname does not resolve.
+      const target = { ...routedListenerTarget, url: `http://${hostname}/` };
+      const events = collector();
+      let observations = 0;
+      // When the scan finishes.
+      const checks = await Effect.runPromise(
+        runPostStartScan({
+          plan: scannedPlan,
+          urls: [target],
+          scanner: scannerReturning([
+            endpoint({
+              ...target,
+              reachable: false,
+              verdict: "lando-error",
+              cause: "dns",
+              detail: "getaddrinfo ENOTFOUND",
+            }),
+          ]),
+          observeListener: () => {
+            observations++;
+            return Effect.succeed(observedListener);
+          },
+          events,
+        }),
+      );
+      // Then the advice points at DNS, not the service listener.
+      expect(observations).toBe(0);
+      expect(checks[0]).toMatchObject({ verdict: "lando-error", cause: "dns" });
+      const warning = warningOf(events.published);
+      expect(warning).toMatchObject({
+        code: "LANDO_URL_UNREACHABLE",
+        context: { url: target.url, cause: "dns" },
+      });
+      if (warning?._tag !== "message.warn") throw new Error("Expected a warning");
+      expect(warning.remediation).toContain(hostname);
+      expect(warning.remediation).toContain("hosts-file");
+      expect(warning.remediation).toContain("local DNS");
+      expect(warning.remediation).toContain("*.lndo.site");
+      expect(warning.remediation).toContain("online");
+      expect(warning.remediation).toContain("private DNS");
+      expect(warning.remediation).toContain("lando doctor");
+      expect(warning.body).not.toContain("Make web listen");
+    },
+  );
+
+  test("offers the issuer CA first for a missing custom CA and reads no listener", async () => {
+    // Given a trust failure that a CA can fix.
+    const events = collector();
+    let observations = 0;
+    // When the scan finishes.
+    await Effect.runPromise(
+      runPostStartScan({
+        plan,
+        urls: [routedTarget],
+        scanner: scannerReturning([
+          endpoint({
+            ...routedTarget,
+            reachable: false,
+            verdict: "lando-error",
+            cause: "tls",
+            trustKind: "missing-custom-ca",
+          }),
+        ]),
+        observeListener: () => {
+          observations++;
+          return Effect.succeed(observedListener);
+        },
+        events,
+      }),
+    );
+    // Then the issuer CA is named first, with Lando's root as the conditional follow-up.
+    expect(observations).toBe(0);
+    const warning = warningOf(events.published);
+    if (warning?._tag !== "message.warn") throw new Error("Expected a warning");
+    expect(warning.remediation).toContain("network.ca.certs");
+    expect(warning.remediation).toContain("LANDO_NETWORK_CA_CERTS");
+    expect(warning.remediation).toContain("If Lando issued this certificate");
+    expect(warning.remediation).toContain("lando setup");
+  });
+
+  test.each([
+    {
+      label: "an invalid certificate",
+      trustKind: "certificate-invalid" as const,
+      advice: "failed verification",
+    },
+    { label: "TLS interception", trustKind: "tls-interception" as const, advice: "intercepting TLS" },
+    { label: "a handshake failure", trustKind: undefined, advice: "TLS negotiation" },
+  ])("gives cause-specific advice for $label", async ({ trustKind, advice }) => {
+    // Given a TLS failure that the local CA does not fix.
+    const events = collector();
+    // When the scan finishes.
+    await Effect.runPromise(
+      runPostStartScan({
+        plan,
+        urls: [routedTarget],
+        scanner: scannerReturning([
+          endpoint({
+            ...routedTarget,
+            reachable: false,
+            verdict: "lando-error",
+            cause: "tls",
+            ...(trustKind === undefined ? {} : { trustKind }),
+          }),
+        ]),
+        events,
+      }),
+    );
+    // Then the advice names the actual problem.
+    const warning = warningOf(events.published);
+    if (warning?._tag !== "message.warn") throw new Error("Expected a warning");
+    expect(warning.remediation).toContain(advice);
+    expect(warning.remediation).not.toContain("lando setup");
+  });
+
+  test("names the router path for a connection failure on a route", async () => {
+    // Given a routed connection that failed before the router answered.
+    const events = collector();
+    // When the scan finishes.
+    await Effect.runPromise(
+      runPostStartScan({
+        plan,
+        urls: [routedTarget],
+        scanner: scannerReturning([
+          endpoint({ ...routedTarget, reachable: false, verdict: "lando-error", cause: "connection" }),
+        ]),
+        events,
+      }),
+    );
+    // Then the advice does not claim the service listener is at fault.
+    const warning = warningOf(events.published);
+    if (warning?._tag !== "message.warn") throw new Error("Expected a warning");
+    expect(warning.remediation).toContain("app.example.test");
+    expect(warning.remediation).toContain("lando doctor");
+    expect(warning.remediation).toContain("NO_PROXY");
+    expect(warning.remediation).not.toContain("Make web listen");
+  });
+
+  test.each([
+    {
+      label: "a proxy authentication refusal",
+      trustKind: "proxy-authentication" as const,
+      advice: "requires authentication",
+    },
+    {
+      label: "a proxy tunnel refusal",
+      trustKind: "proxy-tunnel-refused" as const,
+      advice: "refused the connection",
+    },
+  ])("gives proxy-path advice for $label without reading the listener", async ({ trustKind, advice }) => {
+    // Given a proxy or firewall failure on a routed URL.
+    const events = collector();
+    let observations = 0;
+    // When the scan finishes.
+    await Effect.runPromise(
+      runPostStartScan({
+        plan: scannedPlan,
+        urls: [routedListenerTarget],
+        scanner: scannerReturning([
+          endpoint({
+            ...routedListenerTarget,
+            reachable: false,
+            verdict: "lando-error",
+            cause: "proxy",
+            trustKind,
+          }),
+        ]),
+        observeListener: () => {
+          observations++;
+          return Effect.succeed(observedListener);
+        },
+        events,
+      }),
+    );
+    // Then the advice fits the observed kind and the service listener is untouched.
+    expect(observations).toBe(0);
+    const warning = warningOf(events.published);
+    if (warning?._tag !== "message.warn") throw new Error("Expected a warning");
+    expect(warning.remediation).toContain(advice);
+    expect(warning.remediation).not.toContain("Make web listen");
+  });
+
+  test("reports a blocked network path with advice but no cause and no listener read", async () => {
+    // Given a failure that does not identify a proxy.
+    const events = collector();
+    let observations = 0;
+    // When the scan finishes.
+    const checks = await Effect.runPromise(
+      runPostStartScan({
+        plan: scannedPlan,
+        urls: [routedListenerTarget],
+        scanner: scannerReturning([
+          endpoint({
+            ...routedListenerTarget,
+            reachable: false,
+            verdict: "lando-error",
+            trustKind: "blocked-endpoint",
+          }),
+        ]),
+        observeListener: () => {
+          observations++;
+          return Effect.succeed(observedListener);
+        },
+        events,
+      }),
+    );
+    // Then nothing claims a proxy, and the path gets its own advice without touching the listener.
+    expect(observations).toBe(0);
+    expect(checks[0]?.cause).toBeUndefined();
+    const warning = warningOf(events.published);
+    if (warning?._tag !== "message.warn") throw new Error("Expected a warning");
+    expect(warning.context).toEqual({ url: routedListenerTarget.url });
+    expect(warning.remediation).toContain("network path to this endpoint is blocked");
+    expect(warning.remediation).not.toContain("refused the request");
+  });
+
+  test("drops a cause a scanner attaches to a non-failure verdict", async () => {
+    // Given a scanner substitute that labels an expected result with a cause.
+    const events = collector();
+    let observations = 0;
+    // When the scan finishes.
+    const checks = await Effect.runPromise(
+      runPostStartScan({
+        plan: scannedPlan,
+        urls: [routedListenerTarget],
+        scanner: scannerReturning([
+          endpoint({
+            ...routedListenerTarget,
+            verdict: "expected",
+            reachable: false,
+            cause: "upstream",
+          }),
+        ]),
+        observeListener: () => {
+          observations++;
+          return Effect.succeed(observedListener);
+        },
+        events,
+      }),
+    );
+    // Then only a Lando failure carries a cause, and nothing reads the listener for it.
+    expect(observations).toBe(0);
+    expect(checks[0]?.verdict).toBe("expected");
+    expect(checks[0]?.cause).toBeUndefined();
+    expect(warningOf(events.published)).toBeUndefined();
+  });
+
+  test("does not ask about local CA trust for a target it will not request", async () => {
+    // Given a skipped HTTPS target whose rewritten host would look local to the CA check.
+    const events = collector();
+    let preparations = 0;
+    const problem = "https://127.1:8443/ is not a URL Lando can request";
+    // When the scan finishes.
+    await Effect.runPromise(
+      runPostStartScan({
+        plan,
+        urls: [{ service: web.name, url: "https://127.1:8443/", problem }],
+        scanner: scannerReturning([]),
+        events,
+      }).pipe(
+        Effect.provideService(
+          LocalCaTrustSource,
+          LocalCaTrustSource.of({
+            prepare: () => {
+              preparations++;
+              return Effect.succeed({ pem: "pem", isLocalHost: () => true });
+            },
+            trusted: Effect.succeed(false),
+          }),
+        ),
+      ),
+    );
+    // Then the local CA is never consulted for an address Lando refused to request.
+    expect(preparations).toBe(0);
+  });
+
+  test("adds no remediation for an unmatched route", async () => {
+    // Given a hostname no route matched.
+    const events = collector();
+    // When the scan finishes.
+    const checks = await Effect.runPromise(
+      runPostStartScan({
+        plan,
+        urls: [routedTarget],
+        scanner: scannerReturning([
+          endpoint({
+            ...routedTarget,
+            reachable: false,
+            verdict: "lando-error",
+            routerMarker: "no-route",
+            statusCode: 404,
+          }),
+        ]),
+        events,
+      }),
+    );
+    // Then the check reports the cause without inventing advice.
+    expect(checks[0]).toMatchObject({ verdict: "lando-error", cause: "no-route" });
+    const warning = warningOf(events.published);
+    expect(warning).toMatchObject({ context: { url: routedTarget.url, cause: "no-route" } });
+    expect(warning).not.toHaveProperty("remediation");
+  });
+
+  test.each([
+    {
+      label: "a reattributed routed 502",
+      evidence: observedListener,
+      summary: "1 unreachable",
+    },
+    {
+      label: "a routed 502 from a listening service",
+      evidence: {
+        ...observedListener,
+        state: "listening" as const,
+        listening: [{ port: 3000, address: "0.0.0.0" }],
+      },
+      summary: "1 URL returned errors",
+    },
+  ])("counts $label in the summary", async ({ evidence, summary }) => {
+    // Given a routed gateway status and the service's observed listener.
+    const events = collector();
+    // When the scan finishes.
+    await Effect.runPromise(
+      runPostStartScan({
+        plan: scannedPlan,
+        urls: [routedListenerTarget],
+        scanner: scannerReturning([
+          endpoint({
+            ...routedListenerTarget,
+            reachable: true,
+            verdict: "service-error",
+            outcome: "yellow",
+            statusCode: 502,
+          }),
+        ]),
+        observeListener: () => Effect.succeed(evidence),
+        events,
+      }),
+    );
+    // Then the final verdict drives the summary count.
+    const settled = events.published.find((event) => event._tag === "task.tree.complete");
+    if (settled?._tag !== "task.tree.complete") throw new Error("Expected a settled tree");
+    expect(settled.summary).toContain(summary);
+  });
+});
 
 describe("runPostStartScan", () => {
   test("app errors are neutral result data, not command warnings", async () => {
@@ -240,6 +617,32 @@ describe("runPostStartScan", () => {
       ["task.complete", `${parentId}:web-2`, `web ${url}ready · 200`, undefined],
       ["task.tree.complete", `${plan.name} checked · 1 unreachable`, 2, 0],
     ]);
+  });
+
+  test("settles an unrequestable address without probing and warns naming it", async () => {
+    const events = collector();
+    const problemUrl = "http://web.123:8000/";
+    const problem = "The URL parser rejected the hostname.";
+    let calls = 0;
+    const scanner: UrlScannerShape = {
+      ...scannerReturning([]),
+      scan: (appId) => {
+        calls++;
+        return Effect.succeed({ appId, endpoints: [] });
+      },
+    };
+    const checks = await Effect.runPromise(
+      runPostStartScan({ scanner, plan, events, urls: [{ service: web.name, url: problemUrl, problem }] }),
+    );
+    expect(calls).toBe(0);
+    expect(checks).toMatchObject([{ verdict: "lando-error", detail: problem }]);
+    expect(checks[0]?.listener).toBeUndefined();
+    expect(checks[0]?.cause).toBeUndefined();
+    const warnings = events.published.filter((event) => event._tag === "message.warn");
+    expect(warnings).toMatchObject([{ code: "LANDO_URL_UNREACHABLE", context: { url: problemUrl } }]);
+    expect(warnings[0]?.body).toContain(problemUrl);
+    expect(warnings[0]?.body).toContain(problem);
+    expect(warnings[0]?.remediation).toMatch(/edit.*route hostname/iu);
   });
 
   test("publishes only non-green attempt details before settling", async () => {

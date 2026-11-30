@@ -5,36 +5,6 @@ export interface DownloadSource {
   readonly filename: string | undefined;
 }
 
-export const transportReason = (cause: unknown): Pick<DownloadFetchError, "reason" | "transportCode"> => {
-  const code =
-    cause instanceof Error && "code" in cause && typeof cause.code === "string" ? cause.code : undefined;
-  switch (code) {
-    case "ECONNRESET":
-    case "EPIPE":
-    case "ECONNABORTED":
-      return { reason: "connection-reset", transportCode: code };
-    case "ECONNREFUSED":
-      return { reason: "connection-refused", transportCode: code };
-    case "ETIMEDOUT":
-      return { reason: "timeout", transportCode: code };
-    case "EAI_AGAIN":
-      return { reason: "dns-temporary", transportCode: code };
-    case "ENOTFOUND":
-      return { reason: "host-not-found", transportCode: code };
-    case "ENETUNREACH":
-    case "EHOSTUNREACH":
-    case "ENETDOWN":
-      return { reason: "network-unreachable", transportCode: code };
-    case "EPROTO":
-      return { reason: "tls-handshake", transportCode: code };
-    default:
-      return {
-        reason: cause instanceof Error && cause.name === "TimeoutError" ? "timeout" : "transport",
-        transportCode: code,
-      };
-  }
-};
-
 export const failureObservation = (
   error: Pick<DownloadFetchError, "reason" | "transportCode" | "status">,
 ): string => {

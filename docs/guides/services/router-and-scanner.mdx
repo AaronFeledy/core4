@@ -105,7 +105,8 @@ The app check has its own progress tree, with one row per URL. Each row spins wh
 its probe runs and shows the attempt number and reason while retrying. Settled
 rows show the HTTP status or failure reason. A `•` row is your app's own answer,
 not a Lando warning. A `!` row with `unreachable` identifies a Lando-side problem;
-a web-server error row says what the web server returned without adding a command warning.
+a web-server error row says what the web server returned without adding a command
+warning, unless a routed 502 or 504 turns out to be a missing listener (see below).
 The tree finishes with the number of URLs that answered, or counts of errors,
 unreachable URLs, and `expected` checks. `expected` is neither a success nor an
 error. If a Node, Python, Ruby, Go, or .NET service is running its default idle
@@ -171,7 +172,7 @@ services:
 | `path` | Endpoint default, otherwise `/` | Explicit path used for every scanned HTTP listener in this service. A route's own `pathPrefix` stays in front of it. |
 | `okCodes` | Endpoint default, otherwise none | Extra HTTP statuses to accept beyond 2xx. An explicit empty list clears endpoint/global extras. |
 | `retries` | `2` | Retries after the first attempt, so the default is three tries. |
-| `timeout` | `20000` | Deadline in milliseconds for the whole probe of one URL, retries included. |
+| `timeoutMs` | `20000` | Deadline in milliseconds for the whole probe of one URL, retries included. |
 
 Every key is optional. Set only the one you need. A `retries` below `0` fails lint before anything starts, so you find out at `lando app:config:lint` rather than after a start.
 
@@ -183,15 +184,32 @@ Loopback targets (`localhost`, IPv4 loopback addresses, and `::1`) connect direc
 
 If a probe fails, the message Lando prints has already been through redaction, so a URL with credentials in it won't leak them into your terminal or logs.
 
-When the router can't reach a service, or the connection fails, a warning can include the service's observed TCP bindings and configuration advice:
+When a check fails, Lando says why when it can. With `--format=json`, only a `lando-error` verdict produces a `LANDO_URL_UNREACHABLE` command warning. Its `context.url` is the URL and `message` explains the failure and any listener finding. `context.cause` is present when Lando could tell what went wrong, and `remediation` is present when it has advice that fits.
+
+| `context.cause` | What happened | Advice, when Lando has some |
+| --- | --- | --- |
+| `dns` | The hostname did not resolve | Point the name at this machine with a hosts-file entry or local DNS rule. For public wildcard names such as `*.lndo.site`, check that this machine is online and its resolver allows private DNS answers. See [Resolve lndo.site on this machine](../subsystems/host-dns.mdx). |
+| `connection` | The connection was refused, reset, or the network was unreachable | On a route, check DNS, the router (`lando doctor`), and `NO_PROXY`. On a published port, check the service's listener. |
+| `proxy` | The outbound proxy required authentication or refused the tunnel | Check proxy credentials, or add the host to `network.proxy.noProxy` / `NO_PROXY`. |
+| `tls` | TLS failed: an untrusted issuer, a certificate that does not match, interception, or a handshake error | Trust the issuer through `network.ca.certs` or `LANDO_NETWORK_CA_CERTS`, check the served certificate, or trust the interceptor. Lando-issued certificates need `lando setup` to trust Lando's local CA. |
+| `timeout` | An attempt or the whole scan ran out of time | Check the service's listener when the timeout is on its own port. Raise `scanner.timeoutMs` if the overall deadline cuts retries short; it does not increase the five-second limit per attempt. |
+| `upstream` | The router reported an unreachable service, or a gateway error coincided with a missing or loopback-only listener | Make the service listen where the router expects it. |
+| `no-route` | The router matched no route for the hostname | None. The row names the hostname. |
+| absent | Lando could not tell | Any available listener advice. |
+
+A blocked network path is reported without a cause. The warning still carries the network-path advice, and Lando does not read the service's listener for it.
+
+A route hostname must also be one a browser can open; see [Write routes as shorthand strings and add filters](../proxy/route-shorthand.mdx#the-last-label-cannot-be-a-number). An address no URL parser can carry is reported as `unreachable`, names the address, and is never probed.
+
+Traefik leaves its gateway 502 and 504 responses unmarked. Unless the check already accepted the response or classified it as expected, Lando warns only when the expected listener is missing or loopback-only. Otherwise it keeps the web-server result without guessing who generated it.
+
+When the router's 502 turns out to be a missing listener, the warning reads:
 
 ```text
-Lando could not reach http://app.example.test/: the router could not reach app. No TCP listener observed on 3000; observed ports: none. Make app listen on 3000. Make your server listen on 0.0.0.0:3000; your application owns this listener and Lando sets `PORT` to 3000.
+Lando could not reach http://app.example.test/: HTTP 502 from the router. No TCP listener observed on 3000; observed ports: none. Make app listen on 3000. Make your server listen on 0.0.0.0:3000; your application owns this listener and Lando sets `PORT` to 3000.
 ```
 
-With `--format=json`, only a `lando-error` verdict produces a `LANDO_URL_UNREACHABLE` command warning. Its `context.url` is the URL, `message` explains the failure and any listener finding, and `remediation` carries any available advice.
-
-Lando reads that evidence once per service per scan, only when the failed URL targets the service's expected listener. A missing router route, an app or web-server response, or a ready URL doesn't trigger the read. Secondary listeners don't inherit evidence for a different port. If the socket table can't be read, the warning keeps its original reachability message without guessing. These findings remain warnings, not a new startup gate; structured start results include the evidence in the affected `checks` entries as `listener`. See [Inspect a failed start](./wait-for-your-app.mdx#inspect-a-failed-start) for the listener findings and ownership advice.
+Lando reads listener evidence at most once per service per scan. It does so for a terminal, unmarked routed 502 or 504 whose check is a web-server error, a timeout, a connection failure on a published port, a router marker for an unreachable service, or a reported unreachable failure with neither a cause nor a marker. It doesn't use evidence from one port to diagnose another. Listener findings don't block start. In JSON output, look for `listener` and `cause` on the affected `checks` entries. See [Inspect a failed start](./wait-for-your-app.mdx#inspect-a-failed-start) for the listener findings and what to do about them.
 
 ## Turn scanning off
 
@@ -224,9 +242,24 @@ re-enabling requests you disabled for the whole machine.
     </Step>
     <Step name="warn-for-unresolvable-route">
       <Run command="lando app:config:set services.idle.routes '[{hostname: idle.scan-verdicts.invalid}]' --type yaml" />
-      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"code\":\\s*\"LANDO_URL_UNREACHABLE\",\\s*\"message\":\\s*\"Lando could not reach (https://idle[.]scan-verdicts[.]invalid(?::[0-9]+)?/): (?:(?!Make )[^\"])+\"(?:,\\s*\"remediation\":\\s*\"[^\"]+\")?,\\s*\"context\":\\s*\\{\\s*\"url\":\\s*\"\\1\"\\s*\\}" } }} />
+      <Verify command={`lando start --jq '[.warnings[] | select(.code == "LANDO_URL_UNREACHABLE") | .context.cause + " | " + .remediation] | join(";")'`} expect={{ stdout: { regex: "^\\s*dns \\| (?=[^;]*idle[.]scan-verdicts[.]invalid)(?=[^;]*local DNS)[^;]*$" } }} />
+      <Verify command={`lando start --jq '[.result.checks[] | select(.verdict == "lando-error" and .cause == "dns" and (.listener == null))] | length'`} expect={{ stdout: { regex: "^\\s*1\\s*$" } }} />
     </Step>
     <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="unreachable-upstream" layer="e2e" render={false} reason="Real routed 502s tell a loopback-only listener apart from a service that answers 502 itself">
+    <Step name="scaffold-unreachable-upstream">
+      <UseFixture name="unreachable-upstream" />
+    </Step>
+    <Step name="attribute-routed-502">
+      <Verify command={`lando start --jq '[.result.checks[] | .service + ":" + .verdict + ":" + (.cause // "none") + ":" + (.listener.state // "none") + ":" + ((.statusCode // "none") | tostring)] | sort | join(",")'`} expect={{ stdout: { regex: "^\\s*gateway:service-error:none:none:502,loopback:lando-error:upstream:loopback-only:502\\s*$" } }} />
+      <Verify command={`lando start --jq '[.warnings[] | select(.code == "LANDO_URL_UNREACHABLE") | .context.cause + " | " + .remediation] | join(";")'`} expect={{ stdout: { regex: "^\\s*upstream \\| (?=[\\s\\S]*0[.]0[.]0[.]0)(?=[\\s\\S]*loopback)[\\s\\S]*$" } }} />
+    </Step>
+    <Step name="cleanup-unreachable-upstream">
       <Cleanup />
       <Run command="lando destroy -y --volumes" />
     </Step>

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { HttpTrustError, type HttpTrustErrorKind } from "@lando/sdk/errors";
 import { AppId as AppIdSchema, PortNumber, ServiceName } from "@lando/sdk/schema";
 import { runScannerContract } from "@lando/sdk/test";
 import { Effect, Exit, Fiber } from "effect";
@@ -29,6 +30,15 @@ const web = ServiceName.make("web");
 const worker = ServiceName.make("worker");
 const db = ServiceName.make("db");
 
+const errno = (code: string): Error => Object.assign(new Error(`connect ${code} 127.0.0.1:8080`), { code });
+const trustError = (kind: HttpTrustErrorKind): HttpTrustError =>
+  new HttpTrustError({
+    message: `trust verification failed: ${kind}`,
+    urlOrigin: "http://localhost:8080",
+    kind,
+    remediation: "Trust the served certificate.",
+  });
+
 describe("makeUrlScanner probe behavior", () => {
   test("overall deadline stops retrying before maxAttempts", async () => {
     // Given a retry delay that crosses the overall deadline.
@@ -40,10 +50,14 @@ describe("makeUrlScanner probe behavior", () => {
     );
     // When the virtual clock advances beyond all possible attempts.
     const timed = await runExitUnderClock(scanner.scan(appId), "10 seconds");
-    // Then the last verdict is retained and only two attempts ran.
+    // Then the deadline stops retrying and the last completed response is retained.
     expect(http.requests).toHaveLength(2);
     expect(timed.elapsedMs).toBe(1500);
-    expect(successOf(timed.exit).endpoints[0]?.verdict).toBe("lando-error");
+    expect(successOf(timed.exit).endpoints[0]).toMatchObject({
+      verdict: "service-error",
+      statusCode: 502,
+      detail: "HTTP 502",
+    });
   });
 
   test.each([
@@ -145,6 +159,7 @@ describe("makeUrlScanner probe behavior", () => {
       reachable: false,
       outcome: "red",
       verdict: "lando-error",
+      cause: "timeout",
       detail: "deadline exceeded after 20000ms",
     });
   });
@@ -262,6 +277,112 @@ describe("makeUrlScanner probe behavior", () => {
       expect(retries).toEqual(count === 1 ? [false] : [true, true, false]);
     },
   );
+
+  test.each([
+    { label: "ENOTFOUND", result: httpFailure(errno("ENOTFOUND")), cause: "dns" },
+    { label: "EAI_AGAIN", result: httpFailure(errno("EAI_AGAIN")), cause: "dns" },
+    { label: "ECONNREFUSED", result: httpFailure(errno("ECONNREFUSED")), cause: "connection" },
+    { label: "ECONNRESET", result: httpFailure(errno("ECONNRESET")), cause: "connection" },
+    { label: "EPROTO", result: httpFailure(errno("EPROTO")), cause: "tls" },
+    { label: "an uncoded message", result: httpFailure("connection refused"), cause: undefined },
+    {
+      label: "a missing custom CA",
+      result: httpFailure(trustError("missing-custom-ca")),
+      cause: "tls",
+      trustKind: "missing-custom-ca",
+    },
+    {
+      label: "an invalid certificate",
+      result: httpFailure(trustError("certificate-invalid")),
+      cause: "tls",
+      trustKind: "certificate-invalid",
+    },
+    {
+      label: "TLS interception",
+      result: httpFailure(trustError("tls-interception")),
+      cause: "tls",
+      trustKind: "tls-interception",
+    },
+    {
+      label: "a proxy tunnel refusal",
+      result: httpFailure(trustError("proxy-tunnel-refused")),
+      cause: "proxy",
+      trustKind: "proxy-tunnel-refused",
+    },
+    {
+      label: "proxy authentication",
+      result: httpFailure(trustError("proxy-authentication")),
+      cause: "proxy",
+      trustKind: "proxy-authentication",
+    },
+    {
+      label: "a blocked endpoint",
+      result: httpFailure(trustError("blocked-endpoint")),
+      cause: undefined,
+      trustKind: "blocked-endpoint",
+    },
+  ] as const)("reports cause $cause for $label", async ({ result, cause, ...row }) => {
+    // Given a transport failure the scanner can classify.
+    const http = requestSequence([result]);
+    const source = endpointsOf([publishedEndpoint(web, "http", 8080)]);
+    const scanner = makeUrlScanner({ http: http.http, listEndpoints: source.listEndpoints }, { retry: 1 });
+    // When the scan finishes.
+    const scanned = await drive(scanner.scan(appId));
+    // Then the endpoint carries the cause, and the trust kind only for a certificate problem.
+    expect(scanned.endpoints[0]?.verdict).toBe("lando-error");
+    expect(scanned.endpoints[0]?.cause).toBe(cause);
+    expect(scanned.endpoints[0]?.trustKind).toBe("trustKind" in row ? row.trustKind : undefined);
+  });
+
+  test.each([
+    { marker: "no-route", status: 404, cause: "no-route" },
+    { marker: "upstream-unreachable", status: 502, cause: "upstream" },
+    { marker: "other", status: 418, cause: undefined },
+    { marker: undefined, status: 502, cause: undefined },
+  ] as const)("reports marker $marker as cause $cause", async ({ marker, status, cause }) => {
+    // Given a router-marked response on a service with no idle listener.
+    const http = requestSequence([
+      httpStatus(status, marker === undefined ? {} : { "x-lando-router": marker }),
+    ]);
+    const source = endpointsOf([publishedEndpoint(web, "http", 8080)]);
+    const scanner = makeUrlScanner({ http: http.http, listEndpoints: source.listEndpoints }, { retry: 1 });
+    // When the scan finishes.
+    const scanned = await drive(scanner.scan(appId));
+    // Then only a marker that identifies a Lando failure supplies a cause.
+    expect(scanned.endpoints[0]?.cause).toBe(cause);
+  });
+
+  test.each([
+    { label: "a refused connection", result: httpFailure(errno("ECONNREFUSED")), verdict: "expected" },
+    { label: "an unresolved host", result: httpFailure(errno("ENOTFOUND")), verdict: "lando-error" },
+  ] as const)("applies the idle rule to $label on a loopback URL", async ({ result, verdict }) => {
+    // Given an idle Node service and a transport failure on its expected listener.
+    const service = {
+      ...servicePlan,
+      listenerAuthority: {
+        owner: "application",
+        port: PortNumber.make(8080),
+        daemon: "Node.js",
+        variables: ["PORT"],
+        keepAlive: true,
+      },
+    } as const;
+    const { service: _, ...connection } = publishedEndpoint(web, "http", 8080);
+    const http = requestSequence([result]);
+    const scanner = makeUrlScanner(
+      {
+        http: http.http,
+        listEndpoints: () =>
+          Effect.succeed([{ service: web, connections: [connection], routes: [], servicePlan: service }]),
+      },
+      { retry: 1 },
+    );
+    // When the scan finishes.
+    const scanned = await drive(scanner.scan(appId));
+    // Then only a refused loopback connection is idle, and an idle result carries no cause.
+    expect(scanned.endpoints[0]?.verdict).toBe(verdict);
+    expect(scanned.endpoints[0]?.cause).toBe(verdict === "expected" ? undefined : "dns");
+  });
 
   test("redacts transport failures before they leave the scanner", async () => {
     const http = requestSequence([httpFailure(`proxy saw ${secret}`)]);
