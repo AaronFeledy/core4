@@ -206,7 +206,7 @@ test.each(["seeded", "in-progress", "failed", "unknown", "fresh"] as const)(
   "every %s seed refusal quotes the service in each suggested command",
   (status) => {
     const { remediation } = seedStateError("my db", status);
-    const commands = [...remediation.matchAll(/`(lando [^`]+)`/gu)].map(([, command]) => command);
+    const commands = [...remediation.matchAll(/`(lando [^`]+)`/gu)].flatMap(([, command]) => command ?? []);
     expect(commands.length).toBeGreaterThan(0);
     for (const command of commands.filter((candidate) => candidate.includes("--service")))
       expect(command).toContain("--service 'my db'");
