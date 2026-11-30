@@ -1,6 +1,5 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { ServiceRestorePointError } from "@lando/sdk/errors";
-import { MessageWarnEvent } from "@lando/sdk/events";
 import {
   type AppPlan,
   type SnapshotHandle,
@@ -9,10 +8,11 @@ import {
   planAppIdentity,
   planDataId,
 } from "@lando/sdk/schema";
-import { type DataMover, EventService, RuntimeProvider } from "@lando/sdk/services";
-import { DateTime, Effect, Result } from "effect";
+import { type DataMover, RuntimeProvider } from "@lando/sdk/services";
+import { Effect, Result } from "effect";
 import { coordinatedServiceVolume } from "../lifecycle/volume-coordination.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import type { DataUpgrade } from "./data-version-admission.ts";
 import { prepareSnapshotHelper, readOfflineVersion } from "./data-version-records.ts";
 import { catalogMount } from "./database-convergence/target.ts";
@@ -110,15 +110,13 @@ export const captureRestorePoint = Effect.fn("AppActivation.captureRestorePoint"
   const contract = desired?.dataVersion;
   const depth = contract?.series?.depth;
   const warnUnverified = Effect.fnUntraced(function* (reason: string) {
-    const events = yield* EventService;
-    yield* events
-      .publish(
-        MessageWarnEvent.make({
-          body: `The database version for ${service} could not be verified: ${reason}.`,
-          timestamp: yield* DateTime.now,
-        }),
-      )
-      .pipe(Effect.ignore);
+    yield* publishCommandWarnings([
+      {
+        code: "LANDO_DATABASE_VERSION_UNVERIFIED",
+        message: `The database version for ${service} could not be verified: ${reason}.`,
+        context: { service: String(service), reason },
+      },
+    ]);
   });
   const verify = Effect.gen(function* () {
     if (contract === undefined || depth === undefined || desired === undefined) return undefined;

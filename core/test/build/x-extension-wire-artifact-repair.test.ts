@@ -13,6 +13,7 @@ import { evolveHistoricalAuthoringProjection } from "./x-extension-authoring-pro
 import { loadNormalizedArtifact, repairClosedExtension, schemaAt } from "./x-extension-closed-record.ts";
 import { evolveHistoricalConsolePort } from "./x-extension-console-port-proof.ts";
 import { evolveHistoricalDeprecationNotice } from "./x-extension-deprecation-notice-proof.ts";
+import { evolveHistoricalDotenv } from "./x-extension-dotenv-proof.ts";
 import { evolveHistoricalEndpointKind } from "./x-extension-endpoint-kind-proof.ts";
 import { evolveHistoricalEndpointMetadata } from "./x-extension-endpoint-metadata-proof.ts";
 import {
@@ -145,9 +146,14 @@ const evolvedTyped = (source: keyof typeof typedCaptured) => {
     source === "fragment" ? "landofile" : source,
   );
   const expected = evolveHistoricalPackageCache(
-    evolveHistoricalRouteMembers(
-      evolveSchemaParity(evolveHistoricalExtraArgs(evolveHistoricalRouteText(evolved, "authoring")), source),
-      "authoring",
+    evolveHistoricalDotenv(
+      evolveHistoricalRouteMembers(
+        evolveSchemaParity(
+          evolveHistoricalExtraArgs(evolveHistoricalRouteText(evolved, "authoring")),
+          source,
+        ),
+        "authoring",
+      ),
     ),
   );
   evolvedTypedCache.set(source, expected);
@@ -233,7 +239,9 @@ describe("embedded wire closed x-* artifact repair", () => {
       ),
     );
     const repaired = evolveHistoricalPackageCache(
-      evolveHistoricalRouteMembers(evolveSchemaParity(historicalRepair, "services"), "authoring"),
+      evolveHistoricalDotenv(
+        evolveHistoricalRouteMembers(evolveSchemaParity(historicalRepair, "services"), "authoring"),
+      ),
     );
     const current = schemaAt(
       await loadNormalizedArtifact("schema:ConfigTranslateEncodeInput"),

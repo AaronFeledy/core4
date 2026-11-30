@@ -1,6 +1,6 @@
 # Lando v4: Toolchain
 
-> **Part 2 of 21** · [Index](./README.md)
+> **Part 2 of 22** · [Index](./README.md)
 > **Read next:** [03 Architecture](./03-architecture.md)
 
 This part defines the technology stack and the architectural rules each component imposes.

@@ -8,17 +8,18 @@
  */
 
 import { resolveProxyDefaultDomain } from "@lando/engine/config/proxy-default-domain";
+import type { CommandWarningsShape } from "@lando/engine/services/command-warnings";
+import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import { GlobalConfigSnapshot } from "@lando/engine/services/config";
 import { EventCommitObserver, EventPublicationObserver } from "@lando/engine/services/event-service";
 import type { RedactionService } from "@lando/redaction/service";
 import type { RendererIO } from "@lando/renderer/io";
 import * as RendererOutput from "@lando/renderer/output";
 import { type CompletedCommandResult, resolveCommandCompletion } from "@lando/sdk/command-result";
-import { MessageWarnEvent } from "@lando/sdk/events";
 import type { RendererContribution } from "@lando/sdk/renderer";
 import type { Redactor } from "@lando/sdk/secrets";
-import { EventService, type LandoEvent, type Renderer, StreamFrameSink } from "@lando/sdk/services";
-import { Cause, DateTime, Effect, Exit, Layer, Option, Schema, Scope, Tracer } from "effect";
+import { type LandoEvent, type Renderer, StreamFrameSink } from "@lando/sdk/services";
+import { Cause, Effect, Exit, Layer, Option, Scope, Tracer } from "effect";
 import { ChildOutput, type ChildOutputPolicy } from "./child-output.ts";
 import { commandInterruptionExitCode } from "./command-interruption";
 import {
@@ -29,7 +30,6 @@ import {
 import { finishCommandProgress } from "./command-progress";
 import { type CommandRun, type SettledCommand, settleCommandRun } from "./command-settlement";
 import { type CommandStage, withStageParent } from "./command-stage";
-import type { CommandWarningsShape } from "./command-warnings";
 import { DEFAULT_RESULT_FORMAT } from "./format-flags";
 import { interruptOnAbort } from "./interrupt-on-abort";
 import type { OutputRouting } from "./output-routing";
@@ -37,10 +37,6 @@ import { captureRender } from "./render-capture";
 import type { RunWithRendererHandlingOptions } from "./renderer-boundary";
 import { collectInvocationDeprecations, renderDeprecationDiagnostics } from "./renderer-deprecations";
 import { withEventConsumer } from "./renderer-event-consumer";
-
-const isMessageWarnEvent = Schema.is(
-  Schema.Union([Schema.toEncoded(MessageWarnEvent), Schema.toType(MessageWarnEvent)]),
-);
 
 /** Where one run's output goes, resolved once per run. */
 export interface RunOutput {
@@ -64,10 +60,13 @@ export interface CommandScope<A, R, RE> {
   readonly commandLayer: Layer.Layer<R, RE>;
   readonly childOutput: ChildOutputPolicy;
   readonly commandWarnings: CommandWarningsShape;
+  /** How many admitted warnings the consumers drained; the boundary appends the rest. */
+  readonly warningsCoverage: { value: number };
   readonly landoRenderer: RendererContribution;
   readonly stages: { readonly init: CommandStage; readonly render: CommandStage };
   readonly brokenPipe: () => boolean;
-  readonly frameRedactor: Effect.Effect<Redactor, never, RedactionService>;
+  /** The invocation's redactor for frames and replayed warnings. */
+  readonly redactor: Effect.Effect<Redactor, never, RedactionService>;
   readonly encodeEventFrame: (event: LandoEvent, redactor: Redactor) => Effect.Effect<string>;
   readonly errorExitCode: (error: unknown) => number;
   /** The command's own exit, recorded for tracing before the run concludes. */
@@ -80,7 +79,7 @@ export const runCommandInScope = <A, E, R, RE>(
   scope: CommandScope<A, R, RE>,
   initSpan: Tracer.Span,
 ) => {
-  const { options, command, invocation, output, commandWarnings, stages } = scope;
+  const { options, command, invocation, output, commandWarnings, warningsCoverage, stages } = scope;
   const { routing, machineStdout } = output;
   const commandEffect = interruptOnAbort(effect, options.signal).pipe(
     Effect.provideService(ChildOutput, scope.childOutput),
@@ -153,13 +152,8 @@ export const runCommandInScope = <A, E, R, RE>(
   });
   const flushConfigWarnings = Effect.gen(function* () {
     const snapshot = yield* Effect.serviceOption(GlobalConfigSnapshot);
-    const events = yield* Effect.serviceOption(EventService);
-    if (Option.isNone(snapshot) || Option.isNone(events)) return;
-    for (const body of yield* snapshot.value.takeWarnings) {
-      yield* events.value
-        .publish(MessageWarnEvent.make({ body, timestamp: DateTime.nowUnsafe() }))
-        .pipe(Effect.ignore);
-    }
+    if (Option.isNone(snapshot)) return;
+    yield* publishCommandWarnings(yield* snapshot.value.takeWarnings);
   });
   const executeWithLiveSink = (finishFrames: Effect.Effect<void>) =>
     Effect.andThen(
@@ -182,6 +176,7 @@ export const runCommandInScope = <A, E, R, RE>(
     );
   let observeProgress: ((event: LandoEvent) => void) | undefined;
   const executeWithEventConsumer = withEventConsumer(executeWithLiveSink, {
+    warningsCoverage,
     routing,
     rendererMode: options.rendererMode,
     io: output.io,
@@ -191,7 +186,7 @@ export const runCommandInScope = <A, E, R, RE>(
     observeProgressWith: (observe) => {
       observeProgress = observe;
     },
-    frameRedactor: scope.frameRedactor,
+    redactor: scope.redactor,
     encodeEventFrame: scope.encodeEventFrame,
   });
   const observeScenarioEvent = options.context?.observeEvent;
@@ -209,12 +204,7 @@ export const runCommandInScope = <A, E, R, RE>(
     }).pipe(
       Effect.provideService(EventCommitObserver, (event) => observeProgress?.(event)),
       Effect.provideService(EventPublicationObserver, (event) =>
-        Effect.andThen(
-          observeScenarioEvent === undefined ? Effect.void : Effect.sync(() => observeScenarioEvent(event)),
-          machineStdout && isMessageWarnEvent(event)
-            ? commandWarnings.add({ code: "LANDO_MESSAGE_WARN", message: event.body })
-            : Effect.void,
-        ),
+        observeScenarioEvent === undefined ? Effect.void : Effect.sync(() => observeScenarioEvent(event)),
       ),
       Effect.withErrorReporting({ defectsOnly: true }),
     );

@@ -1,5 +1,6 @@
-import { Schema } from "effect";
+import { type DateTime, Record, Schema } from "effect";
 
+import type { LandoCommandWarning } from "../schema/command-warning-codes.ts";
 import { Timestamp } from "./_shared.ts";
 
 export const MessageInfoEvent = Schema.TaggedStruct("message.info", {
@@ -10,9 +11,33 @@ export type MessageInfoEvent = typeof MessageInfoEvent.Type;
 
 export const MessageWarnEvent = Schema.TaggedStruct("message.warn", {
   body: Schema.String,
+  code: Schema.optional(Schema.String).annotate({
+    description: "Stable warning code. A warning without one is reported to machines as LANDO_MESSAGE_WARN.",
+  }),
+  remediation: Schema.optional(Schema.String).annotate({
+    description: "What to do about the warning. Renderers print it after the body.",
+  }),
+  context: Schema.optional(Schema.Record(Schema.String, Schema.String)).annotate({
+    description: "String metadata that identifies the warning's source and affected input.",
+  }),
   timestamp: Timestamp,
 });
 export type MessageWarnEvent = typeof MessageWarnEvent.Type;
+
+/** Lando publishers pass a checked warning; plugins with their own codes use MessageWarnEvent.make. */
+export const commandWarningEvent = (
+  warning: LandoCommandWarning,
+  timestamp: DateTime.Utc,
+): MessageWarnEvent => {
+  const context: Readonly<Record<string, string | undefined>> | undefined = warning.context;
+  return MessageWarnEvent.make({
+    body: warning.message,
+    code: warning.code,
+    ...(warning.remediation === undefined ? {} : { remediation: warning.remediation }),
+    ...(context === undefined ? {} : { context: Record.filter(context, (value) => value !== undefined) }),
+    timestamp,
+  });
+};
 
 export const MessageErrorEvent = Schema.TaggedStruct("message.error", {
   body: Schema.String,

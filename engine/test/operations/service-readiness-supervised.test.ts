@@ -2,11 +2,12 @@ import { expect, test } from "bun:test";
 import { type AppPlan, ServiceName } from "@lando/sdk/schema";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Clock, DateTime, Deferred, Effect, Result, Stream } from "effect";
-import { CommandWarnings, makeCommandWarnings } from "../../src/landofile/command-warnings.ts";
 import { waitForServiceReadiness } from "../../src/operations/service-readiness.ts";
 import { guardServiceRunning } from "../../src/operations/service-readiness-error.ts";
 import { makeServiceSupervision } from "../../src/operations/service-readiness-supervision.ts";
 import { startApp } from "../../src/operations/start.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
+import * as Events from "../../src/services/event-service.ts";
 import { failureOf, runExitUnderClock, successOf } from "../subsystems/healthcheck/support.ts";
 import { byTag, makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
@@ -31,7 +32,7 @@ test.each([
   { phase: "final settlement", changed: { containerId: "replacement" } },
   { phase: "final settlement", changed: { lastStartedAt: DateTime.toDate(DateTime.makeUnsafe(-1)) } },
 ])("supervision rejects a different incarnation at $phase", async ({ phase, changed }) => {
-  const warnings = makeCommandWarnings(true);
+  const warnings = makeCommandWarnings();
   const initial = {
     app: plan.id,
     service: web.name,
@@ -56,7 +57,11 @@ test.each([
       expect(row.state).toBe("restarting");
       snapshot = { ...initial, ...changed };
       return yield* supervision.finish(target, row);
-    }).pipe(Effect.provideService(CommandWarnings, warnings), Effect.result),
+    }).pipe(
+      Effect.provideService(CommandWarnings, warnings),
+      Effect.provide(Events.layerRuntime),
+      Effect.result,
+    ),
   );
 
   if (!Result.isFailure(result)) throw new Error("Expected readiness to reject the different incarnation");
@@ -81,7 +86,7 @@ test.each(["always", "unless-stopped", "on-failure"])(
           publications: { status: "unknown" },
         }),
     });
-    const warnings = makeCommandWarnings(false);
+    const warnings = makeCommandWarnings();
     const timed = await runExitUnderClock(
       startApp({}, targetFor(plannedApp)).pipe(
         Effect.provide(harness.layer),
@@ -96,7 +101,10 @@ test.each(["always", "unless-stopped", "on-failure"])(
     expect(emitted[0]?.body).toContain("web");
     expect(emitted[0]?.body).toContain("not-running");
     expect(emitted[0]?.body).toContain("exit code 17");
-    expect(emitted[0]?.body).toContain("lando logs -s web");
+    expect(emitted[0]).toMatchObject({
+      code: "LANDO_SERVICE_RESTARTING",
+      remediation: "Run `lando logs -s web`.",
+    });
     expect(emitted[0]?.body).not.toContain("hunter2");
     expect(await Effect.runPromise(warnings.list)).toMatchObject([
       { code: "LANDO_SERVICE_RESTARTING", context: { exitCode: "17" } },
@@ -220,7 +228,7 @@ test.each(["failed", "timeout"] as const)("supervised exhausted healthcheck (%s)
     },
   };
   const probing = Deferred.makeUnsafe<void>();
-  const warnings = makeCommandWarnings(true);
+  const warnings = makeCommandWarnings();
   const harness = makeHarness({
     plannedApp: checked,
     logs,

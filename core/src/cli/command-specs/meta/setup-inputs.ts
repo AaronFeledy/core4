@@ -31,7 +31,7 @@ const SetupAppliedResultSchema = Schema.Struct({
   }),
   trustStores: Schema.optionalKey(Schema.Array(TrustStoreChange)).annotate({
     description:
-      "Every host trust store the certificate authority manages, as setup left it. Present whenever setup ran a certificate authority; after a trust-installing run each store that does not trust the local CA is also reported as a CA_TRUST_INCOMPLETE warning.",
+      "Every host trust store the certificate authority manages, as setup left it. Present whenever setup ran a certificate authority; after a trust-installing run each store that does not trust the local CA is also reported as a LANDO_CA_TRUST_INCOMPLETE warning.",
   }),
   hostChanges: Schema.Array(HostChangeOutcome).annotate({
     description:

@@ -69,26 +69,20 @@ lando artisan horizon:install
 
 On Linux with the default managed provider, Composer, Artisan tooling, and PHP web workers use `www-data`, mapped to your host user. For a directory Laravel cannot write on another platform or provider, see [Who owns your app files](../services/file-ownership.mdx). A service's main process keeps its own identity; the project user sets the default for commands you run through Lando.
 
-## Point Laravel at MariaDB and Redis
+## Point Laravel at Redis
 
-Set these in `.env`:
+The MariaDB settings are already in `.env`, in a block Lando keeps there, and `create-project` ran the first migration with them. Each start appends that block if `.env` has none, updates it in place if its values changed, and leaves the file untouched otherwise. The password isn't in that block: Lando sets `DB_PASSWORD` in the service's environment. See [Write service settings to a dotenv file](../services/dotenv-files.mdx). Set the rest yourself, replacing the lines `.env` already has for these names:
 
 ```dotenv
 APP_ENV=local
 LOG_CHANNEL=stderr
-DB_CONNECTION=mariadb
-DB_HOST=database
-DB_PORT=3306
-DB_DATABASE=horizon-demo
-DB_USERNAME=lando
-DB_PASSWORD=lando
 QUEUE_CONNECTION=redis
 REDIS_CLIENT=predis
 REDIS_HOST=cache
 REDIS_PORT=6379
 ```
 
-Leave the `APP_URL` line `.env` ships with. Laravel never lets `.env` replace a variable the container already has, so the value from `.lando.yml` wins. Use the service keys `database` and `cache`, not `127.0.0.1`. Horizon only drives the `redis` queue connection, so `QUEUE_CONNECTION=redis` is the switch that matters. `LOG_CHANNEL=stderr` puts job logs in `lando logs`. Create the tables and check that the supervised worker has started Horizon:
+Leave the `APP_URL` line `.env` ships with. Laravel never lets `.env` replace a variable the container already has, so the value from `.lando.yml` wins. Use the service key `cache`, not `127.0.0.1`. Horizon only drives the `redis` queue connection, so `QUEUE_CONNECTION=redis` is the switch that matters. `LOG_CHANNEL=stderr` puts job logs in `lando logs`. Confirm no migration is pending and check that the supervised worker has started Horizon:
 
 ```sh
 lando artisan migrate --no-interaction
@@ -105,7 +99,7 @@ lando info
 
 Open `/horizon` on the `appserver` URL that `lando info` prints, for example `https://horizon-demo.lndo.site/horizon`. That URL already includes the port when Lando falls back to one such as `:8443`. The dashboard reports the same supervisor status as `lando artisan horizon:status`, so check that instead of a fixed worker count.
 
-`APP_ENV=local` permits dashboard access without a login. Keep this app local; configure Horizon's authorization gate before exposing it to others. Both PHP services read the shared `.env`; service-level environment overrides take precedence.
+`APP_ENV=local` permits dashboard access without a login. Keep this app local; configure Horizon's authorization gate before exposing it to others. Both PHP services read the shared `.env`; a variable set under a service's `environment` takes precedence over it.
 
 ## Dispatch a job and watch it run
 

@@ -201,6 +201,7 @@ import {
 import { BuildPlan, BuildStep } from "./build-plan.ts";
 import { CommandContribution } from "./command-contribution.ts";
 import { CommandTrace, CommandTraceSpan } from "./command-trace.ts";
+import { CommandWarningCode, CommandWarningDescriptor } from "./command-warning-codes.ts";
 import {
   CompilationContext,
   CompiledLandofile,
@@ -275,6 +276,8 @@ import {
   DeprecationUse,
   getSchemaDeprecation,
 } from "./deprecation.ts";
+import { ServiceDotenvConfig } from "./dotenv.ts";
+import { ServiceDotenvPlan } from "./dotenv-plan.ts";
 import {
   ArtifactManifestEntry,
   DownloadRequest,
@@ -854,6 +857,8 @@ const basePublicSchemaRegistry = schemaRegistry({
   ServiceConfigInput,
   ServiceFileConfig,
   SqliteTargetConfig,
+  ServiceDotenvConfig,
+  ServiceDotenvPlan,
   PhpComposerConfig,
   CronExpression,
   ScheduleConfig,
@@ -1183,6 +1188,8 @@ const basePublicSchemaRegistry = schemaRegistry({
   CommandResultFormat,
   FailureRole,
   CommandWarning,
+  CommandWarningCode,
+  CommandWarningDescriptor,
   TrustStoreState,
   TrustStoreStatus,
   TrustStoreChange,

@@ -281,46 +281,63 @@ describe("provider-lando machine ownership recording", () => {
     }
   });
 
-  test("setup recovers from corrupt prior state and publishes a warning", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "lando-machine-corrupt-"));
-    try {
-      await Effect.runPromise(
-        setupProviderLando({
-          platform: "darwin",
-          podmanCommand: podmanCommand("podman version 6.0.2"),
-          podmanMachine: machineRunner("missing", []),
-          skipSocketProbe: true,
-          stateDir,
-        }),
-      );
+  for (const platform of ["darwin", "win32"] as const) {
+    test.each([
+      ["invalid JSON", "{not valid json", "running"],
+      ["invalid JSON", "{not valid json", "missing"],
+      ["no machine record", '{"podmanVersion":"6.0.2"}', "running"],
+      ["no machine record", '{"podmanVersion":"6.0.2"}', "missing"],
+    ] as const)(
+      `${platform}: setup with %s (%s) reports unverified ownership for machine status %s`,
+      async (_description, prior, status) => {
+        const stateDir = await mkdtemp(join(tmpdir(), "lando-machine-unverified-"));
+        try {
+          const statePath = providerStatePath(stateDir);
+          await mkdir(join(stateDir, "provider-lando"));
+          await writeFile(statePath, prior);
+          const events: Array<{ readonly _tag: string }> = [];
 
-      const statePath = providerStatePath(stateDir);
-      await writeFile(statePath, "{not valid json");
-      const events: Array<{ readonly _tag: string }> = [];
+          await Effect.runPromise(
+            setupProviderLando({
+              platform,
+              podmanCommand: podmanCommand("podman version 6.0.2"),
+              podmanMachine: machineRunner(status, []),
+              skipSocketProbe: true,
+              stateDir,
+              eventService: {
+                publish: (event) =>
+                  Effect.sync(() => {
+                    events.push(event);
+                  }),
+              },
+            }),
+          );
 
-      await Effect.runPromise(
-        setupProviderLando({
-          platform: "darwin",
-          podmanCommand: podmanCommand("podman version 6.0.2"),
-          podmanMachine: machineRunner("running", []),
-          skipSocketProbe: true,
-          stateDir,
-          eventService: {
-            publish: (event) =>
-              Effect.sync(() => {
-                events.push(event);
-              }),
-          },
-        }),
-      );
-
-      expect(events.some((event) => event._tag === "message.warn")).toBe(true);
-      const state = JSON.parse(await readFile(statePath, "utf8"));
-      expect(state.machine).toEqual({ name: "lando", createdByLando: false });
-    } finally {
-      await rm(stateDir, { recursive: true, force: true });
-    }
-  });
+          const messageEvents = events.filter((event) => event._tag.startsWith("message."));
+          // A plain copy: `toMatchObject` rewrites the values it compared.
+          const messageBodies = messageEvents.flatMap((event) =>
+            "body" in event ? [String(event.body)] : [],
+          );
+          expect(messageEvents).toMatchObject([
+            status === "running"
+              ? {
+                  _tag: "message.warn",
+                  code: "LANDO_MACHINE_OWNERSHIP_UNVERIFIED",
+                  context: { path: statePath, machine: "lando" },
+                  body: expect.stringContaining(statePath),
+                  remediation: expect.stringContaining("Do not remove"),
+                }
+              : { _tag: "message.info", body: expect.stringContaining(statePath) },
+          ]);
+          if (_description === "no machine record") expect(messageBodies.join("\n")).not.toMatch(/corrupt/u);
+          const state = JSON.parse(await readFile(statePath, "utf8"));
+          expect(state.machine).toEqual({ name: "lando", createdByLando: status === "missing" });
+        } finally {
+          await rm(stateDir, { recursive: true, force: true });
+        }
+      },
+    );
+  }
 
   test("atomic setup-state replacement preserves the prior record when rename fails", async () => {
     const stateDir = await mkdtemp(join(tmpdir(), "lando-machine-atomic-state-"));

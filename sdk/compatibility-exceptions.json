@@ -1,5 +1,16 @@
 [
   {
+    "fingerprint": "sha256:c9dc3d1ed6fc7ea2a539dc27a87522d00c3ae284d9354ed7334d68003b91856f",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:CommandWarningCode",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "The catalog adds 25 warning codes for previously uncoded Lando diagnostics. Existing codes, including the third-party fallback, remain valid; the event and command envelope still accept arbitrary publisher codes."
+  },
+  {
     "fingerprint": "sha256:30746961593d48f95a9fad7efe9e9cd630f99e4621cd2cf421d9bd47d60c789b",
     "changeKind": "property-added",
     "locations": [
@@ -140,40 +151,106 @@
     "fingerprint": "sha256:2047bf0bb7fe56199df170a24f6e4a54b52759289bb0b8e4bf84b257d877605d",
     "changeKind": "unsupported-keyword",
     "locations": [
-      { "surface": "schema:AppPlan", "path": "$.services.additionalProperties" },
-      { "surface": "schema:AppliedAppPlan", "path": "$.services.additionalProperties" },
-      { "surface": "schema:CurrentExecutableAppPlan", "path": "$.services.additionalProperties" },
-      { "surface": "schema:DatasetContext", "path": "$.plan.services.additionalProperties" },
-      { "surface": "schema:PostGlobalRebuildEvent", "path": "$.plan.services.additionalProperties" },
-      { "surface": "schema:PostGlobalStartEvent", "path": "$.plan.services.additionalProperties" },
-      { "surface": "schema:PostRestartEvent", "path": "$.plan.services.additionalProperties" },
-      { "surface": "schema:PostScratchDestroyEvent", "path": "$.plan.services.additionalProperties" },
-      { "surface": "schema:PostStartEvent", "path": "$.plan.services.additionalProperties" },
-      { "surface": "schema:PreGlobalRebuildEvent", "path": "$.plan.services.additionalProperties" },
-      { "surface": "schema:PreGlobalStartEvent", "path": "$.plan.services.additionalProperties" },
-      { "surface": "schema:PreRestartEvent", "path": "$.plan.services.additionalProperties" },
-      { "surface": "schema:PreScratchDestroyEvent", "path": "$.plan.services.additionalProperties" },
-      { "surface": "schema:PreStartEvent", "path": "$.plan.services.additionalProperties" },
-      { "surface": "schema:TunnelStartRequest", "path": "$.plan.services.additionalProperties" }
+      {
+        "surface": "schema:AppPlan",
+        "path": "$.services.additionalProperties"
+      },
+      {
+        "surface": "schema:AppliedAppPlan",
+        "path": "$.services.additionalProperties"
+      },
+      {
+        "surface": "schema:CurrentExecutableAppPlan",
+        "path": "$.services.additionalProperties"
+      },
+      {
+        "surface": "schema:DatasetContext",
+        "path": "$.plan.services.additionalProperties"
+      },
+      {
+        "surface": "schema:PostGlobalRebuildEvent",
+        "path": "$.plan.services.additionalProperties"
+      },
+      {
+        "surface": "schema:PostGlobalStartEvent",
+        "path": "$.plan.services.additionalProperties"
+      },
+      {
+        "surface": "schema:PostRestartEvent",
+        "path": "$.plan.services.additionalProperties"
+      },
+      {
+        "surface": "schema:PostScratchDestroyEvent",
+        "path": "$.plan.services.additionalProperties"
+      },
+      {
+        "surface": "schema:PostStartEvent",
+        "path": "$.plan.services.additionalProperties"
+      },
+      {
+        "surface": "schema:PreGlobalRebuildEvent",
+        "path": "$.plan.services.additionalProperties"
+      },
+      {
+        "surface": "schema:PreGlobalStartEvent",
+        "path": "$.plan.services.additionalProperties"
+      },
+      {
+        "surface": "schema:PreRestartEvent",
+        "path": "$.plan.services.additionalProperties"
+      },
+      {
+        "surface": "schema:PreScratchDestroyEvent",
+        "path": "$.plan.services.additionalProperties"
+      },
+      {
+        "surface": "schema:PreStartEvent",
+        "path": "$.plan.services.additionalProperties"
+      },
+      {
+        "surface": "schema:TunnelStartRequest",
+        "path": "$.plan.services.additionalProperties"
+      }
     ],
     "justification": "AppPlan and AppliedAppPlan services, including the same plans embedded in events and other surfaces, gain only the additive optional ServicePlan.dataVersion field. Applied-state v14 reads v13 records unchanged with the contract absent.",
-    "persistedState": [{ "store": "applied-state", "version": 14 }]
+    "persistedState": [
+      {
+        "store": "applied-state",
+        "version": 14
+      }
+    ]
   },
   {
     "fingerprint": "sha256:b4d4bc04f7f4efd10a8b933abb0d44f2e658e686e9323451685c7a13b6af3e67",
     "changeKind": "unsupported-construct",
     "locations": [
-      { "surface": "schema:LandoEvent", "path": "$.anyOf" },
-      { "surface": "schema:RendererPanelContext", "path": "$.event.anyOf" }
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf"
+      }
     ],
     "justification": "Plan-embedding events and the renderer's view of those events gain only additive optional ServicePlan.dataVersion fields inside the embedded plan. No event tag, required field, or previous event shape changes."
   },
   {
     "fingerprint": "sha256:59c994b5b481c17140a74e2b23d892da1fdfee735540d31c06bb69bd33f482fc",
     "changeKind": "unsupported-construct",
-    "locations": [{ "surface": "schema:ServicePlan", "path": "$.anyOf" }],
+    "locations": [
+      {
+        "surface": "schema:ServicePlan",
+        "path": "$.anyOf"
+      }
+    ],
     "justification": "Every existing ServicePlan arm gains only additive optional dataVersion. The arms keep their previous required fields and constraints; applied-state v14 decodes v13 records unchanged with the contract absent.",
-    "persistedState": [{ "store": "applied-state", "version": 14 }]
+    "persistedState": [
+      {
+        "store": "applied-state",
+        "version": 14
+      }
+    ]
   },
   {
     "fingerprint": "sha256:39e5f525a85e1edaebf0f5d506b48df3ec61fe33a29b43e660e4e19e1c376626",
@@ -3431,7 +3508,7 @@
     "justification": "Unreleased. A Bun Shell script's cached load diagnostic now carries located, bounded, redacted front-matter issues so CLI help and MCP can name the key to fix; the help descriptor's tooling loadError union gains that arm. Existing arms are unchanged."
   },
   {
-    "fingerprint": "sha256:fc2e727e137fc175d241065aa9280b4728651197900beae3c9a1bb1d83ac7e68",
+    "fingerprint": "sha256:01e19ee145a2b430d930a8d974ea15bcd460a7c2d0bc89fc8d4cc58681214eed",
     "changeKind": "unsupported-construct",
     "locations": [
       {
@@ -3455,10 +3532,10 @@
         "path": "$.anyOf"
       }
     ],
-    "justification": "ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache. Omitted keeps the cache. Every previously accepted document remains accepted. The field is authoring-only and is not persisted in a store."
+    "justification": "Unreleased. services.<name>.dotenv adds an optional project-file object to the authored service config, and the app-config command inputs embed that authored union, so each gains one arm. Every previously accepted document still decodes; an omitted dotenv changes nothing and the field carries no default."
   },
   {
-    "fingerprint": "sha256:252bc45d9eb0b099de6193fecb24dd6e52dc9cd1e0d57f048192b210a718bc31",
+    "fingerprint": "sha256:13b5b02d43a373e84f600bed5d758284ffb61518bceba3e5eda068333314e210",
     "changeKind": "unsupported-construct",
     "locations": [
       {
@@ -3482,10 +3559,83 @@
         "path": "$.anyOf"
       }
     ],
-    "justification": "ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache. Omitted keeps the cache. Every previously accepted document remains accepted. The field is authoring-only and is not persisted in a store."
+    "justification": "Unreleased. Global-config command inputs embed the authored Landofile union, which gains the optional services.<name>.dotenv object. Every previously accepted document still decodes; an omitted dotenv changes nothing and the field carries no default."
   },
   {
-    "fingerprint": "sha256:38473fd9cce1000c459466cc2e077585cf7609d8903c04c5a640d9a35cd6dcc6",
+    "fingerprint": "sha256:ea8061a19a815c96dcb77f2037379b535eaf60d94305a20b78ecb1145a7f9d9e",
+    "changeKind": "unsupported-keyword",
+    "locations": [
+      {
+        "surface": "schema:AppPlan",
+        "path": "$.services.additionalProperties"
+      },
+      {
+        "surface": "schema:AppliedAppPlan",
+        "path": "$.services.additionalProperties"
+      },
+      {
+        "surface": "schema:CurrentExecutableAppPlan",
+        "path": "$.services.additionalProperties"
+      },
+      {
+        "surface": "schema:DatasetContext",
+        "path": "$.plan.services.additionalProperties"
+      },
+      {
+        "surface": "schema:PostGlobalRebuildEvent",
+        "path": "$.plan.services.additionalProperties"
+      },
+      {
+        "surface": "schema:PostGlobalStartEvent",
+        "path": "$.plan.services.additionalProperties"
+      },
+      {
+        "surface": "schema:PostRestartEvent",
+        "path": "$.plan.services.additionalProperties"
+      },
+      {
+        "surface": "schema:PostScratchDestroyEvent",
+        "path": "$.plan.services.additionalProperties"
+      },
+      {
+        "surface": "schema:PostStartEvent",
+        "path": "$.plan.services.additionalProperties"
+      },
+      {
+        "surface": "schema:PreGlobalRebuildEvent",
+        "path": "$.plan.services.additionalProperties"
+      },
+      {
+        "surface": "schema:PreGlobalStartEvent",
+        "path": "$.plan.services.additionalProperties"
+      },
+      {
+        "surface": "schema:PreRestartEvent",
+        "path": "$.plan.services.additionalProperties"
+      },
+      {
+        "surface": "schema:PreScratchDestroyEvent",
+        "path": "$.plan.services.additionalProperties"
+      },
+      {
+        "surface": "schema:PreStartEvent",
+        "path": "$.plan.services.additionalProperties"
+      },
+      {
+        "surface": "schema:TunnelStartRequest",
+        "path": "$.plan.services.additionalProperties"
+      }
+    ],
+    "justification": "Unreleased. Services gain the optional dotenv plan field (canonical file, optional seed, merged literal values), carried by ServicePlan and every plan carrier (AppPlan, AppliedAppPlan, CurrentExecutableAppPlan, datasets, lifecycle events, tunnel requests). Absence means the service declares no dotenv file; applied-state v16 marks the widening and v15 records decode unchanged, so no rewrite is needed. Applied containers are replaced once because their create fingerprint now covers dotenv content.",
+    "persistedState": [
+      {
+        "store": "applied-state",
+        "version": 16
+      }
+    ]
+  },
+  {
+    "fingerprint": "sha256:ce3bd0ff2563525302bf9cb375639abadf4fdde6d6ffddcef099d8e8772e02ec",
     "changeKind": "unsupported-construct",
     "locations": [
       {
@@ -3493,10 +3643,10 @@
         "path": "$.anyOf"
       }
     ],
-    "justification": "ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache. Omitted keeps the cache. Every previously accepted document remains accepted. The field is authoring-only and is not persisted in a store."
+    "justification": "Unreleased. A compiled Landofile embeds the authored service config, which gains the optional dotenv object as one union arm. Previously compiled documents decode unchanged."
   },
   {
-    "fingerprint": "sha256:3a5b07887d02cf6cda02941a3c3844baf3f714e12b62a8b56a1e602eefc698df",
+    "fingerprint": "sha256:9197180c02b801075d56d9ce2144dfd383df3380668bc6da413341bc796e1ca8",
     "changeKind": "unsupported-construct",
     "locations": [
       {
@@ -3524,10 +3674,10 @@
         "path": "$.fragment.anyOf"
       }
     ],
-    "justification": "ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache. Omitted keeps the cache. Every previously accepted document remains accepted. The field is authoring-only and is not persisted in a store."
+    "justification": "Unreleased. Translator fragments and inputs embed the authored service config, which gains the optional dotenv object as one union arm per fragment. Previously captured fragments remain valid and an omitted dotenv changes nothing."
   },
   {
-    "fingerprint": "sha256:b99e7e1cad7ef26276622fb09b8861b635afe0b3ea38d5173d629ee7521130d3",
+    "fingerprint": "sha256:4e503366d5b30c493264a153fb0b8d1e696d2bebd2465d3204d5d91f8ed5c7de",
     "changeKind": "unsupported-construct",
     "locations": [
       {
@@ -3535,10 +3685,10 @@
         "path": "$.context.services.anyOf"
       }
     ],
-    "justification": "ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache. Omitted keeps the cache. Every previously accepted document remains accepted. The field is authoring-only and is not persisted in a store."
+    "justification": "Unreleased. Translator fragments and inputs embed the authored service config, which gains the optional dotenv object as one union arm per fragment. Previously captured fragments remain valid and an omitted dotenv changes nothing."
   },
   {
-    "fingerprint": "sha256:5c864f7b6205491ea3305da5f83788c3faa850d8272515cd00381171f0409a86",
+    "fingerprint": "sha256:859cf442c983c4bc23fb67d4c0ce109f0352814543a40c0e4c31663c3967c8a7",
     "changeKind": "unsupported-construct",
     "locations": [
       {
@@ -3546,10 +3696,10 @@
         "path": "$.anyOf"
       }
     ],
-    "justification": "ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache. Omitted keeps the cache. Every previously accepted document remains accepted. The field is authoring-only and is not persisted in a store."
+    "justification": "Unreleased. Translator fragments and inputs embed the authored service config, which gains the optional dotenv object as one union arm per fragment. Previously captured fragments remain valid and an omitted dotenv changes nothing."
   },
   {
-    "fingerprint": "sha256:d298599287874699f8e241c129b1e846904f11d782eedd9a174894fcdb21891c",
+    "fingerprint": "sha256:0a0001b9ac128749ffb4f7ff01a19b02058c681751bd81fb7eabbb12849621f3",
     "changeKind": "unsupported-keyword",
     "locations": [
       {
@@ -3573,10 +3723,25 @@
         "path": "$.landofile.services.patternProperties"
       }
     ],
-    "justification": "ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache. Omitted keeps the cache. Every previously accepted document remains accepted. The field is authoring-only and is not persisted in a store."
+    "justification": "Unreleased. The authored service map's patternProperties schema widens with one optional field, services.<name>.dotenv. No pattern, required key, or accepted value changes, so every previously valid Landofile decodes unchanged."
   },
   {
-    "fingerprint": "sha256:56f525573ab6df1382a2b999b532069e1744bd6e96cd971bc87cb406e2847e4f",
+    "fingerprint": "sha256:6275c61a91af5482db0a42f60cfeca270c4c940abf4d146c9c8e178890cde814",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Events and renderer panel contexts embed plans or Landofiles that gain the optional service dotenv field. Existing payloads decode unchanged; absence means no dotenv file."
+  },
+  {
+    "fingerprint": "sha256:52fea75f73a4487315a012f11d1df68223693bc482cdc8602162321002712ae0",
     "changeKind": "unsupported-construct",
     "locations": [
       {
@@ -3584,10 +3749,10 @@
         "path": "$.anyOf"
       }
     ],
-    "justification": "ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache. Omitted keeps the cache. Every previously accepted document remains accepted. The field is authoring-only and is not persisted in a store."
+    "justification": "Unreleased. The derived authoring projections gain services.<name>.dotenv and its expression slot. Previously authored values, including documents with no dotenv, decode unchanged."
   },
   {
-    "fingerprint": "sha256:b2229ec0e2a2398605339e61f11c4df15cf107b87d393bc84af385044e834229",
+    "fingerprint": "sha256:446d3f5446928363048adf16882404203bab1f1c8510e569094e669968817d96",
     "changeKind": "unsupported-construct",
     "locations": [
       {
@@ -3595,10 +3760,10 @@
         "path": "$.anyOf"
       }
     ],
-    "justification": "ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache. Omitted keeps the cache. Every previously accepted document remains accepted. The field is authoring-only and is not persisted in a store."
+    "justification": "Unreleased. The derived authoring projections gain services.<name>.dotenv and its expression slot. Previously authored values, including documents with no dotenv, decode unchanged."
   },
   {
-    "fingerprint": "sha256:adaa743d8637b2283d81986bec2feb10eb0dcdda1f4c037f370f178edb4b867b",
+    "fingerprint": "sha256:9136119d850a8f2cb8ebfe52a89ef35cab8459aa1371fc6987857e13785136d0",
     "changeKind": "unsupported-construct",
     "locations": [
       {
@@ -3606,10 +3771,10 @@
         "path": "$.services.anyOf"
       }
     ],
-    "justification": "ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache. Omitted keeps the cache. Every previously accepted document remains accepted. The field is authoring-only and is not persisted in a store."
+    "justification": "Unreleased. The derived authoring projections gain services.<name>.dotenv and its expression slot. Previously authored values, including documents with no dotenv, decode unchanged."
   },
   {
-    "fingerprint": "sha256:b77525bc8cba3a29f8772bf249c3a6ef698b83db9609b1c9ff7359796262a6f2",
+    "fingerprint": "sha256:e9b279c578f7b41b9b385aea64d8a153235220076a8b84872dff0670e027a2ed",
     "changeKind": "unsupported-construct",
     "locations": [
       {
@@ -3617,6 +3782,482 @@
         "path": "$.services.anyOf"
       }
     ],
-    "justification": "ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache. Omitted keeps the cache. Every previously accepted document remains accepted. The field is authoring-only and is not persisted in a store."
+    "justification": "Unreleased. The derived authoring projections gain services.<name>.dotenv and its expression slot. Previously authored values, including documents with no dotenv, decode unchanged."
+  },
+  {
+    "fingerprint": "sha256:9f9da7ee099c0c2443b4121affbfd6082d56a1ead8a7368c9451b8d1e45ba51c",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ServicePlan",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Services gain the optional dotenv plan field (canonical file, optional seed, merged literal values), carried by ServicePlan and every plan carrier (AppPlan, AppliedAppPlan, CurrentExecutableAppPlan, datasets, lifecycle events, tunnel requests). Absence means the service declares no dotenv file; applied-state v16 marks the widening and v15 records decode unchanged, so no rewrite is needed. Applied containers are replaced once because their create fingerprint now covers dotenv content.",
+    "persistedState": [
+      {
+        "store": "applied-state",
+        "version": 16
+      }
+    ]
+  },
+  {
+    "fingerprint": "sha256:f658e23c04ea505d9eacd6189fc33befbd9dc85f7f2236eae6496e9e0bcc4ed5",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf"
+      }
+    ],
+    "justification": "MessageWarnEvent gains optional code, remediation, and string-valued context, all additive. No event tag, required field, or previous event shape changes, so existing publishers and consumers keep working; the renderer's event view widens by the same optional fields."
+  },
+  {
+    "fingerprint": "sha256:53c44fdfea6ff8409935f3e39494b319941a470536be848df9995b90f51192a0",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:CommandWarningCode",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. The warning-code catalog gains LANDO_DOTENV_NOT_WRITTEN, so the CommandWarningCode literal union gains one arm. Every previously published warning code remains valid; only a scratch or global app that declares a dotenv file emits the new one."
+  },
+  {
+    "fingerprint": "sha256:1e7fabaae9fa098d2e8c8c8a09f18cdf4857e26fee8bcb767374158c6a99b2db",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf"
+      }
+    ],
+    "justification": "Unreleased. LandoEvent and the renderer panel context carry CommandWarningCode, which gains the LANDO_DOTENV_NOT_WRITTEN arm. Existing event payloads decode unchanged."
+  },
+  {
+    "fingerprint": "sha256:ca67a08d2b55bb81438ae4dc998e24eb6ba31f085167b80616c55099a734439c",
+    "changeKind": "union-widened",
+    "locations": [
+      {
+        "surface": "command:app:cache:refresh",
+        "path": "$.unavailableTasks.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:app:config:lint",
+        "path": "$.violations.items.rule.anyOf"
+      },
+      {
+        "surface": "command:app:destroy",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:app:destroy",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:app:includes:verify",
+        "path": "$.failures.items.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:app:includes:verify",
+        "path": "$.failures.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:app:stop",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:app:stop",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:apps:poweroff",
+        "path": "$.apps.items.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:apps:poweroff",
+        "path": "$.apps.items.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].all.items.anyOf[1].loadError.anyOf[0].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].all.items.anyOf[1].loadError.anyOf[1].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.common.items.anyOf[1].loadError.anyOf[0].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.common.items.anyOf[1].loadError.anyOf[1].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.more.items.anyOf[1].loadError.anyOf[0].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.more.items.anyOf[1].loadError.anyOf[1].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.thisApp.items.anyOf[1].loadError.anyOf[0].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.thisApp.items.anyOf[1].loadError.anyOf[1].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[1].target.anyOf[1].loadError.anyOf[0].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[1].target.anyOf[1].loadError.anyOf[1].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:meta:doctor",
+        "path": "$.checks.items.details.anyOf[0].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:meta:doctor",
+        "path": "$.checks.items.details.anyOf[1].rule.anyOf"
+      },
+      {
+        "surface": "command:meta:global:destroy",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:meta:global:destroy",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:meta:global:stop",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:meta:global:stop",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:meta:mcp",
+        "path": "$.diagnostics.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[0].shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[0].shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[1].shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[1].shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[2].shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[2].shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:CommandResultEnvelope",
+        "path": "$.error.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:CommandResultEnvelope",
+        "path": "$.error.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:ConfigLintResult",
+        "path": "$.violations.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:ConfigLintViolation",
+        "path": "$.rule.anyOf"
+      },
+      {
+        "surface": "schema:DestroyAppResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:DestroyAppResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:FileSyncQuiesceResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:FileSyncQuiesceResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:ObservedBringDown",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:ObservedBringDown",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:RegisteredCommand",
+        "path": "$.anyOf[2].diagnostic.anyOf[0].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:ServiceShutdownObservation",
+        "path": "$.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:ServiceShutdownObservation",
+        "path": "$.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:StopAppResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:StopAppResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:StreamFrame",
+        "path": "$.anyOf[1].envelope.error.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:StreamFrame",
+        "path": "$.anyOf[1].envelope.error.issues.items.rule.anyOf"
+      }
+    ],
+    "justification": "Unreleased. `app:config:lint` registers the `service.phpunit-env` rule, so `ConfigLintRuleId` gains one arm and every command result that embeds a validation issue's rule widens with it. Previously published rules and findings remain valid; consumers that switch on known rules can ignore the new one."
+  },
+  {
+    "fingerprint": "sha256:e435dc4449946a398b95b68aa58928e35c94620c5cf164443ef1733e927699b4",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:CommandWarningCode",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. The warning-code catalog gains `LANDO_PHPUNIT_ENV_SHADOWED`, so the `CommandWarningCode` literal union gains one arm. Every previously published warning code remains valid; only a user app whose PHP service environment shadows a PHPUnit `<env>` name emits the new one."
+  },
+  {
+    "fingerprint": "sha256:dd1232dc74026277e160febf891622bcd5fa1b6189b43428472b3170da961863",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ConfigLintRuleId",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. The config-lint rule registry gains `service.phpunit-env`, so `ConfigLintRuleId` gains one arm. Every previously registered rule identifier remains valid; only a PHP service that shadows a PHPUnit `<env>` name reports the new warning."
+  },
+  {
+    "fingerprint": "sha256:62464471b0e2e94bd55361a30f24ff8426743228f0f1b2a8189224020ae4aebb",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:app:config",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:app:config:edit",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:app:config:set",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:app:config:unset",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:app:config:validate",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
+  },
+  {
+    "fingerprint": "sha256:addc6ba032dc75a9339318d2b4aa21906f44bc72085668bf4d7c8d9bf36f634b",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:meta:global:config",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:meta:global:config:edit",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:meta:global:config:set",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:meta:global:config:unset",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:meta:global:config:validate",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
+  },
+  {
+    "fingerprint": "sha256:e0719504e8f64d384c958b7014413a4cc67aad7c23e8c24fc30fbe14b75a0c0a",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:CompiledLandofile",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
+  },
+  {
+    "fingerprint": "sha256:a4b19fef536068479e24aae9e88e2443979332946090800388bd54f3d5d9b1af",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ConfigTranslateDocumentSetInput",
+        "path": "$.currentLowerV4Fragments.items.fragment.anyOf"
+      },
+      {
+        "surface": "schema:ConfigTranslateEncodeInput",
+        "path": "$.fragment.anyOf"
+      },
+      {
+        "surface": "schema:ConfigTranslateLayerFragment",
+        "path": "$.fragment.anyOf"
+      },
+      {
+        "surface": "schema:ConfigTranslateOutput",
+        "path": "$.fragment.anyOf"
+      },
+      {
+        "surface": "schema:ConfigTranslateResult",
+        "path": "$.outputs.items.fragment.anyOf"
+      },
+      {
+        "surface": "schema:RecipeDecomposeResult",
+        "path": "$.fragment.anyOf"
+      }
+    ],
+    "justification": "Unreleased. ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
+  },
+  {
+    "fingerprint": "sha256:23e3ae4050cfe77a27f52ea4b85eb24f39674d21096fe7af2025656e151eea88",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ConfigTranslateEncodeInput",
+        "path": "$.context.services.anyOf"
+      }
+    ],
+    "justification": "Unreleased. ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
+  },
+  {
+    "fingerprint": "sha256:6fd7a22306b9df32d6e787df543aa50754059d220e308155be02fee2858cc5da",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ConfigTranslateInput",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
+  },
+  {
+    "fingerprint": "sha256:cedf6a6f83ec7cba6f13c80131cf7ee34fb5fddb4c3dceb1cc2a400fe398ec13",
+    "changeKind": "unsupported-keyword",
+    "locations": [
+      {
+        "surface": "schema:IdentityScopedLandofile",
+        "path": "$.document.services.patternProperties"
+      },
+      {
+        "surface": "schema:LandofileShape",
+        "path": "$.services.patternProperties"
+      },
+      {
+        "surface": "schema:LoadScopedLandofile",
+        "path": "$.document.services.patternProperties"
+      },
+      {
+        "surface": "schema:ServiceScopedLandofile",
+        "path": "$.document.services.patternProperties"
+      },
+      {
+        "surface": "schema:TemplateRenderContext",
+        "path": "$.landofile.services.patternProperties"
+      }
+    ],
+    "justification": "Unreleased. ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
+  },
+  {
+    "fingerprint": "sha256:606ec6a71cd8926c7c45642fca70b495fdee91c9732c5fb110dc1efdfcf33ebd",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandofileAuthoringFragment",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
+  },
+  {
+    "fingerprint": "sha256:896db44b50564f3632038a9bf9b6ee1e7b1556b28a184589ef7813b6e16a54fa",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandofileAuthoringFragmentWire",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
+  },
+  {
+    "fingerprint": "sha256:1354bbebd9e02aadcceab7bc5926d09e03ce32979c5f2b87bddf79728d701df4",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandofileAuthoringShape",
+        "path": "$.services.anyOf"
+      }
+    ],
+    "justification": "Unreleased. ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
+  },
+  {
+    "fingerprint": "sha256:b0e2ec66f69c49b31a35b49505e07fa403bd3feb0d645dac91964c6e663b2a10",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandofileAuthoringShapeWire",
+        "path": "$.services.anyOf"
+      }
+    ],
+    "justification": "Unreleased. ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
   }
 ]

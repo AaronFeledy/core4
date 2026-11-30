@@ -15,17 +15,34 @@ import { Predicate } from "effect";
 import { preserveInvocationRefusal } from "../tooling/event-errors.ts";
 import { eventStepFile } from "./event-step-identity.ts";
 
+type EventStepSource = "host" | "project";
+
 interface StepIdentity {
   readonly event: string;
   /** Human location of the step, e.g. `post-start step 2`. */
   readonly label: string;
   readonly index: number;
   readonly kind: "cmd" | "task" | "command";
-  readonly source: "host" | "project" | undefined;
+  readonly source: EventStepSource | undefined;
   readonly service?: string | undefined;
   /** True when the step's command was handed to Bun Shell on the host. */
   readonly hostShell?: boolean;
 }
+
+// The public error carries the authored index, but not its source.
+const sources = new WeakMap<LandofileEventStepFailedError, EventStepSource>();
+
+export const rememberEventStepSource = (
+  error: LandofileEventStepFailedError,
+  source: EventStepSource | undefined,
+): LandofileEventStepFailedError => {
+  sources.set(error, source ?? "project");
+  return error;
+};
+
+// Canonical command executors can return public step errors with no source recorded here.
+export const eventStepFailureSource = (error: LandofileEventStepFailedError): EventStepSource =>
+  sources.get(error) ?? "project";
 
 const wrappedRemediation = (error: unknown): string | undefined =>
   Predicate.hasProperty(error, "remediation") &&
@@ -72,18 +89,21 @@ export const eventStepFailure = (
       "message" | "remediation" | "issues" | "omittedIssueCount" | "cause"
     >,
   ) =>
-    preserveInvocationRefusal(
-      error,
-      new LandofileEventStepFailedError(
-        projectEventStepRefusal(
-          {
-            ...diagnostic,
-            ...identity,
-            message: `Event ${step.label} did not run: ${diagnostic.message}`,
-          },
-          redactor,
+    rememberEventStepSource(
+      preserveInvocationRefusal(
+        error,
+        new LandofileEventStepFailedError(
+          projectEventStepRefusal(
+            {
+              ...diagnostic,
+              ...identity,
+              message: `Event ${step.label} did not run: ${diagnostic.message}`,
+            },
+            redactor,
+          ),
         ),
       ),
+      step.source,
     );
   // A generated client can refuse the applied plan before its tooling invocation is prepared.
   if (error instanceof AppliedStateVersionError) {
@@ -125,11 +145,14 @@ export const eventStepFailure = (
           stepRetryRemediation(step.label, step.hostShell === true),
           ...(wrapped === undefined ? [] : [redactor.redactString(wrapped)]),
         ].join(" ");
-  return new LandofileEventStepFailedError({
-    ...identity,
-    message: `Event ${step.label} failed.`,
-    ...(exitCode === undefined ? {} : { exitCode }),
-    outputTail: redactor.redactString(causeMessage(error)),
-    remediation,
-  });
+  return rememberEventStepSource(
+    new LandofileEventStepFailedError({
+      ...identity,
+      message: `Event ${step.label} failed.`,
+      ...(exitCode === undefined ? {} : { exitCode }),
+      outputTail: redactor.redactString(causeMessage(error)),
+      remediation,
+    }),
+    step.source,
+  );
 };

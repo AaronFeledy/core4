@@ -1,7 +1,7 @@
-import { recordConfigWarning } from "@lando/engine/config/config-warnings";
 import { hostEventsShellConfigError } from "@lando/engine/config/global-config";
 import { cliRuntimeOptions } from "@lando/engine/runtime/cli-options";
 import { RuntimeLayerFactory } from "@lando/engine/runtime/runtime-layer-factory";
+import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import * as LandoConfigService from "@lando/engine/services/config";
 import { CORE_VERSION } from "@lando/engine/version";
 import { ConfigError } from "@lando/sdk/errors";
@@ -98,8 +98,7 @@ const collectResilientDoctorReport = Effect.fnUntraced(function* (
       initialChecks.push(withSection("global-config", globalConfigFinding(configResult.failure, redact)));
     } else {
       const snapshot = Context.get(configResult.success, LandoConfigService.GlobalConfigSnapshot);
-      for (const message of yield* snapshot.takeWarnings)
-        yield* recordConfigWarning({ code: "LANDO_MESSAGE_WARN", message });
+      yield* publishCommandWarnings(yield* snapshot.takeWarnings);
       const resolver = yield* Effect.serviceOption(HostDnsResolver);
       const dnsLayer = Option.isSome(resolver)
         ? Layer.succeed(HostDnsResolver, resolver.value)

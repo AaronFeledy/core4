@@ -48,6 +48,7 @@ import { FileSyncPolicy, fileSyncMetadata, makeFileSyncPolicy } from "../plugins
 import { lintLandofileSnapshot } from "../services/landofile-live.ts";
 import { lintBunShellScripts } from "./app-config-lint-scripts.ts";
 import { lintEnvFiles, snapshotLintFileSystem } from "./config-lint-env-files.ts";
+import { planHasPhpService, readPhpunitEnv, selectPhpunitEnvLintViolations } from "./phpunit-env-shadow.ts";
 
 /**
  * Reports a project user the plan deliberately did not realize. Lint stays
@@ -288,7 +289,14 @@ export const appConfigLint = Effect.fn("AppOperation.configLint")(function* (
     ).pipe(Effect.result);
     if (Result.isFailure(planned))
       planningFindings.push(...planningLintFindings(resolution, planned.failure));
-    else planningFindings.push(...projectUserLintFindings(planned.success));
+    else {
+      planningFindings.push(...projectUserLintFindings(planned.success));
+      if (fileSystem !== undefined && planHasPhpService(planned.success)) {
+        const phpunit = yield* readPhpunitEnv(fileSystem, resolution.appRoot);
+        if (phpunit !== undefined)
+          planningFindings.push(...selectPhpunitEnvLintViolations(planned.success, phpunit));
+      }
+    }
   } else {
     skip = planningSkip(
       diagnostic !== undefined

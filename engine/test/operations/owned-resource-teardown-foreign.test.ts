@@ -19,7 +19,6 @@ import { makePluginStateStore } from "@lando/state-store/plugin";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { DateTime, Effect, Layer } from "effect";
-import { CommandWarnings, makeCommandWarnings } from "../../src/landofile/command-warnings.ts";
 import { removeGlobalResources } from "../../src/operations/global-teardown-resources.ts";
 import { prepareOwnedResourceCleanupFrom } from "../../src/operations/owned-resource-teardown.ts";
 import {
@@ -27,6 +26,8 @@ import {
   type ForgetEngineRecordsInput,
   type ForgottenEngineRecords,
 } from "../../src/providers/engine-records.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
+import * as Events from "../../src/services/event-service.ts";
 
 const root = AbsolutePath.make("/apps/teardown-foreign");
 const providerId = ProviderId.make("test");
@@ -58,7 +59,7 @@ const fixture = () => {
   const releases: ForgottenEngineRecords[] = [
     { engine: engineA, resources: ["lando-app--web", "lando-app"] },
   ];
-  const warnings = makeCommandWarnings(false);
+  const warnings = makeCommandWarnings();
   const records = EngineRecords.of({
     groups: () =>
       Effect.succeed([
@@ -87,6 +88,8 @@ const fixture = () => {
   });
   const layer = Layer.mergeAll(
     Layer.succeed(CommandWarnings, warnings),
+    // The real event service is the invocation's only admission point.
+    Events.layerRuntime,
     Layer.succeed(
       // The provider graph supplies the records service; tests provide the same tags directly.
       EngineRecords,
@@ -203,7 +206,7 @@ const realStoreFixture = async () => {
   };
   await Effect.runPromise(storeFor(engineA).prepare(plan));
   await Effect.runPromise(storeFor(engineC).prepare(plan));
-  const warnings = makeCommandWarnings(false);
+  const warnings = makeCommandWarnings();
   const records = EngineRecords.of({
     groups: (id) =>
       storeFor(engineC)
@@ -228,6 +231,8 @@ const realStoreFixture = async () => {
   };
   const layer = Layer.mergeAll(
     Layer.succeed(CommandWarnings, warnings),
+    // The real event service is the invocation's only admission point.
+    Events.layerRuntime,
     Layer.succeed(EngineRecords, records),
     Layer.succeed(
       RuntimeProviderRegistry,

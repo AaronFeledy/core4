@@ -239,6 +239,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | offline / air-gapped development | `docs/guides/config/offline-dev.mdx` | Shipped |
 | - | - | service timezone configuration | `docs/guides/services/timezone.mdx` | Shipped |
 | - | - | per-service scheduled jobs | `docs/guides/services/schedule.mdx` | Shipped |
+| - | - | service `dotenv` field: settings written into a block of the app's dotenv file | `docs/guides/services/dotenv-files.mdx` | Shipped |
 | - | - | switching database service types | `docs/guides/services/switching-databases.mdx` | Shipped |
 | - | - | Xdebug with PhpStorm | `docs/guides/tooling/xdebug-phpstorm.mdx` | Shipped |
 | - | - | VS Code integration | `docs/guides/tooling/vscode.mdx` | Shipped |
@@ -280,6 +281,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | Laravel Reverb websockets behind the proxy | `docs/guides/recipes/laravel-reverb.mdx` | Shipped |
 | - | - | Laravel Horizon queues on Redis | `docs/guides/recipes/laravel-horizon.mdx` | Shipped |
 | - | - | Laravel Vite HMR through the proxy | `docs/guides/recipes/laravel-vite.mdx` | Shipped |
+| - | - | Laravel tests on SQLite in memory, off the dev database | `docs/guides/recipes/laravel-testing.mdx` | Shipped |
 | - | - | SvelteKit recipe day-to-day workflow | `docs/guides/recipes/sveltekit-workflow.mdx` | Shipped |
 | - | - | Next.js recipe day-to-day workflow | `docs/guides/recipes/nextjs-workflow.mdx` | Shipped |
 | - | - | Node API recipe day-to-day workflow | `docs/guides/recipes/node-api-workflow.mdx` | Shipped |

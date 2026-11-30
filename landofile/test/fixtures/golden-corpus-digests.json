@@ -463,6 +463,45 @@
       "digest": "56039f296791a3f63e48c3bedd601e0537e5607a01b7d90c8652867f5bbcf63c"
     },
     {
+      "fixture": "docs/guides/dotenv-files/fixtures/dotenv-broken-fence",
+      "digest": "3a00116070bfd4b1da1808e412c72c530d7dc26f0286ee7a948b563d7e97077a"
+    },
+    {
+      "fixture": "docs/guides/dotenv-files/fixtures/dotenv-disagree",
+      "digest": "4c24d514e66d1e05b69517e3a14a8ad0a5739ca88d69e40e36f179737dbce768"
+    },
+    {
+      "fixture": "docs/guides/dotenv-files/fixtures/dotenv-edited-block",
+      "digest": "a7f398d13b8125a4af38a004b28f7f3c5210d12f78c45b8a90b5eb3c59bec857"
+    },
+    {
+      "fixture": "docs/guides/dotenv-files/fixtures/dotenv-existing",
+      "digest": "d6ba4910f66c792022bd4ba29778065c913e384243cbfe1cfc9c69de1eb5ac2a"
+    },
+    {
+      "fixture": "docs/guides/dotenv-files/fixtures/dotenv-quoting",
+      "digest": "417858be830469ab10fbcb6447a06072919a1c7d03f253fe95468e11cdae5ab1"
+    },
+    {
+      "fixture": "docs/guides/dotenv-files/fixtures/dotenv-secret-peer",
+      "digest": "985cbda6af5ff4f3dbe39593c1b519ccbad89ede7073a44f3d8d0af5e7ef8463"
+    },
+    {
+      "fixture": "docs/guides/dotenv-files/fixtures/dotenv-secret-value",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
+      "fixture": "docs/guides/dotenv-files/fixtures/dotenv-seed",
+      "digest": "305eed303b84d18fe69d0441a6a4050db86448a6ac2cd11de0ede7e8b269ad77"
+    },
+    {
+      "fixture": "docs/guides/dotenv-files/fixtures/dotenv-stub",
+      "digest": "c3313872f7279c26eee245b263fa722111e38d399c707444f46f21d10ba12c86"
+    },
+    {
       "fixture": "docs/guides/dotnet/fixtures/dotnet-demo",
       "digest": "9c29214f8e2f3d5a130753620d8822c95ec029b238f0a63b2526276857464bb6"
     },
@@ -860,15 +899,19 @@
     },
     {
       "fixture": "docs/guides/laravel-horizon/fixtures/laravel-horizon",
-      "digest": "8a4e5fc073e4ce6c3b7e020bb0c52e4433368adfd2eb60f63400f1323cafd93a"
+      "digest": "d025d79514b52c3d444c088e3ae91444c869365ef52b253d00db232570e85374"
     },
     {
       "fixture": "docs/guides/laravel-reverb/fixtures/laravel-reverb",
-      "digest": "817bbd1a916491d652c54144ef76d259a1bf401ab434973b7fa5e6b00c36c56a"
+      "digest": "f79767d8142b69339792c5ae0c1df8a2149e654b0e282b2d0a9ce0abf3df7b2a"
+    },
+    {
+      "fixture": "docs/guides/laravel-testing/fixtures/phpunit-shadow",
+      "digest": "5b2d996de6c201e244ca311a177bf7ad8db90fb62bba4036ae665ba37d62d192"
     },
     {
       "fixture": "docs/guides/laravel-vite/fixtures/laravel-vite",
-      "digest": "957868f5b560a6e6fa1ecc98e5a1298799e59044f5b84c140802e3d89a21a1b9"
+      "digest": "347b8b8fb65b38d64deab04251cfb7b46ccb5f7de362e2ebaf5cb2fc37ec378a"
     },
     {
       "fixture": "docs/guides/list-and-info/fixtures/scratch-info-web",

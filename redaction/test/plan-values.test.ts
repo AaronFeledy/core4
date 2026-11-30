@@ -8,7 +8,10 @@ import {
   sensitivePlanCandidates,
 } from "../src/plan-values.ts";
 
-const planWith = (environment: Readonly<Record<string, unknown>>) =>
+const planWith = (
+  environment: Readonly<Record<string, unknown>>,
+  dotenv?: { readonly file: string; readonly values: Readonly<Record<string, string>> },
+) =>
   Schema.decodeUnknownSync(AppPlan)({
     id: "proof",
     name: "proof",
@@ -22,6 +25,7 @@ const planWith = (environment: Readonly<Record<string, unknown>>) =>
         provider: "test",
         primary: true,
         environment,
+        ...(dotenv === undefined ? {} : { dotenv }),
         mounts: [],
         endpoints: [],
         routes: [],
@@ -101,6 +105,19 @@ test("inventories effective tooling steps and compiled event environments by exa
     ["extensions", "@lando/core/effective-tooling", "tasks", "run", "env", "API_TOKEN"],
     ["extensions", "@lando/core/effective-tooling", "tasks", "run", "cmds", 0, "env", "DB_PASSWORD"],
     ["events", "post-start", 0, "step", "env", "API_TOKEN"],
+  ]);
+});
+
+test("inventories secret-named dotenv values and masks them value-only", () => {
+  // Given a password that exists only in the file Lando writes.
+  const plan = planWith({}, { file: ".env", values: { DB_PASSWORD: "dotenv-private", APP_NAME: "laravel" } });
+  // When the plan occurrence inventory is read.
+  const values = planRedactionValues(plan);
+  // Then the secret-named value is masked and the ordinary name is not inventoried.
+  expect(values.substring).toContain("dotenv-private");
+  expect(values.substring).not.toContain("laravel");
+  expect([...sensitivePlanCandidates(plan)].map(({ path }) => path)).toEqual([
+    ["services", "db", "dotenv", "values", "DB_PASSWORD"],
   ]);
 });
 

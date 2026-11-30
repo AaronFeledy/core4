@@ -32,6 +32,7 @@ import { evolveHistoricalComposeKnobValues } from "./x-extension-compose-knob-va
 import { configOutputLandofile } from "./x-extension-config-output.ts";
 import { evolveHistoricalConsolePort } from "./x-extension-console-port-proof.ts";
 import { evolveHistoricalContainerUser } from "./x-extension-container-user-proof.ts";
+import { evolveHistoricalDotenv } from "./x-extension-dotenv-proof.ts";
 import { evolveHistoricalEndpointKind } from "./x-extension-endpoint-kind-proof.ts";
 import { evolveHistoricalEndpointMetadata } from "./x-extension-endpoint-metadata-proof.ts";
 import {
@@ -141,7 +142,7 @@ const beforeSchemaParity = (): JsonSchema =>
 
 const expectedLandofile = (): JsonSchema =>
   evolveHistoricalPackageCache(
-    evolveHistoricalRouteMembers(evolveSchemaParity(beforeSchemaParity(), "bare")),
+    evolveHistoricalDotenv(evolveHistoricalRouteMembers(evolveSchemaParity(beforeSchemaParity(), "bare"))),
   );
 
 describe("closed x-* extension artifact repair", () => {

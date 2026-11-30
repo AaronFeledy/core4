@@ -1,7 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { ManagedFileTransactionError, ProviderUnavailableError, ProxyError } from "@lando/sdk/errors";
+import {
+  ManagedFileError,
+  ManagedFileTransactionError,
+  ProviderUnavailableError,
+  ProxyError,
+} from "@lando/sdk/errors";
 import { AbsolutePath, type AppPlan, PortablePath } from "@lando/sdk/schema";
 import {
+  ManagedFileService,
   ManagedFileTransactionGuard,
   RouterService,
   RuntimeProviderRegistry,
@@ -18,7 +24,14 @@ import { acceleratedPlan, session } from "./accelerated-start-recovery-support.t
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 const coordinationKey = "endpoint/data";
-const stored: AppPlan = { ...plan, stores: [{ name: "data", kind: "data", scope: "app" }] };
+const stored: AppPlan = {
+  ...plan,
+  services: {
+    ...plan.services,
+    [web.name]: { ...web, dotenv: { file: ".env", values: { DB_HOST: "database" } } },
+  },
+  stores: [{ name: "data", kind: "data", scope: "app" }],
+};
 const lifecycleEvents = new Set([
   "pre-init",
   "post-init",
@@ -40,6 +53,7 @@ interface Fault {
   readonly ensureReady?: Effect.Effect<void, ProviderUnavailableError>;
   readonly volumeOwner?: AbsolutePath;
   readonly transactionCheck?: Effect.Effect<void, ManagedFileTransactionError>;
+  readonly dotenvFailure?: ManagedFileError;
 }
 
 /** Runs one operation and records the calls an admission step makes that a provider, registry, or subscriber can see. */
@@ -107,6 +121,32 @@ const traced = async (
           ),
         pending: () => Effect.succeed(null),
       }),
+      Effect.provideService(
+        ManagedFileService,
+        ManagedFileService.of({
+          plan: (files) =>
+            Effect.sync(() => {
+              mark("dotenv");
+              return {
+                entries: files.map((file) => ({ id: file.id, path: file.path, action: "create" as const })),
+              };
+            }),
+          apply: (files) =>
+            fault.dotenvFailure === undefined
+              ? Effect.succeed({
+                  entries: files.map((file) => ({
+                    id: file.id,
+                    path: file.path,
+                    action: "create" as const,
+                  })),
+                })
+              : Effect.fail(fault.dotenvFailure),
+          remove: () => Effect.succeed({ entries: [] }),
+          status: Effect.succeed([]),
+          adopt: () => Effect.void,
+          release: () => Effect.void,
+        }),
+      ),
       fault.router === undefined ? (effect) => effect : Effect.provideService(RouterService, fault.router),
       Effect.provide(harness.layer),
       Effect.match({ onFailure: (failure) => failure._tag, onSuccess: () => undefined }),
@@ -116,12 +156,14 @@ const traced = async (
 };
 
 // Every operation runs the same admission before its own body: reconcile and placement read
-// applied state, the runtime is prepared, volumes are locked, the transaction check runs, then init.
+// applied state, the runtime is prepared, volumes are locked, the transaction check runs, the
+// plan's dotenv files are reconciled, then init.
 const admission = [
   "applied state",
   "ensureReady",
   "volume lock",
   "transaction check",
+  "dotenv",
   "pre-init",
   "post-init",
 ];
@@ -239,6 +281,19 @@ const refusals: ReadonlyArray<readonly [step: string, fault: Fault, error: strin
     { volumeOwner: AbsolutePath.make(`${stored.root}/other`) },
     "VolumeOperationError",
     ["applied state", "ensureReady"],
+  ],
+  [
+    "a dotenv block whose markers are malformed",
+    {
+      dotenvFailure: new ManagedFileError({
+        reason: "conflict",
+        operation: "apply",
+        path: ".env",
+        remediation: "Delete the lando:dotenv lines and run the command again.",
+      }),
+    },
+    "ManagedFileError",
+    ["applied state", "ensureReady", "volume lock", "transaction check", "dotenv"],
   ],
   [
     "an unfinished managed-file transaction",

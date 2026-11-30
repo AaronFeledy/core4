@@ -1,6 +1,6 @@
 # Lando v4: Embedding and Library Use
 
-> **Part 9 of 21** · [Index](./README.md)
+> **Part 9 of 22** · [Index](./README.md)
 > **Read next:** [10 Plugins](./10-plugins.md)
 
 An embedding host is a Bun program that uses the same Effect runtime, planner, providers, plugins, and lifecycle bus as the CLI (§3.6), with resource lifetime owned by `Scope`.
@@ -66,7 +66,7 @@ Required behavior:
 - Scratch bootstrap MUST construct scratch services against the already acquired host overrides. A routed scratch MUST use the same selected `RouterService` instance for global-consumer admission, publication, and withdrawal on destroy or failed acquisition. The runtime MUST NOT reacquire the host router layer for the scratch tier.
 - Library defaults are `bootstrap: app`, `silent` logging, `json` rendering, non-interactive prompts, host-provided plugins only, telemetry enabled unless disabled, and no signal handlers. App bootstrap requires an authoritative cwd. Unanswered non-interactive prompts fail fast (§8.10.3).
 
-`openLandoRuntime(options)` acquires one runtime in the caller’s scope and returns retained methods `app`, `scratch`, and `run`. It MUST NOT reacquire the runtime per call. Scratch acquisition, whether configured through the `scratch` option or requested through `runtime.scratch`, MUST use the runtime's captured cwd, never a later ambient `process.cwd()`, for default fork Landofile discovery and for cwd-derived scratch mounts. The retained `run` provides `ScratchAppService`, and its requirement type discharges that service along with the runtime services.
+`openLandoRuntime(options)` acquires one runtime in the caller’s scope and returns retained methods `app`, `scratch`, `worktrees`, and `run`. It MUST NOT reacquire the runtime per call. Scratch acquisition, whether configured through the `scratch` option or requested through `runtime.scratch`, MUST use the runtime's captured cwd, never a later ambient `process.cwd()`, for default fork Landofile discovery and for cwd-derived scratch mounts. `runtime.worktrees` exposes apps-level worktree orchestration (`create`, `list`, `destroy`, §24.8), because creating a worktree provisions a distinct app handle rather than mutating an existing `App`. The retained `run` provides `ScratchAppService`, and its requirement type discharges that service along with the runtime services.
 
 Construction and requirement types MUST reflect the requested tier (§22.2). Hosts invoke `openExecutionSession` through `runtime.run`, whose existing Effect-provision meaning is unchanged.
 

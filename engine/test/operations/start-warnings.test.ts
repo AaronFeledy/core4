@@ -1,11 +1,21 @@
 import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ArtifactBuildError } from "@lando/sdk/errors";
-import { type AppPlan, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppId,
+  type AppPlan,
+  ServiceName,
+  type ServicePlan,
+  appIdentityKey,
+} from "@lando/sdk/schema";
 import { BuildOrchestrator } from "@lando/sdk/services";
 import { Effect, Exit } from "effect";
-import { CommandWarnings, makeCommandWarnings } from "../../src/landofile/command-warnings.ts";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import { byTag, makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 const lowPortWeb: ServicePlan = {
@@ -29,7 +39,7 @@ const relaunch = (input: {
   readonly failBuild?: boolean;
 }) => {
   const trace: string[] = [];
-  const warnings = makeCommandWarnings(false);
+  const warnings = makeCommandWarnings();
   const harness = makeHarness({
     plannedApp: lowPortPlan,
     onPublish: (event) =>
@@ -95,4 +105,58 @@ test("a selected rebuild whose build fails still reports the warning first", asy
   const recorded = await Effect.runPromise(run.warnings.list);
   expect(recorded.map(({ code }) => code)).toEqual(["LANDO_NONROOT_LOW_PORT_UNVERIFIED"]);
   expect(run.trace).toEqual(["message.warn", "pre-rebuild", "build"]);
+});
+
+test("a restart reports a phpunit.xml shadow warning read from the app root", async () => {
+  // Given a PHP app whose service environment shadows its phpunit.xml.
+  const root = mkdtempSync(join(tmpdir(), "lando-phpunit-restart-"));
+  try {
+    writeFileSync(
+      join(root, "phpunit.xml"),
+      '<phpunit><php><env name="DB_CONNECTION" value="sqlite"/></php></phpunit>',
+    );
+    const phpPlan: AppPlan = {
+      ...plan,
+      id: AppId.make("phpunit-restart"),
+      name: "phpunit-restart",
+      slug: "phpunit-restart",
+      root: AbsolutePath.make(root),
+      identity: {
+        appRoot: AbsolutePath.make(root),
+        ownerKey: appIdentityKey("owner", root),
+        dataName: "phpunit-restart",
+      },
+      services: {
+        [ServiceName.make("appserver")]: {
+          ...web,
+          name: ServiceName.make("appserver"),
+          type: "php:8.3",
+          environment: { DB_CONNECTION: "mysql" },
+          endpoints: [],
+        },
+      },
+    };
+    const warnings = makeCommandWarnings();
+    const harness = makeHarness({ plannedApp: phpPlan });
+    // When the whole app restarts.
+    await Effect.runPromise(
+      restartApp(
+        {},
+        { plan: phpPlan, root: phpPlan.root, app: { kind: "user", id: phpPlan.id, root: phpPlan.root } },
+      ).pipe(Effect.provideService(CommandWarnings, warnings), Effect.provide(harness.layer)),
+    );
+    // Then one warning names the shadowed variable and the file it was read from.
+    expect(await Effect.runPromise(warnings.list)).toEqual([
+      {
+        code: "LANDO_PHPUNIT_ENV_SHADOWED",
+        message:
+          "phpunit.xml sets DB_CONNECTION for tests, but services.appserver sets it in the container environment, where it wins, so tests read the container's value.",
+        remediation:
+          "Move DB_CONNECTION into services.appserver.dotenv.values, which Lando writes to .env where phpunit.xml overrides it, or remove it from the service's environment.",
+        context: { service: "appserver", name: "DB_CONNECTION", file: join(root, "phpunit.xml") },
+      },
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

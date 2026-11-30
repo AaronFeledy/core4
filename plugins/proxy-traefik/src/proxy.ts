@@ -55,7 +55,7 @@ import {
   advertisedPorts,
   assertAdvertisedForward,
   mapSetupError,
-  publishFallbackWarn,
+  publishAcquisitionNotices,
 } from "./proxy-setup.ts";
 import type { TraefikProxyDependencies, TraefikRouterLists, TraefikRouterPin } from "./proxy-types.ts";
 import { isOwnerRouteFileName } from "./route-file-metadata.ts";
@@ -393,9 +393,13 @@ export const makeTraefikRouterService = (
                 previousAcquisition.mode !== decision.mode ||
                 previousAcquisition.httpPort !== decision.httpPort ||
                 previousAcquisition.httpsPort !== decision.httpsPort;
-              if (decision.notices.length > 0 && (intent === "configure" || acquisitionPairChanged)) {
-                yield* publishFallbackWarn(dependencies, decision);
-              }
+              yield* publishAcquisitionNotices(dependencies, {
+                ...decision,
+                notices:
+                  intent === "configure" || acquisitionPairChanged
+                    ? decision.notices
+                    : decision.notices.filter((notice) => notice.kind === "helper"),
+              });
               yield* ensureDashboardFile(dependencies, defaultDomain);
               yield* dependencies.globalApp.ensureRunning([TRAEFIK_PROXY_ID, TRAEFIK_DIAGNOSTICS_ID]);
               yield* finalizeRouterStartup(dependencies, advertised, "setup");

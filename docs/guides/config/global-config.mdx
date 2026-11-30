@@ -86,9 +86,40 @@ The installation config lives at `config.yml` under the resolved user config roo
 
 Each command resolves config once, at startup, and keeps that snapshot. Long-lived runtimes such as `lando mcp serve` or an embedding host keep the config they started with until you restart them.
 
-Lando warns once per command about an unknown key, with the closest match when it has one: `Unknown config.yml key "routerr". Did you mean "router"?`. Text mode prints it as a `⚠` line before the result, including from `lando config get`, `lando config`, and `lando doctor`. `--format=json` carries the same text under `warnings` with code `LANDO_MESSAGE_WARN`.
+Lando warns once per command about an unknown key, with the closest match when it has one: `Unknown config.yml key "routerr". Did you mean "router"?`. Text mode prints it as a `⚠` line before the result, including from `lando config get`, `lando config`, and `lando doctor`. `--format=json` lists it under `warnings` with code `LANDO_CONFIG_UNKNOWN_KEY`. The entry's `message` names the key, `remediation` holds the closest match when there is one, and `context` carries the key as `path` and the file that set it as `file`. A drop-in is named by its own path, not as `config.yml`.
 
-Double-quoted YAML treats `\t` and `\n` as escapes, so `"C:\temp\new"` becomes a tab and a newline. Use single quotes (`'C:\temp\new'`) or doubled backslashes (`"C:\\temp\\new"`) for Windows paths. Lando warns at load when a path-like root value decodes with control characters.
+Double-quoted YAML treats `\t` and `\n` as escapes, so `"C:\temp\new"` becomes a tab and a newline. Use single quotes (`'C:\temp\new'`) or doubled backslashes (`"C:\\temp\\new"`) for Windows paths. Lando warns at load when a path-like root value decodes with control characters. In `--format=json` that warning has code `LANDO_CONFIG_CONTROL_CHARACTER` and the same `path` and `file` context, and its `remediation` is the quoting fix. The warning never repeats the value.
+
+  <Scenario id="config-load-warnings" render={false} reason="Check warning codes and provenance in the public config result">
+    <Step name="view-with-warnings">
+      <Run runtime="library" code={`const fs = yield* Effect.promise(() => import("node:fs/promises"));
+const { join } = yield* Effect.promise(() => import("node:path"));
+const conf = join(context.testDir, "config-warnings");
+const file = join(conf, "config.yml");
+yield* Effect.promise(() => fs.mkdir(conf));
+yield* Effect.promise(() => fs.writeFile(file, 'routerr: warning-typo-canary\nuserDataRoot: "C:\\temp/warning-value-canary"\n'));
+const run = yield* context.runCli("lando config --format=json", { env: {
+  LANDO_USER_CONF_ROOT: conf,
+  LANDO_USER_DATA_ROOT: join(context.testDir, "warning-data"),
+  LANDO_USER_CACHE_ROOT: join(context.testDir, "warning-cache"),
+} });
+expect(run.exitCode).toBe(0);
+const { warnings } = JSON.parse(run.stdout);
+expect(warnings).toHaveLength(2);
+expect(warnings).toEqual(expect.arrayContaining([
+  expect.objectContaining({
+    code: "LANDO_CONFIG_UNKNOWN_KEY",
+    context: { path: "routerr", file },
+  }),
+  expect.objectContaining({
+    code: "LANDO_CONFIG_CONTROL_CHARACTER",
+    context: { path: "userDataRoot", file },
+  }),
+]));
+expect(JSON.stringify(warnings)).not.toMatch(/warning-(value|typo)-canary/);
+`} displayCode="lando config --format=json" />
+    </Step>
+  </Scenario>
 
 `defaultProviderId` is the provider `lando setup` persisted. `LANDO_PROVIDER` overrides it per command and never writes it. See [What persists](../setup/provider-selection.mdx#what-persists).
 
@@ -489,15 +520,17 @@ const { tmpdir } = yield* Effect.promise(() => import("node:os"));
 const { join } = yield* Effect.promise(() => import("node:path"));
 const { config } = yield* Effect.promise(() => import("@lando/engine/operations/config"));
 const { GlobalConfigSources } = yield* Effect.promise(() => import("@lando/engine/services/config"));
-const { CommandWarnings, makeCommandWarnings } = yield* Effect.promise(() => import("@lando/engine/landofile/command-warnings"));
+const { CommandWarnings, makeCommandWarnings } = yield* Effect.promise(() => import("@lando/engine/services/command-warnings"));
+const { layer: eventLayer } = yield* Effect.promise(() => import("@lando/engine/services/event-service"));
 const root = yield* Effect.promise(() => fs.mkdtemp(join(tmpdir(), "lando-guide-repair-")));
 try {
   const file = join(root, "config.yml");
   yield* Effect.promise(() => fs.writeFile(file, "# my comment\nrouter:\n  httpPort: 99999\ndefaultProvidreId: docker\ntracing:\n  otlp:\n    headers: scalar\n"));
-  const warnings = makeCommandWarnings(true);
+  const warnings = makeCommandWarnings();
   const result = yield* config({ subcommand: "unset", key: "router.httpPort" }).pipe(
     Effect.provideService(GlobalConfigSources, { env: {}, sources: { user: true, env: false }, rootOverrides: { userConfRoot: root } }),
     Effect.provideService(CommandWarnings, warnings),
+    Effect.provide(eventLayer),
   );
   expect(result.changed).toBe(true);
   const recorded = yield* warnings.list;

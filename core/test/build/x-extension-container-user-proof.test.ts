@@ -20,6 +20,7 @@ import {
 import { evolveHistoricalComposeKnobValues } from "./x-extension-compose-knob-values-proof.ts";
 import { evolveHistoricalConsolePort } from "./x-extension-console-port-proof.ts";
 import { evolveHistoricalContainerUser } from "./x-extension-container-user-proof.ts";
+import { evolveHistoricalDotenv } from "./x-extension-dotenv-proof.ts";
 import { evolveHistoricalEndpointKind } from "./x-extension-endpoint-kind-proof.ts";
 import { evolveHistoricalEndpointMetadata } from "./x-extension-endpoint-metadata-proof.ts";
 import {
@@ -215,14 +216,16 @@ test.each([
     ),
   );
   const expected = evolveHistoricalPackageCache(
-    evolveHistoricalRouteMembers(
-      evolveSchemaParity(
-        evolveHistoricalExtraArgs(
-          evolveHistoricalRouteText(
-            evolveHistoricalServiceKeys(evolveHistoricalEndpointKind(historical, "bare")),
+    evolveHistoricalDotenv(
+      evolveHistoricalRouteMembers(
+        evolveSchemaParity(
+          evolveHistoricalExtraArgs(
+            evolveHistoricalRouteText(
+              evolveHistoricalServiceKeys(evolveHistoricalEndpointKind(historical, "bare")),
+            ),
           ),
+          "bare",
         ),
-        "bare",
       ),
     ),
   );

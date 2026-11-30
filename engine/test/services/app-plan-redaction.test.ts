@@ -56,6 +56,7 @@ const planService = (
       };
     };
     readonly primary?: boolean;
+    readonly dotenv?: { readonly file: string; readonly values: Readonly<Record<string, string>> };
   } = {},
 ) => ({
   name,
@@ -70,6 +71,7 @@ const planService = (
   hostAliases: [],
   metadata: planMeta,
   extensions: extra.extensions ?? {},
+  ...(extra.dotenv === undefined ? {} : { dotenv: extra.dotenv }),
   ...(extra.connection === undefined ? {} : { connection: extra.connection }),
 });
 
@@ -462,6 +464,23 @@ describe("app-plan redaction tokens", () => {
     );
     expect(values.wholeToken).toEqual(["wordpress"]);
     expect(values.substring).toEqual(["substring-private"]);
+  });
+
+  test("registerPlanRedaction masks a literal that exists only in a dotenv file", async () => {
+    const plan = decodePlan({
+      app: planService("app", {
+        dotenv: { file: ".env", values: { DB_PASSWORD: "dotenv-only-private" } },
+      }),
+    });
+    const redaction = makeRedactionService();
+    const redacted = await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* registerPlanRedaction(plan);
+        const redactor = yield* redaction.forProfile("secrets");
+        return redactor.redactString("connection failed: dotenv-only-private");
+      }).pipe(Effect.provideService(RedactionService, redaction)),
+    );
+    expect(redacted).toBe("connection failed: [redacted]");
   });
 
   test("registerPlanRedaction installs both tiers on the live registry", async () => {

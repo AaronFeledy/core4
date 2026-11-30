@@ -206,6 +206,9 @@ describe("classifyAcquisition", () => {
     // When: classification runs.
     const decision = classifyAcquisition(input);
 
+    expect(decision.notices).toMatchObject([
+      { kind: "info", message: expect.stringMatching(/8080.*8443.*lando info/) },
+    ]);
     // Then: walk the try list; do not snap to degraded-high-ports 38080/38443.
     expect(decision.mode).not.toBe("degraded-high-ports");
     expect(decision.httpPort).toBe(8080);

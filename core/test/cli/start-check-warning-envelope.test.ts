@@ -74,8 +74,9 @@ test.each(["expected", "app-error", "service-error", "lando-error"] as const)(
       verdict === "lando-error"
         ? [
             {
-              code: "LANDO_MESSAGE_WARN",
+              code: "LANDO_URL_UNREACHABLE",
               message: `Lando could not reach ${url}: connection refused`,
+              context: { url },
             },
           ]
         : [],

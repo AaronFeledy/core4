@@ -10,8 +10,6 @@ import {
   serviceUrlReads,
 } from "./service-url-reads.ts";
 
-export { isServiceEnvironmentValuePath };
-
 export const ROUTE_URL_SITE_REMEDIATION = `Read a public route fact with {{ services.<name>.<fact> }} (${PUBLIC_ROUTE_FACTS.join(", ")}) in a tooling command, cmds step, env value, or var, or in an event step's cmd, defer, env, or if, where Lando resolves it when the step runs. A service's map-form environment also accepts these facts as {{ service.<fact> }}. Placement fields (service, user, dir), Lando command inputs, and include conditions cannot read them.`;
 
 const selfRemediation = (fact: string) =>

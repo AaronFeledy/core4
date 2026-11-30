@@ -3,7 +3,7 @@ import { ServiceNotFoundError } from "@lando/sdk/errors";
 import type { AppPlan } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Cause, Context, Effect, Exit, Option, Ref } from "effect";
-import { CommandWarnings } from "../landofile/command-warnings.ts";
+import { CommandWarnings } from "../services/command-warnings.ts";
 import { type ServiceObservation, observeServices } from "./service-observation.ts";
 
 /**
@@ -117,9 +117,8 @@ export const withIncompleteStartNotice = Effect.fnUntraced(function* <A, E, R>(
   command: IncompleteStartCommand,
 ): Effect.fn.Return<A, E, R> {
   const owner = yield* IncompleteStartAttempt;
-  const warnings = yield* Effect.serviceOption(CommandWarnings);
-  if (owner !== undefined || Option.isNone(warnings) || warnings.value.machineOutput) return yield* effect;
-  const notices = warnings.value;
+  const notices = Option.getOrUndefined(yield* Effect.serviceOption(CommandWarnings));
+  if (owner !== undefined || notices === undefined || !notices.printsFailureNotices) return yield* effect;
   const mutated = yield* Ref.make<AppPlan | undefined>(undefined);
   return yield* effect.pipe(
     Effect.provideService(IncompleteStartAttempt, mutated),

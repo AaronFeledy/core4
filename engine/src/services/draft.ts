@@ -73,6 +73,7 @@ type DraftExternalOptionalServicePlanKey =
   | "scanner"
   | "logSources"
   | "plannedPort"
+  | "dotenv"
   | "connection"
   | "nonSqlCreds"
   | "sqlite"

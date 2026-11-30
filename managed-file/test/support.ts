@@ -10,6 +10,8 @@ export interface TestManagedFileStore {
   readonly read: (relPath: string) => string | null;
   readonly seed: (relPath: string, content: string) => void;
   readonly ledger: () => ReadonlyArray<LedgerEntry>;
+  /** How many atomic writes this store performed. */
+  readonly writes: () => number;
 }
 
 export const makeTestManagedFileStore = Effect.fnUntraced(
@@ -17,6 +19,7 @@ export const makeTestManagedFileStore = Effect.fnUntraced(
     const base = "/lando-managed-file-test/app";
     const files = new Map<string, string>();
     let entries: ReadonlyArray<LedgerEntry> = [];
+    let writes = 0;
 
     const contain = (root: string, relPath: string): string | null => {
       if (isAbsolute(relPath)) return null;
@@ -42,7 +45,28 @@ export const makeTestManagedFileStore = Effect.fnUntraced(
           : Effect.succeed(abs);
       },
       readMaybe: (abs) => Effect.succeed(files.get(abs) ?? null),
-      writeAtomic: (abs, content) => Effect.sync(() => void files.set(abs, content)),
+      readRawMaybe: (abs) => Effect.succeed(files.get(abs) ?? null),
+      modeOf: () => Effect.succeed(undefined),
+      writeAtomic: (abs, content, _operation, _mode, guard) => {
+        if (guard !== undefined) {
+          const resolved = contain(guard.base, guard.relPath);
+          if (resolved === null)
+            return Effect.fail(
+              new ManagedFileError({
+                reason: "path",
+                operation: "apply",
+                path: guard.relPath,
+                remediation: "Managed-file paths must stay inside the resolved base (app root).",
+              }),
+            );
+          if ((files.get(abs) ?? null) !== guard.observed) return Effect.succeed("stale" as const);
+        }
+        return Effect.sync(() => {
+          writes += 1;
+          files.set(abs, content);
+          return "committed" as const;
+        });
+      },
       removeFile: (abs) => Effect.sync(() => void files.delete(abs)),
       peekLedger: () => Effect.succeed(entries),
       mutateLedger: (_operation, mutate) =>
@@ -67,6 +91,7 @@ export const makeTestManagedFileStore = Effect.fnUntraced(
         if (abs !== null) files.set(abs, content);
       },
       ledger: () => entries,
+      writes: () => writes,
     } satisfies TestManagedFileStore;
   },
 );

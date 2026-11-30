@@ -14,6 +14,7 @@ import {
 import { ComposeVolumesField } from "./compose-volumes.ts";
 import { ServiceCredsConfig } from "./database-connection.ts";
 import { DeprecationNotice } from "./deprecation.ts";
+import { ServiceDotenvConfig } from "./dotenv.ts";
 import { EndpointInput } from "./endpoint.ts";
 import { ComposeEnvironmentInput, ToolingEnvironment } from "./environment-input.ts";
 import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
@@ -857,6 +858,10 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
     }),
     environment: Schema.optionalKey(ComposeEnvironmentInput),
     env_file: Schema.optionalKey(ComposeEnvFileInput),
+    dotenv: Schema.optionalKey(ServiceDotenvConfig).annotate({
+      description:
+        "Settings Lando keeps in a fenced block of an app-relative dotenv file, such as .env, instead of this service's process environment. Values must be literal text after evaluation; a secret reference belongs under environment.",
+    }),
     labels: Schema.optionalKey(ComposeLabelsInput),
 
     ...ComposeServiceKnobFields,
