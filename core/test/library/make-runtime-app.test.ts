@@ -32,7 +32,13 @@ describe("library makeLandoRuntime app bootstrap", () => {
           const apply = yield* provider.apply(plan, { reconcile: false });
           const exec = yield* provider.exec({ app: plan.id, service, plan }, { command: ["echo", "ok"] });
 
-          return { apply, exec, planProvider: String(plan.provider), providerId: provider.id };
+          return {
+            apply,
+            exec,
+            stores: plan.stores.map((store) => store.name),
+            planProvider: String(plan.provider),
+            providerId: provider.id,
+          };
         }).pipe(
           Effect.provide(
             makeLandoRuntime({
@@ -57,7 +63,8 @@ describe("library makeLandoRuntime app bootstrap", () => {
 
       expect(result.providerId).toBe(TestRuntimeProvider.id);
       expect(result.planProvider).toBe(TestRuntimeProvider.id);
-      expect(result.apply).toEqual({ changed: true });
+      expect(result.apply.changed).toBe(true);
+      expect(result.apply.createdVolumes?.map((fact) => fact.nativeName)).toEqual(result.stores);
       expect(result.exec).toEqual({ exitCode: 0, stdout: "echo ok\n", stderr: "" });
     }));
 });
