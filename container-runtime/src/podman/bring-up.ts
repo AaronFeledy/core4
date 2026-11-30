@@ -75,6 +75,7 @@ import { isProducedArtifact, producedImageMissing } from "../image-ensure.ts";
 import { PROVIDER_LABEL, VOLUME_INSTANCE_LABEL } from "../labels.ts";
 import { listenerAuthorityAction, listenerDiagnostic } from "../listener-diagnostic.ts";
 import { observeTcpListener } from "../listener-observation.ts";
+import { SERVICE_LOG_TAIL_REPORT, redactedLogTail } from "../log-tail.ts";
 import {
   containerOwnershipLabels,
   decodeNativeObservation,
@@ -1411,36 +1412,7 @@ const terminalDependency = (
       };
 };
 
-const SERVICE_START_LOG_TAIL_LINES = 50;
-const SERVICE_START_LOG_TAIL_MAX_CHARS = 4000;
 const SERVICE_START_LOG_TAIL_TIMEOUT = Duration.seconds(4);
-
-export const capRedactedLogLines = (
-  lines: ReadonlyArray<string>,
-): { readonly lines: string[]; readonly truncated: boolean } => {
-  const kept: string[] = [];
-  let used = 0;
-  let truncated = lines.length > SERVICE_START_LOG_TAIL_LINES;
-  for (let index = lines.length - 1; index >= 0 && kept.length < SERVICE_START_LOG_TAIL_LINES; index -= 1) {
-    const line = lines[index];
-    if (line === undefined) continue;
-    const separator = kept.length === 0 ? 0 : 1;
-    const remaining = SERVICE_START_LOG_TAIL_MAX_CHARS - used - separator;
-    if (remaining <= 0) {
-      truncated = true;
-      break;
-    }
-    if (line.length <= remaining) {
-      kept.unshift(line);
-      used += line.length + separator;
-      continue;
-    }
-    kept.unshift(line.slice(line.length - remaining));
-    truncated = true;
-    break;
-  }
-  return { lines: kept, truncated };
-};
 
 const captureServiceLogTail = Effect.fnUntraced(
   function* (
@@ -1473,20 +1445,17 @@ const captureServiceLogTail = Effect.fnUntraced(
         { follow: false, tail, sources: [], ...(since === undefined ? {} : { since }) },
       ),
     );
-    if (collected.length === 0) return undefined;
     const provided = yield* Effect.serviceOption(StartFailureLogRedactor);
     const redactor = Option.isSome(provided) ? provided.value : deps.redactor;
-    const raw = collected.map((chunk) => chunk.line).join("\n");
+    // With `since`, display the same incarnation-filtered lines classification reads.
+    const shown =
+      since === undefined
+        ? collected.flatMap((chunk) => chunk.line.split("\n"))
+        : startupFailureLogLines(collected, DateTime.toEpochMillis(DateTime.makeUnsafe(since)), tail);
+    if (shown.length === 0) return undefined;
     const dataVersion =
       contract !== undefined && since !== undefined
-        ? classifyDataVersionRefusal(contract, {
-            exitCode: extras?.exitCode,
-            lines: startupFailureLogLines(
-              collected,
-              DateTime.toEpochMillis(DateTime.makeUnsafe(since)),
-              tail,
-            ),
-          })
+        ? classifyDataVersionRefusal(contract, { exitCode: extras?.exitCode, lines: shown })
         : undefined;
     const current =
       dataVersion === undefined || exit === undefined
@@ -1499,8 +1468,7 @@ const captureServiceLogTail = Effect.fnUntraced(
       current.state.status === exit?.status &&
       current.state.since === since &&
       current.state.exitCode === exit.exitCode;
-    const redacted = redactor.redactString(raw);
-    const { lines, truncated } = capRedactedLogLines(redacted.split("\n"));
+    const { lines, truncated } = redactedLogTail(shown, redactor, SERVICE_LOG_TAIL_REPORT);
     return {
       logTail: {
         service: String(service.name),

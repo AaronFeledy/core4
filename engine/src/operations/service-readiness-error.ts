@@ -7,7 +7,12 @@ import {
 import { completionIntentServices } from "@lando/container-runtime/dependency-gates";
 import { listenerAuthorityAction, listenerDiagnostic } from "@lando/container-runtime/listener-diagnostic";
 import { observeTcpListener } from "@lando/container-runtime/listener-observation";
-import { capRedactedLogLines } from "@lando/container-runtime/podman/bring-up";
+import {
+  type BoundedLogTail,
+  SERVICE_LOG_TAIL_NOTICE,
+  SERVICE_LOG_TAIL_REPORT,
+  redactedLogTail,
+} from "@lando/container-runtime/log-tail";
 import { isSupervisedService } from "@lando/container-runtime/supervision";
 import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
 import { type DatabaseClientCheckState, classifyDatabaseClientResult } from "@lando/sdk/database-creds";
@@ -76,8 +81,14 @@ export const redactorForReadiness = Effect.gen(function* () {
     : createStandaloneRedactor("secrets", { sourceEnv: { ...process.env } });
 });
 
-const failureRuntimes = new WeakMap<ServiceNotReadyError, ServiceRuntimeInfo>();
-export const readinessFailureRuntime = (error: ServiceNotReadyError) => failureRuntimes.get(error);
+interface ReadinessFailureRecord {
+  readonly runtime: ServiceRuntimeInfo;
+  /** The short tail a restart notice quotes, bounded from the same lines as `logTail`. */
+  readonly notice: BoundedLogTail | undefined;
+}
+const failureRecords = new WeakMap<ServiceNotReadyError, ReadinessFailureRecord>();
+export const readinessFailureRuntime = (error: ServiceNotReadyError) => failureRecords.get(error)?.runtime;
+export const readinessFailureNotice = (error: ServiceNotReadyError) => failureRecords.get(error)?.notice;
 
 export const failReadiness = Effect.fn("ServiceReadiness.fail")(function* (
   target: ReadinessTarget,
@@ -122,11 +133,16 @@ export const failReadiness = Effect.fn("ServiceReadiness.fail")(function* (
           Effect.fnUntraced(function* (chunks) {
             if (chunks.length === 0) return undefined;
             const raw = chunks.map((chunk) => chunk.line).join("\n");
+            // With `since`, display the same incarnation-filtered lines classification reads.
+            const shown =
+              terminal === undefined
+                ? raw.split("\n")
+                : startupFailureLogLines(chunks, terminal.since.getTime(), tail);
             const dataVersion =
               terminal !== undefined
                 ? classifyDataVersionRefusal(terminal.contract, {
                     exitCode: terminal.runtime.exitCode,
-                    lines: startupFailureLogLines(chunks, terminal.since.getTime(), tail),
+                    lines: shown,
                   })
                 : undefined;
             const current =
@@ -142,12 +158,18 @@ export const failReadiness = Effect.fn("ServiceReadiness.fail")(function* (
               current.status === terminal.runtime.status &&
               current.exitCode === terminal.runtime.exitCode;
             return {
-              tail: {
-                service: String(target.service),
-                ...capRedactedLogLines(redactor.redactString(raw).split("\n")),
-                ...(evidence.runtime?.exitCode === undefined ? {} : { exitCode: evidence.runtime.exitCode }),
-                ...(evidence.reason === "healthcheck-timeout" ? { timedOut: true } : {}),
-              },
+              tail:
+                shown.length === 0
+                  ? undefined
+                  : {
+                      service: String(target.service),
+                      ...redactedLogTail(shown, redactor, SERVICE_LOG_TAIL_REPORT),
+                      ...(evidence.runtime?.exitCode === undefined
+                        ? {}
+                        : { exitCode: evidence.runtime.exitCode }),
+                      ...(evidence.reason === "healthcheck-timeout" ? { timedOut: true } : {}),
+                    },
+              notice: redactedLogTail(shown, redactor, SERVICE_LOG_TAIL_NOTICE),
               credentialState: classifyCredentialState(service?.connection, runtime?.exitCode, raw),
               dataVersion: sameIncarnation ? dataVersion : undefined,
             };
@@ -192,9 +214,10 @@ export const failReadiness = Effect.fn("ServiceReadiness.fail")(function* (
     ...(evidence.runtime === undefined ? {} : { state: redactor.redactString(evidence.runtime.status) }),
     ...(evidence.attempts === undefined ? {} : { attempts: evidence.attempts }),
     ...(evidence.lastStatus === undefined ? {} : { lastStatus: redactor.redactString(evidence.lastStatus) }),
-    ...(logEvidence === undefined ? {} : { logTail: logEvidence.tail }),
+    ...(logEvidence?.tail === undefined ? {} : { logTail: logEvidence.tail }),
   });
-  if (evidence.runtime !== undefined) failureRuntimes.set(error, evidence.runtime);
+  if (evidence.runtime !== undefined)
+    failureRecords.set(error, { runtime: evidence.runtime, notice: logEvidence?.notice });
   return yield* Effect.fail(error);
 });
 

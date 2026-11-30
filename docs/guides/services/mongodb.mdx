@@ -275,7 +275,7 @@ services:
 
 ## Change versions
 
-Back up the database first: Lando doesn't save upgrade restore points for MongoDB. Don't jump straight from `mongo:7` to a later 8.x image. MongoDB checks the feature compatibility version (FCV) stored in the data. If it rejects the change, `lando start --format=json` reports `dataVersion.direction: "incompatible"` under `ServiceNotReadyError` for a standalone service, or `ServiceStartError` if a dependent service is blocked.
+Back up the database first: Lando doesn't save upgrade restore points for MongoDB. Don't jump straight from `mongo:7` to a later 8.x image. MongoDB checks the feature compatibility version (FCV) stored in the data. If it rejects the change, `lando start --format=json` reports `dataVersion.direction: "incompatible"` under `ServiceNotReadyError` for a standalone service, or `ServiceStartError` if a dependent service is blocked. Its `logTail` keeps MongoDB's fatal `Wrong mongod version` line, even though the server logs dozens of shutdown lines after it, and marks the lines it left out with `[lando omitted N lines]`.
 
 Restore `mongo:7`, start it again, and set FCV to `7.0` from the app directory:
 
@@ -300,7 +300,7 @@ To upgrade to a later 8.x release, use [MongoDB's upgrade instructions](https://
     </Hidden>
     <Step name="refusal">
       <Run command="lando app:config:set services.db.image mongo:8.3" />
-      <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"ServiceNotReadyError")(?=.*"direction":"incompatible")(?=.*"evidence":"server")(?=.*setFeatureCompatibilityVersion)' } }} />
+      <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"ServiceNotReadyError")(?=.*"direction":"incompatible")(?=.*"evidence":"server")(?=.*setFeatureCompatibilityVersion)(?=.*Wrong mongod version)(?=.*lando omitted \\d+ lines)' } }} />
     </Step>
     <Step name="upgrade-to-8">
       <Run command="lando app:config:set services.db.image mongo:7" />

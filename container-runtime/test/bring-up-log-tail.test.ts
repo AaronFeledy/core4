@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { redactProviderError } from "@lando/redaction/provider-error";
 import { FailureRoleAnnotation, failureOutcomeFromCause } from "@lando/sdk/command-result";
 import { ProviderInternalError, ServiceStartError } from "@lando/sdk/errors";
+import { LOG_LINE_TRUNCATED_MARKER } from "@lando/sdk/log-follow";
 import {
   AbsolutePath,
   AppId,
@@ -269,6 +270,7 @@ const expectServiceStartError = (error: unknown): ServiceStartError => {
 
 describe("bringUp start-failure log tail", () => {
   test("preserves dependency data version evidence through provider redaction even when the display cap drops the line", async () => {
+    const shutdown = Array.from({ length: 60 }, (_, index) => `shutdown step ${index}`);
     const original = dependentPlan();
     const plan = {
       ...original,
@@ -286,7 +288,7 @@ describe("bringUp start-failure log tail", () => {
       logsFor: {
         [serviceContainerName(plan, "db")]: [
           rawConsole("lando-data-version-refused data=11.4 image=10.11: MariaDB cannot open the data."),
-          rawConsole("x".repeat(4100)),
+          ...shutdown.map(rawConsole),
         ],
       },
     });
@@ -297,6 +299,7 @@ describe("bringUp start-failure log tail", () => {
     expect(error.service).toBe("web");
     expect(error.logTail).toMatchObject({ service: "db", truncated: true, exitCode: 1 });
     expect(error.logTail?.lines.join("\n")).not.toContain("lando-data-version-refused");
+    expect(error.logTail?.lines.at(-1)).toBe("shutdown step 59");
     expect(error.dataVersion).toEqual({
       direction: "downgrade",
       evidence: "guard",
@@ -562,7 +565,7 @@ describe("bringUp start-failure log tail", () => {
     expect(requests.filter((request) => request.startsWith("DELETE /containers/"))).toEqual([]);
   }, 2000);
 
-  test("keeps the end of a capped tail, including a huge last line", async () => {
+  test("keeps whole newest lines after one omission marker, and the head of an over-long line", async () => {
     const plan = standalonePlan();
     const web = serviceContainerName(plan, "web");
     const bodies = Array.from(
@@ -575,12 +578,11 @@ describe("bringUp start-failure log tail", () => {
     });
 
     const many = expectServiceStartError(await flipBringUp(plan, api)).logTail;
-    const manyJoined = many?.lines.join("\n") ?? "";
+    const kept = many?.lines.slice(1) ?? [];
     expect(many?.truncated).toBe(true);
-    expect(manyJoined.endsWith(bodies[49] ?? "")).toBe(true);
-    expect(manyJoined.includes(bodies[0] ?? "")).toBe(false);
-    expect(bodies.join("\n").endsWith(manyJoined)).toBe(true);
-    expect(manyJoined.length).toBeLessThanOrEqual(4000);
+    expect(many?.lines[0]).toBe(`[lando omitted ${50 - kept.length} lines]`);
+    expect(kept).toEqual(bodies.slice(-kept.length));
+    expect(many?.lines.join("\n").length).toBeLessThanOrEqual(4000);
 
     const fatal = `FATAL ${"y".repeat(5000)}`;
     const { api: fatalApi } = makeApi({
@@ -589,13 +591,10 @@ describe("bringUp start-failure log tail", () => {
     });
     const hugeLast = expectServiceStartError(await flipBringUp(plan, fatalApi)).logTail;
     expect(hugeLast?.truncated).toBe(true);
-    expect(hugeLast?.lines).toHaveLength(1);
-    expect(fatal.endsWith(hugeLast?.lines[0] ?? "")).toBe(true);
-    expect(hugeLast?.lines[0]?.startsWith("FATAL")).toBe(false);
-    expect(hugeLast?.lines[0]?.length).toBe(4000);
+    expect(hugeLast?.lines).toEqual(["line-00 ready", `${fatal.slice(0, 1000)}${LOG_LINE_TRUNCATED_MARKER}`]);
   });
 
-  test("keeps the end of a single line over the cap", async () => {
+  test("keeps the head of a single line over the per-line cap", async () => {
     const plan = standalonePlan();
     const web = serviceContainerName(plan, "web");
     const line = "z".repeat(5000);
@@ -606,9 +605,7 @@ describe("bringUp start-failure log tail", () => {
 
     const tail = expectServiceStartError(await flipBringUp(plan, api)).logTail;
     expect(tail?.truncated).toBe(true);
-    expect(tail?.lines).toHaveLength(1);
-    expect(tail?.lines[0]?.length).toBe(4000);
-    expect(line.endsWith(tail?.lines[0] ?? "")).toBe(true);
+    expect(tail?.lines).toEqual([`${"z".repeat(1000)}${LOG_LINE_TRUNCATED_MARKER}`]);
   });
 
   test("keeps the original error and retains containers when log capture defects", async () => {
@@ -635,7 +632,7 @@ describe("bringUp start-failure log tail", () => {
     expect(requests.filter((request) => request.startsWith("DELETE /containers/"))).toEqual([]);
   });
 
-  test("redacts exact secrets before truncating the oldest retained line", async () => {
+  test("redacts exact secrets before cutting an over-long line", async () => {
     const plan = standalonePlan();
     const web = serviceContainerName(plan, "web");
     const secret = "opaque-log-tail-canary";
@@ -653,19 +650,21 @@ describe("bringUp start-failure log tail", () => {
 
     const tail = expectServiceStartError(error).logTail;
     expect(tail?.truncated).toBe(true);
-    expect(tail?.lines.join("\n")).toBe(`cted]${"x".repeat(3995)}`);
+    expect(tail?.lines).toEqual([`[redacted]${"x".repeat(990)}${LOG_LINE_TRUNCATED_MARKER}`]);
   });
 
-  test("keeps at most 50 lines even when both console streams return a tail", async () => {
+  test("keeps at most 50 entries, markers included, and survives provider redaction unchanged", async () => {
     const plan = standalonePlan();
     const web = serviceContainerName(plan, "web");
     const bodies = Array.from({ length: 100 }, (_, index) => `line-${index}`);
     const { api } = makeApi({ failedStarts: [web], logsFor: { [web]: bodies.map(rawConsole) } });
 
-    const tail = expectServiceStartError(await flipBringUp(plan, api)).logTail;
+    const error = expectServiceStartError(await flipBringUp(plan, api));
 
-    expect(tail?.lines).toEqual(bodies.slice(-50));
-    expect(tail?.truncated).toBe(true);
+    expect(error.logTail?.lines).toEqual(["[lando omitted 51 lines]", ...bodies.slice(-49)]);
+    expect(error.logTail?.truncated).toBe(true);
+    const redacted = expectServiceStartError(redactProviderError(error, createRedactor("secrets")));
+    expect(redacted.logTail).toEqual(error.logTail);
   });
 
   test("preserves the start error and retains containers when redaction defects", async () => {
