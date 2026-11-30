@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AppPlan, type ServicePlan } from "@lando/sdk/schema";
+import { AppPlan, COMMAND_WARNING_CODES, type ServicePlan } from "@lando/sdk/schema";
 import { Effect, Layer, Schema } from "effect";
 import { publishStartWarnings } from "../../src/operations/start-warnings.ts";
 import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
@@ -108,6 +108,18 @@ test.each([
         context: { service: "appserver", name: "DB_CONNECTION", file: path },
       },
     ]);
+  });
+});
+
+test("the catalog descriptor documents every context key the warning carries", async () => {
+  // Given the published warning and its catalog descriptor.
+  await withRoot(async (root) => {
+    await writeFile(join(root, "phpunit.xml"), '<env name="DB_CONNECTION" value="sqlite"/>');
+    const [warning] = await publish(planWith({ root }));
+    const descriptor = COMMAND_WARNING_CODES.LANDO_PHPUNIT_ENV_SHADOWED;
+    // Then the descriptor documents exactly the keys the warning carries.
+    expect(Object.keys(warning?.context ?? {}).sort()).toEqual(Object.keys(descriptor.context).sort());
+    expect(descriptor.owner).toBe("@lando/engine");
   });
 });
 
