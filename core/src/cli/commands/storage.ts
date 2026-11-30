@@ -65,9 +65,9 @@ const resetOutcome = (store: ResetStore): string => {
 };
 
 const storageRow = (store: ResetStore | KeptStore, value: string) => ({
-  label: mountLabel(store.mounts[0]),
+  label: escapeDiagnosticText(mountLabel(store.mounts[0])),
   value,
-  detail: `${storageLabel(store)}, volume ${store.store}${otherMounts(store.mounts)}`,
+  detail: escapeDiagnosticText(`${storageLabel(store)}, volume ${store.store}${otherMounts(store.mounts)}`),
 });
 
 export const renderStorageResetResult = (result: StorageResetAppResult, ctx?: RenderContext): string => {

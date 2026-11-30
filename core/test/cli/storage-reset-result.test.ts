@@ -80,3 +80,32 @@ test.each([
     expect(text.includes("Lando did not snapshot the deleted volumes.")).toBe(deleted);
   },
 );
+
+test.each([undefined, decorated])(
+  "escapes terminal controls in service, path, and volume names (%j)",
+  (ctx) => {
+    const output = renderStorageResetResult(
+      {
+        ...result,
+        storage: {
+          reset: [
+            {
+              ...db,
+              store: "db\u001b]0;owned\u0007",
+              mounts: [{ service: "db\u009b", target: "/var/lib/mysql\nforged" }],
+              previous: "removed",
+              fresh: "created",
+            },
+          ],
+          kept: [],
+        },
+      },
+      ctx,
+    );
+    const text = stripAnsi(output);
+    expect(text).toContain("db\\u009b: /var/lib/mysql\\u000aforged");
+    expect(text).toContain("volume db\\u001b]0;owned\\u0007");
+    expect(text).not.toContain("\u0007");
+    expect(text).not.toContain("\u009b");
+  },
+);
