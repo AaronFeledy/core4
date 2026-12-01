@@ -124,7 +124,7 @@ const acquire = Effect.fnUntraced(function* (
         Effect.try({
           try: () => {
             const named = lstatSync(lockPath, { throwIfNoEntry: false });
-            if (named !== undefined) checkSentinel(named);
+            if (named !== undefined && !checkSentinel(named)) return undefined;
             try {
               return openNative(lockPath);
             } catch (cause) {

@@ -29,13 +29,16 @@ export interface NativeLockHandle {
 
 export class UnsafeSentinelError extends Error {}
 
-export const checkSentinel = (stat: ReturnType<typeof lstatSync>) => {
+/** False when the file was unlinked after its path resolved (a POSIX holder releasing), so the caller retries. */
+export const checkSentinel = (stat: ReturnType<typeof lstatSync>): boolean => {
   if (stat === undefined) throw new UnsafeSentinelError("the file disappeared");
   if (stat.isSymbolicLink()) throw new UnsafeSentinelError("a symbolic link");
   if (!stat.isFile()) throw new UnsafeSentinelError("not a regular file");
+  if (stat.nlink === 0) return false;
   if (stat.nlink !== 1) throw new UnsafeSentinelError("hard-linked to another file");
   if (process.getuid !== undefined && stat.uid !== process.getuid())
     throw new UnsafeSentinelError("owned by another user");
+  return true;
 };
 
 export const posix = ({ dlopen, read }: Pick<Ffi, "dlopen" | "read">, darwin: boolean) => {
@@ -67,8 +70,9 @@ export const posix = ({ dlopen, read }: Pick<Ffi, "dlopen" | "read">, darwin: bo
       fd = openSync(path, flags);
     }
     const checkPrivate = (stat: Stats) => {
-      checkSentinel(stat);
+      if (!checkSentinel(stat)) return false;
       if ((stat.mode & 0o077) !== 0) throw new UnsafeSentinelError("accessible to other users");
+      return true;
     };
     try {
       const opened = fstatSync(fd);
@@ -83,10 +87,7 @@ export const posix = ({ dlopen, read }: Pick<Ffi, "dlopen" | "read">, darwin: bo
       verifyIdentity: () => {
         const held = fstatSync(fd);
         const named = lstatSync(path, { throwIfNoEntry: false });
-        if (named === undefined) return false;
-        checkPrivate(named);
-        if (held.nlink === 0) return false;
-        checkPrivate(held);
+        if (named === undefined || !checkPrivate(named) || !checkPrivate(held)) return false;
         return held.dev === named.dev && held.ino === named.ino;
       },
       unlinkIfCurrent: () => {
@@ -154,10 +155,7 @@ export const windows = ({ dlopen, ptr }: Pick<Ffi, "dlopen" | "ptr">) => {
     overlapped.writeUInt32LE(1, 20);
     return {
       created: status !== 183, // ERROR_ALREADY_EXISTS
-      verifyIdentity: () => {
-        checkSentinel(lstatSync(path));
-        return true;
-      },
+      verifyIdentity: () => checkSentinel(lstatSync(path)),
       withRecord: (use) => {
         const fd = openSync(path, constants.O_RDWR);
         try {
