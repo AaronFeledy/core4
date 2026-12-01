@@ -59,20 +59,9 @@ lando exec node -- printenv DEV_SERVER_HOST DEV_SERVER_PORT DEV_SERVER_SCHEME
 
 On port 443, the first prints `https://vite-demo.lndo.site`, and the second prints `vite.vite-demo.lndo.site`, `443`, and `https` on three lines. If the router uses another port, such as `8443`, the URL includes it and `DEV_SERVER_PORT` is that port. Add it to the URLs in the curl checks below. If the router later moves to another port, the next `lando start` recreates both services with the new values.
 
-## Point Laravel at MariaDB and the proxy
+## Point Laravel at the proxy
 
-Set these in `.env`. The recipe creates the database named after the app, with user and password `lando`, but does not inject Laravel's `DB_*` settings into `appserver`:
-
-```dotenv
-DB_CONNECTION=mariadb
-DB_HOST=database
-DB_PORT=3306
-DB_DATABASE=vite-demo
-DB_USERNAME=lando
-DB_PASSWORD=lando
-```
-
-Clear any cached Laravel configuration, then create the session and cache tables the skeleton expects:
+Lando already wrote Laravel's `DB_*` settings into a block in `.env` and set `DB_PASSWORD` in the `appserver` environment, so the app reaches MariaDB without edits. Each start appends that block if `.env` has none, updates it in place if its values changed, and leaves the file untouched otherwise. See [Write service settings to a dotenv file](../services/dotenv-files.mdx). Clear any cached Laravel configuration, then make sure the session and cache tables the skeleton expects exist:
 
 ```sh
 lando artisan config:clear

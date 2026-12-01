@@ -121,7 +121,19 @@ test("owned-root isolation drops lexical and symlink escapes, including missing 
     expect(result.fileSync.map(({ session }) => session.mountKey)).toEqual(["/app", "/safe", "/absolute"]);
     expect(warnings).toHaveLength(3);
     for (const target of ["/lexical", "/symlink", "/missing"])
-      expect(warnings.filter(({ body }) => body.includes(`${service.name}:${target}`))).toHaveLength(1);
+      expect(
+        warnings.filter(
+          (warning) =>
+            warning.code === "LANDO_SCRATCH_MOUNT_DROPPED" &&
+            warning.context?.service === String(service.name) &&
+            warning.context?.target === target,
+        ),
+      ).toHaveLength(1);
+    // Each dropped mount says how to keep it.
+    for (const warning of warnings)
+      expect(warning.remediation).toBe(
+        "Use a mount source inside the scratch root if the service needs this mount.",
+      );
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

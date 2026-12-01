@@ -1,10 +1,9 @@
 import { lstat, realpath } from "node:fs/promises";
 import { posix, win32 } from "node:path";
 import { ScratchAppError } from "@lando/sdk/errors";
-import { MessageWarnEvent } from "@lando/sdk/events";
 import { type AppPlan, PortablePath, ServiceName, orderMounts } from "@lando/sdk/schema";
-import { EventService } from "@lando/sdk/services";
-import { DateTime, Effect } from "effect";
+import { Effect } from "effect";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 
 const rootPathApi = (root: string) =>
   /^[a-z]:[\\/]/iu.test(root) || /^(?:\\\\|\/\/)[^\\/]+[\\/][^\\/]+/u.test(root) ? win32 : posix;
@@ -113,7 +112,6 @@ export const isolateScratchMounts = Effect.fn("ScratchAppService.isolateMounts")
   suppressRelative: boolean,
   projectRoot: string = String(plan.root),
 ) {
-  const events = yield* EventService;
   const removedSessions = new Set<string>();
   const services = { ...plan.services };
   for (const service of Object.values(plan.services)) {
@@ -137,12 +135,14 @@ export const isolateScratchMounts = Effect.fn("ScratchAppService.isolateMounts")
       if (keep) continue;
       removedTargets.push(mount.target);
       if (!suppressRelative)
-        yield* events.publish(
-          MessageWarnEvent.make({
-            body: `Scratch isolation dropped mount ${service.name}:${mount.target} because its source escapes the scratch root.`,
-            timestamp: yield* DateTime.now,
-          }),
-        );
+        yield* publishCommandWarnings([
+          {
+            code: "LANDO_SCRATCH_MOUNT_DROPPED",
+            message: `Scratch isolation dropped mount ${service.name}:${mount.target} because its source escapes the scratch root.`,
+            remediation: "Use a mount source inside the scratch root if the service needs this mount.",
+            context: { service: String(service.name), target: mount.target },
+          },
+        ]);
     }
     const mounts = service.mounts.filter((mount) => {
       const owner =

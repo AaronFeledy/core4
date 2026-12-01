@@ -1,12 +1,23 @@
 import { normalizeImageRef } from "@lando/container-runtime/image-list";
 import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
+import { failureOutcomeFromCause, normalizeDefect, taggedErrorJson } from "@lando/sdk/command-result";
 import { type BuiltImageCleanup, ProviderId } from "@lando/sdk/schema";
 import { PathsService, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
-import { Cause, Effect } from "effect";
-import { recordCommandWarning } from "../landofile/command-warnings.ts";
+import { type Cause, Effect } from "effect";
 import { withBuiltArtifactsLock } from "./build-artifact-lock.ts";
 import { BUILT_ARTIFACT_STORE_LABEL, artifactBuildStoreKey } from "./build-artifact-name.ts";
 import { artifactClaimIsAlive, openArtifactBuildResults } from "./build-artifact-results.ts";
+import { publishCommandWarnings } from "./command-warnings.ts";
+
+/** The primary failure's own message: the reason, not a dump of the whole cause. */
+const cleanupFailureMessage = (
+  redact: (text: string) => string,
+  prefix: string,
+  cause: Cause.Cause<unknown>,
+) => {
+  const outcome = failureOutcomeFromCause(cause, normalizeDefect);
+  return redact(`${prefix}: ${taggedErrorJson(outcome.error).message}`);
+};
 
 export const sweepBuiltArtifacts = Effect.fn("BuiltArtifacts.sweep")(function* (
   providerIds: Iterable<string>,
@@ -90,15 +101,19 @@ export const sweepBuiltArtifacts = Effect.fn("BuiltArtifacts.sweep")(function* (
             }
           }).pipe(
             Effect.catchCause((cause) =>
-              recordCommandWarning({
-                code: "LANDO_BUILT_IMAGE_CLEANUP_FAILED",
-                message: redact(
-                  `Built image cleanup failed on provider ${id}: ${Cause.pretty(cause)}. The next build on that provider removes unused images.`,
-                ),
-                remediation:
-                  "Restore access to the provider; the next build on that provider removes unused images.",
-                context: { provider: id },
-              }),
+              publishCommandWarnings([
+                {
+                  code: "LANDO_BUILT_IMAGE_CLEANUP_FAILED",
+                  message: cleanupFailureMessage(
+                    redact,
+                    `Built image cleanup failed on provider ${id}`,
+                    cause,
+                  ),
+                  remediation:
+                    "Restore access to the provider; the next build on that provider removes unused images.",
+                  context: { provider: id, phase: "image" },
+                },
+              ]),
             ),
           ),
         { concurrency: 1, discard: true },
@@ -106,13 +121,19 @@ export const sweepBuiltArtifacts = Effect.fn("BuiltArtifacts.sweep")(function* (
     }),
   ).pipe(
     Effect.catchCause((cause) =>
-      recordCommandWarning({
-        code: "LANDO_BUILT_IMAGE_CLEANUP_FAILED",
-        message: redact(
-          `Built image cleanup could not read or lock the artifact index: ${Cause.pretty(cause)}`,
-        ),
-        remediation: "Restore access to the build cache and operation lock directory.",
-      }),
+      publishCommandWarnings([
+        {
+          code: "LANDO_BUILT_IMAGE_CLEANUP_FAILED",
+          message: cleanupFailureMessage(
+            redact,
+            "Built image cleanup could not read or lock the artifact index",
+            cause,
+          ),
+          remediation: "Restore access to the build cache and operation lock directory.",
+          // The index phase and the image phase on one provider are different failures.
+          context: { phase: "index" },
+        },
+      ]),
     ),
   );
   return result;

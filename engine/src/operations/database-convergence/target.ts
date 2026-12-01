@@ -19,24 +19,35 @@ const dataPaths = {
   mssql: "/var/opt/mssql",
 } as const;
 
+const TARGET_REMEDIATION = {
+  "not-running": "Start the database service and retry.",
+  "unsafe-name": "Correct the database or login name in the Landofile.",
+  "unsupported-target":
+    "Check the catalog service, applied placement, and owned database storage before retrying.",
+  "target-changed":
+    "Check the catalog service, applied placement, and owned database storage before retrying.",
+} as const satisfies Record<SqlCredentialTargetError["reason"], string>;
+
 export const targetError = (reason: SqlCredentialTargetError["reason"], message: string, service?: string) =>
   new SqlCredentialTargetError({
     reason,
     message,
     ...(service === undefined ? {} : { service }),
-    remediation:
-      reason === "not-running"
-        ? "Start the database service and retry."
-        : "Check the catalog service, applied placement, and owned database storage before retrying.",
+    remediation: TARGET_REMEDIATION[reason],
   });
 
-export const catalogMount = (plan: AppPlan, service: ServicePlan, retained: readonly ServicePlan[] = []) => {
+/** The catalog's data mount, irrespective of whether credential convergence can write to it. */
+export const catalogDatabaseDataMount = (service: ServicePlan) => {
   const family = service.connection?.family;
   if (family === undefined || clonedServiceParent(service) !== undefined) return undefined;
-  const destination = dataPaths[family];
-  const mount = service.mounts.find((entry) => entry.target === destination);
-  if (mount?.type !== "volume" || mount.subpath !== undefined) return undefined;
-  if (service.mounts.some((entry) => entry.target.startsWith(`${destination}/`))) return undefined;
+  const mount = service.mounts.find((entry) => entry.target === dataPaths[family]);
+  return mount?.type === "volume" ? mount : undefined;
+};
+
+export const catalogMount = (plan: AppPlan, service: ServicePlan, retained: readonly ServicePlan[] = []) => {
+  const mount = catalogDatabaseDataMount(service);
+  if (mount === undefined || mount.subpath !== undefined) return undefined;
+  if (service.mounts.some((entry) => entry.target.startsWith(`${mount.target}/`))) return undefined;
   const store = plan.stores.find((entry) => entry.name === mount.store);
   if (store?.kind !== "data" || store.scope !== "service") return undefined;
   const references = [...Object.values(plan.services), ...retained]

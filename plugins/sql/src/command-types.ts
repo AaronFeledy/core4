@@ -52,6 +52,7 @@ export type SqlCommandDeps = SqlMover &
     readonly environmentResolver: EnvironmentValueResolver["Service"];
     readonly providerId: string;
     readonly desiredDataVersion?: (service: string) => Effect.Effect<ServiceDataVersion | undefined>;
+    readonly failedSeedResetTarget?: (service: string, store: string) => Effect.Effect<string | undefined>;
     readonly waitForReady: (service: string) => Effect.Effect<void, unknown>;
     readonly findAppliedSource?: (
       selector: { readonly id: string } | { readonly root: AbsolutePath },

@@ -62,6 +62,8 @@ services:
 
 Lando fails with the resolved path and a fix when a declared file is missing, instead of starting services with a half-loaded environment.
 
+`env_file` only reads. Lando loads the file into each container's process environment and never changes it. To go the other way and have Lando write values into your app's `.env` for the framework to load, use a service's `dotenv:` key. See [Write service settings to a dotenv file](../services/dotenv-files.mdx).
+
 ## Quote env file values
 
 Use single quotes in an env file when backslashes or `${NAME}` should stay literal. For example, add these lines to `shared.env` in your app directory:

@@ -108,7 +108,7 @@ const runManualChoiceFallback = async (
   }
   const def = promptDefaultRaw(prompt);
   while (true) {
-    io.write(renderManualChoiceLine(prompt));
+    await io.write(renderManualChoiceLine(prompt));
     const raw = await io.readLine();
     if (raw === "" && canOmitAnswer(prompt)) return undefined;
     const effective = raw === "" && def.hasDefault ? def.raw : raw;

@@ -40,7 +40,7 @@ A task that only needs a command can be a non-empty string. It uses your tooling
 ```yaml
 tooling:
   node: node
-  check: echo checking
+  lint: echo linting
 ```
 
 Use the object form when you need `service:`, flags, args, or other task settings. An empty shorthand string is rejected; use `false` to turn a task off. The object form still accepts `cmd: ""`, but that is not a disabling shorthand.
@@ -128,7 +128,7 @@ Maps deep-merge and scalars use the later value. Collection rules come from each
 
 These are authored values: Lando merges before interpreting shorthand or adding defaults. A local `appMount: /site` replaces an inherited app-mount object, including its `excludes`. Changing `environment` or `labels` between a list and a map also replaces the earlier value. Use maps when you want individual keys to merge. Literal `false` under `healthcheck` or `readiness` discards that policy's inherited probe before later layers; disabled object spellings still participate in ordinary map merging. Disabling native health does not disable explicit or contributed readiness, while disabled readiness blocks fallback to native health.
 
-The same rule applies to tooling: `tooling.check: echo local` or `tooling.check: false` replaces an inherited task wholesale, including its `service`, `cmds`, and flags. Lando interprets those shorthands only after composing the layers. The bare string `disabled` is rejected; use `false` to disable a task.
+The same rule applies to tooling: `tooling.lint: echo local` or `tooling.lint: false` replaces an inherited task wholesale, including its `service`, `cmds`, and flags. Lando interprets those shorthands only after composing the layers. The bare string `disabled` is rejected; use `false` to disable a task.
 
 Inspect the effective result with `lando app:config --format=json`. A bad local value carries its effective `issues[].path` plus `issues[].source` with the original file, layer, and authored path. The error's `remediation` is separate from those locations. Source coordinates appear only when the parser actually recorded them.
 
@@ -310,6 +310,18 @@ lando app:config describe 'services.web.environment["x.dotted"]'
 
 The first line says what the key takes, for example `` `services.web.port` takes an integer from 1 to 65535. ``, followed by its description and any default. Describing a mapping such as `services.web` also lists its keys. When `set` rejects a value, its remediation names the same accepted type.
 
+### Set a list or a mapping
+
+Use `--type yaml` to force a list or mapping when the field also accepts text. Write it as a YAML flow value and wrap the whole value in the shell's double quotes: a plain YAML scalar keeps `:`, `/`, and a leading `:` as written, and the value has no inner double quotes, so the same command works in bash, zsh, PowerShell, and `cmd.exe`. The flow spelling works in the command-line argument; `.lando.yml` itself rejects flow mappings, and Lando writes the accepted value back as block YAML.
+
+```sh
+lando app:config set services.web.command "[:node-install-run, dev]" --type yaml --format=json
+lando app:config set services.web.readiness "{kind: http, url: http://localhost:3000/api/hello, retries: 30}" --type yaml --format=json
+lando app:config get services.web.readiness --format=json
+```
+
+`--type yaml` parses one YAML 1.2 document. Inference without `--type` still reads your value as text first, so a field that accepts text keeps the text: the first command without `--type` would store the string `[:node-install-run, dev]`, not a list. [Write a structured value in any shell](../config/global-config.mdx#write-a-structured-value-in-any-shell) covers the quoting rules and the values Lando refuses.
+
 Before saving, Lando validates the candidate file on its own and the effective stack with the candidate in place of `.lando.yml`. A problem the file already had elsewhere doesn't stop you from repairing one key; a write is rejected if it introduces a problem or leaves the written key, or anything under it, invalid. Lando still has to read every layer, so an unreadable file or malformed YAML in another layer stops the command. `edit` opens the file in `$VISUAL` or `$EDITOR`, or the one you pass with `--editor`; it can repair malformed YAML and saves your buffer byte for byte, template directives included.
 
 ### Preview with `--dry-run`
@@ -346,6 +358,7 @@ If an earlier multi-file write didn't finish, for example an interrupted `lando 
 | `includes:` | Pull in Landofile or tooling fragments. |
 | `env_file:` | Shared `KEY=VALUE` files for every service. |
 | `environment:` | Per-service env. There is no top-level `env:` key. |
+| `dotenv:` | Per-service settings Lando writes into a block of your app's `.env`. See [Write service settings to a dotenv file](../services/dotenv-files.mdx). |
 | `schedule:` | Per-service timed jobs. There is no top-level `schedule:` key. See [Run scheduled jobs](../services/schedule.mdx). |
 
 ## Verify
@@ -447,6 +460,23 @@ lando info
       <Verify command="lando app:config set 'services.web.ports[x]' 1 --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\"services\\.web\\.ports\\[x\\]\"" } }} />
     </Step>
     <Step name="cleanup-selector-app">
+      <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="config-set-yaml-flow-values" render={false} reason="Regression coverage: --type yaml writes a flow list and mapping from one portable command">
+    <Step name="scaffold-flow-app">
+      <UseFixture name="selector-quoted-key" />
+    </Step>
+    <Step name="set-flow-values">
+      <Run command={`lando app:config set services.web.command "[:node-install-run, dev]" --type yaml --format=json`} />
+      <Run command={`lando app:config set services.web.readiness "{kind: http, url: http://localhost:3000/api/hello, retries: 30}" --type yaml --format=json`} />
+    </Step>
+    <Step name="read-flow-values">
+      <Verify command="lando app:config get services.web.command --format=json" expect={{ stdout: { regex: "\"value\":\\s*\\[\\s*\":node-install-run\",\\s*\"dev\"\\s*\\]" } }} />
+      <Verify command="lando app:config get services.web.readiness.url --format=json" expect={{ stdout: { regex: "\"value\":\\s*\"http://localhost:3000/api/hello\"" } }} />
+      <Verify command="lando app:config get services.web.readiness.retries --format=json" expect={{ stdout: { regex: "\"value\":\\s*30" } }} />
+    </Step>
+    <Step name="cleanup-flow-app">
       <Cleanup />
     </Step>
   </Scenario>

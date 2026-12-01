@@ -504,22 +504,6 @@
     "lando playwright test --project=chromium",
     "lando playwright test e2e/home.spec.ts"
   ],
-  "docs/guides/services/node-tanstack-start.mdx": [
-    "lando exec web -- ls dist/client dist/server",
-    "lando exec web -- node --version",
-    "lando npm ci",
-    "lando npm ls --depth=0",
-    "lando npm run build",
-    "lando npm run db:generate",
-    "lando npm run db:migrate",
-    "lando npm run db:push",
-    "lando npm run generate-routes",
-    "lando npx --yes @tanstack/cli@0.72.0 create tanstack-start-demo --target-dir . --force --blank --add-ons drizzle --package-manager npm --no-git --no-intent -y",
-    "lando npx tsc --noEmit",
-    "lando psql -c 'INSERT INTO todos (title) VALUES ('\\''Ship the guide'\\'');'",
-    "lando psql -c 'SELECT id, title FROM todos;'",
-    "lando psql -c 'SELECT version();'"
-  ],
   "docs/guides/services/node-theme-assets.mdx": [
     "lando exec node -- test -s /app/web/themes/contrib/bootstrap5/css/style.css",
     "lando npm install",
@@ -639,7 +623,6 @@
     "lando db:restore before-change --yes",
     "lando db:seed --from-app shop",
     "lando db:seed --from-path ../shop --from-service database",
-    "lando db:seed --snapshot before-change",
     "lando db:seed ../shared/baseline.sql.gz",
     "lando db:snapshot --label before-change",
     "lando db:snapshots"

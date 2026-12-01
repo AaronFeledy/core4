@@ -207,6 +207,13 @@ const expectedCatalogRows = [
     "repo",
     ["core-service-env-catalog"],
   ],
+  [
+    "warning-code-reference",
+    "derived",
+    "build-warning-code-reference.ts",
+    "repo",
+    ["core-service-env-catalog"],
+  ],
   ["opentui-native-stubs", "derived", "build-opentui-native-stubs.ts", "repo"],
   ["php-base-images", "derived", "build-php-base-images.ts", "repo", ["core-service-env-catalog"]],
   ["ci-workflow", "committed-workflow", "build-ci-workflow.ts", "repo"],

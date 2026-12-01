@@ -72,6 +72,7 @@ const appPlanFixture: AppPlan = {
       mounts: [],
       endpoints: [],
       plannedPort: PortNumber.make(80),
+      dotenv: { file: ".env", values: { DB_HOST: "database" } },
       routes: [],
       dependsOn: [],
       hostAliases: [],

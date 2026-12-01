@@ -6,6 +6,8 @@ import {
 import { redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
 import type { EventError } from "@lando/sdk/errors";
 import { LandoEvent as LandoEventSchema } from "@lando/sdk/events";
+import type { CommandWarning } from "@lando/sdk/schema";
+import type { Redactor } from "@lando/sdk/secrets";
 import { ConfigService, type EventFor, EventService, type LandoEvent } from "@lando/sdk/services";
 import {
   Cause,
@@ -20,7 +22,9 @@ import {
   Ref,
   Stream,
 } from "effect";
+import { CommandWarnings, admitWarning, decodePublishedWarning } from "./command-warnings.ts";
 import {
+  EventCommitObserver,
   EventDeliveryMetrics,
   type EventDeliveryMetricsSnapshot,
   type EventDeliveryState,
@@ -120,38 +124,44 @@ const HISTORY_REDACTION_PROFILE = "secrets" as const;
 // recover the event schema.
 const HISTORY_REDACTION_POLICY = structuralRedaction(LandoEventSchema, "type");
 
-const redactForHistory = (
+/**
+ * Redaction tokens this invocation supplied beyond its environment, such as trace header values.
+ * The retained projection masks them, so a token the CLI already knows never reaches a delivery,
+ * a replay, or the terminal suffix unmasked.
+ */
+export const EventRedactionTokens = Context.Reference<ReadonlyArray<string>>(
+  "@lando/engine/EventRedactionTokens",
+  { defaultValue: () => [] },
+);
+
+/** Re-projects a retained event with a redactor, keeping its instant timestamp. */
+export const projectRetainedEvent = (redactor: Redactor, event: LandoEvent): LandoEvent => ({
+  ...(redactValueWithPolicy(redactor, HISTORY_REDACTION_POLICY, event) as LandoEvent),
+  timestamp: event.timestamp,
+});
+
+const redactForHistory = Effect.fnUntraced(function* (
   redaction: Option.Option<Context.Service.Shape<typeof RedactionService>>,
   event: LandoEvent,
-): Effect.Effect<LandoEvent> =>
-  Effect.flatMap(HostExecutionDefaults, (host) => {
-    const options: RedactionForProfileOptions = { sourceEnv: host?.env ?? process.env };
-    return Option.match(redaction, {
-      onNone: () =>
-        Effect.sync(() => ({
-          ...(redactValueWithPolicy(
-            createStandaloneRedactor(HISTORY_REDACTION_PROFILE, options),
-            HISTORY_REDACTION_POLICY,
-            event,
-          ) as LandoEvent),
-          timestamp: event.timestamp,
-        })),
-      onSome: (service) =>
-        service.forProfile(HISTORY_REDACTION_PROFILE, options).pipe(
-          Effect.map((redactor) => ({
-            ...(redactValueWithPolicy(redactor, HISTORY_REDACTION_POLICY, event) as LandoEvent),
-            timestamp: event.timestamp,
-          })),
-        ),
-    });
-  });
+) {
+  const host = yield* HostExecutionDefaults;
+  const redactionTokens = yield* EventRedactionTokens;
+  const options: RedactionForProfileOptions = {
+    sourceEnv: host?.env ?? process.env,
+    ...(redactionTokens.length === 0 ? {} : { redactionTokens }),
+  };
+  const redactor = Option.isSome(redaction)
+    ? yield* redaction.value.forProfile(HISTORY_REDACTION_PROFILE, options)
+    : createStandaloneRedactor(HISTORY_REDACTION_PROFILE, options);
+  return projectRetainedEvent(redactor, event);
+});
 
 const makeEventService = (
   config: EventServiceConfig,
   getDispatch: () => EventDispatchRegistration,
 ): Context.Service.Shape<typeof EventService> => {
   const { history, historyCap, redaction } = config;
-  const { trackedSubscribe, trackedSubscribeQueue, subscribeWithHistory, commitPublication } =
+  const { trackedSubscribe, trackedSubscribeQueue, subscribeWithHistory, commitPublicationSync } =
     makeEventDelivery(config);
 
   const waitForMatch = <A>(
@@ -191,19 +201,48 @@ const makeEventService = (
           Effect.flatMap(EventDispatchScope, (scoped) => {
             const registration = scoped ?? getDispatch();
             const hasManifest = registration.hasSubscribers(eventName);
-            return redactForHistory(redaction, event).pipe(
-              Effect.flatMap((safe) =>
-                commitPublication(event, safe, hasManifest).pipe(
-                  Effect.andThen(observePublication(safe)),
-                  Effect.andThen(hasManifest ? registration.dispatch(safe) : Effect.void),
-                ),
+            const isWarning = eventName === "message.warn";
+            // Validate before deduping so malformed repeats still fail. A warning is decoded once,
+            // into the event this runtime delivers and the warning it reports; the collector stores
+            // the projection a subscription would carry, and its bound measures that projection, so
+            // redaction precedes admission. Commit admission, retention, and delivery synchronously
+            // so interruption can't spend an undelivered warning.
+            const prepared: Effect.Effect<
+              { readonly event: LandoEvent; readonly warning?: CommandWarning; readonly safe: LandoEvent },
+              EventError
+            > = isWarning
+              ? Effect.flatMap(decodePublishedWarning(event), (delivered) =>
+                  Effect.map(redactForHistory(redaction, delivered.event), (safe) => ({
+                    event: delivered.event,
+                    warning: delivered.warning,
+                    safe,
+                  })),
+                )
+              : Effect.map(redactForHistory(redaction, event), (safe) => ({ event, safe }));
+            return prepared.pipe(
+              Effect.flatMap(({ event: delivered, warning, safe }) =>
+                Effect.gen(function* () {
+                  const observe = yield* EventCommitObserver;
+                  const collector = yield* CommandWarnings;
+                  const committed = commitPublicationSync({
+                    event: delivered,
+                    safe,
+                    hasManifest,
+                    validated: isWarning,
+                    observe,
+                    admit: warning === undefined ? undefined : () => admitWarning(collector, warning, safe),
+                  });
+                  if (committed._tag === "invalid") return yield* Effect.fail(committed.error);
+                  if (committed._tag === "suppressed") return;
+                  yield* observePublication(committed.event);
+                  if (hasManifest) yield* registration.dispatch(committed.event);
+                }),
+              ),
+              Effect.catchCauseIf(Cause.hasDies, (cause) =>
+                Effect.fail(eventError(eventName, `Failed to publish event: ${eventName}`, cause)),
               ),
             );
-          }).pipe(
-            Effect.catchCauseIf(Cause.hasDies, (cause) =>
-              Effect.fail(eventError(eventName, `Failed to publish event: ${eventName}`, cause)),
-            ),
-          ),
+          }),
         ),
         Effect.asVoid,
       ),
@@ -256,10 +295,12 @@ export const layerWith = (
         dispatch: () => Effect.void,
       };
       const subscribers = new Set<PubSub.PubSub<LandoEvent>>();
-      const queueSubscribers = new Set<Queue.Queue<LandoEvent>>();
+      const queueSubscribers: EventDeliveryState["queueSubscribers"] = new Map();
       const historySubscribers = new Map<Queue.Queue<LandoEvent>, MutableRef.MutableRef<number>>();
       yield* Effect.addFinalizer(() => Effect.forEach(subscribers, PubSub.shutdown, { discard: true }));
-      yield* Effect.addFinalizer(() => Effect.forEach(queueSubscribers, Queue.shutdown, { discard: true }));
+      yield* Effect.addFinalizer(() =>
+        Effect.forEach(queueSubscribers.keys(), Queue.shutdown, { discard: true }),
+      );
       yield* Effect.addFinalizer(() =>
         Effect.forEach(historySubscribers.keys(), Queue.shutdown, { discard: true }),
       );

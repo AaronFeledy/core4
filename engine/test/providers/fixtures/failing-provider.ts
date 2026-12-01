@@ -62,6 +62,7 @@ export const failingProvider = (): Required<RuntimeProviderShape> => {
     restoreVolume: fail,
     listVolumes: fail,
     locateVolume: fail,
+    volumeHolders: fail,
     adoptDataRoot: fail,
     inspectResourceNames: fail,
     observeVolume: fail,

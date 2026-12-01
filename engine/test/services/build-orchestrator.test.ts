@@ -53,7 +53,6 @@ import {
 // Each layer build gets its own in-memory store, so one test never observes another test's build results.
 const stateStoreLayer = Layer.suspend(() => Layer.succeed(StateStore, makeTestStateStore().service));
 
-import { CommandWarnings, makeCommandWarnings } from "../../src/landofile/command-warnings.ts";
 import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 import {
   openArtifactBuildResults,
@@ -63,6 +62,7 @@ import { buildKeyForService } from "../../src/services/build-key.ts";
 import * as BuildOrchestratorLayer from "../../src/services/build-orchestrator.ts";
 import { BuildOwner } from "../../src/services/build-owner.ts";
 import { BuildSourceStore } from "../../src/services/build-source-store.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 
@@ -1064,7 +1064,7 @@ describe("BuildOrchestratorLayer.layer", () => {
             return { providerId, ref: `php-derived:${builds.length}`, digest: "sha256:derived-1" };
           }),
       };
-      const commandWarnings = makeCommandWarnings(true);
+      const commandWarnings = makeCommandWarnings();
 
       const result = await Effect.runPromise(
         Effect.flatMap(BuildOrchestrator, (orchestrator) =>
@@ -1150,7 +1150,7 @@ describe("BuildOrchestratorLayer.layer", () => {
     expect(DateTime.isDateTime(warnings[0]?.timestamp)).toBe(true);
   });
 
-  test("records a structured warning instead of a message event for machine output", async () => {
+  test("records a structured warning and publishes it as one coded event", async () => {
     // Given
     const ref = "debian:12.11-slim";
     const artifactPlan: AppPlan = {
@@ -1170,7 +1170,7 @@ describe("BuildOrchestratorLayer.layer", () => {
       pullArtifact: (spec: ArtifactPullSpec) =>
         spec.policy === "never" ? Effect.succeed({ providerId, ref }) : Effect.fail(failure),
     };
-    const commandWarnings = makeCommandWarnings(true);
+    const commandWarnings = makeCommandWarnings();
 
     // When
     const events = await Effect.runPromise(
@@ -1196,7 +1196,12 @@ describe("BuildOrchestratorLayer.layer", () => {
       context: { service: web.name, artifact: ref, cause: "ProviderInternalError" },
     });
     expect(warnings[0]?.message).not.toContain("topsecret");
-    expect(events.filter((event) => event._tag === "message.warn")).toEqual([]);
+    const warned = events.filter((event) => event._tag === "message.warn");
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toMatchObject({
+      code: "LANDO_ARTIFACT_REFRESH_FAILED",
+      context: { service: web.name, artifact: ref, cause: "ProviderInternalError" },
+    });
   });
 
   test.each([false, true])("preserves the pull failure for refresh=%s", async (refresh) => {

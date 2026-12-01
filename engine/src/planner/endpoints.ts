@@ -65,6 +65,7 @@ import {
   serviceResourceCapabilityErrors,
 } from "./resource-capabilities.ts";
 import { stampGeneratedBackendTls } from "./route-certificate-defaults.ts";
+import { withRouteHostnameEnv } from "./route-hostname-env.ts";
 import { makeRouteAccumulator, prioritizeRoutes } from "./route-identity.ts";
 import { resolveServiceArtifact } from "./service-artifact.ts";
 import { type AuthoredStorageInfo, type PlannedServiceDraft, servicePlanError } from "./service-types.ts";
@@ -99,6 +100,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
   readonly dataSlug?: string;
   readonly appName: string;
   readonly appKind?: "user" | "global" | "scratch";
+  readonly routerEnabled: boolean;
   readonly configs?: LandofileShape["configs"];
   readonly defaultDomain: string;
   readonly host?: ServiceTypeHostFacts | undefined;
@@ -427,6 +429,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       environment: sortRecord(planned.environment),
       ...(logSources.length === 0 ? {} : { logSources }),
       ...(entry.plannedPort === undefined ? {} : { plannedPort: entry.plannedPort }),
+      ...(entry.dotenv === undefined ? {} : { dotenv: entry.dotenv }),
     };
 
     const withArtifact = resolveServiceArtifact(servicePlan, entry, input.manifests);
@@ -531,17 +534,23 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
         (ref, index) => routeRefs.findIndex((other) => other.index === ref.index) === index,
       ),
     };
+    const routedServicePlan = withRouteHostnameEnv({
+      service: servicePlanWithRoutes,
+      routes: routeAccumulator.routes,
+      routerEnabled: input.routerEnabled,
+      keys: entry.routeHostnameEnv ?? [],
+    });
 
     const publicationError = publicationCapabilityError(input.provider, input.providerCapabilities, {
       name,
-      published: servicePlanWithRoutes.endpoints.some((endpoint) => endpoint.kind === "published"),
+      published: routedServicePlan.endpoints.some((endpoint) => endpoint.kind === "published"),
     });
     if (publicationError !== undefined) yield* Effect.fail(publicationError);
 
     serviceHostnames[name] = hostnames;
-    environments.consumers.set(name, servicePlanWithRoutes);
-    services[name] = yield* encodeServicePlan(input.appRoot, name, servicePlanWithRoutes);
-    for (const mount of servicePlanWithRoutes.mounts) {
+    environments.consumers.set(name, routedServicePlan);
+    services[name] = yield* encodeServicePlan(input.appRoot, name, routedServicePlan);
+    for (const mount of routedServicePlan.mounts) {
       if (mount.type !== "volume") continue;
       const storageInfo = storageByTarget.get(mount.target);
       const error = stores.add(
@@ -562,7 +571,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
           appRoot: input.appRoot,
           appName: input.appName,
           serviceName: name,
-          servicePlan: servicePlanWithRoutes,
+          servicePlan: routedServicePlan,
           engineId: engine.id,
         }),
       );

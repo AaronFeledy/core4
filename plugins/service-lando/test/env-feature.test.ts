@@ -21,6 +21,7 @@ const featureContext = (config: Readonly<Record<string, unknown>> = {}) => {
     addEnv(name, value) {
       env[name] = value;
     },
+    defaultEnvFromPrimaryRouteHostname() {},
     addMount() {},
     setAppMount() {},
     addBuildStep() {},

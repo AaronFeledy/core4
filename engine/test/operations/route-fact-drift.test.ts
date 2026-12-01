@@ -5,9 +5,9 @@ import type { AppPlan, EnvironmentValue, RoutePlan, RouteUrlPart, ToolingTaskSha
 import { EventService, RouterService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
-import { CommandWarnings, makeCommandWarnings } from "../../src/landofile/command-warnings.ts";
 import { resolveInvocationServiceUrls } from "../../src/operations/invocation-service-urls.ts";
 import { serviceCredsScopeForPlan } from "../../src/planner/landofile-scopes.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import { publicUrlRouter } from "../lifecycle/route-url-fixture.ts";
 import { plan, web } from "./start-progress-topology-support.ts";
 import { recordingScriptEvents } from "./tooling-bun-script-support.ts";
@@ -47,11 +47,8 @@ const applied = (environment: Record<string, EnvironmentValue>, recorded?: strin
 
 const task: ToolingTaskShape = { service: ":host", cmd: ["echo", "{{ services.web.url }}"] };
 
-const resolve = async (
-  appliedPlan: AppPlan,
-  options: { readonly machineOutput: boolean; readonly calls?: number },
-) => {
-  const warnings = makeCommandWarnings(options.machineOutput);
+const resolve = async (appliedPlan: AppPlan, calls = 1) => {
+  const warnings = makeCommandWarnings();
   const events: LandoEvent[] = [];
   const sites = await Effect.runPromise(
     compileInvocationSites(
@@ -67,7 +64,7 @@ const resolve = async (
     effectivePath: (site) => ["tooling", "probe", ...site.path],
   });
   const resolved = await Effect.runPromise(
-    Effect.all(Array.from({ length: options.calls ?? 1 }, () => once)).pipe(
+    Effect.all(Array.from({ length: calls }, () => once)).pipe(
       Effect.provide(
         Layer.mergeAll(
           Layer.succeed(CommandWarnings, warnings),
@@ -100,7 +97,7 @@ describe("route fact drift", () => {
       "https://applied.test:9443/app",
     );
     // When an event predicate and its body both resolve the URL in one command
-    const { resolved, warnings, notices } = await resolve(stale, { machineOutput: false, calls: 2 });
+    const { resolved, warnings, notices } = await resolve(stale, 2);
     // Then the invocation still gets the current URL, with one warning and one notice
     expect(resolved[0]).toMatchObject({ web: { url: "https://applied.test:8443/app" } });
     expect(warnings).toEqual([
@@ -118,7 +115,7 @@ describe("route fact drift", () => {
         },
       },
     ]);
-    expect(notices).toEqual([`${warnings[0]?.message} ${warnings[0]?.remediation}`]);
+    expect(notices).toEqual(warnings.map((warning) => warning.message));
   });
 
   test.each([
@@ -126,17 +123,17 @@ describe("route fact drift", () => {
     ["publicPort", "https://applied.test:9443/", "9443", "8443"],
     ["scheme", "http://applied.test:8443/app", "http", "https"],
   ] as const)(
-    "records a %s warning when it changes without printing it",
+    "records a %s warning and publishes one coded event when it changes",
     async (fact, url, before, after) => {
       const stale = applied({ ROUTE_FACT: { _tag: "RouteText", parts: [part(fact)] } }, url);
-      const { warnings, notices } = await resolve(stale, { machineOutput: true });
+      const { warnings, notices } = await resolve(stale);
       expect(warnings.map((warning) => [warning.code, warning.message])).toEqual([
         [
           "LANDO_ROUTE_URL_DRIFT",
           `web's recorded environment has ${before} for services.web.${fact}, but it now resolves to ${after}.`,
         ],
       ]);
-      expect(notices).toEqual([]);
+      expect(notices).toEqual(warnings.map((warning) => warning.message));
     },
   );
 
@@ -181,7 +178,7 @@ describe("route fact drift", () => {
     readonly environment: Record<string, EnvironmentValue>;
     readonly recorded: string | undefined;
   }[])("does not warn about $name", async ({ environment, recorded }) => {
-    const { warnings, notices } = await resolve(applied(environment, recorded), { machineOutput: false });
+    const { warnings, notices } = await resolve(applied(environment, recorded));
     expect(warnings).toEqual([]);
     expect(notices).toEqual([]);
   });

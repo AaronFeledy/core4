@@ -28,6 +28,26 @@ const scalar = (value: unknown): value is string | number | boolean =>
   typeof value === "boolean" ||
   (typeof value === "number" && Number.isFinite(value));
 
+const TAB_STOP = 8;
+
+/**
+ * Log lines carry tabs as layout. Expand them to the next 8-column stop here, so
+ * the escaper that makes every other control character visible leaves log text
+ * readable.
+ */
+const expandTabs = (text: string): string =>
+  text
+    .split("\n")
+    .map((line) => {
+      if (!line.includes("\t")) return line;
+      let out = "";
+      for (const character of line) {
+        out += character === "\t" ? " ".repeat(TAB_STOP - (out.length % TAB_STOP)) : character;
+      }
+      return out;
+    })
+    .join("\n");
+
 const logTailField = (value: unknown): readonly [string, string] | undefined => {
   if (value === null || typeof value !== "object") return undefined;
   const lines = Reflect.get(value, "lines");
@@ -41,7 +61,7 @@ const logTailField = (value: unknown): readonly [string, string] | undefined => 
   if (typeof exitCode === "number" && Number.isFinite(exitCode)) parts.push(`exit ${exitCode}`);
   if (Reflect.get(value, "timedOut") === true) parts.push("timed out");
   if (Reflect.get(value, "truncated") === true) parts.push("truncated");
-  return [parts.length === 0 ? "logTail" : `logTail (${parts.join(", ")})`, text];
+  return [parts.length === 0 ? "logTail" : `logTail (${parts.join(", ")})`, expandTabs(text)];
 };
 
 export const diagnosticFields = (
@@ -79,7 +99,7 @@ export const diagnosticFields = (
       const tail = logTailField(value);
       if (tail !== undefined) out.push(tail);
     } else if (key === "outputTail" && typeof value === "string") {
-      out.push([key, value]);
+      out.push([key, expandTabs(value)]);
     } else if (scalar(value)) out.push([key, String(value)]);
     else if (Array.isArray(value) && value.every(scalar)) out.push([key, value.join(", ")]);
   }

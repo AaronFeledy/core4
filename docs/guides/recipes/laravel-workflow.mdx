@@ -28,8 +28,10 @@ Create Laravel in the app root. The recipe's `create-project` tool preserves
 lando create-project laravel/laravel
 ```
 
-Laravel's hooks create `.env` and generate the application key. Check the
-installed application and tools:
+`lando start` already created `.env` with a block of database settings. `create-project`
+puts Laravel's `.env.example` above that block, then Laravel's hooks generate the
+application key and run the first migration against MariaDB. Check the installed
+application and tools:
 
 ```sh
 lando artisan --version
@@ -172,11 +174,24 @@ Timed runs write their output to the job's sidecar, which shares the code and en
 
 ## Connect Eloquent and Redis
 
-Lando sets `DB_CONNECTION` to `mysql` for MariaDB or `pgsql` for PostgreSQL,
-and fills `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, and `DB_PASSWORD`
-from the database service. Laravel preserves these environment values when it
-loads `.env`, so a fresh app's `DB_CONNECTION=sqlite` does not override your
-recipe choice. Point your Redis client at `cache`.
+The database settings are already in `.env`. Lando keeps a block in that file
+with `DB_CONNECTION` (`mysql` for MariaDB, `pgsql` for PostgreSQL), `DB_HOST`,
+`DB_PORT`, `DB_DATABASE`, and `DB_USERNAME` from the database service. Each start appends the block if `.env` has none, updates it in place if
+its values changed, and leaves the file untouched otherwise. The block comes after the `DB_CONNECTION=sqlite` line a
+fresh Laravel app ships, and Laravel uses the last line for a name, so your recipe
+choice wins. None of these are set in the container's environment, which is why
+[tests can use their own database](./laravel-testing.mdx).
+
+`DB_PASSWORD` is the exception. Lando sets it in the environment of `appserver`
+and the worker and never writes it to `.env`, so a password you keep in a
+[secret store](../config/secret-stores.mdx) stays out of your project files. A
+`DB_PASSWORD` line in `.env` has no effect, because Laravel doesn't let `.env`
+replace a variable the container already has.
+
+To change one of the block's values, add your own line below the block. Lando
+reconciles the block on each start and leaves a matching block untouched. [Write
+service settings to a dotenv file](../services/dotenv-files.mdx) covers the block
+in full. Point your Redis client at `cache`.
 
 | Setting | MariaDB | Redis |
 | --- | --- | --- |
@@ -186,8 +201,8 @@ recipe choice. Point your Redis client at `cache`.
 | Password | `lando` | n/a |
 | Port | `3306` | `6379` |
 
-Use the service key `database`, not `127.0.0.1` or `localhost`, if you author
-connection overrides. Root password is generated; you do not need it for Eloquent.
+Use the service key `database`, not `127.0.0.1` or `localhost`, if you add
+your own connection lines. Root password is generated; you do not need it for Eloquent.
 
 ## Use SQLite
 
@@ -200,8 +215,8 @@ lando app:config:lint
 ```
 
 Follow the Laravel creation steps above, skipping `lando mariadb`. Composer creates and migrates
-`database/database.sqlite`; Lando sets only `DB_CONNECTION=sqlite` and declares
-that file on `appserver`. There is no database service. An optional queue worker
+`database/database.sqlite`; Lando writes only `DB_CONNECTION=sqlite` to `.env` and
+declares that file on `appserver`. There is no database service. An optional queue worker
 uses the same file and connection. After the app is running and the file exists,
 these commands export, import, and snapshot it. **Import replaces the database's
 contents with the backup.**
@@ -226,7 +241,9 @@ That removes containers and networks. Volumes stay unless you pass `--volumes` o
 ## Next
 
 - [Laravel recipe](/recipes/laravel/)
+- [Run Laravel tests](./laravel-testing.mdx)
 - [Run Laravel Reverb websockets behind the Lando proxy](./laravel-reverb.mdx)
+- [Run a Statamic site on the Laravel recipe](./statamic-workflow.mdx)
 - [Run scheduled jobs](../services/schedule.mdx)
 - [Add PHP](../services/php.mdx)
 - [Add MariaDB](../services/mariadb.mdx)

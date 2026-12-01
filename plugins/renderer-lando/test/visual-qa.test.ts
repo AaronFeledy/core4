@@ -230,7 +230,7 @@ describe("provider-free injected-event pipeline", () => {
     const applied = await Effect.runPromise(
       Effect.scoped(TestRuntimeProvider.apply(plan, { reconcile: false })),
     );
-    expect(applied).toEqual({ changed: false });
+    expect(applied).toEqual({ changed: false, createdVolumes: [] });
     const destroyed = await Effect.runPromise(
       TestRuntimeProvider.bringDown({ app: plan.id }, { containers: "remove", volumes: false }),
     );

@@ -1,3 +1,4 @@
+import type { AcquisitionNotice } from "./port-acquisition-notices.ts";
 import {
   type OccupancyHolderIdentity,
   type OccupancyHolderKind,
@@ -127,19 +128,29 @@ export const occupiedHopNotices = (input: {
   readonly preferredHttps: number;
   readonly httpPort: number;
   readonly httpsPort: number;
-  readonly http: OccupiedPortProbe;
-  readonly https: OccupiedPortProbe;
-}): readonly string[] => {
-  const notices: string[] = [];
-  if (input.httpPort !== input.preferredHttp) {
-    notices.push(formatOccupiedPortHop(portWarningInput(input.preferredHttp, input.httpPort, input.http)));
+  readonly http: OccupiedPortProbe & { readonly occupied: boolean };
+  readonly https: OccupiedPortProbe & { readonly occupied: boolean };
+}): readonly AcquisitionNotice[] => {
+  const hops: string[] = [];
+  const httpOccupied = input.httpPort !== input.preferredHttp && input.http.occupied;
+  const httpsOccupied = input.httpsPort !== input.preferredHttps && input.https.occupied;
+  if (httpOccupied) {
+    hops.push(formatOccupiedPortHop(portWarningInput(input.preferredHttp, input.httpPort, input.http)));
   }
-  if (input.httpsPort !== input.preferredHttps) {
-    notices.push(formatOccupiedPortHop(portWarningInput(input.preferredHttps, input.httpsPort, input.https)));
+  if (httpsOccupied) {
+    hops.push(formatOccupiedPortHop(portWarningInput(input.preferredHttps, input.httpsPort, input.https)));
   }
-  if (notices.length > 0) {
-    const last = notices.length - 1;
-    notices[last] = `${notices[last]}\n${ALTERNATE_URL_HELP}`;
+  /** A scheme with no "in use" line still names its port, never calling a kept port occupied. */
+  const portLine = (scheme: "HTTP" | "HTTPS", chosen: number, preferred: number): string =>
+    chosen === preferred ? `${scheme} stays on port ${chosen}.` : `Using ${scheme} port ${chosen}.`;
+  if (hops.length > 0) {
+    // Occupancy is only one reason to hop, so each scheme names its chosen port.
+    if (!httpOccupied) hops.push(portLine("HTTP", input.httpPort, input.preferredHttp));
+    if (!httpsOccupied) hops.push(portLine("HTTPS", input.httpsPort, input.preferredHttps));
+    return [{ kind: "occupied", message: hops.join("\n"), remediation: ALTERNATE_URL_HELP }];
   }
-  return notices;
+  if (input.httpPort === input.preferredHttp && input.httpsPort === input.preferredHttps) return [];
+  return [
+    { kind: "info", message: `Using ports ${input.httpPort} and ${input.httpsPort}. ${ALTERNATE_URL_HELP}` },
+  ];
 };

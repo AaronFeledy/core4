@@ -1,13 +1,15 @@
 import { expect, test } from "bun:test";
-import { MessageWarnEvent } from "@lando/sdk/events";
 import { PortablePath, ServiceName } from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
-import { Effect, Schema } from "effect";
-import { CommandWarnings, makeCommandWarnings } from "../../src/landofile/command-warnings.ts";
+import { Effect, Layer } from "effect";
 import { selectLowPortWarnings } from "../../src/operations/low-port-warning.ts";
 import { publishStartWarnings } from "../../src/operations/start-warnings.ts";
-import { EventPublicationObserver, layer } from "../../src/services/event-service.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
+import { layer as eventServiceLayer } from "../../src/services/event-service.ts";
+import * as BunFileSystem from "../../src/services/file-system.ts";
 import { plan, web } from "./start-progress-topology-support.ts";
+
+const layer = Layer.merge(eventServiceLayer, BunFileSystem.layer);
 
 const lowPortService = {
   ...web,
@@ -104,37 +106,30 @@ test("deduplicates aliases and publications per service port, not across service
   ]);
 });
 
-for (const machineOutput of [true, false]) {
-  test(`records the structured warning with human narration only when machine=${machineOutput} is false`, async () => {
-    // Given: use the real publication observer seam that collects generic machine warnings.
-    const warnings = makeCommandWarnings(machineOutput);
-    // When
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
-        yield* publishStartWarnings(lowPortPlan);
-        const events = yield* EventService;
-        return { warnings: yield* warnings.list, human: yield* events.query("message.warn") };
-      }).pipe(
-        Effect.provideService(CommandWarnings, warnings),
-        Effect.provideService(EventPublicationObserver, (event) => {
-          if (!machineOutput || !Schema.is(MessageWarnEvent)(event)) {
-            return Effect.void;
-          }
-          return warnings.add({ code: "LANDO_MESSAGE_WARN", message: event.body });
-        }),
-        Effect.provide(layer),
-      ),
-    );
-    // Then
-    expect(result.warnings.map(({ code, context }) => ({ code, context }))).toEqual([
-      {
-        code: "LANDO_NONROOT_LOW_PORT_UNVERIFIED",
-        context: { service: "web", provider: "lando", user: "www-data", port: "80", policy: "unknown" },
-      },
-    ]);
-    expect(result.human).toHaveLength(machineOutput ? 0 : 1);
+test("records the structured warning once and carries it in one coded event", async () => {
+  // Given: an invocation collector subscribed to the real event layer.
+  const warnings = makeCommandWarnings();
+  // When
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* publishStartWarnings(lowPortPlan);
+      const events = yield* EventService;
+      return { warnings: yield* warnings.list, warned: yield* events.query("message.warn") };
+    }).pipe(Effect.provideService(CommandWarnings, warnings), Effect.provide(layer)),
+  );
+  // Then
+  expect(result.warnings.map(({ code, context }) => ({ code, context }))).toEqual([
+    {
+      code: "LANDO_NONROOT_LOW_PORT_UNVERIFIED",
+      context: { service: "web", provider: "lando", user: "www-data", port: "80", policy: "unknown" },
+    },
+  ]);
+  expect(result.warned).toHaveLength(1);
+  expect(result.warned[0]).toMatchObject({
+    _tag: "message.warn",
+    code: "LANDO_NONROOT_LOW_PORT_UNVERIFIED",
   });
-}
+});
 
 test("publishes a human advisory when embedding without CommandWarnings", async () => {
   // Given

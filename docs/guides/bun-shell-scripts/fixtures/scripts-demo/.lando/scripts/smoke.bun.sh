@@ -8,4 +8,4 @@
 #     required: true
 #     description: Path to fetch, such as version.txt
 # ---
-curl -sf "$SITE_URL/$LANDO_ARG_PATH"
+curl -fsS "$SITE_URL/$LANDO_ARG_PATH"

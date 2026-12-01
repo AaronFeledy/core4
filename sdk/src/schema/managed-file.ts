@@ -85,6 +85,25 @@ export const ManagedFile = Schema.Struct({
   perms: Schema.optionalKey(Schema.String),
   onConflict: Schema.optionalKey(Schema.Literals(["skip", "overwrite", "fail"])),
   base: Schema.optionalKey(AbsolutePath),
+  ensureBlock: Schema.optionalKey(
+    Schema.Struct({
+      seed: Schema.optionalKey(PortablePath).annotate({
+        description: "Base-relative file whose bytes start a missing target, before the block is appended.",
+      }),
+      notice: Schema.optionalKey(Schema.String).annotate({
+        description: "One comment line placed first inside the block. It cannot contain a line break.",
+      }),
+      retire: Schema.optionalKey(Schema.Boolean).annotate({
+        description:
+          "Remove Lando's block from the target instead of writing one, keeping every other byte and the file itself. A missing file or a file without the block is a no-op.",
+      }),
+    }).annotate({
+      description: "Opt-in reserved-block semantics for `block` mode.",
+    }),
+  ).annotate({
+    description:
+      "Opt into Lando-maintained block semantics: appends when the fences are gone, splices in place when they moved, copies the seed for a missing target, and keeps the file's mode. Block mode only, and an overwrite never writes a backup beside the target.",
+  }),
 });
 export type ManagedFile = typeof ManagedFile.Type;
 
@@ -143,6 +162,9 @@ export const ManagedFileResult = Schema.Struct({
       path: PortablePath,
       action: ManagedFileAction,
       backup: Schema.optionalKey(PortablePath),
+      seedApplied: Schema.optionalKey(Schema.Boolean).annotate({
+        description: "Whether the declared seed file's bytes were copied into this write.",
+      }),
     }),
   ),
 });

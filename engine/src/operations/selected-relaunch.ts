@@ -1,7 +1,14 @@
 import { FileSyncStartError, ProviderUnavailableError } from "@lando/sdk/errors";
 import { PostServiceStopEvent, PreServiceStopEvent } from "@lando/sdk/events";
-import type { AppPlan, FileSyncSessionSpec } from "@lando/sdk/schema";
-import { BuildOrchestrator, EventService, RouterService } from "@lando/sdk/services";
+import type { AppPlan, AppRef, FileSyncSessionSpec, ProviderId, ServiceName } from "@lando/sdk/schema";
+import type { EventServiceShape } from "@lando/sdk/services";
+import {
+  BuildOrchestrator,
+  EventService,
+  RouterService,
+  type RuntimeProviderShape,
+  type ServiceRuntimeInfo,
+} from "@lando/sdk/services";
 import { DateTime, Effect } from "effect";
 import { routerEnabled } from "../config/router-config.ts";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
@@ -19,12 +26,43 @@ import { fileSyncBundle } from "./file-sync-bundle.ts";
 import { sameFileSyncSessionSpec } from "./file-sync-paths.ts";
 import { withGlobalConsumerAdmission } from "./global-consumer-admission.ts";
 import { verifyGlobalConsumerAdmission } from "./global-consumer-lease.ts";
+import { scanAppUrls } from "./scan-app-urls.ts";
 import { selectedAppliedRecord } from "./selected-relaunch-record.ts";
 import { refuseRetainedRouteConsumers, retainedRouteReferences } from "./selected-route-url-bindings.ts";
 import type { StartManagedScope } from "./start-file-sync.ts";
 import { markStartMutation } from "./start-incomplete-notice.ts";
 import { projectDebuggerOverlay, withAcquiredStartOverlays } from "./start-overlays.ts";
 import { ownedContainers } from "./stop-selection.ts";
+
+export const bringDownSelectedServices = Effect.fnUntraced(function* (input: {
+  readonly app: AppRef;
+  readonly services: ReadonlyArray<ServiceName>;
+  readonly rows: ReadonlyArray<ServiceRuntimeInfo>;
+  readonly disposition: "remove" | "stop";
+  readonly providerId: ProviderId;
+  readonly provider: Pick<RuntimeProviderShape, "bringDownObserved">;
+  readonly events: Pick<EventServiceShape, "publish">;
+  readonly signal: AbortSignal | undefined;
+}) {
+  const { app, services, rows, disposition, providerId, provider, events, signal } = input;
+  for (const name of services.toReversed()) {
+    if (signal?.aborted === true) return yield* Effect.interrupt;
+    const event = { appRef: app, serviceName: name, providerId };
+    yield* events.publish(
+      PreServiceStopEvent.make({ ...event, eventName: "pre-service-stop", timestamp: DateTime.nowUnsafe() }),
+    );
+    for (const row of rows.filter((observed) => observed.service === name))
+      yield* provider.bringDownObserved(row, disposition);
+    yield* events.publish(
+      PostServiceStopEvent.make({
+        ...event,
+        eventName: "post-service-stop",
+        timestamp: DateTime.nowUnsafe(),
+      }),
+    );
+  }
+  if (signal?.aborted === true) return yield* Effect.interrupt;
+});
 
 export type SelectedRelaunchOperation = "restart" | "rebuild";
 
@@ -144,34 +182,18 @@ export const relaunchSelectedServices = Effect.fnUntraced(function* (
             });
             yield* refuseRetainedRouteConsumers({ retained, runtimePlan, proof: routeUrls, operation });
             const environment = yield* openDatabaseCredentialSession(runtimePlan);
-            const owned = ownedContainers(target.plan, yield* provider.list({ app: target.plan.id }));
             yield* verifyGlobalConsumerAdmission;
             yield* admitted.prepareUpgrade;
-            for (const service of [...services].reverse()) {
-              if (signal?.aborted === true) return yield* Effect.interrupt;
-              yield* events.publish(
-                PreServiceStopEvent.make({
-                  eventName: "pre-service-stop",
-                  appRef: target.app,
-                  serviceName: service.name,
-                  providerId: target.plan.provider,
-                  timestamp: DateTime.nowUnsafe(),
-                }),
-              );
-              // A planned service whose container is already gone needs no stop.
-              for (const container of owned.filter((observed) => observed.service === service.name))
-                yield* provider.bringDownObserved(container, "stop");
-              yield* events.publish(
-                PostServiceStopEvent.make({
-                  eventName: "post-service-stop",
-                  appRef: target.app,
-                  serviceName: service.name,
-                  providerId: target.plan.provider,
-                  timestamp: DateTime.nowUnsafe(),
-                }),
-              );
-            }
-            if (signal?.aborted === true) return yield* Effect.interrupt;
+            yield* bringDownSelectedServices({
+              app: target.app,
+              services: services.map(({ name }) => name),
+              providerId: target.plan.provider,
+              provider,
+              events,
+              signal,
+              rows: ownedContainers(target.plan, yield* provider.list({ app: target.plan.id })),
+              disposition: "stop",
+            });
             const launch = yield* applyAndObserveServices({
               apply: applyActivation({
                 routeUrls,
@@ -210,14 +232,18 @@ export const relaunchSelectedServices = Effect.fnUntraced(function* (
               ...(signal === undefined ? {} : { signal }),
               ...(landofileRouter === undefined ? {} : { landofileRouter }),
             });
+            const servicesStarted = startedServices(
+              yield* collectPlanConnections(readinessPlan, ready),
+              launch.applied.services,
+            );
+            // Check the relaunched services before the operation's post hook, as a whole relaunch does.
+            const checks = yield* scanAppUrls({ plan: runtimePlan, provider, services: servicesStarted });
             return {
-              servicesStarted: startedServices(
-                yield* collectPlanConnections(readinessPlan, ready),
-                launch.applied.services,
-              ),
+              servicesStarted,
               ...(launch.applied.credentialChanges === undefined
                 ? {}
                 : { credentialChanges: launch.applied.credentialChanges }),
+              ...(checks === undefined ? {} : { checks }),
             };
           }),
         ),

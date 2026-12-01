@@ -50,6 +50,7 @@ import { sharedNetworkLabels } from "../data-root-labels.ts";
 import { type AdoptionReceipt, dataRootRefusal, decideDataRootOwnership } from "../data-root-ownership.ts";
 import {
   dataVersionRemediation,
+  incarnationLogSince,
   startupFailureLogLines,
   startupFailureLogLookback,
   startupLogsCommand,
@@ -77,6 +78,7 @@ import { isProducedArtifact, producedImageMissing } from "../image-ensure.ts";
 import { PROVIDER_LABEL, VOLUME_INSTANCE_LABEL } from "../labels.ts";
 import { listenerAuthorityAction, listenerDiagnostic } from "../listener-diagnostic.ts";
 import { observeTcpListener } from "../listener-observation.ts";
+import { SERVICE_LOG_TAIL_REPORT, redactedLogTail } from "../log-tail.ts";
 import {
   containerOwnershipLabels,
   decodeNativeObservation,
@@ -188,6 +190,12 @@ interface InspectResult {
   readonly body?: unknown;
 }
 
+type StartFailure = {
+  readonly status: "exited" | "dead" | "not-running";
+  readonly exitCode?: number;
+  readonly since?: string;
+};
+
 /**
  * `startedIdentity` is the ownership-verified native id this start owns (create 201
  * body, 409 ownership read, or the already-verified reuse id). Gated services start
@@ -202,12 +210,31 @@ interface StartResult {
     readonly error: ServiceStartError;
   };
   readonly continuationCause?: Cause.Cause<ProviderError>;
-  readonly startFailure?: {
-    readonly status: "exited" | "dead" | "not-running";
-    readonly exitCode?: number;
-    readonly since?: string;
-  };
+  readonly startFailure?: StartFailure;
 }
+
+const startFailureOf = (observed: ReturnType<typeof startObservation>): StartFailure => ({
+  status: observed.status === "exited" || observed.status === "dead" ? observed.status : "not-running",
+  ...("exitCode" in observed && observed.exitCode !== undefined ? { exitCode: observed.exitCode } : {}),
+  ...("since" in observed && observed.since !== undefined ? { since: observed.since } : {}),
+});
+
+/** The incarnation a failed start left behind, when the container exited or died. */
+const startFailureExit = (failure: StartFailure, containerId: string): DependencyExit | undefined => {
+  const incarnation = { containerId, ...(failure.since === undefined ? {} : { since: failure.since }) };
+  switch (failure.status) {
+    case "not-running":
+      return undefined;
+    case "dead":
+      return { status: "dead", ...incarnation };
+    case "exited":
+      return {
+        status: "exited",
+        ...incarnation,
+        ...(failure.exitCode === undefined ? {} : { exitCode: failure.exitCode }),
+      };
+  }
+};
 
 /**
  * Provider-supplied remediation for a bring-up failure; `undefined` keeps the
@@ -257,6 +284,8 @@ interface BringUpDeps {
   readonly creationEnvironments: Map<string, Readonly<Record<string, string>>>;
   readonly changes: Map<string, ServiceContainerChange>;
   readonly networkIds: Map<string, string>;
+  /** The exited or dead incarnation behind a direct start failure, so its log capture can bound to that run. */
+  readonly startExits: Map<string, DependencyExit>;
   /** Cached once per bringUp; never construct per failure/inspect line. */
   readonly redactor: ReturnType<typeof redactorFor>;
 }
@@ -1356,16 +1385,16 @@ const startService = Effect.fnUntraced(function* (
       return {
         changed,
         ...(startedIdentity === undefined ? {} : { startedIdentity }),
-        startFailure: {
-          status:
-            observed.status === "exited" || observed.status === "dead" ? observed.status : "not-running",
-          ...("exitCode" in observed && observed.exitCode !== undefined
-            ? { exitCode: observed.exitCode }
-            : {}),
-          ...("since" in observed && observed.since !== undefined ? { since: observed.since } : {}),
-        },
+        startFailure: startFailureOf(observed),
       };
     }
+    const failure = startFailureOf(observed);
+    const exitedId =
+      failure.status === "not-running"
+        ? undefined
+        : (startedIdentity ?? (yield* verifiedStartId(deps, plan, service, after.body)));
+    const exit = exitedId === undefined ? undefined : startFailureExit(failure, exitedId);
+    if (exit !== undefined) deps.startExits.set(String(service.name), exit);
     return yield* Effect.fail(
       podmanFailure(deps, {
         service,
@@ -1486,36 +1515,7 @@ const terminalDependency = (
       };
 };
 
-const SERVICE_START_LOG_TAIL_LINES = 50;
-const SERVICE_START_LOG_TAIL_MAX_CHARS = 4000;
 const SERVICE_START_LOG_TAIL_TIMEOUT = Duration.seconds(4);
-
-export const capRedactedLogLines = (
-  lines: ReadonlyArray<string>,
-): { readonly lines: string[]; readonly truncated: boolean } => {
-  const kept: string[] = [];
-  let used = 0;
-  let truncated = lines.length > SERVICE_START_LOG_TAIL_LINES;
-  for (let index = lines.length - 1; index >= 0 && kept.length < SERVICE_START_LOG_TAIL_LINES; index -= 1) {
-    const line = lines[index];
-    if (line === undefined) continue;
-    const separator = kept.length === 0 ? 0 : 1;
-    const remaining = SERVICE_START_LOG_TAIL_MAX_CHARS - used - separator;
-    if (remaining <= 0) {
-      truncated = true;
-      break;
-    }
-    if (line.length <= remaining) {
-      kept.unshift(line);
-      used += line.length + separator;
-      continue;
-    }
-    kept.unshift(line.slice(line.length - remaining));
-    truncated = true;
-    break;
-  }
-  return { lines: kept, truncated };
-};
 
 const captureServiceLogTail = Effect.fnUntraced(
   function* (
@@ -1536,32 +1536,35 @@ const captureServiceLogTail = Effect.fnUntraced(
     ProviderError
   > {
     const exit = extras?.exit;
-    const since = service.dataVersion === undefined ? undefined : exit?.since;
-    const contract = since === undefined ? undefined : service.dataVersion;
-    const tail = startupFailureLogLookback(contract);
+    const since = exit?.since;
+    const startedAt = since === undefined ? undefined : DateTime.toEpochMillis(DateTime.makeUnsafe(since));
+    const contract = service.dataVersion;
+    const tail = startupFailureLogLookback(since === undefined ? "newest" : "incarnation");
     const collected = yield* Stream.runCollect(
       containerConsoleLogs(
         deps.api,
         deps.options.ctx,
         exit?.containerId ?? containerName(plan, service),
         service.name,
-        { follow: false, tail, sources: [], ...(since === undefined ? {} : { since }) },
+        {
+          follow: false,
+          tail,
+          sources: [],
+          ...(startedAt === undefined ? {} : { since: incarnationLogSince(startedAt) }),
+        },
       ),
     );
-    if (collected.length === 0) return undefined;
     const provided = yield* Effect.serviceOption(StartFailureLogRedactor);
     const redactor = Option.isSome(provided) ? provided.value : deps.redactor;
-    const raw = collected.map((chunk) => chunk.line).join("\n");
+    // With `since`, display the same incarnation-filtered lines classification reads.
+    const shown =
+      startedAt === undefined
+        ? collected.flatMap((chunk) => chunk.line.split("\n"))
+        : startupFailureLogLines(collected, startedAt, tail);
+    if (shown.length === 0) return undefined;
     const dataVersion =
       contract !== undefined && since !== undefined
-        ? classifyDataVersionRefusal(contract, {
-            exitCode: extras?.exitCode,
-            lines: startupFailureLogLines(
-              collected,
-              DateTime.toEpochMillis(DateTime.makeUnsafe(since)),
-              tail,
-            ),
-          })
+        ? classifyDataVersionRefusal(contract, { exitCode: extras?.exitCode, lines: shown })
         : undefined;
     const current =
       dataVersion === undefined || exit === undefined
@@ -1574,8 +1577,7 @@ const captureServiceLogTail = Effect.fnUntraced(
       current.state.status === exit?.status &&
       current.state.since === since &&
       current.state.exitCode === exit.exitCode;
-    const redacted = redactor.redactString(raw);
-    const { lines, truncated } = capRedactedLogLines(redacted.split("\n"));
+    const { lines, truncated } = redactedLogTail(shown, redactor, SERVICE_LOG_TAIL_REPORT);
     return {
       logTail: {
         service: String(service.name),
@@ -1631,7 +1633,18 @@ const captureStartFailure = (
     !aborted && error instanceof ServiceStartError
       ? plan.services[ServiceName.make(error.service)]
       : undefined;
-  const capture = named === undefined ? Effect.succeed(undefined) : captureServiceLogTail(deps, plan, named);
+  const exit = named === undefined ? undefined : deps.startExits.get(String(named.name));
+  const capture =
+    named === undefined
+      ? Effect.succeed(undefined)
+      : captureServiceLogTail(
+          deps,
+          plan,
+          named,
+          exit === undefined
+            ? undefined
+            : { exit, ...(exit.exitCode === undefined ? {} : { exitCode: exit.exitCode }) },
+        );
   return capture.pipe(
     Effect.catchCause((cause) => Effect.failCause(mergeFailure(Cause.fail(error), cause, "cleanup"))),
     Effect.flatMap((captured) =>
@@ -1684,6 +1697,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
     creationEnvironments: new Map(),
     changes: new Map(),
     networkIds: new Map(),
+    startExits: new Map(),
     redactor: redactorFor(options.ctx),
   };
   yield* validateCommandSupervision(deps, plan);
@@ -1850,17 +1864,9 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
       const failure = started.startFailure;
       if (failure === undefined) return { changed: started.changed };
       const containerId = started.startedIdentity;
-      if (containerId === undefined || failure.status === "not-running")
+      const terminalExit = containerId === undefined ? undefined : startFailureExit(failure, containerId);
+      if (terminalExit === undefined)
         return { changed: started.changed, dependencyUnavailable: { reason: "unverified" as const } };
-      const incarnation = { containerId, ...(failure.since === undefined ? {} : { since: failure.since }) };
-      const terminalExit: DependencyExit =
-        failure.status === "dead"
-          ? { status: "dead", ...incarnation }
-          : {
-              status: "exited",
-              ...incarnation,
-              ...(failure.exitCode === undefined ? {} : { exitCode: failure.exitCode }),
-            };
       return { changed: started.changed, terminalExit };
     }),
     checkHostProbeGreen: Effect.fnUntraced(function* (service): Effect.fn.Return<

@@ -5,8 +5,10 @@ import { TaggedErrorJson } from "../schema/machine-output.ts";
 import { ValidationIssue } from "../schema/validation-issue.ts";
 import { isJsonSafe } from "./json-safe.ts";
 
-export const internalErrorRemediation =
-  "Rerun the command with --debug --trace. Debug diagnostics are written to stderr; runtime worker logs are in the reported logsDir. Include the command and diagnostics when reporting this failure at https://github.com/AaronFeledy/core4/issues. Remove secrets before sharing diagnostics.";
+export const internalErrorReportGuidance =
+  "Debug diagnostics are written to stderr; runtime worker logs are in the reported logsDir. Include the command and diagnostics when reporting this failure at https://github.com/AaronFeledy/core4/issues. Remove secrets before sharing diagnostics.";
+
+export const internalErrorRemediation = `Rerun the command with --debug --trace. ${internalErrorReportGuidance}`;
 
 const ownValue = (value: object | undefined, key: string): unknown => {
   if (value === undefined || types.isProxy(value)) return undefined;

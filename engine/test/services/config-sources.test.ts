@@ -71,6 +71,21 @@ test("attributes literal dotted keys without splitting them", () => {
   });
 });
 
+test("control-character warnings direct an embedding host to correct its runtime config", () => {
+  const inputs = { ...fixture(), host: { userDataRoot: "/tmp/host\u0009warning-canary" } };
+  const result = decodeGlobalConfigSources(readGlobalConfigSources(inputs), { excessKeys: "warn" });
+
+  if (Result.isFailure(result)) throw result.failure;
+  expect(result.success.warnings).toEqual([
+    expect.objectContaining({
+      code: "LANDO_CONFIG_CONTROL_CHARACTER",
+      context: { path: "userDataRoot", layer: "host" },
+      remediation: expect.stringContaining("host runtime configuration"),
+    }),
+  ]);
+  expect(JSON.stringify(result.success.warnings)).not.toMatch(/YAML|single quotes|warning-canary/u);
+});
+
 test("missing fields inherit their nearest authored ancestor source path", () => {
   // Given a host event object without either command spelling.
   const stack: readonly ConfigLayer[] = [
@@ -123,9 +138,14 @@ test("strict mode rejects excess keys while normal loading warns with a typo sug
   // When decoding under both policies.
   const soft = decodeGlobalConfigSources(stack, { excessKeys: "warn" });
   const strict = failure(stack, "error");
-  // Then load is usable with warnings, while validation preserves the typo and repair suggestions.
+  // Then load is usable with a coded warning naming the file and key, while validation keeps the typo.
   expect(Result.isSuccess(soft) && soft.success.warnings).toEqual([
-    'Unknown config.yml key "renderre". Did you mean "renderer"?',
+    {
+      code: "LANDO_CONFIG_UNKNOWN_KEY",
+      message: 'Unknown config.yml key "renderre".',
+      remediation: 'Did you mean "renderer"?',
+      context: { path: "renderre", file: "/config.yml" },
+    },
   ]);
   expect(strict.issues?.[0]?.suggestion).toContain('Did you mean "renderer"?');
   expect(strict.issues?.[0]?.source).toEqual({
@@ -133,6 +153,37 @@ test("strict mode rejects excess keys while normal loading warns with a typo sug
     file: "/config.yml",
     path: ["renderre"],
   });
+});
+
+test("keeps a drop-in finding distinct from config.yml and omits remediation without a suggestion", () => {
+  // Given one misspelling in the main file and one unknown key in a drop-in.
+  const main = "/home/dev/.config/lando/config.yml";
+  const dropIn = "/home/dev/.config/lando/config.d/10-team.yml";
+  const stack: readonly ConfigLayer[] = [
+    { layer: "config-file", file: main, tree: { renderre: "plain" } },
+    { layer: "config-drop-in", file: dropIn, tree: { zzzUnknown: "value" } },
+  ];
+  // When loading under the warning policy.
+  const decoded = decodeGlobalConfigSources(stack, { excessKeys: "warn" });
+  expect(Result.isSuccess(decoded)).toBe(true);
+  if (Result.isFailure(decoded)) throw decoded.failure;
+  // Then each finding names its own file, and the suggestion-less one carries no remediation.
+  expect(decoded.success.warnings).toHaveLength(2);
+  expect(decoded.success.warnings).toEqual(
+    expect.arrayContaining([
+      {
+        code: "LANDO_CONFIG_UNKNOWN_KEY",
+        message: 'Unknown config.yml key "renderre".',
+        remediation: 'Did you mean "renderer"?',
+        context: { path: "renderre", file: main },
+      },
+      {
+        code: "LANDO_CONFIG_UNKNOWN_KEY",
+        message: `Unknown ${dropIn} key "zzzUnknown".`,
+        context: { path: "zzzUnknown", file: dropIn },
+      },
+    ]),
+  );
 });
 
 test("strict-only agentEnv policy keeps load permissive and attributes each exact-name issue", () => {
@@ -163,8 +214,17 @@ test("load warns on nested excess keys even without a close spelling", () => {
   if (Result.isFailure(decoded)) throw decoded.failure;
   expect(decoded.success.config.router?.httpPort).toBe(8081);
   expect(decoded.success.warnings).toEqual([
-    'Unknown host key "router.httpPrt". Did you mean "httpPort"?',
-    'Unknown host key "router.notASetting".',
+    {
+      code: "LANDO_CONFIG_UNKNOWN_KEY",
+      message: 'Unknown host key "router.httpPrt".',
+      remediation: 'Did you mean "httpPort"?',
+      context: { path: "router.httpPrt", layer: "host" },
+    },
+    {
+      code: "LANDO_CONFIG_UNKNOWN_KEY",
+      message: 'Unknown host key "router.notASetting".',
+      context: { path: "router.notASetting", layer: "host" },
+    },
   ]);
 });
 

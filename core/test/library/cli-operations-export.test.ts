@@ -46,6 +46,12 @@ describe("@lando/core/cli/operations update exports", () => {
 });
 
 describe("@lando/core/cli/operations package export", () => {
+  test("exposes the same storage reset Effect operation used by the CLI", async () => {
+    const operations = await import("@lando/core/cli/operations");
+    const storage = await import("@lando/engine/operations/storage-reset-app");
+    expect(operations.resetAppStorage).toBe(storage.resetAppStorage);
+  });
+
   test("exposes engine global lifecycle operations alongside CLI renderers", async () => {
     const operations = await import("@lando/core/cli/operations");
     const modules = await Promise.all([

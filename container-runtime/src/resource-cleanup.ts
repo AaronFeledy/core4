@@ -1,9 +1,11 @@
 import { orDieWithRole } from "@lando/sdk/command-result";
 import { type AppliedStateVersionError, ProviderUnavailableError } from "@lando/sdk/errors";
+import { commandWarningEvent } from "@lando/sdk/events";
 import {
   type AbsolutePath,
   type AppId,
   LANDO_DATA_ROOT_LABEL,
+  type LandoCommandWarning,
   type OwnedResourcesCleanupResult,
   type ServiceName,
   noVolumesRemoved,
@@ -92,11 +94,22 @@ export const makeOwnedResourcesCleanup = (input: {
               skipped.push({ appId: resource.appId, resource: resource.nativeName, ...protectedSkip(error) });
               if (Option.isSome(events))
                 yield* events.value
-                  .publish({
-                    _tag: "message.warn",
-                    body: `Skipped ${resource.nativeName} for app ${resource.appId}: ${error.message} ${error.remediation}`,
-                    timestamp: DateTime.nowUnsafe(),
-                  })
+                  .publish(
+                    commandWarningEvent(
+                      {
+                        code: "LANDO_RESOURCES_SKIPPED",
+                        message: `Skipped ${resource.nativeName} for app ${resource.appId}: ${error.message}`,
+                        remediation: error.remediation,
+                        context: {
+                          app: resource.appId,
+                          provider: input.ctx.providerId,
+                          kind: resource.kind,
+                          resource: resource.nativeName,
+                        },
+                      } satisfies LandoCommandWarning,
+                      DateTime.nowUnsafe(),
+                    ),
+                  )
                   .pipe(orDieWithRole("cleanup"));
               return false;
             }),

@@ -59,6 +59,28 @@ const plan: AppPlan = {
 const fingerprint = (value: ServicePlan, app: AppPlan = plan) =>
   commonContainerLabels(app, value)[CREATE_CONFIG_LABEL];
 
+test("a service without dotenv keeps its create fingerprint", () => {
+  // Given the fixture service from before the optional dotenv field existed.
+  // Then the label is byte-identical to that release, so no container is replaced.
+  expect(fingerprint(service)).toBe("v4:8391d67fcfc606a9c5fbe2b72d44c3695bcdc8c22729e500f24fb6fd057f5404");
+});
+
+test("dotenv file and values participate in container identity but the seed does not", () => {
+  const withDotenv = (dotenv: NonNullable<ServicePlan["dotenv"]>) => ({ ...service, dotenv });
+  const original = fingerprint(withDotenv({ file: ".env", values: { DB_HOST: "database" } }));
+  expect(fingerprint(withDotenv({ file: ".env", values: { DB_HOST: "database" } }))).toBe(original);
+  expect(fingerprint(withDotenv({ file: ".env", values: { DB_HOST: "db" } }))).not.toBe(original);
+  expect(fingerprint(withDotenv({ file: "config/.env", values: { DB_HOST: "database" } }))).not.toBe(
+    original,
+  );
+  expect(
+    fingerprint(withDotenv({ file: ".env", seed: ".env.example", values: { DB_HOST: "database" } })),
+  ).toBe(original);
+  expect(
+    fingerprint(withDotenv({ file: ".env", values: { DB_HOST: "database", APP_ENV: "local" } })),
+  ).not.toBe(original);
+});
+
 test("only a change to the realized router port changes the create fingerprint", () => {
   const fromPort = (port: number) => ({
     ...service,

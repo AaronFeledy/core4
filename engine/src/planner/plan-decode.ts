@@ -7,6 +7,7 @@ import {
   ServicePlan,
   type ValidationIssue,
   formatValidationIssueLine,
+  routeHostnameUrlProblem,
   validationIssuesFromCause,
 } from "@lando/sdk/schema";
 import { Effect, Predicate, Result, Schema } from "effect";
@@ -59,9 +60,25 @@ const invalidBackendTlsIssues = (routes: ReadonlyArray<RoutePlan>): ReadonlyArra
         ],
   );
 
+const unroutableHostnameIssues = (routes: ReadonlyArray<RoutePlan>): ReadonlyArray<ValidationIssue> =>
+  routes.flatMap((route, index) => {
+    const problem = routeHostnameUrlProblem(route.hostname);
+    return problem === undefined
+      ? []
+      : [
+          {
+            rule: "landofile.route" as const,
+            path: ["routes", index, "hostname"],
+            message: `${problem.message} Service ${route.service} would receive it.`,
+            suggestion: `${problem.suggestion} If the Landofile does not declare this route, update the plugin or feature that generates it.`,
+          },
+        ];
+  });
+
 const planPolicyIssues = (routes: ReadonlyArray<RoutePlan>): ReadonlyArray<ValidationIssue> => [
   ...uncoverableHttpsRouteIssues(routes),
   ...invalidBackendTlsIssues(routes),
+  ...unroutableHostnameIssues(routes),
 ];
 
 const invalidPlan = (appRoot: string, issues: ReadonlyArray<ValidationIssue>) =>

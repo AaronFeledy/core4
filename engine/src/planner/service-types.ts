@@ -243,6 +243,11 @@ export type PlannedServiceDraft = {
   readonly extraArgsProcess?: Pick<ServicePlan, "command" | "entrypoint">;
   readonly dataVersionProcess?: import("../services/draft.ts").DataVersionProcess;
   readonly dependencyEnvironments?: readonly import("@lando/sdk/schema").DependencyEnvironmentIntent[];
+  /**
+   * Environment variable names a service feature left for the planner to fill
+   * from this service's own primary concrete route hostname.
+   */
+  readonly routeHostnameEnv?: readonly string[];
   readonly authoredStorage: ServiceConfig["storage"];
   /**
    * The author's Landofile `command:` after type normalization and launcher
@@ -258,6 +263,7 @@ export type PlannedServiceDraft = {
   readonly draft: AppFeatureServiceDraft;
   readonly logSources: ReadonlyArray<LogSource>;
   readonly plannedPort?: ServicePlan["plannedPort"];
+  readonly dotenv?: ServicePlan["dotenv"];
   readonly routes: ReadonlyArray<NormalizedRoute> | undefined;
   readonly extensions: ServicePlan["extensions"];
   /**
