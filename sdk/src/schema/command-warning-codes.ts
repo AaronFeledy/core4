@@ -1,5 +1,7 @@
 import { Record, Schema } from "effect";
 
+import type { ScanFailureCause } from "./networking.ts";
+
 // ============================================================================
 // Warning codes emitted by Lando and its bundled plugins
 // ============================================================================
@@ -515,8 +517,13 @@ export const COMMAND_WARNING_CODES = {
   },
   LANDO_URL_UNREACHABLE: {
     summary: "Lando could not reach an app URL during its post-start scan.",
-    remediation: "Use the scan diagnostic to check the route or listener that failed.",
-    context: { url: "Unreachable URL." },
+    remediation:
+      "Resolve the URL's hostname, trust its certificate or proxy, or make the service listen where the router expects it.",
+    context: {
+      url: "Unreachable URL.",
+      cause:
+        "Why the URL was unreachable: dns, connection, proxy, tls, timeout, upstream, or no-route. Absent when Lando could not tell.",
+    },
     owner: "@lando/engine",
   },
   LANDO_VERSION_CONSTRAINT_SKIPPED: {
@@ -594,6 +601,7 @@ type ContextVariants = {
     readonly cause: "no-router" | "router-failed";
   };
   LANDO_SERVICE_OOM_KILLED: OptionalKeys<ContextFor<"LANDO_SERVICE_OOM_KILLED">, "containerId">;
+  LANDO_URL_UNREACHABLE: { readonly url: string; readonly cause?: ScanFailureCause };
   LANDO_SHUTDOWN_STATE_UNKNOWN: OptionalKeys<ContextFor<"LANDO_SHUTDOWN_STATE_UNKNOWN">, "containerId">;
   LANDO_SSH_AGENT_UNAVAILABLE:
     | (ContextFor<"LANDO_SSH_AGENT_UNAVAILABLE"> & { readonly phase: "start" })

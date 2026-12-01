@@ -96,7 +96,7 @@ export const endpointsOf = (
 
 export type ScriptedRequestResult =
   | { readonly kind: "status"; readonly status: number; readonly headers?: Readonly<Record<string, string>> }
-  | { readonly kind: "failure"; readonly message: string }
+  | { readonly kind: "failure"; readonly message: string; readonly cause?: unknown }
   | { readonly kind: "sleep"; readonly duration: Duration.Input; readonly status: number };
 
 export const httpStatus = (
@@ -104,7 +104,10 @@ export const httpStatus = (
   headers?: Readonly<Record<string, string>>,
 ): ScriptedRequestResult => ({ kind: "status", status, ...(headers === undefined ? {} : { headers }) });
 
-export const httpFailure = (message: string): ScriptedRequestResult => ({ kind: "failure", message });
+export const httpFailure = (cause: string | Error): ScriptedRequestResult =>
+  typeof cause === "string"
+    ? { kind: "failure", message: cause }
+    : { kind: "failure", message: cause.message, cause };
 
 export const httpSleep = (duration: Duration.Input, status: number): ScriptedRequestResult => ({
   kind: "sleep",
@@ -155,7 +158,7 @@ export const requestSequence = (
           new HttpClientError.HttpClientError({
             reason: new HttpClientError.TransportError({
               request,
-              cause: scripted.message,
+              cause: scripted.cause ?? scripted.message,
               description: scripted.message,
             }),
           }),

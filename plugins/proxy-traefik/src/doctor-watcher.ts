@@ -40,7 +40,8 @@ const watcherReport = (record: WatcherDiagnosticRecord): PluginDoctorReport =>
       watcherHost: record.watcherHost,
       providerId: record.providerId,
       observedAt: record.observedAt,
-      detail: record.detail,
+      // Records written before the classifier stripped terminal escapes still carry them.
+      detail: Bun.stripANSI(record.detail),
       observation: LAST_OBSERVATION,
     },
     solutions: [...watcherRemediations(record.failureClass, record.watcherHost)],
