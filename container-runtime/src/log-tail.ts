@@ -60,11 +60,12 @@ const previousDelimiterEnd = (line: string, end: number): number => {
 };
 
 /**
- * Keep at most `maxChars` UTF-16 units of a redacted line's head and mark the
- * cut with {@link LOG_LINE_TRUNCATED_MARKER}. The cut never splits a surrogate
- * pair. It backs off before any secret construct it would leave open, so the
- * result is a fixed point of `redactor` that still ends with the marker; the
- * redactor may only mask a value the cut left partial.
+ * Keep at most `maxChars` UTF-16 units of a line's head and mark the cut with
+ * {@link LOG_LINE_TRUNCATED_MARKER}. The cut never splits a surrogate pair. It
+ * backs off before any secret construct it would leave open, so the result is
+ * a fixed point of the `redactor` passed (by default the pattern-layer secrets
+ * redactor that later output boundaries apply) that still ends with the
+ * marker; the redactor may only mask a value the cut left partial.
  */
 export const truncateLogLine = (
   line: string,
@@ -76,7 +77,10 @@ export const truncateLogLine = (
   for (let attempt = 0; attempt < MAX_CUT_BACKOFFS && end > 0; attempt += 1) {
     const open = findOpenSecretConstruct(line.slice(0, end));
     if (open !== undefined) end = open.start;
-    const settled = redactor.redactString(`${line.slice(0, end)}${LOG_LINE_TRUNCATED_MARKER}`);
+    const candidate = `${line.slice(0, end)}${LOG_LINE_TRUNCATED_MARKER}`;
+    const settled = redactor.redactString(candidate);
+    // The redactor is deterministic, so a candidate it leaves unchanged is already a fixed point.
+    if (settled === candidate) return settled;
     if (settled.endsWith(LOG_LINE_TRUNCATED_MARKER) && redactor.redactString(settled) === settled)
       return settled;
     end = previousDelimiterEnd(line, end);
