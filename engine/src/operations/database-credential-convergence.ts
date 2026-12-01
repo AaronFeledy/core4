@@ -138,10 +138,7 @@ const reconcile = Effect.fn("DatabaseCredentialConvergence.reconcile")(function*
   });
   const ownerKey = routeOwnerFromPlan(target.plan).ownerKey;
   const store = yield* StateStore;
-  // A record left behind only makes the next start converge once more and clear it.
-  const verified = recordCredentialConvergence(store, ownerKey, target.service.name, "verified").pipe(
-    Effect.catchTag("StateStoreError", () => Effect.void),
-  );
+  const verified = recordCredentialConvergence(store, ownerKey, target.service.name, "verified");
   if (prepared.preview.outcome === "already-matched") {
     yield* verified;
     return prepared.preview;

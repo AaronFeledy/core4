@@ -6,7 +6,14 @@ import { databaseAdminSeedPath, makeLandoPaths } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { FailureRoleAnnotation, mergeFailure, taggedErrorJson } from "@lando/sdk/command-result";
 import { ProviderInternalError, StateStoreError } from "@lando/sdk/errors";
-import { type AppPlan, PortNumber, PortablePath, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  type AppPlan,
+  PortNumber,
+  PortablePath,
+  ServiceName,
+  type ServicePlan,
+} from "@lando/sdk/schema";
 import {
   type CommandSpec,
   EnvironmentValueResolver,
@@ -29,6 +36,7 @@ import { CommandWarnings, makeCommandWarnings } from "../../src/services/command
 import * as Events from "../../src/services/event-service.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { plan, web } from "../operations/start-progress-topology-support.ts";
+import { execUnavailable, mssqlExec } from "./mssql-exec-support.ts";
 
 const activation = (
   family: "postgres" | "mssql" | "mongodb",
@@ -41,6 +49,7 @@ const activation = (
     readonly redaction?: ReturnType<typeof makeRedactionService>;
     readonly built?: boolean;
     readonly inspectContainerId?: () => string;
+    readonly stateStore?: (store: StateStoreShape) => StateStoreShape;
   } = {},
 ) => {
   const store = `${family}-data`;
@@ -157,7 +166,8 @@ const activation = (
           userConfRoot: join(options.userDataRoot, "conf"),
           systemPluginRoot: join(options.userDataRoot, "plugins"),
         });
-  const stateStore = makeTestStateStore().service;
+  const testStore = makeTestStateStore();
+  const stateStore = options.stateStore?.(testStore.service) ?? testStore.service;
   const withServices = <A, E, R>(effect: Effect.Effect<A, E, R>, suppliedStore = stateStore) =>
     effect.pipe(
       Effect.provideService(PathsService, paths),
@@ -290,6 +300,7 @@ const activation = (
     provider,
     withServices,
     stateStore,
+    testStore,
   };
 };
 
@@ -800,80 +811,6 @@ test("waits for the final MongoDB listener before inspecting the root catalog", 
   ]);
 });
 
-const execUnavailable = new ProviderInternalError({
-  providerId: plan.provider,
-  operation: "exec",
-  message: "Temporary exec transport failure",
-  remediation: "Retry after startup.",
-});
-
-const mssqlExec =
-  (state: {
-    databaseExists: boolean;
-    managed?: { ready: boolean; catalogReads: number };
-    loseWriteResponse?: boolean;
-    writeResponse?: ReturnType<RuntimeProviderShape["execStream"]>;
-    verificationResponse?: ReturnType<RuntimeProviderShape["execStream"]>;
-  }): RuntimeProviderShape["execStream"] =>
-  (_target, options) =>
-    Stream.unwrap(
-      Effect.promise(async () => {
-        const input = new TextDecoder().decode(
-          await Bun.readableStreamToArrayBuffer(
-            new ReadableStream({
-              async start(controller) {
-                for await (const chunk of options.stdinStream ?? []) controller.enqueue(chunk);
-                controller.close();
-              },
-            }),
-          ),
-        );
-        const sa = options.command.includes("sa") && options.env?.SQLCMDPASSWORD === "FixturePassword1!";
-        const managedProof = options.command.includes("lando_admin") && input.includes("IS_SRVROLEMEMBER");
-        const managedWorks = managedProof && state.managed?.ready === true;
-        if (state.managed && sa && input.includes("IS_SRVROLEMEMBER")) state.managed.ready = true;
-        if (state.managed && input.includes("sys.server_principals") && input.includes("COUNT(*)")) {
-          state.managed.catalogReads++;
-          return Stream.make(
-            { kind: "stdout" as const, chunk: new TextEncoder().encode("1\n") },
-            { exitCode: 0 },
-          );
-        }
-        const admin = sa || (options.command.includes("lando_admin") && state.managed?.ready === true);
-        if (
-          state.databaseExists &&
-          sa &&
-          input.includes("IS_SRVROLEMEMBER") &&
-          state.verificationResponse !== undefined
-        )
-          return state.verificationResponse;
-        if (sa && input.includes("CREATE DATABASE [appdb]")) {
-          state.databaseExists = true;
-          if (state.writeResponse !== undefined) return state.writeResponse;
-          if (state.loseWriteResponse) return Stream.fail(execUnavailable);
-        }
-        const stdout = managedProof
-          ? managedWorks
-            ? "1\n"
-            : ""
-          : !admin
-            ? ""
-            : input.includes("IS_SRVROLEMEMBER")
-              ? "1\n0\n"
-              : input.includes("state_desc")
-                ? state.databaseExists
-                  ? "appdb\tONLINE\n"
-                  : ""
-                : input.includes("ORIGINAL_LOGIN()")
-                  ? "sa\n"
-                  : "";
-        return Stream.make(
-          { kind: "stdout" as const, chunk: new TextEncoder().encode(stdout) },
-          { exitCode: (managedProof ? managedWorks : admin) ? 0 : 1 },
-        );
-      }),
-    );
-
 test.each([false, true])(
   "activation expiry reports write evidence (acknowledged: %s)",
   async (acknowledged) => {
@@ -998,6 +935,68 @@ test("retries a kept, unchanged database after a failed convergence until one co
   expect(await run("kept", mssqlExec(state))).toEqual([]);
   expect(calls).toEqual(converged);
 });
+
+const retryRecordWarnings = async (warnings: ReturnType<typeof makeCommandWarnings>) =>
+  (await Effect.runPromise(warnings.list)).filter(
+    ({ code }) => code === "LANDO_DATABASE_CREDENTIAL_RETRY_NOT_RECORDED",
+  );
+
+test("treats a corrupt retry record as empty and replaces it on the next write", async () => {
+  const { run, calls, nextInvocation, testStore } = activation("mssql");
+  await run("created", insufficientPrivilege);
+  const [record] = [...testStore.snapshot().keys()].filter((file) =>
+    file.includes("credential-convergence-failures"),
+  );
+  if (record === undefined) throw new TypeError("Expected the retry record");
+  await Effect.runPromise(testStore.writeRaw(AbsolutePath.make(record), "{not json"));
+
+  // The unreadable record means nothing is remembered: the kept start does no credential work.
+  let warnings = nextInvocation();
+  const before = { ...calls };
+  expect(await run("kept", insufficientPrivilege)).toEqual([]);
+  expect(calls).toEqual(before);
+  expect(await Effect.runPromise(warnings.list)).toEqual([]);
+
+  // The next failure rewrites the record, so the following unchanged start retries again.
+  await run("created", insufficientPrivilege);
+  warnings = nextInvocation();
+  const rewritten = { ...calls };
+  await run("kept", insufficientPrivilege);
+  expect(calls.inspect).toBeGreaterThan(rewritten.inspect);
+  expect(await convergenceFailed(warnings)).toBe(true);
+});
+
+const unavailableRecord = new StateStoreError({
+  reason: "lock",
+  lockFailure: "timeout",
+  operation: "mutate",
+  remediation: "Retry after the other Lando process finishes.",
+});
+
+test.each(["read", "write"] as const)(
+  "warns and still finishes the start when a retry record %s fails",
+  async (operation) => {
+    const { run, nextInvocation } = activation("mssql", {
+      stateStore: (store) => ({
+        ...store,
+        open: (spec) =>
+          spec.namespace === "credential-convergence-failures"
+            ? Effect.map(store.open(spec), (bucket) =>
+                operation === "read"
+                  ? { ...bucket, get: Effect.fail(unavailableRecord) }
+                  : { ...bucket, mutate: () => Effect.fail(unavailableRecord) },
+              )
+            : store.open(spec),
+      }),
+    });
+    const warnings = nextInvocation();
+
+    expect(await run("created", insufficientPrivilege)).toEqual([]);
+
+    expect(await convergenceFailed(warnings)).toBe(true);
+    expect(await retryRecordWarnings(warnings)).toMatchObject([{ context: { operation } }]);
+  },
+);
 
 test("retries a kept database after a credential gate refused its consumer", async () => {
   const fixture = activation("mssql");

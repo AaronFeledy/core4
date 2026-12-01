@@ -3,11 +3,18 @@
  * unchanged service is otherwise skipped by activation, so this record is what makes the next
  * start retry the convergence its warning promised. A verified convergence clears the entry,
  * whatever proved it (activation or `db:creds:apply`); teardown forgets the whole record.
+ *
+ * The record is advisory: without it Lando only loses the automatic retry. A corrupt file reads
+ * as empty and the next write replaces it; any other read or write failure warns and continues,
+ * so it never fails the command that touched it.
  */
+
+import type { StateStoreError } from "@lando/sdk/errors";
 import { ServiceName } from "@lando/sdk/schema";
 import { StateStore, type StateStoreShape, type StateWrite } from "@lando/sdk/services";
 import { defineTransitions, illegalTransitionMessage, planTransition } from "@lando/sdk/transitions";
 import { Effect, Schema } from "effect";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 
 export const CREDENTIAL_CONVERGENCE_FAILURES_VERSION = 1 as const;
 
@@ -36,8 +43,21 @@ const bucket = (store: StateStoreShape, ownerKey: string) =>
     version: CREDENTIAL_CONVERGENCE_FAILURES_VERSION,
     codec: "json",
     lock: "advisory",
-    onCorrupt: "fail",
+    onCorrupt: "discard",
   });
+
+const unavailable =
+  (operation: "read" | "write") =>
+  (_error: StateStoreError): Effect.Effect<void> =>
+    publishCommandWarnings([
+      {
+        code: "LANDO_DATABASE_CREDENTIAL_RETRY_NOT_RECORDED",
+        message: `Lando could not ${operation} its record of failed database credential checks, so an unchanged start may not retry a failed check.`,
+        remediation:
+          "Restore access to credential-convergence-failures in your Lando data directory. Until then, `lando restart --service <service>` checks that database's credentials again.",
+        context: { operation },
+      },
+    ]);
 
 /**
  * Pure, so the durable store and any in-memory double apply the same table. A service write
@@ -83,13 +103,15 @@ export const planCredentialConvergenceWrite = (
 const write = (store: StateStoreShape, ownerKey: string, change: CredentialConvergenceWrite) =>
   Effect.flatMap(bucket(store, ownerKey), (records) =>
     records.mutate((current) => planCredentialConvergenceWrite(current, change)),
-  );
+  ).pipe(Effect.catchTag("StateStoreError", unavailable("write")));
 
 export const readCredentialConvergenceFailures = Effect.fn("CredentialConvergenceFailures.read")(function* (
   store: StateStoreShape,
   ownerKey: string,
 ) {
-  const record = yield* (yield* bucket(store, ownerKey)).get;
+  const record = yield* Effect.flatMap(bucket(store, ownerKey), (records) => records.get).pipe(
+    Effect.catchTag("StateStoreError", (error) => Effect.as(unavailable("read")(error), null)),
+  );
   return new Set<ServiceName>(record?.services ?? []);
 });
 

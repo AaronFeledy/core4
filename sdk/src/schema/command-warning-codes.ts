@@ -174,6 +174,16 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_DATABASE_CREDENTIAL_RETRY_NOT_RECORDED: {
+    summary:
+      "Lando could not read or update its record of failed database credential checks, so an unchanged start may not retry a failed check.",
+    remediation:
+      "Restore access to credential-convergence-failures in your Lando data directory. Until then, `lando restart --service <service>` checks that database's credentials again.",
+    context: {
+      operation: "Record operation that failed: read or write.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_DATABASE_MISSING: {
     summary: "The configured database is not accessible to the checked login on a custom image or launcher.",
     remediation: "Restore the previous database name or grant that login access in your image.",
