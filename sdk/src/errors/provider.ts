@@ -109,7 +109,7 @@ const ServiceStartLogTail = Schema.Struct({
   service: Schema.String,
   lines: Schema.Array(Schema.String).annotate({
     description:
-      "Redacted service log lines in the order the service wrote them, at most 50 entries and 4,000 characters. Error-severity lines are kept before the newest lines. A line longer than 1,000 characters keeps its head and ends with ` …[truncated]`; each run of left-out lines appears as one `[lando omitted N lines]` entry.",
+      "Redacted service log lines in the order the service wrote them, at most 50 entries and 4,000 characters. Error-severity lines are kept before the newest lines. A line longer than 1,000 characters keeps its head and ends with ` …[truncated]`; each run of left-out lines appears as one `[lando omitted N lines]` entry (`1 line` for one).",
   }),
   truncated: Schema.Boolean,
   exitCode: Schema.optional(Schema.Number),

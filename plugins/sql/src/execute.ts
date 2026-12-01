@@ -8,6 +8,7 @@ import { planCredentialClassification } from "@lando/redaction/plan-values";
 import { databaseClientEnvironment, systemDatabaseRefusal } from "@lando/sdk/database-creds";
 import {
   SqlConfirmRequiredError,
+  SqlCredentialTargetError,
   SqlRecoveryOperationError,
   SqlSeedSourceError,
   SqlServiceNotFoundError,
@@ -87,18 +88,25 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
     providerId: rawDeps.providerId,
   });
   const creds = resolveSqlCreds(connection);
-  // A reset drops the configured database and an import or file seed replaces its contents.
+  // A reset drops the configured database, and an import or logical seed loads into it.
   if (
     input.action === "reset" ||
     input.action === "import" ||
-    (input.action === "seed" && input.file !== undefined)
+    (input.action === "seed" && (input.file ?? input.fromApp ?? input.fromPath) !== undefined)
   ) {
     const refusal = systemDatabaseRefusal({
       service: target.name,
       family: target.family,
       database: creds.database,
     });
-    if (refusal !== undefined) return yield* refusal;
+    // These commands read the applied connection, so an edited name takes effect only after a start.
+    if (refusal !== undefined)
+      return yield* new SqlCredentialTargetError({
+        message: refusal.message,
+        reason: refusal.reason,
+        service: target.name,
+        remediation: `${refusal.remediation} Then run \`lando start\` to apply it.`,
+      });
   }
   const env = databaseClientEnvironment(target.family, creds);
   const selectedCredentials =

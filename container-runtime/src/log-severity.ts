@@ -5,7 +5,7 @@
  * {@link SEVERITY_HEAD_CHARS} characters. A structured level field (a JSON key or a
  * logfmt pair) decides by itself when present, so a JSON `info` line whose message
  * mentions `ERROR` is not an error. Every other line is an error when it carries
- * an upper-case level word, a php-fpm `ALERT:`/`EMERGENCY:` prefix, PHP's
+ * an upper-case level word, a php-fpm `ALERT:`/`EMERGENCY:` word, PHP's
  * `PHP Fatal error`, or a bracketed lower-case level such as `[error]` or
  * `[core:emerg]`. Coverage is not universal; callers keep recency as the fallback.
  */

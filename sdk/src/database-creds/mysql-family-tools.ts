@@ -7,7 +7,7 @@ type ToolNames = readonly [string, ...string[]];
 
 /**
  * Binary names each family's images ship, preferred name first. Official MariaDB images before
- * 10.4 ship only the MySQL names, 10.4 through 10.x ship both, and 11.x ships only the MariaDB
+ * 10.4 ship only the MySQL names, 10.4 through 10.11 ship both, and 11.x ships only the MariaDB
  * names, so a MariaDB invocation resolves its binary inside the container at run time.
  */
 const MYSQL_FAMILY_TOOL_NAMES = {
