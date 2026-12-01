@@ -49,7 +49,7 @@ lando npm install
 lando npm run build
 ```
 
-Vite writes the files and their manifest to `public/build/`. Statamic's `.gitignore` leaves that directory out of git, so on a fresh clone every page fails with a `Vite manifest not found` error until you build.
+Vite writes the files and their manifest to `public/build/`. The starter comes with a prebuilt copy, but Statamic's `.gitignore` leaves that directory out of your site's repository, so on a fresh clone every page fails with a `Vite manifest not found` error until you build.
 
 ## Start from an existing Statamic site
 
@@ -102,11 +102,12 @@ Open the URL `lando info` prints, then add `/cp` and sign in with an account fro
       <Run command="lando start" />
       <Run command={`lando create-project statamic/statamic "^6"`} />
     </Step>
-    <Hidden reason="Prove the starter home page renders on the plain and native TLS listeners, both routed URLs answer, and create-project put Statamic's .env.example above Lando's block">
+    <Hidden reason="Prove the starter home page renders on the plain and native TLS listeners from the prebuilt assets it ships, both routed URLs answer, and create-project put Statamic's .env.example above Lando's block">
       <Step name="home">
         <Verify command="lando exec appserver -- curl -fsS http://localhost/" expect={{ stdout: { regex: "Your blank canvas is ready" } }} />
         <Verify command="lando exec appserver -- curl -ksS https://localhost/" expect={{ stdout: { regex: "Your blank canvas is ready" } }} />
-        <Verify command="lando start --format=json" expect={{ stdout: { regex: '"checks"[\\s\\S]*"service":"appserver","url":"https://statamic-demo[.][^"]+","verdict":"ready","statusCode":200' } }} />
+        <Verify command="lando exec appserver -- test -f public/build/manifest.json" />
+        <Verify command="lando start --format=json" expect={{ stdout: { regex: '"checks"(?=[\\s\\S]*"service":"appserver","url":"http://statamic-demo[.][^"]+","verdict":"ready","statusCode":200)(?=[\\s\\S]*"service":"appserver","url":"https://statamic-demo[.][^"]+","verdict":"ready","statusCode":200)' } }} />
         <Verify file="statamic-workflow/.env" expect={{ regex: "^(?!# >>> lando:dotenv)(?=[\\s\\S]*\nAPP_KEY=base64:[^\n]+\n)[\\s\\S]*\n# >>> lando:dotenv >>>\n# Lando rewrites[^\n]*\nDB_CONNECTION=sqlite\n# <<< lando:dotenv <<<\n$" }} />
       </Step>
     </Hidden>
@@ -137,7 +138,7 @@ Open the URL `lando info` prints, then add `/cp` and sign in with an account fro
       <Run command="lando npm run build" />
       <Verify command="lando exec appserver -- test -f public/build/manifest.json" />
     </Step>
-    <Hidden reason="Stand in for a fresh clone: delete everything Statamic's gitignore keeps out of git, keep a local .env with a blank key and a setting of its own, and destroy the app so its package storage starts empty">
+    <Hidden reason="Stand in for a fresh clone of a site repository created from the starter: delete everything Statamic's gitignore rules keep out of it, including the prebuilt public/build, keep a local .env with a blank key and a setting of its own, and destroy the app so its package storage starts empty">
       <Step name="fresh-clone">
         <Run command={`lando exec node -- sh -c 'git init -q && git -c "safe.directory=*" clean -ffdXq -e "!/node_modules" && rm -rf .git'`} />
         <Verify command={`lando exec node -- sh -c 'test ! -e vendor && test ! -e public/vendor/statamic && test ! -e public/build && test ! -e .env && test ! -e database/database.sqlite && test -f users/admin@example.com.yaml'`} />
