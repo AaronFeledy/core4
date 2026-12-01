@@ -3,26 +3,23 @@ import type { DatabaseFamily } from "./families.ts";
 
 /**
  * Databases each server owns for itself. Lando never creates, retargets, grants an application
- * login on, resets, or imports into one of them. SQL Server compares names case-insensitively.
+ * login on, resets, or imports into one of them. Names compare case-insensitively in every family:
+ * MongoDB and SQL Server refuse a database that differs from an existing one only by case, MySQL
+ * resolves `information_schema` in any case, and PostgreSQL folds unquoted names to lower case.
  */
 const SYSTEM_DATABASES = {
-  postgres: { product: "PostgreSQL", names: ["template0", "template1"], caseInsensitive: false },
+  postgres: { product: "PostgreSQL", names: ["template0", "template1"] },
   mysql: {
     product: "MySQL",
     names: ["mysql", "information_schema", "performance_schema", "sys"],
-    caseInsensitive: false,
   },
   mariadb: {
     product: "MariaDB",
     names: ["mysql", "information_schema", "performance_schema", "sys"],
-    caseInsensitive: false,
   },
-  mongodb: { product: "MongoDB", names: ["admin", "config", "local"], caseInsensitive: false },
-  mssql: { product: "SQL Server", names: ["master", "model", "msdb", "tempdb"], caseInsensitive: true },
-} as const satisfies Record<
-  DatabaseFamily,
-  { readonly product: string; readonly names: readonly string[]; readonly caseInsensitive: boolean }
->;
+  mongodb: { product: "MongoDB", names: ["admin", "config", "local"] },
+  mssql: { product: "SQL Server", names: ["master", "model", "msdb", "tempdb"] },
+} as const satisfies Record<DatabaseFamily, { readonly product: string; readonly names: readonly string[] }>;
 
 /** The system database names of a family. */
 export const systemDatabaseNames = (family: DatabaseFamily): ReadonlyArray<string> =>
@@ -30,9 +27,8 @@ export const systemDatabaseNames = (family: DatabaseFamily): ReadonlyArray<strin
 
 /** Whether `database` names a system database of its family. */
 export const isSystemDatabase = (family: DatabaseFamily, database: string): boolean => {
-  const { names, caseInsensitive } = SYSTEM_DATABASES[family];
-  const compared = caseInsensitive ? database.toLowerCase() : database;
-  return names.some((name) => name === compared);
+  const compared = database.toLowerCase();
+  return SYSTEM_DATABASES[family].names.some((name) => name === compared);
 };
 
 /**

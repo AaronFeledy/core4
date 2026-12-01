@@ -19,9 +19,11 @@ describe("system databases", () => {
     expect(isSystemDatabase(family, "shop")).toBe(false);
   });
 
-  test("compares SQL Server names case-insensitively and other families exactly", () => {
+  test("compares names case-insensitively in every family", () => {
     expect(isSystemDatabase("mssql", "MASTER")).toBe(true);
-    expect(isSystemDatabase("mysql", "MYSQL")).toBe(false);
+    expect(isSystemDatabase("mysql", "Information_Schema")).toBe(true);
+    expect(isSystemDatabase("mongodb", "Admin")).toBe(true);
+    expect(isSystemDatabase("postgres", "Template1")).toBe(true);
     expect(isSystemDatabase("postgres", "postgres")).toBe(false);
   });
 
@@ -45,6 +47,7 @@ describe("system databases", () => {
     ["mariadb", "performance_schema", "performance_schema_db"],
     ["mongodb", "admin", "admin_db"],
     ["mssql", "Master", "Master_db"],
+    ["mongodb", "Local", "Local_db"],
     ["postgres", "shop", "shop"],
     ["mssql", "MYSQL", "MYSQL"],
   ] as const)("%s defaults an app named %s to the database %s", (family, dataName, database) => {
