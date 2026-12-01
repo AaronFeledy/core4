@@ -826,6 +826,7 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
       }),
     listVolumes: (filter) => Effect.sync(() => volumes.list(filter)),
     locateVolume: (ref) => Effect.sync(() => volumes.locate(ref)),
+    volumeHolders: (ref) => Effect.sync(() => volumes.holders(ref)),
     observeBoundVolume: (target, destination) =>
       containers
         .inspect(target)

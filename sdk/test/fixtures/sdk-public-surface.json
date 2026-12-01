@@ -445,6 +445,7 @@
       "listVolumeSnapshots?:() => Effect.Effect<ReadonlyArray<VolumeSnapshotArtifact>,ProviderError>",
       "listVolumes:(filter:VolumeFilter) => Effect.Effect<ReadonlyArray<VolumeInfo>,ProviderError>",
       "locateVolume:(ref:VolumeRef) => Effect.Effect<VolumeLocator,ProviderError>",
+      "volumeHolders:(ref:VolumeRef,options?:{ readonly reclaimStaleHelpers?:true }) => Effect.Effect<ReadonlyArray<{ readonly id:string; readonly name:string; readonly helper?:true }>,ProviderError>",
       "adoptDataRoot?:(plan:AppPlan,volumeWitness:(coordinationKey:string) => Effect.Effect<string|undefined,ProviderError>) => Effect.Effect<void,ProviderError>",
       "logs:(target:LogTarget,options:LogOptions) => Stream.Stream<LogChunk,ProviderError>",
       "matchingPublishPorts?:(containerId:string,ports:ReadonlyArray<PortNumber>) => Effect.Effect<ReadonlyArray<PortNumber>,ProviderError>",

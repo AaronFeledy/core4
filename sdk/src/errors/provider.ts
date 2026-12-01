@@ -237,6 +237,8 @@ export class ProviderSetupUnsupportedHostError extends Schema.TaggedError<Provid
 export class VolumeOperationError extends Schema.TaggedError<VolumeOperationError>()("VolumeOperationError", {
   ...ProviderErrorBase,
   store: Schema.optional(Schema.String),
+  /** The engine refused deletion because the volume is in use; names may be unavailable. */
+  inUseBy: Schema.optionalKey(Schema.Array(Schema.String)),
 }) {}
 
 export class ServiceCopyError extends Schema.TaggedError<ServiceCopyError>()("ServiceCopyError", {

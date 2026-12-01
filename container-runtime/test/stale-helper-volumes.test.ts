@@ -38,6 +38,101 @@ const deadOwnerReclaim = {
   probe: () => Effect.succeed({ state: "absent" as const }),
 };
 
+test("volume holder inventory includes stopped and running containers without ownership labels", async () => {
+  const engine = helperEngine([
+    { ...staleHelper("stopped"), labels: {} },
+    { ...staleHelper("running"), state: "running", labels: {} },
+  ]);
+  const plane = makeProviderDataPlane({
+    providerId: "test",
+    capabilities: { volumeSnapshot: "none" },
+    redactor,
+    api: engine.api,
+  });
+  const app = AppId.make("app");
+
+  expect(await Effect.runPromise(plane.volumeHolders({ app, store: "data" }))).toEqual([
+    { id: "stopped", name: "stopped" },
+    { id: "running", name: "running" },
+  ]);
+  expect(await Effect.runPromise(plane.volumeHolders({ app, store: "other" }))).toEqual([]);
+});
+
+test.each([
+  { status: 500, body: "unavailable" },
+  { status: 200, body: "invalid JSON" },
+  { status: 200, body: JSON.stringify([{ Id: "suspect", Names: ["/suspect"] }]) },
+  {
+    status: 200,
+    body: JSON.stringify([{ Id: "suspect", Names: ["/suspect"], Mounts: [{ Type: "volume" }] }]),
+  },
+  {
+    status: 200,
+    body: JSON.stringify([{ Id: "suspect", Names: ["/suspect"], Mounts: [{ Type: "unknown" }] }]),
+  },
+])("volume holder inventory fails instead of reporting no holders: %j", async (response) => {
+  const plane = makeProviderDataPlane({
+    providerId: "test",
+    capabilities: { volumeSnapshot: "none" },
+    redactor,
+    api: { request: () => Effect.succeed(response) },
+  });
+
+  const error = await Effect.runPromise(
+    Effect.flip(plane.volumeHolders({ app: AppId.make("app"), store: "data" })),
+  );
+  expect(error).toMatchObject({ _tag: "VolumeOperationError", operation: "volumeHolders", store: "data" });
+});
+
+test("only an explicit cleanup lookup reclaims a stale helper and returns fresh holder evidence", async () => {
+  const engine = helperEngine([staleHelper("stale"), { ...staleHelper("foreign"), labels: {} }]);
+  const plane = makeProviderDataPlane({
+    providerId: "test",
+    capabilities: { volumeSnapshot: "none" },
+    redactor,
+    api: engine.api,
+  });
+  const ref = { app: AppId.make("app"), store: "data" };
+
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      expect(yield* plane.volumeHolders(ref)).toEqual([
+        { id: "stale", name: "stale", helper: true },
+        { id: "foreign", name: "foreign" },
+      ]);
+      expect(yield* plane.volumeHolders(ref, { reclaimStaleHelpers: true })).toEqual([
+        { id: "foreign", name: "foreign" },
+      ]);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+  expect([...engine.volumes.keys()]).toEqual(["data"]);
+});
+
+test("a server error mentioning 'in use' does not establish that deletion was refused", async () => {
+  const engine = helperEngine([]);
+  const plane = makeProviderDataPlane({
+    providerId: "test",
+    capabilities: { volumeSnapshot: "none" },
+    redactor,
+    api: {
+      request: (input) =>
+        input.method === "DELETE"
+          ? Effect.succeed({ status: 500, body: "volume is in use" })
+          : engine.api.request(input),
+    },
+  });
+  const failure = await Effect.runPromise(
+    Effect.flip(plane.removeVolume({ app: AppId.make("app"), store: "data" }, generation)),
+  );
+  expect(failure).toMatchObject({
+    _tag: "VolumeOperationError",
+    operation: "removeVolume",
+    details: { status: 500 },
+  });
+  expect(failure).not.toHaveProperty("inUseBy");
+});
+
 test("volume removal reclaims stale holders and retries once", async () => {
   const engine = helperEngine([staleHelper("first"), staleHelper("second")]);
   const plane = makeProviderDataPlane({
@@ -147,7 +242,7 @@ test.each([
   );
   expect(result).toMatchObject({
     _tag: "Failure",
-    failure: { _tag: "VolumeOperationError", operation: "removeVolume" },
+    failure: { _tag: "VolumeOperationError", operation: "removeVolume", inUseBy: ["stale", "remaining"] },
   });
   if (!Result.isFailure(result)) return;
   expect(result.failure.message).toContain("remaining (remaining)");
