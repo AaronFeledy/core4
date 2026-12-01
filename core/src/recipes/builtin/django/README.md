@@ -40,8 +40,8 @@ application code or dependencies. Check `lando logs --service=worker` for readin
   `startproject config .` layout puts `BASE_DIR` at `/app`, so Django's default
   file and `dj-database-url` resolve to the same path. PostgreSQL stays the default.
 - `cache`: `redis`.
-- `worker`: additional `python:3.12` with `command: exec celery -A config worker --loglevel=info`, `restart: unless-stopped`, and
-  `endpoints: []` (Celery serves no HTTP, so the worker gets no route) when prompt `celery` answers `true`. The explicit `exec` removes the shell between the service supervisor and Celery.
+- `worker`: additional `python:3.12` with `command: celery -A config worker --loglevel=info`, `restart: unless-stopped`, and
+  `endpoints: []` (Celery serves no HTTP, so the worker gets no route) when prompt `celery` answers `true`.
 
 ## Generated tooling
 

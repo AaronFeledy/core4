@@ -170,7 +170,7 @@ backups and restore behavior.
 | `web` | `python:3.12`, `framework: django`, port `8000`, depends on `database` and `cache`, gets `DATABASE_URL` and `REDIS_URL` |
 | `database` | `type: postgres` |
 | `cache` | `type: redis` |
-| `worker` (optional) | `python:3.12`, `framework: django`, `command: exec celery -A config worker --loglevel=info` and `endpoints: []` (no route) with `--answer=celery=true`; shares `python-env`, `DATABASE_URL`, and `REDIS_URL` with `web` |
+| `worker` (optional) | `python:3.12`, `framework: django`, `command: celery -A config worker --loglevel=info` and `endpoints: []` (no route) with `--answer=celery=true`; shares `python-env`, `DATABASE_URL`, and `REDIS_URL` with `web` |
 | Tooling | `lando django` (`python manage.py`) and `lando pip` (`python -m pip`) on `web` |
 
 The Landofile writes `DJANGO_SETTINGS_MODULE: config.settings` into `environment` on `web` and the optional `worker`. Edit those fields if your project uses a different settings module. Port `8000` is also editable on `web`; keep your server bind in sync.
@@ -232,7 +232,7 @@ expect(JSON.parse(config.stdout).result.landofile.services.web.environment.DJANG
   <Scenario id="celery-config" render={false} reason="Check the Celery command and the one app-scoped environment store">
     <Step name="plan-shared-environment">
       <Run command="lando init --recipe django --name=django-celery-plan --answer=celery=true --answer=database=sqlite --yes" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"exec celery -A config worker --loglevel=info\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"celery -A config worker --loglevel=info\"" } }} />
       <Run command="lando app:cache:refresh --format=json" />
       <Verify command="lando info --format=json" expect={{ stdout: { regex: "python-env[\\s\\S]*python-env" } }} />
     </Step>
