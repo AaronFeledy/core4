@@ -52,6 +52,18 @@
       }
     },
     {
+      "fixture": "docs/guides/bun-shell-scripts/fixtures/alias-conflict-disabled",
+      "digest": "f9d3464426058740ff91a7998d78b7395b5f67becf4a982e56093ebd99a23589"
+    },
+    {
+      "fixture": "docs/guides/bun-shell-scripts/fixtures/alias-conflict-remapped",
+      "digest": "c3079eefb15917f215ff937becbcd8fcc129890e7bb171765b6ba2ab5fa6efb5"
+    },
+    {
+      "fixture": "docs/guides/bun-shell-scripts/fixtures/alias-conflict",
+      "digest": "0973b3dd2741fe54d2dc9699e0dbb57b38fb89f1d62366a06688979f09955623"
+    },
+    {
       "fixture": "docs/guides/bun-shell-scripts/fixtures/command-conflict",
       "digest": "d8542d338b4e92526b12db77475a61875368fb034ee7326a55c15154c677f18a"
     },
@@ -78,6 +90,10 @@
     {
       "fixture": "docs/guides/bun-shell-scripts/fixtures/raw-help",
       "digest": "fab07a0f379902450c5926603a2858069d4c12018e4208646164bdadf8d2a4f4"
+    },
+    {
+      "fixture": "docs/guides/bun-shell-scripts/fixtures/reserved-name-script",
+      "digest": "98dc3cefd4ed76398fca5eb0b513b9c4b27b357f912e0e96584ade30cc5ea793"
     },
     {
       "fixture": "docs/guides/bun-shell-scripts/fixtures/route-fact-refusal",
@@ -233,6 +249,18 @@
     {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-scripts",
       "digest": "8915d062ed66e315386002f280dc0ab4abec22ca9c1602ccb1f3bc0c005f8686"
+    },
+    {
+      "fixture": "docs/guides/config-lint/fixtures/config-lint-shadowed-tooling-disabled",
+      "digest": "9247ae93db5aac645c0d61e90eaad56e1cf7f137c6fa451c5d6eb4baf2c3c1c7"
+    },
+    {
+      "fixture": "docs/guides/config-lint/fixtures/config-lint-shadowed-tooling-fixed",
+      "digest": "34e131347b30684729fdc2559adca336d698219b2ab6a33281a2d056400a8458"
+    },
+    {
+      "fixture": "docs/guides/config-lint/fixtures/config-lint-shadowed-tooling",
+      "digest": "03fde8918de9c6490f79cb3ea4e4f1f4ca269c0a5059e698e8f5a9efd9bb523c"
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-tooling-declarations",
