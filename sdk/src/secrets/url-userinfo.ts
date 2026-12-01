@@ -17,8 +17,9 @@ import { SENTINEL } from "./secret-lexeme.ts";
 
 // The lookbehind replaces `\b`: a scheme starts at the maximal run of scheme
 // characters, so a failing run is not retried at every word boundary inside it.
+// The user may be empty: `redis://:password@host` is the password-only form.
 export const URL_USERINFO_PATTERN =
-  /(?<![a-zA-Z0-9+.-])([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)(?:\[redacted\]|[^/\s:@])+:(?:\[redacted\]|[^/\s@])+@/gu;
+  /(?<![a-zA-Z0-9+.-])([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)(?:\[redacted\]|[^/\s:@])*:(?:\[redacted\]|[^/\s@])+@/gu;
 
 const ENCODED_URL_USERINFO_PATTERN =
   /(?<![a-zA-Z0-9+.-])([a-zA-Z][a-zA-Z0-9+.-]*%3A%2F%2F)(?:\[redacted\]|\[(?!redacted\])|[^&\s"'\]}{%]|%(?!3A))*(?:%3A)(?:\[redacted\]|\[(?!redacted\])|[^&\s"'\]}{%]|%(?!40))*(?:%40)/giu;
