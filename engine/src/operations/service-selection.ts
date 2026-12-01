@@ -2,6 +2,7 @@ import { ServiceNotFoundError } from "@lando/sdk/errors";
 import { type AppPlan, ServiceName, clonedServiceParent } from "@lando/sdk/schema";
 import { Effect, Graph } from "effect";
 import { withDependencyEnvironmentJobs } from "../planner/dependency-environments.ts";
+import { mountedStoreNames } from "./mounted-stores.ts";
 
 const uniqueRequested = (requested: ReadonlyArray<ServiceName>): ReadonlyArray<ServiceName> => [
   ...new Map(requested.map((name) => [String(name), name])).values(),
@@ -20,17 +21,22 @@ const unknownService = (plan: AppPlan, service: ServiceName, requested: Readonly
     remediation: `Choose one of: ${Object.keys(plan.services).join(", ")}.`,
   });
 
-const filteredPlan = (plan: AppPlan, orderedNames: ReadonlyArray<string>): AppPlan => ({
-  ...plan,
-  services: Object.fromEntries(
+const filteredPlan = (plan: AppPlan, orderedNames: ReadonlyArray<string>): AppPlan => {
+  const services = Object.fromEntries(
     orderedNames.flatMap((name) => {
       const service = plan.services[ServiceName.make(name)];
       return service === undefined ? [] : [[service.name, service]];
     }),
-  ),
-  routes: plan.routes.filter((route) => orderedNames.includes(String(route.service))),
-  fileSync: plan.fileSync.filter((entry) => orderedNames.includes(String(entry.session.service))),
-});
+  );
+  const mounted = mountedStoreNames(services);
+  return {
+    ...plan,
+    services,
+    stores: plan.stores.filter((store) => mounted.has(store.name)),
+    routes: plan.routes.filter((route) => orderedNames.includes(String(route.service))),
+    fileSync: plan.fileSync.filter((entry) => orderedNames.includes(String(entry.session.service))),
+  };
+};
 
 export const validateRequested = (
   plan: AppPlan,
