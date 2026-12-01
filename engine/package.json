@@ -164,6 +164,7 @@
     "./planner/mounts": "./src/planner/mounts.ts",
     "./planner/naming": "./src/planner/naming.ts",
     "./planner/project-file-snapshot": "./src/planner/project-file-snapshot.ts",
+    "./planner/tooling-name-shadows": "./src/planner/tooling-name-shadows.ts",
     "./plugins/certificate-authority-resolver": "./src/plugins/certificate-authority-resolver.ts",
     "./plugins/config-translator-registry": "./src/plugins/config-translator-registry.ts",
     "./plugins/context": "./src/plugins/context.ts",

@@ -516,6 +516,18 @@ export const COMMAND_WARNING_CODES = {
     context: { path: "Tooling configuration source path.", task: "Unavailable task name." },
     owner: "@lando/core",
   },
+  LANDO_TOOLING_SHADOWED: {
+    summary:
+      "A built-in command shadows a tooling task: it owns the task's app:<name> id, or one of its top-level aliases takes the task's name.",
+    remediation:
+      "Follow the warning's remediation: rename the task (for a service type's task, set `tooling.<name>: false` and define it under another name), or, when only a built-in alias shadows it, map or disable that alias under `commandAliases`. Run `lando app:config:lint` to see every finding.",
+    context: {
+      path: "Tooling configuration source path.",
+      task: "Shadowed task name.",
+      command: "Built-in command that runs instead of the task.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_URL_UNREACHABLE: {
     summary: "Lando could not reach an app URL during its post-start scan.",
     remediation:
