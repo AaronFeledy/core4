@@ -251,6 +251,10 @@ expect(JSON.parse(config.stdout).result.landofile.services.web.environment.DJANG
       <Verify command={`lando exec web --format=json -- python -c 'import django; print(django.__file__)'`} expect={{ stdout: { regex: "/app/\\.venv/[^\"]*/django/__init__\\.py" } }} />
       <Verify command={`lando exec worker --format=json -- python -c 'import django; print(django.__file__)'`} expect={{ stdout: { regex: "/app/\\.venv/[^\"]*/django/__init__\\.py" } }} />
     </Step>
+    <Step name="stop-drains-celery">
+      <Run command="lando stop --format=json" />
+      <Verify command="lando logs -s worker" expect={{ stdout: { regex: "Warm shutdown" } }} />
+    </Step>
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y --volumes" />
