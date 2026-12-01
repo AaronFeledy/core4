@@ -58,4 +58,32 @@ describe("isErrorSeverityLine", () => {
   ])("%s is not an error", (_name, line) => {
     expect(isErrorSeverityLine(line)).toBe(false);
   });
+
+  const nestedOrders = (top: string, nested: string, rest: string): ReadonlyArray<string> => [
+    `{"context":{${nested}},${top},${rest}}`,
+    `{${top},"context":{${nested}},${rest}}`,
+  ];
+
+  test.each([
+    ...nestedOrders('"level":50', '"level":"info"', '"msg":"migration refused"'),
+    ...nestedOrders('"s":"F"', '"s":"I"', '"msg":"Wrong mongod version"'),
+    ...nestedOrders('"severity":"error"', '"severity":"debug","tags":["a",{"level":"info"}]', '"msg":"x"'),
+  ])("a top-level error field decides even beside a nested info field: %s", (line) => {
+    expect(isErrorSeverityLine(line)).toBe(true);
+  });
+
+  test.each([
+    ...nestedOrders('"level":30', '"level":"error"', '"msg":"retrying"'),
+    ...nestedOrders('"s":"I"', '"s":"F"', '"msg":"Shutting down"'),
+    '{"msg":"saw \\"level\\":\\"error\\" upstream","level":"info"}',
+  ])("a nested or quoted error field never speaks for the record: %s", (line) => {
+    expect(isErrorSeverityLine(line)).toBe(false);
+  });
+
+  test("reads a top-level field from a record longer than the scanned head", () => {
+    expect(isErrorSeverityLine(`{"level":50,"msg":"${"x".repeat(2000)}"}`)).toBe(true);
+    expect(
+      isErrorSeverityLine(`{"context":{"level":"error","detail":"${"x".repeat(2000)}"},"level":30}`),
+    ).toBe(false);
+  });
 });

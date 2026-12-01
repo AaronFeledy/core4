@@ -100,6 +100,27 @@ describe("boundLogTail", () => {
     expect(tail.lines.slice(-5)).toEqual(lines.slice(-5));
   });
 
+  test.each([
+    '{"context":{"level":"info"},"level":50,"msg":"migration refused"}',
+    '{"level":50,"context":{"level":"info"},"msg":"migration refused"}',
+    `{"level":50,"msg":"migration refused","detail":"${"x".repeat(1500)}"}`,
+  ])("keeps a top-level error record ahead of 60 cleanup lines: %#", (error) => {
+    const cleanup = Array.from({ length: 60 }, (_, step) =>
+      JSON.stringify({
+        context: { level: "error" },
+        level: 30,
+        msg: `cleanup step ${step}`,
+        pad: "y".repeat(40),
+      }),
+    );
+
+    const tail = boundLogTail([error, ...cleanup], SERVICE_LOG_TAIL_REPORT);
+
+    withinBudget(tail.lines, SERVICE_LOG_TAIL_REPORT);
+    expect(tail.lines.some((line) => line.startsWith(error.slice(0, 60)))).toBe(true);
+    expect(tail.lines.at(-1)).toBe(cleanup.at(-1));
+  });
+
   test("returns short input unchanged", () => {
     const lines = ["starting", "", "listening on 8080"];
 
