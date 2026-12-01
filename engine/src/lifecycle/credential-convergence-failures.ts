@@ -28,9 +28,9 @@ export const credentialConvergenceFailureTransitions = defineTransitions<"absent
   forget: { from: ["present"], to: "absent", settledIn: ["absent"] },
 });
 
-export type CredentialConvergenceOutcome = "failed" | "verified";
+type CredentialConvergenceOutcome = "failed" | "verified";
 
-export type CredentialConvergenceWrite =
+type CredentialConvergenceWrite =
   | { readonly operation: "record-failure" | "record-verified"; readonly service: ServiceName }
   | { readonly operation: "forget" };
 
@@ -59,11 +59,8 @@ const unavailable =
       },
     ]);
 
-/**
- * Pure, so the durable store and any in-memory double apply the same table. A service write
- * reads that service's entry; `forget` reads the whole record's presence.
- */
-export const planCredentialConvergenceWrite = (
+/** A service write reads that service's entry; `forget` reads the whole record's presence. */
+const planCredentialConvergenceWrite = (
   current: CredentialConvergenceFailures | null,
   write: CredentialConvergenceWrite,
 ): Effect.Effect<StateWrite<CredentialConvergenceFailures, void>> => {

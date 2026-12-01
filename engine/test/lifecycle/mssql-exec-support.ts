@@ -3,7 +3,6 @@ import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect, Stream } from "effect";
 import { plan } from "../operations/start-progress-topology-support.ts";
 
-/** A SQL Server whose `sa` login is `FixturePassword1!` and whose catalog may lack `appdb`. */
 export const execUnavailable = new ProviderInternalError({
   providerId: plan.provider,
   operation: "exec",
@@ -11,6 +10,7 @@ export const execUnavailable = new ProviderInternalError({
   remediation: "Retry after startup.",
 });
 
+/** A SQL Server whose `sa` login is `FixturePassword1!` and whose catalog may lack `appdb`. */
 export const mssqlExec =
   (state: {
     databaseExists: boolean;

@@ -114,7 +114,6 @@ export const boundLogTail = (
   const picked: number[] = [];
   let entries = 1;
   let sum = markerLength(count);
-  const trailingGap = () => count - 1 - (picked.at(-1) ?? -1);
 
   /** Keep `index` when `fits` accepts the rendering that results. */
   const tryPick = (
@@ -134,7 +133,7 @@ export const boundLogTail = (
       markerLength(left) +
       markerLength(right) +
       display(index).length;
-    const trailing = at === picked.length ? count - 1 - index : trailingGap();
+    const trailing = count - 1 - (at === picked.length ? index : (picked.at(-1) ?? -1));
     if (!fits({ entries: nextEntries, sum: nextSum, trailing })) return false;
     picked.splice(at, 0, index);
     entries = nextEntries;
