@@ -360,6 +360,19 @@ export const InfoAppResult = Schema.Struct({
 }).annotate({ description: "Service and host-integration observations returned when inspecting an app." });
 export type InfoAppResult = typeof InfoAppResult.Type;
 
+export const CheckAppResult = Schema.Struct({
+  app: Schema.String.annotate({ description: "Name of the checked app, as Lando last applied it." }),
+  checks: Schema.Array(CheckResult).annotate({
+    description:
+      "One result per URL checked, in plan order; empty when no running service has a host HTTP address to check.",
+  }),
+  servicesDown: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
+    description:
+      "Applied services the provider reports stopped or paused; they have no live address, so they have no checks. Omitted when none is down.",
+  }),
+}).annotate({ description: "URL checks rerun against a running app without restarting it." });
+export type CheckAppResult = typeof CheckAppResult.Type;
+
 // ==== Command execution results
 // Captured process results from service execution and named tooling.
 

@@ -152,6 +152,13 @@ export const CONFIG_LINT_RULES = {
       "A PHP service sets a name in its container environment that the app's `phpunit.xml` or `phpunit.xml.dist` also sets for tests. A non-forced entry leaves the container's value winning; a forced entry leaves the container's value in `$_SERVER`, which Laravel reads before `getenv()`. An `<env>` without a `value` attribute declares nothing; an explicit `value=\"\"` warns unless the name is one of Drupal core's environment-supplied placeholders.",
     examplePaths: ["services.appserver.environment.DB_CONNECTION"],
   },
+  "service.system-database": {
+    stages: ["planning"],
+    severities: ["error"],
+    summary:
+      "A database service's `creds.database` names a system database of its family, such as `mysql` on MySQL or `admin` on MongoDB. Lando refuses to converge credentials on it and to reset, import, or seed it.",
+    examplePaths: ["services.db.creds.database"],
+  },
   "landofile.capability": {
     stages: ["resolve", "planning"],
     severities: ["error", "warning"],
@@ -180,10 +187,22 @@ export const CONFIG_LINT_RULES = {
   },
   "landofile.tooling": {
     stages: ["resolve", "planning"],
-    severities: ["error"],
+    severities: ["error", "warning"],
     summary:
-      "No enabled tooling task takes `run`, `scratch`, or a `scratch:*` name, which belong to scratch apps, or a name whose `pre-` or `post-` events Lando reserves, such as `start` or `pull`. Lint-only declaration checks require valid flag aliases, defaults, positional ordering, wrappers, service selectors, and environments without reserved runtime keys. Lint-only invocation checks require declared flags/args references, safe raw argument placement, and var definitions and task placement independent of shell-computed vars.",
-    examplePaths: ["tooling.run"],
+      "No enabled tooling task takes `run`, `scratch`, or a `scratch:*` name, which belong to scratch apps, or a name whose `pre-` or `post-` events Lando reserves, such as `start` or `pull`. A task that a built-in command shadows is a warning naming that command: one whose `app:<name>` id a built-in owns, or whose bare name an active built-in top-level alias takes. Lint-only declaration checks require valid flag aliases, defaults, positional ordering, wrappers, service selectors, and environments without reserved runtime keys. Lint-only invocation checks require declared flags/args references, safe raw argument placement, and var definitions and task placement independent of shell-computed vars.",
+    examplePaths: ["tooling.run", "tooling.info"],
+    reasons: [
+      {
+        id: "built-in-command-id",
+        summary:
+          "A built-in command owns the task's `app:<name>` id, so the built-in runs instead and no `commandAliases` setting reaches the task.",
+      },
+      {
+        id: "built-in-alias",
+        summary:
+          "An active built-in top-level alias takes the task's bare name; the task still runs as `app:<name>`.",
+      },
+    ],
   },
   "landofile.host-shell": {
     stages: ["resolve", "planning", "global-config"],

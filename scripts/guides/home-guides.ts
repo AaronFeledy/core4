@@ -288,8 +288,12 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "post-start-url-scan",
     guide: "docs/guides/services/router-and-scanner.mdx",
     sources: [
+      "engine/src/operations/check.ts",
+      "core/src/cli/command-specs/app/check.ts",
+      "core/src/cli/commands/check.ts",
       "engine/src/operations/post-start-scan.ts",
       "engine/src/operations/post-start-scan-outcome.ts",
+      "engine/src/operations/scan-app-urls.ts",
       "engine/src/subsystems/scanner/classify.ts",
       "engine/src/subsystems/scanner/connection-targets.ts",
       "engine/src/subsystems/scanner/live.ts",
@@ -323,6 +327,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "db-creds-apply",
     guide: "docs/guides/tooling/db-creds-apply.mdx",
     sources: ["plugins/sql/src/commands/creds-apply.ts", "plugins/sql/src/admin-password.ts"],
+  },
+  {
+    feature: "config-lint-system-database",
+    guide: "docs/guides/tooling/db-creds-apply.mdx",
+    sources: ["engine/src/operations/system-database-lint.ts"],
   },
   {
     feature: "db-sqlite",

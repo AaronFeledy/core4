@@ -102,15 +102,27 @@ const optionValue = (argv: ReadonlyArray<string>, option: string): string => {
 const MYSQL_VALUE_OPTIONS = new Set(["-h", "-P", "-u", "-D", "-e"]);
 
 /**
+ * The arguments the mysql tool itself receives: MariaDB runs it through an `sh -c '… "$@"' <name>`
+ * wrapper that resolves the binary in the container and passes the trailing arguments unchanged.
+ */
+const mysqlToolArguments = (argv: ReadonlyArray<string>): ReadonlyArray<string> => {
+  if (argv[0] !== "sh") return argv.slice(1);
+  if (argv[1] !== "-c" || !argv[2]?.endsWith(' "$@"'))
+    throw new Error(`unexpected wrapper ${JSON.stringify(argv)}`);
+  return argv.slice(4);
+};
+
+/**
  * Oracle for the mysql clients' option parser (my_getopt): arguments starting with `-` are options
  * until a bare `--`, and everything else is a positional argument.
  */
 const mysqlPositionals = (argv: ReadonlyArray<string>): ReadonlyArray<string> => {
+  const args = mysqlToolArguments(argv);
   const positionals: string[] = [];
-  let index = 1;
-  while (index < argv.length) {
-    const arg = argv[index] ?? "";
-    if (arg === "--") return [...positionals, ...argv.slice(index + 1)];
+  let index = 0;
+  while (index < args.length) {
+    const arg = args[index] ?? "";
+    if (arg === "--") return [...positionals, ...args.slice(index + 1)];
     if (arg.startsWith("-") && arg.length > 1) index += MYSQL_VALUE_OPTIONS.has(arg) ? 2 : 1;
     else {
       positionals.push(arg);

@@ -551,9 +551,8 @@
     ],
     "UpdateService": ["id:string"],
     "UrlScanner": [
-      "detectCollisions:(appIds:ReadonlyArray<AppId>) => Effect.Effect<ReadonlyArray<PortCollision>,ScannerError|PortCollisionError>",
       "id:string",
-      "scan:(appId:AppId,options?:{ plan?:AppPlan;urls?:ReadonlyArray<{ service:ServiceName;url:string;endpoint?:EndpointRef;}>;/** Observe completed attempts without affecting probe verdicts;detail is redacted and expected is final. */ onAttempt?:(attempt:ScanAttempt) => Effect.Effect<void>;}) => Effect.Effect<ScanResult,ScannerError>"
+      "scan:(appId:AppId,options:{ plan?:AppPlan;urls:ReadonlyArray<{ service:ServiceName;url:string;endpoint?:EndpointRef;}>;/** Observe completed attempts without affecting probe verdicts;detail is redacted and expected is final. */ onAttempt?:(attempt:ScanAttempt) => Effect.Effect<void>;}) => Effect.Effect<ScanResult,ScannerError>"
     ],
     "UserAppResolver": [
       "current:Effect.Effect<LoadScopedLandofile,UserLandofileError>",
@@ -644,10 +643,17 @@
       "classifyDatabaseClientResult",
       "databaseClientEnvironment",
       "databaseLocalCheck",
+      "defaultDatabaseName",
+      "isSystemDatabase",
+      "mysqlFamilyToolArgv",
+      "mysqlFamilyToolNames",
+      "mysqlFamilyToolShellWord",
       "quoteMssqlIdentifier",
       "quoteMssqlString",
       "quoteMysqlIdentifier",
-      "quotePostgresIdentifier"
+      "quotePostgresIdentifier",
+      "systemDatabaseNames",
+      "systemDatabaseRefusal"
     ],
     "./digest": ["canonicalJson", "createSourceTreeDigest", "sha256Hex"],
     "./docs/components": [
@@ -731,6 +737,7 @@
       "AppFeatureSelectorMatchedNothingError",
       "AppIdReservedError",
       "AppLockTimeoutError",
+      "AppNotRunningError",
       "AppPlacementError",
       "AppResolveError",
       "AppliedStateVersionError",
@@ -746,6 +753,7 @@
       "CacheError",
       "CapabilityError",
       "CertificateAuthorityCandidate",
+      "CheckNotFoundError",
       "ChoicesUnavailableError",
       "CommandAliasConflictError",
       "CommandAliasTargetError",
@@ -877,7 +885,6 @@
       "PluginLoadError",
       "PluginManifestError",
       "PluginPackageOperationError",
-      "PortCollisionError",
       "PrivilegeAuthorizationFailedError",
       "PrivilegeCredentialsRequiredError",
       "PrivilegeUnavailableError",
@@ -1422,6 +1429,7 @@
       "CertificatePlan",
       "CertificateSpec",
       "CertsInput",
+      "CheckAppResult",
       "CheckResult",
       "ChoicesFrom",
       "CleanupProps",

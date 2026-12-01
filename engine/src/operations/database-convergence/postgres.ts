@@ -14,7 +14,6 @@ import type {
 const SOCKET = "/var/run/postgresql";
 const MAINTENANCE_DB = "postgres";
 const NAME_MAX = 63;
-const SYSTEM_DATABASES = new Set(["template0", "template1"]);
 const CONNECT_TIMEOUT = "3";
 
 const isSafeName = (value: string): boolean =>
@@ -226,13 +225,6 @@ export const postgres = (context: AdapterContext): CredentialAdapter => {
     ) {
       return yield* Effect.fail(
         context.failure("The desired database or login name cannot be represented safely."),
-      );
-    }
-    if (SYSTEM_DATABASES.has(desired.database)) {
-      return yield* Effect.fail(
-        context.failure(
-          `Refusing to create or retarget the reserved PostgreSQL database ${desired.database}.`,
-        ),
       );
     }
     // Every PostgreSQL apply ends with a TCP password proof, so refuse before any write when the

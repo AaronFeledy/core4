@@ -1,6 +1,8 @@
 import {
   DATABASE_FAMILY_LOCAL_CLIENT_ARGS,
   type DatabaseFamily,
+  type MysqlFamily,
+  mysqlFamilyToolArgv,
   quoteMysqlIdentifier,
   quotePostgresIdentifier,
 } from "@lando/sdk/database-creds";
@@ -68,31 +70,21 @@ export const familyFromServiceType = (type: string): SqlFamily | undefined => {
 
 export const isSqlServiceType = (type: string): boolean => familyFromServiceType(type) !== undefined;
 
-type MysqlFamily = "mysql" | "mariadb";
-
-const MYSQL_FAMILY_BINARIES = {
-  mysql: { client: "mysql", dump: "mysqldump" },
-  mariadb: { client: "mariadb", dump: "mariadb-dump" },
-} as const satisfies Record<MysqlFamily, { readonly client: string; readonly dump: string }>;
-
-const mysqlFamilyBinaries = (family: MysqlFamily): (typeof MYSQL_FAMILY_BINARIES)[MysqlFamily] =>
-  MYSQL_FAMILY_BINARIES[family];
-
 const mysqlClient = (
   family: MysqlFamily,
   creds: SqlCommandCreds,
   extra: ReadonlyArray<string>,
-): ReadonlyArray<string> => [
-  mysqlFamilyBinaries(family).client,
-  "-h",
-  "127.0.0.1",
-  "-P",
-  String(creds.port),
-  "-u",
-  creds.user,
-  ...DATABASE_FAMILY_LOCAL_CLIENT_ARGS[family],
-  ...extra,
-];
+): ReadonlyArray<string> =>
+  mysqlFamilyToolArgv(family, "client", [
+    "-h",
+    "127.0.0.1",
+    "-P",
+    String(creds.port),
+    "-u",
+    creds.user,
+    ...DATABASE_FAMILY_LOCAL_CLIENT_ARGS[family],
+    ...extra,
+  ]);
 
 /**
  * psql and pg_dump read a `-d` value holding `=` or a URI prefix as a connection string, so such a
@@ -142,8 +134,7 @@ export const dumpCommand = (
   switch (family) {
     case "mysql":
     case "mariadb":
-      return [
-        mysqlFamilyBinaries(family).dump,
+      return mysqlFamilyToolArgv(family, "dump", [
         "-h",
         "127.0.0.1",
         "-P",
@@ -157,7 +148,7 @@ export const dumpCommand = (
         "--no-tablespaces",
         "--",
         creds.database,
-      ];
+      ]);
     case "postgres":
       return [
         "pg_dump",
@@ -275,7 +266,7 @@ export const parseObservedVersion = (family: SqlFamily, stdout: string): string 
     version.length > 128 ||
     version.includes("\n") ||
     version.includes("\r") ||
-    !/^\d+(?:\.\d+)+(?:[ +()A-Za-z0-9._-]*)$/u.test(version)
+    !/^\d+(?:\.\d+)+(?:[ +()A-Za-z0-9._~:-]*)$/u.test(version)
   ) {
     return undefined;
   }

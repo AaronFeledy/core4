@@ -11,7 +11,6 @@ import type {
 } from "./types.ts";
 
 const SQLCMD = "/opt/mssql-tools18/bin/sqlcmd";
-const SYSTEM_DATABASES = new Set(["master", "model", "msdb", "tempdb"]);
 const IDENT_MAX = 128;
 const CONNECT_TIMEOUT = "2";
 const QUERY_TIMEOUT = "5";
@@ -113,13 +112,6 @@ export const mssql = (context: AdapterContext): CredentialAdapter => {
       context.run(sqlRequest(context, adminCredential.password, sql, adminLogin));
     if (!isSafeSqlcmdValue(desired.database)) {
       return yield* Effect.fail(context.failure("The desired database name cannot be represented safely."));
-    }
-    if (SYSTEM_DATABASES.has(desired.database.toLowerCase())) {
-      return yield* Effect.fail(
-        context.failure(
-          `Refusing to create or retarget the reserved SQL Server database ${desired.database}.`,
-        ),
-      );
     }
     const password = desired.rootPassword ?? desired.password;
     if (!isSafeSqlcmdValue(password)) {
