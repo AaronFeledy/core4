@@ -52,11 +52,13 @@ describe("parseStopSignal", () => {
     "RTMAX-99",
     "RTMIN-1",
     "15 16",
-    // The helper's reaper consumes SIGCHLD, so it cannot request a stop.
+    // The helper's reaper consumes SIGCHLD and Go's runtime preempts with SIGURG.
     "SIGCHLD",
     "CHLD",
     "CLD",
     "17",
+    "SIGURG",
+    "23",
   ])("rejects %p", (text) => {
     expect(parseStopSignal(text)).toBeUndefined();
   });

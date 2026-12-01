@@ -92,6 +92,7 @@ func TestServiceRunRejectsMalformedArguments(t *testing.T) {
 		{"reserved-signal-32", []string{"--stop-signal", "32", "--stop-timeout", "10", "--", "/bin/true"}},
 		{"reserved-signal-33", []string{"--stop-signal", "33", "--stop-timeout", "10", "--", "/bin/true"}},
 		{"reserved-signal-chld", []string{"--stop-signal", "17", "--stop-timeout", "10", "--", "/bin/true"}},
+		{"reserved-signal-urg", []string{"--stop-signal", "23", "--stop-timeout", "10", "--", "/bin/true"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, ok := parseServiceRunArgs(tc.args); ok {
@@ -125,8 +126,9 @@ func TestServiceRunSignalParser(t *testing.T) {
 		// Go's runtime owns 32 and 33, so signal.Notify never delivers them.
 		{"32", 0, false},
 		{"33", 0, false},
-		// SIGCHLD is the reaper's wake-up.
+		// SIGCHLD is the reaper's wake-up; the Go runtime preempts with SIGURG.
 		{"17", 0, false},
+		{"23", 0, false},
 	} {
 		t.Run(tc.value, func(t *testing.T) {
 			options, ok := parseServiceRunArgs([]string{"--stop-signal", tc.value, "--stop-timeout", "10", "--", "/bin/true"})

@@ -44,8 +44,10 @@ func parseServiceRunArgs(args []string) (serviceRunOptions, bool) {
 				number > serviceRunMaxSignal ||
 				number == serviceRunReservedSignalLow ||
 				number == serviceRunReservedSignalHigh ||
-				// SIGCHLD wakes the reaper, so it can never also request a stop.
+				// SIGCHLD wakes the reaper, and Go's runtime sends itself SIGURG to
+				// preempt goroutines, so neither can also request a stop.
 				number == int(syscall.SIGCHLD) ||
+				number == int(syscall.SIGURG) ||
 				strconv.Itoa(number) != args[index+1] ||
 				signalSet {
 				return serviceRunOptions{}, false

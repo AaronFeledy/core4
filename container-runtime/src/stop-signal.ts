@@ -55,8 +55,11 @@ const STOP_SIGNAL_MAX = 64;
  * convention: realtime signal 0 is kernel number 34 and `RTMAX` is 64.
  */
 const STOP_SIGNAL_RESERVED: ReadonlySet<number> = new Set([32, 33]);
-/** The helper's reaper consumes SIGCHLD, so it can never also request a stop. */
-const STOP_SIGNAL_CHILD = 17;
+/**
+ * The helper's reaper consumes SIGCHLD, and Go's runtime sends itself SIGURG to
+ * preempt goroutines, so neither can also request a stop.
+ */
+const STOP_SIGNAL_HELPER_OWNED: ReadonlySet<number> = new Set([17, 23]);
 const STOP_SIGNAL_RTMIN = 34;
 
 /** A number the helper and an engine can both act on. */
@@ -64,7 +67,7 @@ const deliverable = (number: number): boolean =>
   number >= STOP_SIGNAL_MIN &&
   number <= STOP_SIGNAL_MAX &&
   !STOP_SIGNAL_RESERVED.has(number) &&
-  number !== STOP_SIGNAL_CHILD;
+  !STOP_SIGNAL_HELPER_OWNED.has(number);
 
 export interface CanonicalStopSignal {
   /** What `service-run --stop-signal` receives. */

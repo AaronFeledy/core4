@@ -58,7 +58,7 @@ For other runtimes, register a signal handler or use your framework's shutdown h
 
 ## Set the signal and grace period
 
-For supervised services, the defaults are `stop_signal: SIGTERM` and a ten-second `stop_grace_period`. To use a different signal, set `stop_signal` in the Landofile and register a handler for it. Lando does not inherit the image's stop signal for a supervised command. `SIGCHLD` can't be a supervised stop signal, because the supervisor uses it to collect exited processes; planning fails if you set it.
+For supervised services, the defaults are `stop_signal: SIGTERM` and a ten-second `stop_grace_period`. To use a different signal, set `stop_signal` in the Landofile and register a handler for it. Lando does not inherit the image's stop signal for a supervised command. `SIGCHLD` and `SIGURG` can't be supervised stop signals, because the supervisor uses them internally; planning fails if you set either.
 
 ## What supervision covers
 
