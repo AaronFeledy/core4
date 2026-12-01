@@ -249,10 +249,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       {
         ...artifactIntent,
         ...projectUserFields,
-        extensions: {
-          ...artifactIntent.extensions,
-          ...projectUserMapping,
-        },
+        extensions: { ...artifactIntent.extensions, ...projectUserMapping },
       },
       entry,
     );
@@ -271,11 +268,8 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
     };
     const extensionsForService = stampCommandSupervision({
       appRoot: input.appRoot,
-      name: draft.name,
-      base: draft.base,
-      init: draft.init,
+      draft,
       authoredCommand: entry.authoredCommand,
-      command: draft.command,
       extensions: { ...extensionsForPlan, ...projectUserMapping },
     });
     if (extensionsForService instanceof LandofileValidationError) return yield* extensionsForService;

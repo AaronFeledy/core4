@@ -6,24 +6,25 @@ import {
   sameServiceCommand,
 } from "@lando/container-runtime/command-supervision";
 import { LandofileValidationError } from "@lando/sdk/errors";
-import { type ServiceName, type ServicePlan, validationIssue } from "@lando/sdk/schema";
+import { type ServicePlan, validationIssue } from "@lando/sdk/schema";
+import type { AppFeatureServiceDraft } from "../services/app-feature-types.ts";
 
 interface StampCommandSupervisionInput {
-  readonly base: "l337" | "lando";
-  readonly init: boolean | undefined;
+  readonly appRoot: string;
+  /** The composed service; its `command` is what the service will actually run. */
+  readonly draft: Pick<AppFeatureServiceDraft, "name" | "base" | "init" | "command">;
   /** The author's Landofile `command:`, after type normalization and launcher lowering. */
   readonly authoredCommand: ServicePlan["command"] | undefined;
-  /** The command the composed service will actually run. */
-  readonly command: ServicePlan["command"] | undefined;
-  readonly appRoot: string;
-  readonly name: ServiceName;
   readonly extensions: ServicePlan["extensions"];
 }
 
-const commandSupervisionMode = (input: StampCommandSupervisionInput): ServiceSupervisionMode | undefined => {
-  if (input.base !== "lando" || input.init !== true) return undefined;
-  if (!input.authoredCommand?.length || !input.command?.length) return undefined;
-  return sameServiceCommand(input.authoredCommand, input.command) ? COMMAND_SUPERVISION_MODE : undefined;
+const commandSupervisionMode = ({
+  draft,
+  authoredCommand,
+}: StampCommandSupervisionInput): ServiceSupervisionMode | undefined => {
+  if (draft.base !== "lando" || draft.init !== true) return undefined;
+  if (!authoredCommand?.length || !draft.command?.length) return undefined;
+  return sameServiceCommand(authoredCommand, draft.command) ? COMMAND_SUPERVISION_MODE : undefined;
 };
 
 // Reject invalid stop settings during planning, before a restart can stop the service.
@@ -32,9 +33,9 @@ export const stampCommandSupervision = (
 ): ServicePlan["extensions"] | LandofileValidationError => {
   const mode = commandSupervisionMode(input);
   if (mode !== undefined) {
-    const issue = commandSupervisionStopIssue({ name: input.name, extensions: input.extensions });
+    const issue = commandSupervisionStopIssue({ name: input.draft.name, extensions: input.extensions });
     if (issue !== undefined) {
-      const path = ["services", String(input.name), issue.field];
+      const path = ["services", String(input.draft.name), issue.field];
       return new LandofileValidationError({
         file: input.appRoot,
         message: issue.message,
