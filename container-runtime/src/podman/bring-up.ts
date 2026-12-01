@@ -49,6 +49,7 @@ import { sharedNetworkLabels } from "../data-root-labels.ts";
 import { type AdoptionReceipt, dataRootRefusal, decideDataRootOwnership } from "../data-root-ownership.ts";
 import {
   dataVersionRemediation,
+  incarnationLogSince,
   startupFailureLogLines,
   startupFailureLogLookback,
   startupLogsCommand,
@@ -1461,6 +1462,7 @@ const captureServiceLogTail = Effect.fnUntraced(
   > {
     const exit = extras?.exit;
     const since = exit?.since;
+    const startedAt = since === undefined ? undefined : DateTime.toEpochMillis(DateTime.makeUnsafe(since));
     const contract = service.dataVersion;
     const tail = startupFailureLogLookback(since === undefined ? "newest" : "incarnation");
     const collected = yield* Stream.runCollect(
@@ -1469,16 +1471,21 @@ const captureServiceLogTail = Effect.fnUntraced(
         deps.options.ctx,
         exit?.containerId ?? containerName(plan, service),
         service.name,
-        { follow: false, tail, sources: [], ...(since === undefined ? {} : { since }) },
+        {
+          follow: false,
+          tail,
+          sources: [],
+          ...(startedAt === undefined ? {} : { since: incarnationLogSince(startedAt) }),
+        },
       ),
     );
     const provided = yield* Effect.serviceOption(StartFailureLogRedactor);
     const redactor = Option.isSome(provided) ? provided.value : deps.redactor;
     // With `since`, display the same incarnation-filtered lines classification reads.
     const shown =
-      since === undefined
+      startedAt === undefined
         ? collected.flatMap((chunk) => chunk.line.split("\n"))
-        : startupFailureLogLines(collected, DateTime.toEpochMillis(DateTime.makeUnsafe(since)), tail);
+        : startupFailureLogLines(collected, startedAt, tail);
     if (shown.length === 0) return undefined;
     const dataVersion =
       contract !== undefined && since !== undefined

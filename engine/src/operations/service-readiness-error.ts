@@ -1,5 +1,6 @@
 import {
   dataVersionRemediation,
+  incarnationLogSince,
   startupFailureLogLines,
   startupFailureLogLookback,
   startupLogsCommand,
@@ -126,7 +127,9 @@ export const failReadiness = Effect.fn("ServiceReadiness.fail")(function* (
         target.provider.logs(logTarget, {
           follow: false,
           tail,
-          ...(terminal === undefined ? {} : { since: terminal.since.toISOString(), sources: [] }),
+          ...(terminal === undefined
+            ? {}
+            : { since: incarnationLogSince(terminal.since.getTime()), sources: [] }),
         }),
       ).pipe(
         Effect.flatMap(

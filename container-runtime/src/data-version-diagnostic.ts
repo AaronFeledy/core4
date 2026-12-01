@@ -15,6 +15,14 @@ import type { LogChunk } from "@lando/sdk/services";
 export const startupFailureLogLookback = (capture: "incarnation" | "newest"): number =>
   capture === "incarnation" ? 200 : 50;
 
+/**
+ * The provider log `since` for an incarnation that started at `startedAtMillis`: whole Unix seconds,
+ * which every engine accepts (Docker rejects RFC 3339 here), rounded down so the run's first line is
+ * kept. {@link startupFailureLogLines} drops the earlier lines that rounding lets through.
+ */
+export const incarnationLogSince = (startedAtMillis: number): string =>
+  String(Math.floor(startedAtMillis / 1000));
+
 /** `since` is provider-enforced; discard any timestamped older chunks even if the provider rounded it. */
 export const startupFailureLogLines = (chunks: readonly LogChunk[], startedAt: number, lookback: number) =>
   chunks

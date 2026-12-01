@@ -326,7 +326,7 @@ describe("bringUp start-failure log tail", () => {
     expect(error.remediation).not.toContain("lando storage:reset");
     expect(error.remediation).toContain("lando logs -s db");
     const request = requests.find((entry) => entry.includes("/logs?"));
-    expect(logsQuery(request ?? "").get("since")).toBe("2026-10-09T00:00:00.000Z");
+    expect(logsQuery(request ?? "").get("since")).toBe("1791504000");
     expect(error.remediation).not.toContain("Repair the provider");
   });
 
@@ -352,7 +352,7 @@ describe("bringUp start-failure log tail", () => {
     const error = expectServiceStartError(await flipBringUp(plan, api));
 
     const query = logsQuery(requests.find((entry) => entry.includes("/logs?")) ?? "");
-    expect(query.get("since")).toBe("2026-10-09T00:00:00.000Z");
+    expect(query.get("since")).toBe("1791504000");
     expect(query.get("tail")).toBe("200");
     expect(error.logTail).toMatchObject({ service: "db", truncated: true, exitCode: 1 });
     expect(error.logTail?.lines).toContain(refusal);
@@ -362,7 +362,7 @@ describe("bringUp start-failure log tail", () => {
   test.each([
     {
       state: { Running: false, Status: "exited", ExitCode: 1 },
-      since: "2026-10-09T00:00:00.000Z",
+      since: "1791504000",
       tail: "200",
     },
     {

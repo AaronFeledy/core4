@@ -322,7 +322,7 @@ test.each(["current", "stale", "replaced"] as const)(
         target: Parameters<typeof TestRuntimeProvider.logs>[0],
         options?: Parameters<typeof TestRuntimeProvider.logs>[1],
       ) => {
-        expect(options?.since).toBe(failedStart);
+        expect(options?.since).toBe("1791590400");
         logged = true;
         return Stream.fromIterable(
           lines.slice(-(options?.tail ?? lines.length)).map((line) => ({
@@ -359,7 +359,7 @@ test.each(["current", "stale", "replaced"] as const)(
 );
 
 test.each([
-  { run: { status: "exited", exitCode: 1 } as const, since: failedStart, tail: 200 },
+  { run: { status: "exited", exitCode: 1 } as const, since: "1791590400", tail: 200 },
   { run: { status: "restarting" } as const, since: undefined, tail: 50 },
 ])(
   "readiness for a service in state $run.status without a data-version contract reads $tail log lines",
