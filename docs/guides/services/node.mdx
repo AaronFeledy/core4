@@ -275,36 +275,6 @@ services:
 
 If your Node server needs to finish requests before it exits, [set up a shutdown handler](./stop-cleanly.mdx#handle-the-stop-signal). This works with commands that use npm, pnpm, or Yarn, too.
 
-  <Scenario id="init-opt-out" render>
-    <Step name="scaffold">
-      <UseFixture name="node-init-off" />
-    </Step>
-    <Step name="inspect">
-      <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"init\":\\s*false" } }} />
-    </Step>
-    <Step name="plan">
-      <Run command="lando app:cache:refresh --format=json" />
-      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
-    </Step>
-    <Step name="cleanup">
-      <Cleanup />
-    </Step>
-  </Scenario>
-
-  <Scenario id="rejects-invalid-init" render={false} reason="Plan-time tagged failure for an init value that is not a boolean spelling">
-    <Step name="scaffold">
-      <UseFixture name="node-init-invalid" />
-    </Step>
-    <Step name="reject">
-      <Run command="lando app:cache:refresh" expectExit={1} />
-      <Verify errorTag="LandofileValidationError" expect={{ regex: "init" }} />
-    </Step>
-    <Step name="cleanup">
-      <Cleanup />
-    </Step>
-  </Scenario>
-
   <Scenario id="authored-port" render>
     <Step name="scaffold">
       <UseFixture name="node-port" />

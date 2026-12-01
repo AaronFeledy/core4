@@ -1253,17 +1253,6 @@
       "digest": "8058b8279ce6c19da800eeff5c85c7f9ca180a58c23ab2e11ed8b175aaf9d531"
     },
     {
-      "fixture": "docs/guides/node/fixtures/node-init-invalid",
-      "invalid": {
-        "status": "invalid",
-        "tag": "LandofileValidationError"
-      }
-    },
-    {
-      "fixture": "docs/guides/node/fixtures/node-init-off",
-      "digest": "795cfc700131d5e05f3132b1b440405a6bd8f5bfbc7e6ad3158743a1588fe224"
-    },
-    {
       "fixture": "docs/guides/node/fixtures/node-lts",
       "digest": "702a4a3b26097c32ba1d3f21edc2889102afd3abd50daf5c18676031f8bcbdcd"
     },
@@ -1665,6 +1654,17 @@
     {
       "fixture": "docs/guides/service-logs/fixtures/start-failure-tail",
       "digest": "5426c779ea398ea1eeca6914a46ed9661da7500088e013a9c19f38fca51d7c53"
+    },
+    {
+      "fixture": "docs/guides/service-stop-signals/fixtures/node-init-invalid",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
+      "fixture": "docs/guides/service-stop-signals/fixtures/node-init-off",
+      "digest": "795cfc700131d5e05f3132b1b440405a6bd8f5bfbc7e6ad3158743a1588fe224"
     },
     {
       "fixture": "docs/guides/service-stop-signals/fixtures/node-stop-cleanly",
