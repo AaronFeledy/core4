@@ -321,7 +321,7 @@ describe("family command builders", () => {
       "-d",
       "appdb",
       "-c",
-      "DROP SCHEMA public CASCADE; CREATE SCHEMA public; GRANT ALL ON SCHEMA public TO alice;",
+      'DROP SCHEMA public CASCADE; CREATE SCHEMA public; GRANT ALL ON SCHEMA public TO "alice";',
     ]);
     const mongoReset = resetCommand("mongodb", creds);
     expect(mongoReset).toEqual([

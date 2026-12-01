@@ -80,6 +80,10 @@ const lexStatements = (sql: string, quotes: ReadonlyArray<Quote>): ReadonlyArray
 };
 
 const MYSQL_QUOTES = [{ open: "`", close: "`", kind: "identifier" }] as const satisfies ReadonlyArray<Quote>;
+const POSTGRES_QUOTES = [
+  { open: '"', close: '"', kind: "identifier" },
+  { open: "'", close: "'", kind: "string" },
+] as const satisfies ReadonlyArray<Quote>;
 
 const optionValue = (argv: ReadonlyArray<string>, option: string): string => {
   const at = argv.indexOf(option);
@@ -144,6 +148,24 @@ describe("authored database names in client commands", () => {
       }
     },
   );
+
+  test("postgres reset grants the recreated schema to exactly the configured user", () => {
+    for (const user of AUTHORED_NAMES) {
+      const sql = optionValue(resetCommand("postgres", credsFor({ user })), "-c");
+      expect(lexStatements(sql, POSTGRES_QUOTES)).toEqual([
+        { shape: "DROP SCHEMA public CASCADE", identifiers: [], strings: [] },
+        { shape: "CREATE SCHEMA public", identifiers: [], strings: [] },
+        { shape: "GRANT ALL ON SCHEMA public TO ?", identifiers: [user], strings: [] },
+      ]);
+    }
+  });
+
+  test("postgres reset keeps the case of the configured user", () => {
+    const argv = resetCommand("postgres", credsFor({ user: "Lando" }));
+    expect(optionValue(argv, "-c")).toBe(
+      'DROP SCHEMA public CASCADE; CREATE SCHEMA public; GRANT ALL ON SCHEMA public TO "Lando";',
+    );
+  });
 
   test("mysql reset doubles backticks inside the database name", () => {
     const argv = resetCommand("mysql", credsFor({ database: "a`;DROP DATABASE `other" }));

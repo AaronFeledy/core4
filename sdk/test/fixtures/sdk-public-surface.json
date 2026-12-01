@@ -644,7 +644,8 @@
       "classifyDatabaseClientResult",
       "databaseClientEnvironment",
       "databaseLocalCheck",
-      "quoteMysqlIdentifier"
+      "quoteMysqlIdentifier",
+      "quotePostgresIdentifier"
     ],
     "./digest": ["canonicalJson", "createSourceTreeDigest", "sha256Hex"],
     "./docs/components": [

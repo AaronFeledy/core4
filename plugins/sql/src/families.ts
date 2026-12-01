@@ -2,6 +2,7 @@ import {
   DATABASE_FAMILY_LOCAL_CLIENT_ARGS,
   type DatabaseFamily,
   quoteMysqlIdentifier,
+  quotePostgresIdentifier,
 } from "@lando/sdk/database-creds";
 // allow: SIZE_OK — Declarative family switches keep client commands and dump policies together; streaming mechanics live in separate modules.
 import {
@@ -287,7 +288,7 @@ export const resetCommand = (family: SqlFamily, creds: SqlCommandCreds): Readonl
     case "postgres":
       return postgresClient(creds, [
         "-c",
-        `DROP SCHEMA public CASCADE; CREATE SCHEMA public; GRANT ALL ON SCHEMA public TO ${creds.user};`,
+        `DROP SCHEMA public CASCADE; CREATE SCHEMA public; GRANT ALL ON SCHEMA public TO ${quotePostgresIdentifier(creds.user)};`,
       ]);
     case "mongodb":
       return mongoShell("db.dropDatabase()");
