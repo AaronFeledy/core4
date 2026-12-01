@@ -165,8 +165,8 @@ describe("@lando/service-lando registration", () => {
       kind: "cache",
       key: "node-packages",
     });
-    expect(appPlan.services[ServiceName.make("web")]?.environment.npm_config_cache).toBe(
-      "/var/lib/lando/node-cache/0/npm",
+    expect(appPlan.services[ServiceName.make("web")]?.environment.NODE_OPTIONS).toBe(
+      "--require=/usr/local/lib/lando/node-package-cache.cjs",
     );
   });
 

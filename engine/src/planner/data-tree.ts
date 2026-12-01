@@ -168,8 +168,9 @@ export const projectUserVolumeTrees = (input: {
   const appMount = serviceAppMount(input);
   return mounts.flatMap((mount) => {
     if (mount.type !== "volume" || mount.readOnly || mount.store === homeStore) return [];
-    // Mixed-uid Node services write under per-uid dirs in this cache; the
-    // image owns those dirs instead of chowning the live volume.
+    // Each Node package-cache writer creates its own directory under the
+    // shared root at runtime; giving the root to one project user would lock
+    // every other writer out.
     if (mount.store === landoCacheStoreName(NODE_PACKAGE_CACHE_KEY)) return [];
     const enclosesApp =
       mount.origin === "authored" &&

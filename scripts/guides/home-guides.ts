@@ -172,6 +172,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/service-lando/src/services/node.ts",
       "plugins/service-lando/src/services/node-feature.ts",
       "plugins/service-lando/src/services/node-inference.ts",
+      "plugins/service-lando/src/services/node-package-cache.ts",
       "plugins/service-lando/src/services/node-package-manager.ts",
       "plugins/service-lando/src/services/node-package-manager-declaration.ts",
       "plugins/service-lando/src/services/node-package-manager-install.ts",

@@ -12,14 +12,9 @@ import { type Effect, Schema } from "effect";
 import { LANGUAGE_EXTRA_ARGS_REMEDIATION } from "./_extra-args.ts";
 import { ServiceConfigIssue, rootIdentity, serviceTypeResolve } from "./_feature-helpers.ts";
 import { normalizeNpmGlobals } from "./_package-specs.ts";
-import {
-  NODE_FEATURE_ID,
-  NODE_PACKAGE_CACHE,
-  artifactFor,
-  nodePlannedPort,
-  usesNodePackageCache,
-} from "./node-feature.ts";
+import { NODE_FEATURE_ID, artifactFor, nodePlannedPort } from "./node-feature.ts";
 import { resolveNodeInference } from "./node-inference.ts";
+import { NODE_PACKAGE_CACHE, NODE_PACKAGE_CACHE_FEATURE_ID } from "./node-package-cache.ts";
 import { applyProvisionedGlobals, packageManagerConfigFor } from "./node-package-manager.ts";
 import { resolveNodePackageManager } from "./node-package-manager-declaration.ts";
 import { validatePackageManagerDistribution } from "./node-package-manager-install.ts";
@@ -34,19 +29,8 @@ export {
   NODE_FEATURE_PRIORITY,
   NODE_GLOBALS_STEP_ID,
   NODE_LISTENER,
-  NODE_PACKAGE_CACHE,
-  NODE_PACKAGE_CACHE_CATALOG_UIDS,
-  NODE_PACKAGE_CACHE_KEY,
-  NODE_PACKAGE_CACHE_PREPARE,
-  NODE_PACKAGE_CACHE_STEP_ID,
-  NODE_PACKAGE_CACHE_TARGET,
   VITE_ALLOWED_HOSTS_ENV,
-  nodePackageCacheEnvironment,
-  nodePackageCachePaths,
-  nodePackageCacheUid,
   nodeServiceFeature,
-  ownsNodeToolchain,
-  usesNodePackageCache,
 } from "./node-feature.ts";
 export const APP_MOUNT_TARGET = "/app";
 
@@ -107,6 +91,7 @@ const resolveCatalogNode = (
       packageManager === undefined ? undefined : packageManagerConfigFor(packageManager);
     // The planner supplies no candidates when the author owns the image/build.
     const catalogOwned = projectFiles.length > 0;
+    const packageCache = catalogOwned && input.service.packageCache !== false;
     // Container paths are POSIX even when a Windows host authored `apps\web`.
     const packageRoot = catalogOwned ? (input.service.packageRoot ?? ".").replaceAll("\\", "/") : ".";
     // Workspace installs may hoist to the app root; standalone packages install locally.
@@ -124,9 +109,7 @@ const resolveCatalogNode = (
       normalizedConfig: {
         ...input.service,
         type: `node:${selected.version}`,
-        ...(usesNodePackageCache(input.service, selected.version)
-          ? { storage: [NODE_PACKAGE_CACHE, ...(input.service.storage ?? [])] }
-          : {}),
+        ...(packageCache ? { storage: [NODE_PACKAGE_CACHE, ...(input.service.storage ?? [])] } : {}),
       },
       features: [
         {
@@ -138,6 +121,7 @@ const resolveCatalogNode = (
           },
         },
         { id: "lando.app-mount", config: { target: APP_MOUNT_TARGET, excludes } },
+        ...(packageCache ? [{ id: NODE_PACKAGE_CACHE_FEATURE_ID }] : []),
       ],
       launchers: nodeServiceLaunchers({
         catalogOwned,
