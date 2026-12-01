@@ -265,6 +265,7 @@ const makeHarnessLayer = (recorded: Recorded, options: HarnessOptions = {}) => {
         presence: "absent",
       }),
     listVolumes: () => Effect.succeed([]),
+    volumeHolders: () => die("volumeHolders"),
     removeVolume: () => die("removeVolume"),
     copyToService: () => die("copyToService"),
     copyFromService: () => Stream.die("scratch run test provider should not call copyFromService"),

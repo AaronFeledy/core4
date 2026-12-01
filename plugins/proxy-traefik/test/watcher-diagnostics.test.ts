@@ -47,6 +47,17 @@ describe("classifyWatcherFailure", () => {
     expect(result?.detail).toContain("no space left on device");
   });
 
+  test("returns plain-text detail for Traefik's colored inotify error", () => {
+    const logText =
+      '\u001b[90m2026-11-29T22:45:02Z\u001b[0m \u001b[31mERR\u001b[0m \u001b[1mCannot start the provider *file.Provider\u001b[0m \u001b[36merror=\u001b[0m\u001b[31m\u001b[1m"error adding file watcher: no space left on device"\u001b[0m\u001b[0m';
+
+    expect(classifyWatcherFailure(logText)).toEqual({
+      failureClass: "inotify-limit",
+      detail:
+        '2026-11-29T22:45:02Z ERR Cannot start the provider *file.Provider error="error adding file watcher: no space left on device"',
+    });
+  });
+
   test("classifies too many open files in system as inotify-limit", () => {
     // Given: EMFILE variant with "in system" suffix from creating the watcher.
     const logText =
@@ -197,11 +208,14 @@ describe("classifyWatcherFailure", () => {
     expect(result?.failureClass).toBe("inotify-limit");
   });
 
-  test("ignores a historical watcher error before the latest Starting provider *file.Provider", () => {
+  test.each([
+    'level=info msg="Starting provider *file.Provider"',
+    "\u001b[32mINF\u001b[0m Starting provider \u001b[1m*file.Provider\u001b[0m",
+  ])("ignores historical watcher errors before a file-provider start: %j", (start) => {
     // Given: an earlier ENOSPC, then a later clean file-provider start.
     const logText = [
       'level=error msg="Cannot start the provider *file.Provider" error="error adding file watcher for /etc/traefik/dynamic: no space left on device"',
-      'level=info msg="Starting provider *file.Provider"',
+      start,
       'level=info msg="Configuration loaded from flags."',
     ].join("\n");
 

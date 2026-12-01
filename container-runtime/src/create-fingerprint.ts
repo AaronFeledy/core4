@@ -137,6 +137,11 @@ export const createConfigFingerprint = (
             mapping: serviceProjectUserMapping(service),
           },
     workingDirectory: service.workingDirectory,
+    // Values a container reads from a project dotenv file change what it runs
+    // even though they never enter its environment. The seed is a one-time copy
+    // and cannot change a running container, so it stays out.
+    dotenv:
+      service.dotenv === undefined ? undefined : { file: service.dotenv.file, values: service.dotenv.values },
     environment: Object.fromEntries(
       Object.entries(service.environment).filter(
         ([key, value]) =>

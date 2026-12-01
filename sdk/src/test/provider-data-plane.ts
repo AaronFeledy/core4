@@ -56,7 +56,7 @@ import {
   utf8,
 } from "./_shared.ts";
 import { makeTestProviderContainers } from "./provider-containers.ts";
-import type { makeTestProviderVolumes } from "./provider-volumes.ts";
+import type { TestProviderVolumesOptions, makeTestProviderVolumes } from "./provider-volumes.ts";
 
 export interface ProviderDataPlaneContractInput {
   readonly providerName?: string;
@@ -518,7 +518,7 @@ const runTestEphemeral = Effect.fnUntraced(function* (
 
   if (ref !== undefined && command === "sh -c cat > /data/payload") {
     const payload = yield* collectAsyncBytes(spec.stdinStream);
-    volumes.ensure(ref).fileBytes = cloneBytes(payload);
+    volumes.ensure({ ref }).volume.fileBytes = cloneBytes(payload);
     return { exitCode: 0, stdout: "", stderr: "" };
   }
 
@@ -541,8 +541,8 @@ const runTestEphemeral = Effect.fnUntraced(function* (
  * Creates an in-memory `RuntimeProvider` reference implementation with its own volumes,
  * artifacts, and applied environments, so independent tests do not share provider state.
  */
-export const makeTestRuntimeProvider = (): RuntimeProviderShape => {
-  const { volumes, apply: applyContainers, ...containers } = makeTestProviderContainers();
+export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}) => {
+  const { volumes, apply: applyContainers, ...containers } = makeTestProviderContainers(options);
   const testSnapshotBytes = new Map<
     string,
     { readonly fileBytes: Uint8Array; readonly treeBytes: Uint8Array }
@@ -634,7 +634,10 @@ export const makeTestRuntimeProvider = (): RuntimeProviderShape => {
         ),
         Effect.flatMap((result) =>
           applyContainers(plan, options, result.environments).pipe(
-            Effect.map((applied) => ({ changed: result.changed || applied.changed })),
+            Effect.map((applied) => ({
+              changed: result.changed || applied.changed,
+              ...(applied.createdVolumes === undefined ? {} : { createdVolumes: applied.createdVolumes }),
+            })),
           ),
         ),
       ),
@@ -822,7 +825,8 @@ export const makeTestRuntimeProvider = (): RuntimeProviderShape => {
         volume.treeBytes = cloneBytes(snapshot.treeBytes);
       }),
     listVolumes: (filter) => Effect.sync(() => volumes.list(filter)),
-    locateVolume: (ref) => Effect.sync(() => volumes.locate(ref)),
+    locateVolume: (ref, lookup) => Effect.sync(() => volumes.locate(ref, lookup)),
+    volumeHolders: (ref) => Effect.sync(() => volumes.holders(ref)),
     observeBoundVolume: (target, destination) =>
       containers
         .inspect(target)
@@ -844,7 +848,7 @@ export const makeTestRuntimeProvider = (): RuntimeProviderShape => {
         yield* spec.beforeCommit;
         const fileBytes = tarPayloadMember(payload);
         yield* Effect.sync(() => {
-          const volume = volumes.ensure(spec.target);
+          const { volume } = volumes.ensure({ ref: spec.target });
           volume.treeBytes = cloneBytes(payload);
           if (fileBytes !== undefined) volume.fileBytes = cloneBytes(fileBytes);
         });
@@ -866,7 +870,7 @@ export const makeTestRuntimeProvider = (): RuntimeProviderShape => {
       return { providerId: TEST_PROVIDER_ID, ref };
     }),
   };
-  return provider;
+  return { ...provider, mountForeignVolume: volumes.mountForeignVolume };
 };
 
 /** Shared in-memory `RuntimeProvider` reference implementation for SDK contract tests. */

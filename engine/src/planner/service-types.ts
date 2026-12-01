@@ -257,6 +257,7 @@ export type PlannedServiceDraft = {
   readonly draft: AppFeatureServiceDraft;
   readonly logSources: ReadonlyArray<LogSource>;
   readonly plannedPort?: ServicePlan["plannedPort"];
+  readonly dotenv?: ServicePlan["dotenv"];
   readonly routes: ReadonlyArray<NormalizedRoute> | undefined;
   readonly extensions: ServicePlan["extensions"];
   /**

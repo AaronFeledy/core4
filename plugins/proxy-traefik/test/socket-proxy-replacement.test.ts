@@ -92,7 +92,7 @@ describe("ensure intent never touches foreign helpers", () => {
       },
     },
     { name: "unmarked", files: Object.fromEntries(SOCKET_UNIT_PATHS.map((p) => [p, "[Unit]\n"])) },
-  ])("$name: zero privilege and systemctl calls", async ({ files }) => {
+  ])("$name: zero privilege and systemctl calls", async ({ files, name }) => {
     const access = hostFiles(files);
     const runner = makeRunner();
     const resolved = await runHelper({
@@ -105,6 +105,7 @@ describe("ensure intent never touches foreign helpers", () => {
     });
     expect(resolved.helperInstalled).toBe(false);
     expect(runner.calls().filter((c) => c.cmd === "systemctl")).toEqual([]);
-    expect(resolved.decision.notices.join("\n")).not.toContain("sudo systemctl");
+    expect(resolved.decision.notices).toMatchObject([{ kind: "helper", reason: name }]);
+    expect(JSON.stringify(resolved.decision.notices)).not.toContain("sudo systemctl");
   });
 });

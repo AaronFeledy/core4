@@ -93,6 +93,59 @@ test("buffered start delivers 200 events before completion, then lifecycle, data
   ]);
 });
 
+test("a frame-loss notice survives a warning list at its cap and is not counted as omitted", async () => {
+  // Given: a stalled output and more distinct warnings than one invocation reports
+  const output = stalledOutput();
+  const published = Promise.withResolvers<void>();
+  const running = runWithRendererHandling(
+    Effect.gen(function* () {
+      const events = yield* EventService;
+      yield* events.publish(event("in-flight"));
+      yield* Effect.promise(() => output.started);
+      for (let index = 0; index < 101; index++)
+        yield* events.publish(
+          MessageWarnEvent.make({
+            code: `FIXTURE_CAP_${index}`,
+            body: "capped",
+            timestamp: yield* DateTime.now,
+          }),
+        );
+      for (let index = 0; index < 1500; index++) yield* events.publish(event(`queued ${index}`));
+      published.resolve();
+      return {};
+    }),
+    {
+      ...options,
+      io: createStdioRendererIO(output.stream, output.stream),
+    },
+  );
+  // When
+  try {
+    await published.promise;
+    output.release();
+    await running;
+    // Then: the notice that counts 99 retained entries plus the collector's own omission holds a
+    // slot within the cap, and the frame-loss notice follows it outside the cap
+    const frames = output.chunks.map(decodeFrame);
+    const result = frames.at(-1);
+    if (result?._tag !== "result") throw new Error("Expected a terminal result frame.");
+    const warnings = result.envelope.warnings;
+    expect(warnings).toHaveLength(101);
+    expect(warnings.slice(0, 99).map(({ code }) => code)).toEqual(
+      Array.from({ length: 99 }, (_, index) => `FIXTURE_CAP_${index}`),
+    );
+    expect(warnings.at(-1)).toMatchObject({ code: "LANDO_EVENT_FRAMES_DROPPED" });
+    expect(warnings.filter((warning) => warning.code === "LANDO_EVENT_FRAMES_DROPPED")).toHaveLength(1);
+    const omission = warnings.filter((warning) => warning.code === "LANDO_WARNINGS_OMITTED");
+    expect(omission).toHaveLength(1);
+    expect(omission[0]?.context).toEqual({ omitted: "2" });
+  } finally {
+    output.release();
+    await running;
+    output.stream.destroy();
+  }
+});
+
 test.each([
   [false, false],
   [false, true],

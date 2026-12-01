@@ -32,6 +32,7 @@ import { evolveHistoricalComposeKnobValues } from "./x-extension-compose-knob-va
 import { configOutputLandofile } from "./x-extension-config-output.ts";
 import { evolveHistoricalConsolePort } from "./x-extension-console-port-proof.ts";
 import { evolveHistoricalContainerUser } from "./x-extension-container-user-proof.ts";
+import { evolveHistoricalDotenv } from "./x-extension-dotenv-proof.ts";
 import { evolveHistoricalEndpointKind } from "./x-extension-endpoint-kind-proof.ts";
 import { evolveHistoricalEndpointMetadata } from "./x-extension-endpoint-metadata-proof.ts";
 import {
@@ -44,6 +45,7 @@ import { includeChecksumDelta } from "./x-extension-include-checksum-proof.ts";
 import { includeWhenDelta } from "./x-extension-include-when-proof.ts";
 import { evolveHistoricalNativeInit } from "./x-extension-native-init-proof.ts";
 import { evolveHistoricalNetworks } from "./x-extension-networks-proof.ts";
+import { evolveHistoricalPackageCache } from "./x-extension-package-cache-proof.ts";
 import {
   CURRENT_SERVICE_PORT,
   evolveHistoricalProbePort,
@@ -139,7 +141,9 @@ const beforeSchemaParity = (): JsonSchema =>
   );
 
 const expectedLandofile = (): JsonSchema =>
-  evolveHistoricalRouteMembers(evolveSchemaParity(beforeSchemaParity(), "bare"));
+  evolveHistoricalPackageCache(
+    evolveHistoricalDotenv(evolveHistoricalRouteMembers(evolveSchemaParity(beforeSchemaParity(), "bare"))),
+  );
 
 describe("closed x-* extension artifact repair", () => {
   test("pins the independently reviewed tooling sensitivity delta and source provenance", async () => {

@@ -867,6 +867,7 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
       case "execStream":
       case "inspect":
       case "locateVolume":
+      case "volumeHolders":
       case "observeVolume":
       case "observeBoundVolume":
       case "adoptVolume":

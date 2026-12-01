@@ -1,10 +1,12 @@
 import { expect, test } from "bun:test";
 import { unreadableAppliedStateError } from "@lando/container-runtime/applied-state";
-import { appliedStateVersionError } from "@lando/sdk/errors";
+import { FailureRoleAnnotation } from "@lando/sdk/command-result";
+import { EventError, appliedStateVersionError } from "@lando/sdk/errors";
 import { AppId, ServiceName } from "@lando/sdk/schema";
 import { TestRuntimeProvider } from "@lando/sdk/test";
-import { Effect } from "effect";
+import { Cause, Context, Effect, Exit } from "effect";
 import { tearDownOrphans } from "../../src/operations/orphan-teardown.ts";
+import { stopOrphans } from "../../src/operations/stop-realizations.ts";
 import { makeHarness, plan } from "./start-progress-topology-support.ts";
 
 const protectingErrors = {
@@ -65,8 +67,72 @@ test.each(Object.keys(protectingErrors) as Array<keyof typeof protectingErrors>)
     );
     expect(removed).toEqual([b]);
     expect(result.services).toEqual(["web"]);
-    expect(harness.events.filter((event) => event._tag === "message.warn")).toEqual([
-      expect.objectContaining({ body: expect.stringContaining(protecting.remediation) }),
+    const warnings = harness.events.filter((event) => event._tag === "message.warn");
+    expect(warnings).toMatchObject([
+      {
+        code: "LANDO_RESOURCES_SKIPPED",
+        remediation: protecting.remediation,
+        context: {
+          app: String(a),
+          provider: String(plan.provider),
+          resources: JSON.stringify([{ kind: "container", id: "web" }]),
+        },
+      },
     ]);
+    expect(warnings[0]?.body).toContain(protecting.message);
   },
 );
+
+for (const [operation, run] of [
+  ["remove", (input: Parameters<typeof tearDownOrphans>[0]) => tearDownOrphans(input).pipe(Effect.asVoid)],
+  ["stop", (input: Parameters<typeof stopOrphans>[0]) => stopOrphans(input).pipe(Effect.asVoid)],
+] as const) {
+  test(`orphan ${operation} surfaces a protected-state warning publish failure as a cleanup defect`, async () => {
+    const protecting = protectingErrors.newer(`${plan.root}/isolated-state/protected.json`);
+    const publicationFailure = new EventError({
+      event: "message.warn",
+      message: "Warning subscriber failed.",
+      remediation: "Repair the subscriber.",
+    });
+    const provider = { ...TestRuntimeProvider, bringDownObserved: () => Effect.fail(protecting) };
+    const harness = makeHarness({
+      selectProvider: () => Effect.succeed(provider),
+      resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" }),
+      onPublish: (event) =>
+        event._tag === "message.warn" && event.code === "LANDO_RESOURCES_SKIPPED"
+          ? Effect.fail(publicationFailure)
+          : Effect.void,
+    });
+    const input = {
+      root: plan.root,
+      groups: [
+        {
+          providerId: plan.provider,
+          appId: plan.id,
+          volumes: [],
+          services: [
+            {
+              providerId: plan.provider,
+              app: plan.id,
+              appRoot: plan.root,
+              service: ServiceName.make("web"),
+              status: "running",
+              publications: { status: "unknown" },
+            },
+          ],
+        },
+      ],
+      options: { volumes: false, purgeCaches: false },
+    } as const;
+
+    const exit = await Effect.runPromiseExit(run(input).pipe(Effect.provide(harness.layer)));
+
+    if (Exit.isSuccess(exit)) throw new TypeError("Expected warning publication to fail the operation");
+    expect(
+      exit.cause.reasons.filter(Cause.isDieReason).map((reason) => ({
+        defect: reason.defect,
+        role: Context.getOrUndefined(Cause.reasonAnnotations(reason), FailureRoleAnnotation),
+      })),
+    ).toEqual([{ defect: publicationFailure, role: "cleanup" }]);
+  });
+}

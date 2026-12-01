@@ -54,6 +54,20 @@ test("the in-memory provider conforms to lifecycle and data-plane contracts", as
   );
 });
 
+test("the lifecycle suite does not provision storage on a provider without persistent storage", async () => {
+  const provider = makeTestRuntimeProvider();
+  await Effect.runPromise(
+    runProviderContract({
+      ...provider,
+      capabilities: { ...provider.capabilities, persistentStorage: false },
+      apply: (plan, options) =>
+        plan.stores.length === 0
+          ? provider.apply(plan, options)
+          : Effect.die(new Error("persistent stores are unsupported")),
+    }),
+  );
+});
+
 test("the provider contract rejects a runtime that advertises but ignores the continuation", async () => {
   const provider = makeTestRuntimeProvider();
   const error = await Effect.runPromise(

@@ -19,6 +19,11 @@ import {
   hostChangeReceiptTransitions,
 } from "../../engine/src/host-changes/receipts.ts";
 import {
+  CREDENTIAL_CONVERGENCE_FAILURES_VERSION,
+  CredentialConvergenceFailures,
+  credentialConvergenceFailureTransitions,
+} from "../../engine/src/lifecycle/credential-convergence-failures.ts";
+import {
   PENDING_START_VERSION,
   PendingStart,
   pendingStartTransitions,
@@ -103,6 +108,8 @@ export type LifecycleDeclaration = TransitionTable | ObligationTable | "observed
 export type StoreLifecycle =
   | LifecycleDeclaration
   | { readonly presence: TransitionTable }
+  /** Presence of one key in a keyed collection field (`of`), rather than of the whole record. */
+  | { readonly membership: { readonly of: string; readonly transitions: TransitionTable } }
   | { readonly fields: Readonly<Record<string, LifecycleDeclaration>> };
 
 /** Where the bucket spec is written: repo-relative file and the `schema:` expression text. */
@@ -143,6 +150,16 @@ export const INTERNAL_PERSISTED_STORES = [
     version: 1,
     source: { file: "engine/src/planner/data-identity.ts", schema: "AppDataIdentityRecord" },
     lifecycle: { presence: appDataIdentityTransitions },
+  },
+  {
+    id: "credential-convergence-failures",
+    schema: CredentialConvergenceFailures,
+    version: CREDENTIAL_CONVERGENCE_FAILURES_VERSION,
+    source: {
+      file: "engine/src/lifecycle/credential-convergence-failures.ts",
+      schema: "CredentialConvergenceFailures",
+    },
+    lifecycle: { membership: { of: "services[]", transitions: credentialConvergenceFailureTransitions } },
   },
   {
     id: "managed-file-journal",

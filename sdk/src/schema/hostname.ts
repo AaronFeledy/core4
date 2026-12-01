@@ -25,6 +25,8 @@ const IPV4_LITERAL_PATTERN = /^(?:0|[1-9][0-9]{0,2})(?:\.(?:0|[1-9][0-9]{0,2})){
 const isIpv4Literal = (value: string): boolean =>
   IPV4_LITERAL_PATTERN.test(value) && value.split(".").every((part) => Number(part) <= 255);
 
+const NUMERIC_LAST_LABEL_PATTERN = /^(?:[0-9]+|0[xX][0-9A-Fa-f]*)$/u;
+
 const isIpv6Literal = (value: string): boolean => {
   if (!value.includes(":") || !/^[A-Fa-f0-9:.]+(?![\s\S])/u.test(value)) {
     return false;
@@ -55,6 +57,38 @@ export type RouteHostname = typeof RouteHostname.Type;
 
 /** Whether a route hostname holds a wildcard, so it matches many request hosts and names no URL. */
 export const isWildcardHostname = (hostname: string): boolean => hostname.includes("*");
+
+export interface RouteHostnameUrlProblem {
+  readonly message: string;
+  readonly suggestion: string;
+}
+
+/**
+ * Why no URL can carry a route hostname: its last label is a number, so browsers and other URL
+ * parsers read the name as an IPv4 address and reject or rewrite it. A last label holding `*`
+ * names no URL, and a canonical dotted-quad IPv4 literal is already an address, so both are exempt.
+ * Planning policy, not plan shape: hostnames recorded in applied state stay readable.
+ */
+export const routeHostnameUrlProblem = (hostname: string): RouteHostnameUrlProblem | undefined => {
+  const labels = hostname.split(".");
+  const last = labels[labels.length - 1] ?? "";
+  if (last.includes("*") || !NUMERIC_LAST_LABEL_PATTERN.test(last) || isIpv4Literal(hostname))
+    return undefined;
+  return {
+    message: `Route hostname ${JSON.stringify(hostname)} has a last label that is read as a number, so browsers and other URL parsers treat the name as an IPv4 address and reject or rewrite it.`,
+    suggestion:
+      "Use a last label that is not a number, such as web.123.lndo.site or web-123.test, or a full IPv4 address such as 127.0.0.1.",
+  };
+};
+
+// Check a suffix in a hostname, where a bare IPv4 address is no longer an exception.
+export const domainWithoutNumericLastLabel = Schema.makeFilter(
+  (domain: string) => routeHostnameUrlProblem(`x.${domain}`) === undefined,
+  {
+    message:
+      "Expected a domain whose last label is not a number; browsers and other URL parsers read a numeric last label as an IPv4 address.",
+  },
+);
 
 /**
  * Anchored regular-expression source a router loads for a wildcard route hostname.

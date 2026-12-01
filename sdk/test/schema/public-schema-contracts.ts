@@ -104,6 +104,8 @@ export const PUBLIC_SCHEMA_CONTRACT_FIXTURES = {
   ToolingInvocationInput: "sdk/test/schema/tooling-input.test.ts",
   ServiceConfigInput: "sdk/test/schema/service-config-compose-spellings.test.ts",
   ServiceFileConfig: "sdk/test/schema/service-file-config.test.ts",
+  ServiceDotenvConfig: "sdk/test/schema/service-dotenv.test.ts",
+  ServiceDotenvPlan: "sdk/test/schema/service-dotenv.test.ts",
   SqliteTargetConfig: "sdk/test/schema/sqlite-target.test.ts",
   PhpComposerConfig: "sdk/test/schema/php-composer-config.test.ts",
   LogSource: "sdk/test/schema/log-source.test.ts",
@@ -171,6 +173,7 @@ export const PUBLIC_SCHEMA_CONTRACT_FIXTURES = {
   InfoAppAgentEnv: APP_RESULTS_CONTRACT_TEST_FILE,
   InfoAppHostProxy: APP_RESULTS_CONTRACT_TEST_FILE,
   InfoAppResult: APP_RESULTS_CONTRACT_TEST_FILE,
+  CheckAppResult: APP_RESULTS_CONTRACT_TEST_FILE,
   ExecAppResult: APP_RESULTS_CONTRACT_TEST_FILE,
   ToolingResult: APP_RESULTS_CONTRACT_TEST_FILE,
   AppRemoteEntry: APP_RESULTS_CONTRACT_TEST_FILE,
@@ -450,6 +453,8 @@ const recipeProvenanceFixture = {
 
 const fixtureOverrides: Partial<Record<JsonSchemaName, unknown>> = {
   SqliteTargetConfig: { path: "data/site.sqlite" },
+  ServiceDotenvConfig: { seed: ".env.example", values: { DB_HOST: "database", DB_PORT: 3306 } },
+  ServiceDotenvPlan: { file: ".env", values: { DB_HOST: "database", DB_PORT: "3306" } },
   RecipeSourceCompileContext: { sourceKind: "local", packageName: "example", assets: [] },
   ContainerHelperArch: "x64",
   ContainerHelperTarget: { os: "linux", arch: "arm64" },

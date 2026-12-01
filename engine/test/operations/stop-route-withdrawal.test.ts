@@ -141,9 +141,16 @@ describe("public stop route withdrawal", () => {
       stopAppForTarget({}, target).pipe(Effect.provide(layerUnavailable), Effect.provide(harness.layer)),
     );
 
-    // Then stop succeeds with one warning
+    // Then stop succeeds with one warning naming the route owner and the missing router
     expect(result.outcome).toBe("stopped");
-    expect(byTag(harness.events, "message.warn")).toHaveLength(1);
+    const warnings = byTag(harness.events, "message.warn");
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatchObject({
+      code: "LANDO_ROUTES_NOT_WITHDRAWN",
+      context: { owner: String(plan.id), cause: "no-router" },
+      remediation: "Install a RouterService plugin and set `defaultRouterService` to an installed router id.",
+    });
+    expect(warnings[0]?.body).toContain("were not withdrawn");
   });
 
   test("a failing router fails stop after host workers are cleaned", async () => {

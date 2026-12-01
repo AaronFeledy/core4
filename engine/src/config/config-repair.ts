@@ -3,9 +3,9 @@ import { makeLandoPaths } from "@lando/paths";
 import { type ConfigLayer, configRecord, readGlobalConfigSources } from "@lando/paths/config-sources";
 import { ConfigError } from "@lando/sdk/errors";
 import { Effect, Result } from "effect";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { GlobalConfigSources } from "../services/config.ts";
 import { configCommandIds } from "./config-command-ids.ts";
-import { recordConfigWarning } from "./config-warnings.ts";
 import { decodeGlobalConfigFile, decodeGlobalConfigSources } from "./global-config.ts";
 
 export const decodeConfigStack = Effect.fnUntraced(function* (
@@ -66,14 +66,15 @@ export const validateConfigCandidate = Effect.fnUntraced(function* (
     { excessKeys: "error", ...(commandIds === undefined ? {} : { commandIds }) },
   );
   if (Result.isFailure(full)) {
-    yield* recordConfigWarning({
-      code: "LANDO_CONFIG_OTHER_SOURCE_INVALID",
-      message: full.failure.message,
-      remediation: full.failure.remediation ?? "Fix the reported configuration source.",
-    });
+    yield* publishCommandWarnings([
+      {
+        code: "LANDO_CONFIG_OTHER_SOURCE_INVALID",
+        message: full.failure.message,
+        remediation: full.failure.remediation ?? "Fix the reported configuration source.",
+      },
+    ]);
   } else {
-    for (const message of full.success.warnings)
-      yield* recordConfigWarning({ code: "LANDO_MESSAGE_WARN", message });
+    yield* publishCommandWarnings(full.success.warnings);
   }
   return candidate;
 });

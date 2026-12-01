@@ -13,7 +13,6 @@ import { TEST_CERTIFICATES, TestRuntimeProvider } from "@lando/sdk/test";
 import { volumeInitialization } from "@lando/state-store/volume-initialization";
 import { withPhysicalVolumeLock } from "@lando/state-store/volume-lock";
 import { Effect } from "effect";
-import { CommandWarnings, makeCommandWarnings } from "../../src/landofile/command-warnings.ts";
 import { applyActivation } from "../../src/lifecycle/activation-apply.ts";
 import { HostMountPoints } from "../../src/lifecycle/host-mount-points.ts";
 import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
@@ -24,6 +23,7 @@ import {
   stampPreparedCertificates,
 } from "../../src/lifecycle/service-certificates.ts";
 import { prepareProvider } from "../../src/providers/prepared.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import { EventPublicationObserver, layer as eventLayer } from "../../src/services/event-service.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { web } from "../operations/start-progress-topology-support.ts";
@@ -107,7 +107,7 @@ test("activation reports provider advisories once per command, before the provid
           }),
       }),
     );
-    const warnings = makeCommandWarnings(false);
+    const warnings = makeCommandWarnings();
     const activate = applyActivation({
       provider,
       plan,

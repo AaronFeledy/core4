@@ -173,6 +173,7 @@ import {
 } from "./app-plan.ts";
 import {
   BuiltImageCleanup,
+  CheckAppResult,
   DestroyAppOutcome,
   DestroyAppResult,
   ExecAppResult,
@@ -186,6 +187,8 @@ import {
   StartAppResult,
   StopAppOutcome,
   StopAppResult,
+  StorageResetAppResult,
+  StorageResetResult,
   ToolingResult,
 } from "./app-results.ts";
 import {
@@ -201,6 +204,7 @@ import {
 import { BuildPlan, BuildStep } from "./build-plan.ts";
 import { CommandContribution } from "./command-contribution.ts";
 import { CommandTrace, CommandTraceSpan } from "./command-trace.ts";
+import { CommandWarningCode, CommandWarningDescriptor } from "./command-warning-codes.ts";
 import {
   CompilationContext,
   CompiledLandofile,
@@ -275,6 +279,8 @@ import {
   DeprecationUse,
   getSchemaDeprecation,
 } from "./deprecation.ts";
+import { ServiceDotenvConfig } from "./dotenv.ts";
+import { ServiceDotenvPlan } from "./dotenv-plan.ts";
 import {
   ArtifactManifestEntry,
   DownloadRequest,
@@ -581,6 +587,7 @@ import {
   VarnishServiceConfig,
 } from "./services/index.ts";
 import { SqliteTargetConfig } from "./sqlite.ts";
+import { StorageResetApproval, StorageResetRequest, StorageResetScope } from "./storage-reset.ts";
 import { PublishedGlobalConfigKey, SubscriberManifestEntry, SubscriberSelector } from "./subscriber.ts";
 import { TemplateRenderContext } from "./template.ts";
 import {
@@ -854,6 +861,8 @@ const basePublicSchemaRegistry = schemaRegistry({
   ServiceConfigInput,
   ServiceFileConfig,
   SqliteTargetConfig,
+  ServiceDotenvConfig,
+  ServiceDotenvPlan,
   PhpComposerConfig,
   CronExpression,
   ScheduleConfig,
@@ -992,6 +1001,11 @@ const basePublicSchemaRegistry = schemaRegistry({
   StopAppResult,
   RestartAppResult,
   RebuildAppResult,
+  StorageResetScope,
+  StorageResetApproval,
+  StorageResetRequest,
+  StorageResetResult,
+  StorageResetAppResult,
   DestroyAppResult,
   BuiltImageCleanup,
   DestroyAppOutcome,
@@ -999,6 +1013,7 @@ const basePublicSchemaRegistry = schemaRegistry({
   InfoAppliedStateIssue,
   InfoAppHostProxy,
   InfoAppResult,
+  CheckAppResult,
   ExecAppResult,
   ToolingResult,
   AppRemoteEntry,
@@ -1183,6 +1198,8 @@ const basePublicSchemaRegistry = schemaRegistry({
   CommandResultFormat,
   FailureRole,
   CommandWarning,
+  CommandWarningCode,
+  CommandWarningDescriptor,
   TrustStoreState,
   TrustStoreStatus,
   TrustStoreChange,

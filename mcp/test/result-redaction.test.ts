@@ -1,11 +1,59 @@
 import { expect, test } from "bun:test";
+import * as LandoEventService from "@lando/engine/services/event-service";
 import { makeRedactionService } from "@lando/redaction/service";
 import { resolveCommandCompletion } from "@lando/sdk/command-result";
+import { MessageWarnEvent } from "@lando/sdk/events";
 import { SecretRef } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
-import { Effect, Schema } from "effect";
+import { EventService } from "@lando/sdk/services";
+import { DateTime, Effect, Schema } from "effect";
 import { dispatchTool } from "../src/dispatch.ts";
 import { commandResult } from "../src/tool-result.ts";
+
+test("a retained publisher masks selected input tokens before storing call warnings", async () => {
+  const value = "private-call-label";
+  const entry = {
+    kind: "command" as const,
+    spec: {
+      id: "app:warn",
+      summary: "Report the input",
+      resultSchema: Schema.Unknown,
+      flags: { label: { type: "string" } },
+      inputRedactionTokens: (input: unknown) => [
+        Schema.decodeUnknownSync(Schema.Struct({ flags: Schema.Struct({ label: Schema.String }) }))(input)
+          .flags.label,
+      ],
+      run: () => Effect.succeed({}),
+    },
+  };
+  const history = await Effect.runPromise(
+    Effect.gen(function* () {
+      const events = yield* EventService;
+      yield* dispatchTool(
+        { toolId: entry.spec.id, input: { flags: { label: value } } },
+        {
+          registry: new Map([[entry.spec.id, entry]]),
+          effective: new Set([entry.spec.id]),
+          allowlistSource: "defaults",
+          redactor: createRedactor("secrets"),
+          resultRedactor: (tokens) => Effect.succeed(createRedactor("secrets", { values: tokens })),
+          execute: () =>
+            events
+              .publish(
+                MessageWarnEvent.make({
+                  code: "FIXTURE_LABEL",
+                  body: value,
+                  timestamp: DateTime.nowUnsafe(),
+                }),
+              )
+              .pipe(Effect.orDie, Effect.as({ _tag: "success", value: {} } as const)),
+        },
+      );
+      return yield* events.query("message.warn");
+    }).pipe(Effect.provide(LandoEventService.layerRuntime)),
+  );
+  expect(history).toEqual([expect.objectContaining({ code: "FIXTURE_LABEL", body: "[redacted]" })]);
+});
 
 test.each([true, false])("masks overlap without retaining tokens (ok=%j)", async (ok) => {
   // Given: neither token alone covers the entire overlapping value.

@@ -52,6 +52,18 @@
       }
     },
     {
+      "fixture": "docs/guides/bun-shell-scripts/fixtures/alias-conflict-disabled",
+      "digest": "f9d3464426058740ff91a7998d78b7395b5f67becf4a982e56093ebd99a23589"
+    },
+    {
+      "fixture": "docs/guides/bun-shell-scripts/fixtures/alias-conflict-remapped",
+      "digest": "c3079eefb15917f215ff937becbcd8fcc129890e7bb171765b6ba2ab5fa6efb5"
+    },
+    {
+      "fixture": "docs/guides/bun-shell-scripts/fixtures/alias-conflict",
+      "digest": "0973b3dd2741fe54d2dc9699e0dbb57b38fb89f1d62366a06688979f09955623"
+    },
+    {
       "fixture": "docs/guides/bun-shell-scripts/fixtures/command-conflict",
       "digest": "d8542d338b4e92526b12db77475a61875368fb034ee7326a55c15154c677f18a"
     },
@@ -78,6 +90,10 @@
     {
       "fixture": "docs/guides/bun-shell-scripts/fixtures/raw-help",
       "digest": "fab07a0f379902450c5926603a2858069d4c12018e4208646164bdadf8d2a4f4"
+    },
+    {
+      "fixture": "docs/guides/bun-shell-scripts/fixtures/reserved-name-script",
+      "digest": "98dc3cefd4ed76398fca5eb0b513b9c4b27b357f912e0e96584ade30cc5ea793"
     },
     {
       "fixture": "docs/guides/bun-shell-scripts/fixtures/route-fact-refusal",
@@ -233,6 +249,18 @@
     {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-scripts",
       "digest": "8915d062ed66e315386002f280dc0ab4abec22ca9c1602ccb1f3bc0c005f8686"
+    },
+    {
+      "fixture": "docs/guides/config-lint/fixtures/config-lint-shadowed-tooling-disabled",
+      "digest": "9247ae93db5aac645c0d61e90eaad56e1cf7f137c6fa451c5d6eb4baf2c3c1c7"
+    },
+    {
+      "fixture": "docs/guides/config-lint/fixtures/config-lint-shadowed-tooling-fixed",
+      "digest": "34e131347b30684729fdc2559adca336d698219b2ab6a33281a2d056400a8458"
+    },
+    {
+      "fixture": "docs/guides/config-lint/fixtures/config-lint-shadowed-tooling",
+      "digest": "03fde8918de9c6490f79cb3ea4e4f1f4ca269c0a5059e698e8f5a9efd9bb523c"
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-tooling-declarations",
@@ -461,6 +489,45 @@
     {
       "fixture": "docs/guides/doctor-walkthrough/fixtures/unstarted-app",
       "digest": "56039f296791a3f63e48c3bedd601e0537e5607a01b7d90c8652867f5bbcf63c"
+    },
+    {
+      "fixture": "docs/guides/dotenv-files/fixtures/dotenv-broken-fence",
+      "digest": "3a00116070bfd4b1da1808e412c72c530d7dc26f0286ee7a948b563d7e97077a"
+    },
+    {
+      "fixture": "docs/guides/dotenv-files/fixtures/dotenv-disagree",
+      "digest": "4c24d514e66d1e05b69517e3a14a8ad0a5739ca88d69e40e36f179737dbce768"
+    },
+    {
+      "fixture": "docs/guides/dotenv-files/fixtures/dotenv-edited-block",
+      "digest": "a7f398d13b8125a4af38a004b28f7f3c5210d12f78c45b8a90b5eb3c59bec857"
+    },
+    {
+      "fixture": "docs/guides/dotenv-files/fixtures/dotenv-existing",
+      "digest": "d6ba4910f66c792022bd4ba29778065c913e384243cbfe1cfc9c69de1eb5ac2a"
+    },
+    {
+      "fixture": "docs/guides/dotenv-files/fixtures/dotenv-quoting",
+      "digest": "417858be830469ab10fbcb6447a06072919a1c7d03f253fe95468e11cdae5ab1"
+    },
+    {
+      "fixture": "docs/guides/dotenv-files/fixtures/dotenv-secret-peer",
+      "digest": "985cbda6af5ff4f3dbe39593c1b519ccbad89ede7073a44f3d8d0af5e7ef8463"
+    },
+    {
+      "fixture": "docs/guides/dotenv-files/fixtures/dotenv-secret-value",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
+      "fixture": "docs/guides/dotenv-files/fixtures/dotenv-seed",
+      "digest": "305eed303b84d18fe69d0441a6a4050db86448a6ac2cd11de0ede7e8b269ad77"
+    },
+    {
+      "fixture": "docs/guides/dotenv-files/fixtures/dotenv-stub",
+      "digest": "c3313872f7279c26eee245b263fa722111e38d399c707444f46f21d10ba12c86"
     },
     {
       "fixture": "docs/guides/dotnet/fixtures/dotnet-demo",
@@ -860,15 +927,19 @@
     },
     {
       "fixture": "docs/guides/laravel-horizon/fixtures/laravel-horizon",
-      "digest": "8a4e5fc073e4ce6c3b7e020bb0c52e4433368adfd2eb60f63400f1323cafd93a"
+      "digest": "d025d79514b52c3d444c088e3ae91444c869365ef52b253d00db232570e85374"
     },
     {
       "fixture": "docs/guides/laravel-reverb/fixtures/laravel-reverb",
-      "digest": "817bbd1a916491d652c54144ef76d259a1bf401ab434973b7fa5e6b00c36c56a"
+      "digest": "f79767d8142b69339792c5ae0c1df8a2149e654b0e282b2d0a9ce0abf3df7b2a"
+    },
+    {
+      "fixture": "docs/guides/laravel-testing/fixtures/phpunit-shadow",
+      "digest": "5b2d996de6c201e244ca311a177bf7ad8db90fb62bba4036ae665ba37d62d192"
     },
     {
       "fixture": "docs/guides/laravel-vite/fixtures/laravel-vite",
-      "digest": "957868f5b560a6e6fa1ecc98e5a1298799e59044f5b84c140802e3d89a21a1b9"
+      "digest": "347b8b8fb65b38d64deab04251cfb7b46ccb5f7de362e2ebaf5cb2fc37ec378a"
     },
     {
       "fixture": "docs/guides/list-and-info/fixtures/scratch-info-web",
@@ -961,6 +1032,10 @@
     {
       "fixture": "docs/guides/mariadb/fixtures/mariadb-demo",
       "digest": "c9c9136dde9088335ea92c3cd10df75dd116b5d96c2fb1fd946c6144a971937f"
+    },
+    {
+      "fixture": "docs/guides/mariadb/fixtures/mariadb-legacy-image",
+      "digest": "eae3380f341b8dd33c5d6498f9329636f3aff714fcb5545f1edee54aa1ee50c2"
     },
     {
       "fixture": "docs/guides/mariadb/fixtures/mariadb-pinned",
@@ -1148,6 +1223,14 @@
     {
       "fixture": "docs/guides/node-typescript/fixtures/node-typescript-server",
       "digest": "2136f0844c69bfe70731e8e17465706eba8d327ca21409e3b3a49bd80b88046b"
+    },
+    {
+      "fixture": "docs/guides/node/fixtures/node-cache-first",
+      "digest": "2521f5ff3c8bfa5e89b2e0d0aefa213f856340128bd86aa924007a7438372011"
+    },
+    {
+      "fixture": "docs/guides/node/fixtures/node-cache-second",
+      "digest": "892ea89c381bcd5c8f1feff3fb1226c0b2729819fe4963b680a1804e53203354"
     },
     {
       "fixture": "docs/guides/node/fixtures/node-demo",
@@ -1453,6 +1536,10 @@
       "digest": "8424f84debb532205bd39c048222da1dd0ef23cdfb9e12bd0b659e29d5ff9416"
     },
     {
+      "fixture": "docs/guides/route-shorthand/fixtures/route-numeric-last-label",
+      "digest": "8a9ac26e2c5e1daa1e489a960510c1558ac478011206b2ad24dc28831da9b24d"
+    },
+    {
       "fixture": "docs/guides/route-shorthand/fixtures/route-object-invalid",
       "digest": "6070da4773316c8f391522e8d9218642cabdcc363a5780b66e077592bd43e542"
     },
@@ -1467,6 +1554,14 @@
     {
       "fixture": "docs/guides/route-shorthand/fixtures/route-shorthand-layered",
       "digest": "851762db56b4e2562b7b4cf54f492885a85ed43fe392790552f389ef404447dc"
+    },
+    {
+      "fixture": "docs/guides/router-and-scanner/fixtures/check-script",
+      "digest": "40c42ca7deeee9a14f0a5d5622e5a8bc89a0cbb80e390b681dc2c7cbdc37ea01"
+    },
+    {
+      "fixture": "docs/guides/router-and-scanner/fixtures/recheck-listener",
+      "digest": "290becf7f8d4183b51122ebd37a9967770eaea7c2ea2dd8afb7921fc9ab3d3d9"
     },
     {
       "fixture": "docs/guides/router-and-scanner/fixtures/redirects-and-idle-listener",
@@ -1486,6 +1581,10 @@
     {
       "fixture": "docs/guides/router-and-scanner/fixtures/router-and-scanner-tuned",
       "digest": "f9dc492815367c2b5a0370c86bb67e24ad35b6163c48caa8d75b41c6190680cd"
+    },
+    {
+      "fixture": "docs/guides/router-and-scanner/fixtures/unreachable-upstream",
+      "digest": "2d1df8a21bd4e89447053c1e291e57bec5002829d209a227389cf4e53575bce2"
     },
     {
       "fixture": "docs/guides/ruby/fixtures/ruby-demo",
@@ -1568,6 +1667,10 @@
       "digest": "802eac09e8bb6b718e699734419905d47507fe5acc480fde50bb684fd6ba090a"
     },
     {
+      "fixture": "docs/guides/service-logs/fixtures/start-failure-tail",
+      "digest": "5426c779ea398ea1eeca6914a46ed9661da7500088e013a9c19f38fca51d7c53"
+    },
+    {
       "fixture": "docs/guides/share-target/fixtures/share-target-demo",
       "digest": "75b80e5a92fca57b7e42ea5d9921433e11a0486e97b66a59b1a80649f2ca74dc"
     },
@@ -1625,6 +1728,10 @@
         "status": "invalid",
         "tag": "NotImplementedError"
       }
+    },
+    {
+      "fixture": "docs/guides/storage/fixtures/storage-reset",
+      "digest": "8a01fe16c38118595cd494dfcba6a5291c8ce6457655596df6994ced42dea67c"
     },
     {
       "fixture": "docs/guides/switching-databases/fixtures/after-postgres",

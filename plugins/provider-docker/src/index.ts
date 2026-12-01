@@ -51,7 +51,11 @@ import type {
 } from "@lando/container-runtime/podman/compose";
 import { composeKnobsForDialect } from "@lando/container-runtime/podman/compose-knobs";
 import { exec, execStream } from "@lando/container-runtime/podman/exec";
-import { inspect, publicationObservationFromInspect } from "@lando/container-runtime/podman/inspect";
+import {
+  inspect,
+  mountObservationFromInspect,
+  publicationObservationFromInspect,
+} from "@lando/container-runtime/podman/inspect";
 import { containerConsoleLogs, logs } from "@lando/container-runtime/podman/logs";
 import {
   bindResolvedProviderOps,
@@ -825,16 +829,21 @@ const makeRuntimeProviderWithContext = (
                 Effect.gen(function* () {
                   const appId = container.labels[APP_LABEL] ?? "";
                   const serviceName = container.labels[SERVICE_LABEL] ?? "";
+                  // Address the container the list row is about, not its name: a reused name
+                  // would attach another container's mount table to this row.
                   const inspectResponse = yield* request(dockerApi, "list", {
                     method: "GET",
-                    path: `/containers/${encodeURIComponent(container.name)}/json`,
+                    path: `/containers/${encodeURIComponent(container.id)}/json`,
                   });
 
                   let publications: ServiceRuntimeInfo["publications"] = { status: "unknown" };
+                  let mounts: ServiceRuntimeInfo["mounts"];
                   if (inspectResponse.status >= 200 && inspectResponse.status < 300) {
-                    publications = publicationObservationFromInspect(
-                      yield* parseJson(inspectResponse, "list"),
-                    );
+                    const inspected = yield* parseJson(inspectResponse, "list");
+                    publications = publicationObservationFromInspect(inspected);
+                    // The same inspection proves what the container still mounts, so a holder
+                    // check does not have to fall back to the applied plan on this provider.
+                    mounts = mountObservationFromInspect(inspected);
                   } else if (inspectResponse.status === 404) {
                     publications = { status: "missing" };
                   }
@@ -851,6 +860,7 @@ const makeRuntimeProviderWithContext = (
                     nativeName: container.name,
                     labels: container.labels,
                     publications,
+                    ...(mounts === undefined ? {} : { mounts }),
                   };
                 }),
             ),

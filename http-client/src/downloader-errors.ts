@@ -15,8 +15,9 @@ import type { VerifiedStreamError } from "@lando/sdk/verified-stream";
 import { Schema } from "effect";
 import type * as HttpClientError from "effect/http/HttpClientError";
 
-import { type DownloadSource, fetchFailure, transportReason } from "./downloader-failure.ts";
+import { type DownloadSource, fetchFailure } from "./downloader-failure.ts";
 import { withoutFetchVerboseHint } from "./fetch-message.ts";
+import { transportReason } from "./transport-failure.ts";
 
 export type DownloadError =
   | DownloadFetchError

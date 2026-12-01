@@ -40,7 +40,7 @@ A task that only needs a command can be a non-empty string. It uses your tooling
 ```yaml
 tooling:
   node: node
-  check: echo checking
+  lint: echo linting
 ```
 
 Use the object form when you need `service:`, flags, args, or other task settings. An empty shorthand string is rejected; use `false` to turn a task off. The object form still accepts `cmd: ""`, but that is not a disabling shorthand.
@@ -128,7 +128,7 @@ Maps deep-merge and scalars use the later value. Collection rules come from each
 
 These are authored values: Lando merges before interpreting shorthand or adding defaults. A local `appMount: /site` replaces an inherited app-mount object, including its `excludes`. Changing `environment` or `labels` between a list and a map also replaces the earlier value. Use maps when you want individual keys to merge. Literal `false` under `healthcheck` or `readiness` discards that policy's inherited probe before later layers; disabled object spellings still participate in ordinary map merging. Disabling native health does not disable explicit or contributed readiness, while disabled readiness blocks fallback to native health.
 
-The same rule applies to tooling: `tooling.check: echo local` or `tooling.check: false` replaces an inherited task wholesale, including its `service`, `cmds`, and flags. Lando interprets those shorthands only after composing the layers. The bare string `disabled` is rejected; use `false` to disable a task.
+The same rule applies to tooling: `tooling.lint: echo local` or `tooling.lint: false` replaces an inherited task wholesale, including its `service`, `cmds`, and flags. Lando interprets those shorthands only after composing the layers. The bare string `disabled` is rejected; use `false` to disable a task.
 
 Inspect the effective result with `lando app:config --format=json`. A bad local value carries its effective `issues[].path` plus `issues[].source` with the original file, layer, and authored path. The error's `remediation` is separate from those locations. Source coordinates appear only when the parser actually recorded them.
 
@@ -358,6 +358,7 @@ If an earlier multi-file write didn't finish, for example an interrupted `lando 
 | `includes:` | Pull in Landofile or tooling fragments. |
 | `env_file:` | Shared `KEY=VALUE` files for every service. |
 | `environment:` | Per-service env. There is no top-level `env:` key. |
+| `dotenv:` | Per-service settings Lando writes into a block of your app's `.env`. See [Write service settings to a dotenv file](../services/dotenv-files.mdx). |
 | `schedule:` | Per-service timed jobs. There is no top-level `schedule:` key. See [Run scheduled jobs](../services/schedule.mdx). |
 
 ## Verify

@@ -1,14 +1,16 @@
-import type { AppPlan, CommandWarning } from "@lando/sdk/schema";
+import type { AppPlan, VolumeCreationFact } from "@lando/sdk/schema";
 import {
   EnvironmentValueResolver,
   type EnvironmentValueResolverSession,
-  EventService,
+  type ProviderError,
   StateStore,
 } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
-import { publishCommandWarnings, recordCommandWarningOnce } from "../landofile/command-warnings.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
+import { republishCommandWarnings } from "../services/republish-command-warnings.ts";
 import { makeActivationCredentialWorker } from "./activation-credentials.ts";
+import { compensateFailure } from "./failure-compensation.ts";
 import { HostMountPoints, prepareHostMountPoints } from "./host-mount-points.ts";
 import { recreatedVolumeWarnings } from "./recreated-volumes.ts";
 import { type PreparedRouteUrls, lowerRouteUrls } from "./route-url-bindings.ts";
@@ -22,7 +24,7 @@ export const openDatabaseCredentialSession = Effect.fnUntraced(function* (plan: 
   return yield* (yield* EnvironmentValueResolver).openSession();
 });
 
-export interface ActivationApply<E, R> {
+export interface ActivationApply<E, R, JournalE = never> {
   readonly provider: PreparedRuntimeProvider;
   readonly plan: AppPlan;
   readonly certificates: PreparedCertificates;
@@ -34,6 +36,11 @@ export interface ActivationApply<E, R> {
   readonly completionPlan?: AppPlan;
   readonly signal?: AbortSignal;
   readonly beforeApply?: Effect.Effect<void, E, R>;
+  /** Journal only the provider apply, not its surrounding preparation or completion effects. */
+  readonly applyJournal?: {
+    readonly recordIntent: Effect.Effect<void, JournalE>;
+    readonly complete: Effect.Effect<void, JournalE>;
+  };
   readonly environment?: EnvironmentValueResolverSession;
   readonly previousPlan?: AppPlan | undefined;
   /**
@@ -43,28 +50,16 @@ export interface ActivationApply<E, R> {
   readonly volumeBaseline?: AppPlan | undefined;
   /** Full desired mount intent when completion uses an observation/recording view. */
   readonly credentialPlan?: AppPlan;
+  readonly onVolumeCreated?: (fact: VolumeCreationFact) => Effect.Effect<void, ProviderError>;
 }
 
-// A host with no event channel still records warnings for machine output. A warning that cannot
-// be printed never fails the activation it describes.
-const reportWarnings = Effect.fnUntraced(function* (warnings: ReadonlyArray<CommandWarning>) {
-  if (warnings.length === 0) return;
-  const events = yield* Effect.serviceOption(EventService);
-  yield* Option.isSome(events)
-    ? publishCommandWarnings(warnings).pipe(
-        Effect.provideService(EventService, events.value),
-        Effect.catchTag("EventError", () => Effect.void),
-      )
-    : Effect.forEach(warnings, recordCommandWarningOnce);
-});
-
 export const applyActivation = Effect.fn("Activation.apply")(
-  <E = never, R = never>(request: ActivationApply<E, R>) =>
+  <E = never, R = never, JournalE = never>(request: ActivationApply<E, R, JournalE>) =>
     Effect.scoped(
       Effect.gen(function* () {
         const stamped = yield* stampPreparedCertificates(request.plan, request.certificates);
         const plan = yield* Effect.fromResult(lowerRouteUrls(stamped, request.routeUrls));
-        yield* reportWarnings(request.provider.advisories ?? []);
+        yield* republishCommandWarnings(request.provider.advisories ?? []);
         const record = request.recordedPlan ?? (plan === stamped ? undefined : stamped);
         const recordedPlan =
           record === undefined ? undefined : recordRouteUrlEvidence(record, stamped, request.routeUrls);
@@ -78,14 +73,14 @@ export const applyActivation = Effect.fn("Activation.apply")(
           complete: request.complete === true,
           session,
         });
-        const applied = yield* withPlanVolumeCoordination({
+        const coordinated = withPlanVolumeCoordination({
           plan,
           provider: request.provider,
           stateStore,
           cachePolicy: "apply",
           body: Effect.fn("Activation.applyUnderVolumeLocks")(function* ({ verify }) {
             yield* verify;
-            const onVolumeCreated = yield* volumeCreationRecorder(request.provider, plan);
+            const recordVolumeCreation = yield* volumeCreationRecorder(request.provider, plan);
             const hostMountPoints = yield* Effect.serviceOption(HostMountPoints);
             yield* request.beforeApply ?? Effect.void;
             // Provider creation would make a missing directory as the container user, which under a
@@ -93,7 +88,7 @@ export const applyActivation = Effect.fn("Activation.apply")(
             // that injects the service (tests, embedding hosts) supplies its own implementation.
             if (Option.isSome(hostMountPoints)) yield* hostMountPoints.value.prepare(plan);
             else yield* prepareHostMountPoints(plan);
-            return yield* request.provider.apply(plan, {
+            const apply = request.provider.apply(plan, {
               reconcile: request.reconcile,
               ...(request.complete === undefined ? {} : { complete: request.complete }),
               ...(recordedPlan === undefined ? {} : { recordedPlan }),
@@ -103,14 +98,30 @@ export const applyActivation = Effect.fn("Activation.apply")(
               ...(credentials === undefined || request.provider.healthyDependencyContinuation !== true
                 ? {}
                 : { continueHealthyDependency: credentials.continueHealthyDependency }),
-              onVolumeCreated,
+              // The caller's tap runs first: a receipt that cannot be persisted must not hide a
+              // volume that was created, while the typed receipt failure still fails the apply.
+              onVolumeCreated: (fact) =>
+                (request.onVolumeCreated?.(fact) ?? Effect.void).pipe(
+                  Effect.andThen(recordVolumeCreation(fact)),
+                ),
             });
+            const journal = request.applyJournal;
+            if (journal === undefined) return yield* apply;
+            yield* journal.recordIntent;
+            return yield* Effect.uninterruptibleMask((restore) =>
+              restore(apply).pipe(Effect.tap(() => journal.complete)),
+            );
           }),
         });
+        const applied = yield* compensateFailure(
+          coordinated,
+          credentials?.rememberGateOutcomes ?? Effect.void,
+          "cleanup",
+        );
         const baseline = request.volumeBaseline ?? request.previousPlan;
         const facts = applied.createdVolumes ?? [];
         if (baseline !== undefined && facts.length > 0) {
-          yield* reportWarnings(
+          yield* publishCommandWarnings(
             recreatedVolumeWarnings({ facts, baseline, engine: request.provider.engineIdentity }),
           );
         }

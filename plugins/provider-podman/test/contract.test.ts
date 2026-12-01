@@ -353,6 +353,8 @@ const makeFakeApi = () => {
             body: JSON.stringify(
               Array.from(existing).map((name) => ({
                 Id: `${name}-id`,
+                Names: [`/${name}`],
+                Mounts: inspectNamedVolumeBinds(configs.get(name), createdVolumes),
                 State: running.has(name) ? "running" : "exited",
                 Labels: Schema.decodeUnknownSync(
                   Schema.Struct({ Labels: Schema.Record(Schema.String, Schema.String) }),

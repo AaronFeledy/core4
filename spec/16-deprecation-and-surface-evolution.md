@@ -1,6 +1,6 @@
 # Lando v4: Deprecation and Surface Evolution
 
-> **Part 16 of 21** · [Index](./README.md)
+> **Part 16 of 22** · [Index](./README.md)
 > **Read next:** [17 Executable Guides and Scenarios](./17-executable-tutorials.md)
 
 This part defines the single machine-readable deprecation contract for every public surface.
@@ -31,6 +31,8 @@ The optional `LandofileEventStepFailedError.cause` is an additive unreleased dia
 The unreleased `ToolingVarDefault` and `ToolingVarPrompt` schemas are removed without aliases or a deprecation cycle: a literal var replaces `{ default }`, and a declared flag or arg, or a `vars.<name>.sh` command, replaces `{ prompt }` (§8.5.3). The removal updates the public-surface fixture and schema artifacts.
 
 The unreleased `SnapshotAmbiguousError` is removed without an alias or a deprecation cycle: a reused snapshot label resolves to the newest match (§10.11). The removal updates the public-surface fixture.
+
+The unreleased `UrlScanner.detectCollisions`, `PortCollision`, and `PortCollisionError` are removed without an alias or a deprecation cycle, and `UrlScanner.scan` requires `options.urls`: the scanner probes the URLs it is given (§10.5.3). The removal updates the public-surface fixture.
 
 The unreleased structured diagnostic coordinates replace `RouteInputError.key` with `path` and `otherPath` (§6.6), `DataTreeOwnershipCapabilityError.option` with the array `path` (§6.12), and the string `RecipeSourceCompileError.path` with an array of segments (§8.8). Regenerate schema artifacts; do not add aliases, adapters, or a deprecation cycle. `LandofileWriteValidationError.path` continues to carry the raw selector string (§8.11.1).
 

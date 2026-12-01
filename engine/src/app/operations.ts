@@ -18,6 +18,7 @@ import { restartApp } from "../operations/restart.ts";
 import { appShareForTarget, appShareListForTarget, appShareStop } from "../operations/share.ts";
 import { startAppForTarget } from "../operations/start.ts";
 import { stopAppForTarget } from "../operations/stop.ts";
+import { resetAppStorage } from "../operations/storage-reset-app.ts";
 import { runTooling } from "../operations/tooling.ts";
 
 export const appOperations = {
@@ -25,6 +26,7 @@ export const appOperations = {
   stopApp: stopAppForTarget,
   restartApp,
   rebuildApp,
+  resetAppStorage,
   destroyApp: destroyAppForTarget,
   infoApp,
   execApp,

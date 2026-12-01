@@ -12,11 +12,9 @@ import {
   ProviderInternalError,
   StateStoreError,
 } from "@lando/sdk/errors";
-import { MessageWarnEvent } from "@lando/sdk/events";
 import type { BuildAppError } from "@lando/sdk/services";
 import { storeErrorRemediation } from "@lando/state-store";
-import { Cause, DateTime, Effect } from "effect";
-import { commandWarningsUseMachineOutput, recordCommandWarning } from "../landofile/command-warnings.ts";
+import { Cause, Effect } from "effect";
 import { type AppBuildAttempt, appBuildResultWarning } from "./build-app-disposition.ts";
 import { isScratchPlan } from "./build-app-kind.ts";
 import type { AppStep } from "./build-app-plan.ts";
@@ -29,6 +27,7 @@ import {
   openAppBuildResults,
   recordBuildResult,
 } from "./build-results.ts";
+import { publishCommandWarnings } from "./command-warnings.ts";
 
 type AppStepReceipt = { readonly durationMs: number } & (
   | { readonly outcome: "complete"; readonly exitCode?: number }
@@ -103,12 +102,9 @@ export const makeAppBuildReceipts = (input: AppBuildInput) => {
           Effect.catchCause((cause): Effect.Effect<void, BuildAppError> => {
             if (!cause.reasons.every(Cause.isFailReason)) return Effect.failCause(cause);
             return Effect.gen(function* () {
-              const warning = appBuildResultWarning(input, appStep, cause);
-              yield* recordCommandWarning(warning);
-              if (!(yield* commandWarningsUseMachineOutput))
-                yield* input.events.publish(
-                  MessageWarnEvent.make({ body: warning.message, timestamp: yield* DateTime.now }),
-                );
+              yield* publishCommandWarnings([appBuildResultWarning(input, appStep, cause)], {
+                events: input.events,
+              });
             });
           }),
           Effect.catchCause((cause) => {

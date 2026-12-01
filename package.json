@@ -102,6 +102,7 @@
     "codegen:service-type-reference": "bun run scripts/build-service-type-reference.ts",
     "codegen:service-listener-reference": "bun run scripts/build-service-listener-reference.ts",
     "codegen:config-lint-rule-reference": "bun run scripts/build-config-lint-rule-reference.ts",
+    "codegen:warning-code-reference": "bun run scripts/build-warning-code-reference.ts",
     "codegen:recipe-readmes": "bun run scripts/build-recipe-readmes.ts",
     "codegen:bundled-recipes": "bun run scripts/build-bundled-recipes.ts",
     "codegen:schema-snapshot": "bun run scripts/build-schema-snapshot.ts",

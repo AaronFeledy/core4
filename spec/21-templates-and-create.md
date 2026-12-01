@@ -1,7 +1,7 @@
 # Lando v4: Templates and `lando create`
 
-> **Part 21 of 21** · [Index](./README.md)
-> **Read next:** *(end of spec)*
+> **Part 21 of 22** · [Index](./README.md)
+> **Read next:** [22 Agent-Based Development](./22-agent-development.md)
 
 **Templates** generate projects and add to existing ones. A template asks questions, writes files, runs steps in containers, and writes Lando configuration. `lando create` applies one. It composes recipes (§8.8), the `lando` template engine (§7.3), source acquisition (§12.8), scratch apps (§21), and execution sessions (§22). It is authored design, not a shipped feature.
 

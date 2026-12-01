@@ -57,6 +57,7 @@ export const ephemeralDataHelperLabels = (input: {
 const Holder = Schema.Struct({
   Id: Schema.String,
   Names: Schema.Array(Schema.String),
+  Labels: Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Schema.String))),
   Mounts: Schema.Array(Schema.Struct({ Type: Schema.String, Name: Schema.optionalKey(Schema.String) })),
 });
 const Holders = Schema.fromJsonString(Schema.Array(Holder));
@@ -64,47 +65,68 @@ const Holders = Schema.fromJsonString(Schema.Array(Holder));
 export interface VolumeHolder {
   readonly id: string;
   readonly name: string;
+  readonly helper?: true;
 }
 
-// Discovery is diagnostic only: stopped containers may still belong to an active output drain.
-export const listVolumeHolders = (
-  request: (input: {
-    readonly method: "GET";
-    readonly path: `/${string}`;
-  }) => Effect.Effect<{ readonly status: number; readonly body: string }, unknown>,
+type HolderRequest<E> = (input: {
+  readonly method: "GET";
+  readonly path: `/${string}`;
+}) => Effect.Effect<{ readonly status: number; readonly body: string }, E>;
+
+export const readVolumeHolders = Effect.fnUntraced(function* <E>(
+  request: HolderRequest<E>,
   volumeName: string,
-): Effect.Effect<ReadonlyArray<VolumeHolder>> =>
-  request({
+) {
+  const response = yield* request({
     method: "GET",
     path: `/containers/json?all=true&filters=${encodeEngineFilters({ volume: [volumeName] })}`,
-  }).pipe(
-    Effect.map((response) => {
-      if (response.status !== 200) return [];
-      const decoded = Schema.decodeUnknownOption(Holders)(response.body);
-      if (Option.isNone(decoded)) return [];
-      return decoded.value.flatMap((holder) =>
-        holder.Id.length > 0 &&
-        holder.Mounts.some((mount) => mount.Type === "volume" && mount.Name === volumeName)
-          ? [
-              {
-                id: holder.Id,
-                name: holder.Names[0]?.replace(/^\//u, "") || holder.Id,
-              },
-            ]
-          : [],
-      );
-    }),
+  });
+  if (response.status !== 200) return { kind: "unavailable", detail: `HTTP ${response.status}` } as const;
+  const decoded = Schema.decodeUnknownOption(Holders)(response.body);
+  if (Option.isNone(decoded)) return { kind: "unavailable", detail: "invalid container list" } as const;
+  const holders: VolumeHolder[] = [];
+  let complete = true;
+  for (const { Id, Names, Mounts, Labels } of decoded.value) {
+    if (
+      Mounts.some(({ Type, Name }) =>
+        Type === "volume"
+          ? !Name
+          : Type !== "bind" && Type !== "tmpfs" && Type !== "image" && Type !== "npipe",
+      )
+    )
+      complete = false;
+    if (!Mounts.some(({ Type, Name }) => Type === "volume" && Name === volumeName)) continue;
+    if (Id === "") complete = false;
+    else
+      holders.push({
+        id: Id,
+        name: Names[0]?.replace(/^\//u, "") || Id,
+        ...(Labels?.[ROLE_LABEL] === undefined ? {} : { helper: true }),
+      });
+  }
+  return { kind: complete ? "complete" : "incomplete", holders } as const;
+});
+
+// Cleanup diagnostics are best effort; admission requires the complete listing instead.
+export const listVolumeHolders = (
+  request: HolderRequest<unknown>,
+  volumeName: string,
+): Effect.Effect<ReadonlyArray<VolumeHolder>> =>
+  readVolumeHolders(request, volumeName).pipe(
+    Effect.map((inventory) => (inventory.kind === "unavailable" ? [] : inventory.holders)),
     Effect.catch(() => Effect.succeed([])),
     Effect.timeoutOption("1 second"),
     Effect.map(Option.getOrElse(() => [])),
   );
 
+/** The volume DELETE endpoint documents HTTP 409 as a volume still in use. */
+export const isVolumeDeleteConflict = (details: unknown): boolean =>
+  typeof details === "object" && details !== null && "status" in details && details.status === 409;
+
 export const isVolumeInUse = (details: unknown): boolean => {
   if (typeof details !== "object" || details === null) return false;
   if (!("body" in details) || typeof details.body !== "string") return false;
-  return (
-    ("status" in details && details.status === 409) || /\b(?:in use|being used by)\b/i.test(details.body)
-  );
+  return isVolumeDeleteConflict(details) || /\b(?:in use|being used by)\b/i.test(details.body);
 };
 
 export const volumeInUseRemediation = (redactor: Redactor): string =>

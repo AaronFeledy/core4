@@ -10,12 +10,12 @@ import {
 } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Layer, Queue, Stream } from "effect";
-import { CommandWarnings, makeCommandWarnings } from "../../src/landofile/command-warnings.ts";
 import { appSteps } from "../../src/services/build-app-plan.ts";
 import { makeAppBuildSettlement } from "../../src/services/build-app-settlement.ts";
 import { makeAppStepExecution } from "../../src/services/build-app-step-execution.ts";
 import { registerBuildRedaction } from "../../src/services/build-redaction.ts";
 import { BuildOwner, openAppBuildResults } from "../../src/services/build-results.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { makeLayer, planWith, providerId } from "./build-app-runner-test-support.ts";
 
@@ -70,7 +70,7 @@ export const settlementStore = (
 export const captureBuild = (provider: RuntimeProviderShape, store = settlementStore(), plan = oneStep) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const warnings = makeCommandWarnings(true);
+      const warnings = makeCommandWarnings();
       const queue = yield* (yield* EventService).subscribeQueue;
       const exit = yield* Effect.exit(
         (yield* BuildOrchestrator).buildApp(plan).pipe(Effect.provideService(CommandWarnings, warnings)),
@@ -84,7 +84,7 @@ export const captureBuild = (provider: RuntimeProviderShape, store = settlementS
 export const captureStepSettlement = (provider: RuntimeProviderShape, store = settlementStore()) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const warnings = makeCommandWarnings(true);
+      const warnings = makeCommandWarnings();
       const events = yield* EventService;
       const queue = yield* events.subscribeQueue;
       const input = {

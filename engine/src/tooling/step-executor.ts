@@ -153,8 +153,15 @@ export const runToolingStepProgramWith = <E, A>(
             ),
           );
         }
-        return dependencies.resolveSelector(node, nodeContext).pipe(
-          Effect.flatMap((selector) => selectorIterations(selector, nodeContext)),
+        // A selector resolves before any body leaf runs, so its failure is attributed to that
+        // leaf here; otherwise it reaches the caller as an unattributed expression error.
+        const selected = attributed(
+          node.body.leaf,
+          dependencies
+            .resolveSelector(node, nodeContext)
+            .pipe(Effect.flatMap((selector) => selectorIterations(selector, nodeContext))),
+        );
+        return selected.pipe(
           Effect.flatMap((iterations) =>
             Effect.forEach(
               iterations,

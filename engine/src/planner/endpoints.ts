@@ -424,6 +424,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       environment: sortRecord(planned.environment),
       ...(logSources.length === 0 ? {} : { logSources }),
       ...(entry.plannedPort === undefined ? {} : { plannedPort: entry.plannedPort }),
+      ...(entry.dotenv === undefined ? {} : { dotenv: entry.dotenv }),
     };
 
     const withArtifact = resolveServiceArtifact(servicePlan, entry, input.manifests);

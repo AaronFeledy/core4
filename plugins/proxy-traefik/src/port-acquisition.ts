@@ -1,6 +1,7 @@
 import { RouterPortsExhausted } from "@lando/sdk/errors";
 import { DEFAULT_ROUTER_HTTPS_PORTS, DEFAULT_ROUTER_HTTP_PORTS, type PortNumber } from "@lando/sdk/schema";
 import { occupiedHopNotices } from "./occupied-port-warning.ts";
+import type { AcquisitionNotice } from "./port-acquisition-notices.ts";
 import type { ProxyPaths } from "./proxy-types.ts";
 
 export const DESIRED_HTTP_PORT = 80;
@@ -57,7 +58,7 @@ export type AcquisitionDecision = {
   readonly mode: AcquisitionMode;
   readonly httpPort: PortNumber;
   readonly httpsPort: PortNumber;
-  readonly notices: readonly string[];
+  readonly notices: readonly AcquisitionNotice[];
   readonly fingerprint: AcquisitionFingerprint;
 };
 
@@ -97,7 +98,6 @@ type ProtocolWalk =
       readonly kind: "chosen";
       readonly port: number;
       readonly preferredOccupied: boolean;
-      readonly holder?: string;
     }
   | { readonly kind: "exhausted" };
 
@@ -108,7 +108,6 @@ const walkProtocol = (
   scheme: SchemeProbe,
 ): ProtocolWalk => {
   let preferredOccupied = false;
-  let holder: string | undefined;
   for (const port of tryList) {
     const outcome = binds?.[port] ?? (port === preferred ? scheme.bind : undefined);
     if (outcome === undefined) continue;
@@ -118,12 +117,10 @@ const walkProtocol = (
           kind: "chosen",
           port,
           preferredOccupied,
-          ...(holder === undefined ? {} : { holder }),
         };
       case "EADDRINUSE":
         if (port === preferred) {
           preferredOccupied = true;
-          holder = scheme.holder;
         }
         continue;
       case "EACCES":
@@ -184,8 +181,8 @@ export const classifyAcquisition = (
     preferredHttps,
     httpPort: http.port,
     httpsPort: https.port,
-    http: input.http,
-    https: input.https,
+    http: { ...input.http, occupied: http.preferredOccupied },
+    https: { ...input.https, occupied: https.preferredOccupied },
   });
   const fallbackChosen = http.port !== preferredHttp || https.port !== preferredHttps;
   return {

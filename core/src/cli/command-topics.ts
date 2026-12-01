@@ -7,6 +7,8 @@ export const COMMAND_TOPICS = {
   "app:cache": { description: "App plan, tooling graph, and command index cache." },
   "app:config": { description: "Read/write the current app's Landofile." },
   "app:includes": { description: "Manage the app's includes lockfile." },
+  "app:storage": { description: "Inspect, reset, and prune this app's data volumes." },
+  storage: { description: "Inspect, reset, and prune this app's data volumes." },
   apps: { description: "Discover and operate across Lando apps on the host." },
   "apps:scratch": { description: "Short-lived scratch apps." },
   scratch: { description: "Short-lived scratch apps." },
