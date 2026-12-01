@@ -131,6 +131,10 @@ const makeApi = (options: {
   readonly completionExitCode?: number;
   readonly createStatus?: number;
   readonly logsFor?: Readonly<Record<string, ReadonlyArray<Uint8Array>>>;
+  /** Serve only the newest `tail` chunks, as the engine does. */
+  readonly honorTail?: boolean;
+  /** The engine state a standalone service reports after its start call returns. */
+  readonly stateAfterStart?: Readonly<Record<string, unknown>>;
   readonly hangLogsUnlessFollowFalse?: boolean;
   readonly hangLogs?: boolean;
   readonly failLogs?: boolean;
@@ -186,6 +190,16 @@ const makeApi = (options: {
               };
             }
             observedRunning.add(name);
+          }
+          if (options.stateAfterStart !== undefined && running.has(name) && !name.endsWith("-db")) {
+            return {
+              status: 200,
+              body: JSON.stringify({
+                Id: `id-${name}`,
+                Config: { Labels: labels },
+                State: { StartedAt: "2026-10-09T00:00:00Z", ...options.stateAfterStart },
+              }),
+            };
           }
           return containers.has(name)
             ? {
@@ -249,7 +263,9 @@ const makeApi = (options: {
       }
       const containerMatch = request.path.match(/^\/containers\/([^/?]+)\/logs/u);
       const name = containerMatch?.[1]?.replace(/^id-/u, "") ?? "";
-      return Stream.fromIterable(options.logsFor?.[name] ?? []);
+      const chunks = options.logsFor?.[name] ?? [];
+      const tail = Number(query.get("tail"));
+      return Stream.fromIterable(options.honorTail === true ? chunks.slice(-tail) : chunks);
     },
   };
   installNonCompensatingExecUmask(api);
@@ -313,6 +329,70 @@ describe("bringUp start-failure log tail", () => {
     expect(logsQuery(request ?? "").get("since")).toBe("2026-10-09T00:00:00.000Z");
     expect(error.remediation).not.toContain("Repair the provider");
   });
+
+  test("reads an exited dependency's whole last run so its error line survives later info lines", async () => {
+    const refusal = '{"context":{"level":"info"},"level":50,"msg":"migration refused"}';
+    const cleanup = Array.from({ length: 60 }, (_, index) => `{"level":30,"msg":"cleanup step ${index}"}`);
+    const original = dependentPlan();
+    const plan = {
+      ...original,
+      services: {
+        [dbName]: servicePlan(dbName, false),
+        [webName]: servicePlan(webName, true, {
+          dependsOn: [{ service: dbName, condition: "service_completed_successfully", required: true }],
+        }),
+      },
+    } satisfies AppPlan;
+    const { api, requests } = makeApi({
+      completionExitCode: 1,
+      honorTail: true,
+      logsFor: { [serviceContainerName(plan, "db")]: [refusal, ...cleanup].map(rawConsole) },
+    });
+
+    const error = expectServiceStartError(await flipBringUp(plan, api));
+
+    const query = logsQuery(requests.find((entry) => entry.includes("/logs?")) ?? "");
+    expect(query.get("since")).toBe("2026-10-09T00:00:00.000Z");
+    expect(query.get("tail")).toBe("200");
+    expect(error.logTail).toMatchObject({ service: "db", truncated: true, exitCode: 1 });
+    expect(error.logTail?.lines).toContain(refusal);
+    expect(error.logTail?.lines.at(-1)).toBe(cleanup.at(-1));
+  });
+
+  test.each([
+    {
+      state: { Running: false, Status: "exited", ExitCode: 1 },
+      since: "2026-10-09T00:00:00.000Z",
+      tail: "200",
+    },
+    {
+      state: { Running: false, Status: "exited", ExitCode: 1, StartedAt: undefined },
+      since: null,
+      tail: "50",
+    },
+  ])(
+    "bounds a failed service's capture to its last run only when its start time is known ($tail lines)",
+    async ({ state, since, tail }) => {
+      const refusal = '{"context":{"level":"info"},"level":50,"msg":"migration refused"}';
+      const cleanup = Array.from({ length: 60 }, (_, index) => `{"level":30,"msg":"cleanup step ${index}"}`);
+      const plan = standalonePlan();
+      const web = serviceContainerName(plan, "web");
+      const { api, requests } = makeApi({
+        stateAfterStart: state,
+        honorTail: true,
+        logsFor: { [web]: [refusal, ...cleanup].map(rawConsole) },
+      });
+
+      const error = expectServiceStartError(await flipBringUp(plan, api));
+
+      expect(error.message).toContain("did not reach running state");
+      const query = logsQuery(requests.find((entry) => entry.includes("/logs?")) ?? "");
+      expect(query.get("since")).toBe(since);
+      expect(query.get("tail")).toBe(tail);
+      expect(error.logTail?.lines.includes(refusal)).toBe(since !== null);
+      expect(error.logTail?.lines.at(-1)).toBe(cleanup.at(-1));
+    },
+  );
 
   test("omits listener authority when a completed-successfully dependency gate fails", async () => {
     // Given
@@ -561,6 +641,8 @@ describe("bringUp start-failure log tail", () => {
     const logRequest = requests.find((request) => request.includes(`${db}/logs?`));
     expect(logRequest).toBeDefined();
     expect(logsQuery(logRequest ?? "").get("follow")).toBe("false");
+    expect(logsQuery(logRequest ?? "").get("tail")).toBe("50");
+    expect(logsQuery(logRequest ?? "").has("since")).toBe(false);
     expect(requests.some((request) => request.includes("/web/logs?"))).toBe(false);
     expect(requests.filter((request) => request.startsWith("DELETE /containers/"))).toEqual([]);
   }, 2000);

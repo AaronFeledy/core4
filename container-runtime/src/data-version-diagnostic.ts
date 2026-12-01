@@ -1,15 +1,19 @@
 import {
   type AppPlan,
-  type ServiceDataVersion,
   type ServiceDataVersionFinding,
   type ServicePlan,
   parseContainerDestination,
 } from "@lando/sdk/schema";
 import type { LogChunk } from "@lando/sdk/services";
 
-// A server can log dozens of shutdown steps after its refusal. The displayed tail stays capped.
-export const startupFailureLogLookback = (contract: ServiceDataVersion | undefined): number =>
-  contract === undefined ? 50 : 200;
+/**
+ * Lines a start-failure capture reads. A capture bounded to the failed incarnation (`since` its last
+ * start) reads up to 200, because a server can log dozens of shutdown steps after its fatal line; an
+ * unbounded capture reads the newest 50 across incarnations, so a restart loop still shows earlier
+ * crashes. The displayed tail stays capped either way.
+ */
+export const startupFailureLogLookback = (capture: "incarnation" | "newest"): number =>
+  capture === "incarnation" ? 200 : 50;
 
 /** `since` is provider-enforced; discard any timestamped older chunks even if the provider rounded it. */
 export const startupFailureLogLines = (chunks: readonly LogChunk[], startedAt: number, lookback: number) =>

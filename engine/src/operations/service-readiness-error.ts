@@ -103,13 +103,13 @@ export const failReadiness = Effect.fn("ServiceReadiness.fail")(function* (
   const service = target.plan.services[target.service];
   const runtime = evidence.runtime;
   const terminal =
-    service?.dataVersion !== undefined &&
     (runtime?.status === "exited" || runtime?.status === "dead") &&
     runtime.containerId !== undefined &&
     runtime.lastStartedAt !== undefined
-      ? { runtime, contract: service.dataVersion, since: runtime.lastStartedAt }
+      ? { runtime, since: runtime.lastStartedAt }
       : undefined;
-  const tail = startupFailureLogLookback(terminal?.contract);
+  const contract = service?.dataVersion;
+  const tail = startupFailureLogLookback(terminal === undefined ? "newest" : "incarnation");
   const logTarget = { app: target.plan.id, service: target.service };
   const diagnose = evidence.reason === "healthcheck-failed" || evidence.reason === "healthcheck-timeout";
   const [listener, logEvidence] = yield* Effect.all(
@@ -139,8 +139,8 @@ export const failReadiness = Effect.fn("ServiceReadiness.fail")(function* (
                 ? raw.split("\n")
                 : startupFailureLogLines(chunks, terminal.since.getTime(), tail);
             const dataVersion =
-              terminal !== undefined
-                ? classifyDataVersionRefusal(terminal.contract, {
+              terminal !== undefined && contract !== undefined
+                ? classifyDataVersionRefusal(contract, {
                     exitCode: terminal.runtime.exitCode,
                     lines: shown,
                   })

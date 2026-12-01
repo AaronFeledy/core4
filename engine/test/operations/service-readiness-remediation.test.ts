@@ -357,3 +357,54 @@ test.each(["current", "stale", "replaced"] as const)(
     }
   },
 );
+
+test.each([
+  { run: { status: "exited", exitCode: 1 } as const, since: failedStart, tail: 200 },
+  { run: { status: "restarting" } as const, since: undefined, tail: 50 },
+])(
+  "readiness for a service in state $run.status without a data-version contract reads $tail log lines",
+  async ({ run, since, tail }) => {
+    const refusal = '{"context":{"level":"info"},"level":50,"msg":"migration refused"}';
+    const lines = [
+      refusal,
+      ...Array.from({ length: 60 }, (_, index) => `{"level":30,"msg":"cleanup step ${index}"}`),
+    ];
+    const requested: Array<Parameters<typeof TestRuntimeProvider.logs>[1] | undefined> = [];
+    const provider = {
+      ...TestRuntimeProvider,
+      logs: (
+        target: Parameters<typeof TestRuntimeProvider.logs>[0],
+        options?: Parameters<typeof TestRuntimeProvider.logs>[1],
+      ) => {
+        requested.push(options);
+        return Stream.fromIterable(
+          lines.slice(-(options?.tail ?? lines.length)).map((line) => ({
+            service: target.service ?? web.name,
+            stream: "stdout" as const,
+            line,
+            timestamp: startedAt,
+          })),
+        );
+      },
+    };
+    const runtime = {
+      app: plan.id,
+      service: web.name,
+      providerId: plan.provider,
+      ...run,
+      publications: { status: "unknown" as const },
+      containerId: "failed-container",
+      lastStartedAt: startedAt,
+    };
+
+    const error = await Effect.runPromise(
+      Effect.flip(failReadiness({ plan, service: web.name, provider }, { reason: "not-running", runtime })),
+    );
+
+    expect(requested).toHaveLength(1);
+    expect(requested[0]?.tail).toBe(tail);
+    expect(requested[0]?.since).toBe(since);
+    expect(error.logTail?.lines.includes(refusal)).toBe(run.status === "exited");
+    expect(error.logTail?.lines.at(-1)).toBe(lines.at(-1));
+  },
+);
