@@ -1,4 +1,3 @@
-import { isSystemDatabase } from "@lando/sdk/database-creds";
 import {
   ServiceStartError,
   type SqlCredentialAdminAuthError,
@@ -69,18 +68,17 @@ export const credentialWorkAfterApply = (
     readonly action: NonNullable<ApplyResult["services"]>[string]["action"] | undefined;
     readonly previous: ServicePlan | undefined;
     readonly attempted: CredentialAttempt | undefined;
+    /** The service's last convergence failed, so an unchanged kept service is retried. */
+    readonly failedBefore: boolean;
   },
 ): "skip" | "observe" | "converge" => {
-  const { action, previous, attempted } = input;
+  const { action, previous, attempted, failedBefore } = input;
   if (attempted?.kind === "unproven-build") return "observe";
   if (attempted !== undefined || action === undefined) return "skip";
-  // A system database is refused before any database contact, so checking it on every start
-  // costs nothing and a kept service cannot hide the misconfiguration.
-  const { family, creds } = target.connection;
-  if (isSystemDatabase(family, creds.database) && target.isCatalogCandidate()) return "converge";
   if (action === "kept") {
     if (previous === undefined) return target.isCatalogCandidate() ? "converge" : "skip";
-    if (!connectionChanged(previous, target.service)) return "skip";
+    if (!connectionChanged(previous, target.service))
+      return failedBefore && target.isCatalogCandidate() ? "converge" : "skip";
   }
   return target.isCatalogCandidate() ? "converge" : "observe";
 };

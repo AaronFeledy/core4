@@ -7,6 +7,7 @@ import { executeGlobalTeardown, resolveGlobalTeardown } from "@lando/engine/oper
 import { TeardownProvider } from "@lando/engine/providers/app-placement";
 import { DestroyAppOutcome, DestroyAppResult, type ProviderId } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
+import { forgetCredentialConvergenceFailures } from "../lifecycle/credential-convergence-failures.ts";
 import { routeOwnerFromGlobalTeardown } from "../lifecycle/route-owner.ts";
 import { type RouteWithdrawal, withdrawOwnerRoutes } from "../lifecycle/route-withdrawal.ts";
 import { removeServiceCertificates } from "../lifecycle/service-certificate-paths.ts";
@@ -73,6 +74,7 @@ export const globalDestroy = Effect.fn("GlobalDestroy.destroy")(function* (
           if (withdrawal.kind === "withdrawn") yield* recordGlobalRouteCleanup();
           // A start that failed after certificate preparation leaves only host-side leaf material.
           yield* removeServiceCertificates(routeOwnerFromGlobalTeardown(loaded).ownerKey);
+          yield* forgetCredentialConvergenceFailures(routeOwnerFromGlobalTeardown(loaded).ownerKey);
         }
         const builtImages = yield* removeBuildOutput;
         return {
@@ -99,8 +101,10 @@ export const globalDestroy = Effect.fn("GlobalDestroy.destroy")(function* (
       if (options.providerId === undefined && receipt.routes === "withdrawn")
         yield* recordGlobalResourceCleanup();
       // A provider-scoped destroy keeps leaf material another provider's realization may mount.
-      if (options.providerId === undefined)
+      if (options.providerId === undefined) {
         yield* removeServiceCertificates(routeOwnerFromGlobalTeardown(loaded).ownerKey);
+        yield* forgetCredentialConvergenceFailures(routeOwnerFromGlobalTeardown(loaded).ownerKey);
+      }
 
       return withShutdownObservations(
         {

@@ -9,11 +9,13 @@ import {
   EnvironmentValueResolver,
   PathsService,
   RuntimeProviderRegistry,
-  type StateStore,
+  StateStore,
   UserAppResolver,
 } from "@lando/sdk/services";
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Equal, Layer } from "effect";
+import { recordCredentialConvergence } from "../lifecycle/credential-convergence-failures.ts";
+import { routeOwnerFromPlan } from "../lifecycle/route-owner.ts";
 import { requireOwningEngine } from "../providers/app-placement.ts";
 import { withAppMutationLock } from "./app-mutation-lock.ts";
 import { catalogDatabase } from "./database-convergence/catalog.ts";
@@ -134,13 +136,23 @@ const reconcile = Effect.fn("DatabaseCredentialConvergence.reconcile")(function*
     fallback: request,
     adminSeedRoot: paths.roots.userDataRoot,
   });
-  if (!request.apply || prepared.preview.outcome === "already-matched") return prepared.preview;
+  const ownerKey = routeOwnerFromPlan(target.plan).ownerKey;
+  const store = yield* StateStore;
+  // A record left behind only makes the next start converge once more and clear it.
+  const verified = recordCredentialConvergence(store, ownerKey, target.service.name, "verified").pipe(
+    Effect.catchTag("StateStoreError", () => Effect.void),
+  );
+  if (prepared.preview.outcome === "already-matched") {
+    yield* verified;
+    return prepared.preview;
+  }
+  if (!request.apply) return prepared.preview;
   const changed = targetError(
     "target-changed",
     "The desired or applied database changed after preview.",
     target.service.name,
   );
-  return yield* withAppMutationLock(
+  const applied = yield* withAppMutationLock(
     target.plan,
     Effect.gen(function* () {
       const current = yield* resolveTarget(request);
@@ -162,6 +174,8 @@ const reconcile = Effect.fn("DatabaseCredentialConvergence.reconcile")(function*
       error._tag === "StateStoreError" || error._tag === "AppLockTimeoutError" ? changed : error,
     ),
   );
+  yield* verified;
+  return applied;
 }, Effect.scoped);
 
 export const layer = Layer.effect(

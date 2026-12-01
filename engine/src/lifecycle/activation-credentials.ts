@@ -28,7 +28,12 @@ import {
   credentialWorkAfterApply,
 } from "./activation-credential-policy.ts";
 import { observeUnmanagedCredentials } from "./activation-credential-warnings.ts";
+import {
+  readCredentialConvergenceFailures,
+  recordCredentialConvergence,
+} from "./credential-convergence-failures.ts";
 import { settleOrdinaryFailure } from "./failure-compensation.ts";
+import { routeOwnerFromPlan } from "./route-owner.ts";
 import { coordinatedServiceVolume } from "./volume-coordination.ts";
 
 type CredentialPhase =
@@ -93,6 +98,18 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
     }
   }
   if (Option.isNone(paths) || Option.isNone(redaction)) return undefined;
+  const ownerKey = routeOwnerFromPlan(plan).ownerKey;
+  const failedBefore = yield* readCredentialConvergenceFailures(store, ownerKey);
+  const remember = (service: ServiceName, result: CredentialAttempt | undefined) => {
+    switch (result?.kind) {
+      case "failed":
+      case "verified":
+        return recordCredentialConvergence(store, ownerKey, service, result.kind);
+      case "unproven-build":
+      case undefined:
+        return Effect.void;
+    }
+  };
   const adminSeedRoot = paths.value.roots.userDataRoot;
   const redactor = redaction.value;
   const seedWarningEmitted = yield* Ref.make(false);
@@ -224,6 +241,7 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
           action: applied.services?.[service.name]?.action,
           previous: previousPlan?.services[service.name],
           attempted: done,
+          failedBefore: failedBefore.has(service.name),
         });
         const result =
           work === "skip"
@@ -231,6 +249,7 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
             : yield* attempt(target, applied.createdVolumes, {
                 kind: work === "observe" ? "observe-only" : "residual",
               });
+        yield* remember(service.name, result);
         if (result?.kind === "failed") {
           const { reason, mutation, completed } = result.failure;
           yield* publishCommandWarnings([
@@ -256,5 +275,9 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
     );
     return results.filter((change) => change !== undefined);
   });
-  return { continueHealthyDependency, finish };
+  // A refused gate fails the apply before `finish`, so its outcomes are recorded on their own.
+  const rememberGateOutcomes = Effect.flatMap(Ref.get(early), (attempted) =>
+    Effect.forEach(attempted, ([service, { result }]) => remember(service, result), { discard: true }),
+  );
+  return { continueHealthyDependency, finish, rememberGateOutcomes };
 });

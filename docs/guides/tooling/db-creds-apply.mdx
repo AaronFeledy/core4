@@ -61,7 +61,7 @@ lando db:export marker.sql --format=json
 lando start --format=json
 ```
 
-Both times, `/tmp/boot-select` holds `2616` and `boot-select status=0`. The password edit replaces `client`, and its one query at boot already uses the new password. The first start after the edit reports one `credentialChanges` entry for `db` with `changedMembers: ["password"]`. The `creds_marker` query returns `2457`, and `marker.sql` contains the row. The last start omits `credentialChanges`: Lando skips credential work for an unchanged service that's already running. Without `--format=json`, look for the start message that names the service and the credential fields that changed, not their values.
+Both times, `/tmp/boot-select` holds `2616` and `boot-select status=0`. The password edit replaces `client`, and its one query at boot already uses the new password. The first start after the edit reports one `credentialChanges` entry for `db` with `changedMembers: ["password"]`. The `creds_marker` query returns `2457`, and `marker.sql` contains the row. The last start omits `credentialChanges`: Lando skips credential work for an unchanged service that's already running, unless its last credential check failed. Without `--format=json`, look for the start message that names the service and the credential fields that changed, not their values.
 
 ## Point `creds.database` at the right data
 
@@ -87,7 +87,9 @@ When Lando starts or replaces a typed database service it can't manage, or its c
 
 If you get `LANDO_DATABASE_ADMIN_SEED_UNAVAILABLE`, Lando couldn't read or create its private administrator seed. For MySQL, MariaDB, MongoDB, and SQL Server, Lando skips adopting `lando_admin` and still tries the previous or desired administrator credentials. Check ownership and permissions on `db-admin/key.v1` in your Lando data directory, or restore the original seed from backup. Don't replace an existing seed.
 
-If you get `LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED`, Lando couldn't verify or apply the credentials. This can happen if you restored a volume from another machine or changed the administrator password outside Lando. `lando db:creds:apply` needs a running catalog database already recorded for this app. The desired and applied database must agree on the provider, image, launcher, and owned storage. A failed start does not establish those prerequisites. If they hold, preview the repair and check the listed changes before applying them:
+If you get `LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED`, Lando couldn't verify or apply the credentials. This can happen if you restored a volume from another machine or changed the administrator password outside Lando. Lando remembers the failure: every later `lando start`, `lando restart`, or `lando rebuild` checks that database again, even if nothing changed, and warns again until the check passes. Once you fix the cause, run the same command again. A successful `lando db:creds:apply` also ends the retries.
+
+If start keeps warning, `lando db:creds:apply` needs a running catalog database already recorded for this app. The desired and applied database must agree on the provider, image, launcher, and owned storage. A failed start does not establish those prerequisites. If they hold, preview the repair and check the listed changes before applying them:
 
 ```sh
 lando db:creds:apply --service db --format=json
@@ -130,6 +132,7 @@ Lando uses its own `lando_admin` account for routine changes. If the warning say
       <Step name="system-database">
         <Run command={`lando bun -e 'await Bun.write(".lando.local.yml", Bun.file("system-database.lando.local.yml"))'`} />
         <Verify command="lando start --format=json" expectExit={0} expect={{ stdout: { regex: '(?=.*LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED)(?=.*"reason":"unsafe-name")(?=.*`template1` is a PostgreSQL system database)(?=.*creds[.]database)' } }} />
+        <Verify command="lando start --format=json" expectExit={0} expect={{ stdout: { regex: '(?=.*LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED)(?=.*"reason":"unsafe-name")' } }} />
         <Verify command="lando db:creds:apply --service db --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"SqlCredentialTargetError")(?=.*"reason":"unsafe-name")(?=.*creds[.]database)' } }} />
         <Run command={`lando bun -e 'await Bun.write(".lando.local.yml", Bun.file("changed-creds.lando.local.yml"))'`} />
         <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true", not: { regex: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED" } } }} />
@@ -263,6 +266,7 @@ Lando uses its own `lando_admin` account for routine changes. If the warning say
       <Run command={`lando sqlcmd -b -Q "ALTER LOGIN [lando_admin] WITH NAME = [fixture_previous_lando_admin]; ALTER LOGIN [sa] WITH PASSWORD = N'MssqlOutOfBand3!';"`} />
       <Run command={`lando bun -e 'await Bun.write(".lando.local.yml", Bun.file("changed-password.lando.local.yml"))'`} />
       <Verify command="lando start --format=json" expectExit={0} expect={{ stdout: { regex: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED" } }} />
+      <Verify command="lando start --format=json" expectExit={0} expect={{ stdout: { regex: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED" } }} />
     </Step>
     <Step name="preview-then-apply-with-stdin">
       <Verify command="lando bun pipe-admin.ts preview" expect={{ stdout: { regex: "\"outcome\":\\s*\"planned\"" } }} />
@@ -273,6 +277,7 @@ Lando uses its own `lando_admin` account for routine changes. If the warning say
     <Step name="verify-repair-is-now-a-no-op">
       <Verify command="lando db:creds:apply --service db --format=json" expect={{ stdout: { regex: "\"outcome\":\\s*\"already-matched\"" } }} />
       <Verify command="lando db:creds:apply --service db --yes --format=json" expect={{ stdout: { regex: "\"outcome\":\\s*\"already-matched\"" } }} />
+      <Verify command="lando start --format=json" expectExit={0} expect={{ stdout: { regex: "\"ok\":\\s*true", not: { regex: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED" } } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />

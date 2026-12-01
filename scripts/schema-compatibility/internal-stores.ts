@@ -19,6 +19,11 @@ import {
   hostChangeReceiptTransitions,
 } from "../../engine/src/host-changes/receipts.ts";
 import {
+  CREDENTIAL_CONVERGENCE_FAILURES_VERSION,
+  CredentialConvergenceFailures,
+  credentialConvergenceFailureTransitions,
+} from "../../engine/src/lifecycle/credential-convergence-failures.ts";
+import {
   PENDING_START_VERSION,
   PendingStart,
   pendingStartTransitions,
@@ -143,6 +148,16 @@ export const INTERNAL_PERSISTED_STORES = [
     version: 1,
     source: { file: "engine/src/planner/data-identity.ts", schema: "AppDataIdentityRecord" },
     lifecycle: { presence: appDataIdentityTransitions },
+  },
+  {
+    id: "credential-convergence-failures",
+    schema: CredentialConvergenceFailures,
+    version: CREDENTIAL_CONVERGENCE_FAILURES_VERSION,
+    source: {
+      file: "engine/src/lifecycle/credential-convergence-failures.ts",
+      schema: "CredentialConvergenceFailures",
+    },
+    lifecycle: { presence: credentialConvergenceFailureTransitions },
   },
   {
     id: "managed-file-journal",

@@ -12,6 +12,7 @@ import {
 } from "@lando/sdk/schema";
 import { EventService, FileSystem, RouterService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { DateTime, Effect } from "effect";
+import { forgetCredentialConvergenceFailures } from "../lifecycle/credential-convergence-failures.ts";
 import { runAllAndMergeFailures } from "../lifecycle/failure-compensation.ts";
 import { routeOwnerFromPlan } from "../lifecycle/route-owner.ts";
 import { removeServiceCertificates } from "../lifecycle/service-certificate-paths.ts";
@@ -63,8 +64,10 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
       });
     }
     // A start that failed after certificate preparation leaves only host-side leaf material.
-    if ((yield* TeardownProvider) === undefined)
+    if ((yield* TeardownProvider) === undefined) {
       yield* removeServiceCertificates(appIdentityKey("owner", plan.root));
+      yield* forgetCredentialConvergenceFailures(appIdentityKey("owner", plan.root));
+    }
     const builtImages = yield* removeBuildOutput;
     return { ...unchanged(plan.name), builtImages };
   }
@@ -259,12 +262,14 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
       }
       // Reached only when every removal step succeeded; a failed teardown keeps the leaf material.
       // A provider-scoped destroy keeps it: another provider's realization may still mount it.
-      if ((yield* TeardownProvider) === undefined)
-        yield* removeServiceCertificates(
+      if ((yield* TeardownProvider) === undefined) {
+        const ownerKey =
           target === undefined
             ? appIdentityKey("owner", plan.root)
-            : routeOwnerFromPlan(target.plan).ownerKey,
-        );
+            : routeOwnerFromPlan(target.plan).ownerKey;
+        yield* removeServiceCertificates(ownerKey);
+        yield* forgetCredentialConvergenceFailures(ownerKey);
+      }
       const result = withShutdownObservations(
         {
           app: plan.name,
