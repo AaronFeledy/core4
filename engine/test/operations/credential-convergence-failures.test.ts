@@ -64,6 +64,17 @@ const databasePlan = (family: keyof typeof catalog): AppPlan => {
 };
 
 const service = ServiceName.make(web.name);
+
+/** Adds `custom`: a database with a connection but an author-owned image, so not a catalog candidate. */
+const withAuthorOwnedDatabase = (plan: AppPlan): AppPlan => {
+  const db = plan.services[service];
+  if (db === undefined) throw new Error("Expected the fixture database");
+  const custom = ServiceName.make("custom");
+  return {
+    ...plan,
+    services: { ...plan.services, [custom]: { ...db, name: custom, extensions: {}, mounts: [] } },
+  };
+};
 const ownerKey = (plan: AppPlan) => routeOwnerFromPlan(plan).ownerKey;
 
 const remembered = async (harness: ReturnType<typeof makeHarness>, plan: AppPlan) => {
@@ -151,7 +162,7 @@ const reconcile = (
   );
   return Effect.runPromise(
     Effect.flatMap(DatabaseCredentialConvergence, (convergence) =>
-      convergence.reconcile({ root: plan.root, apply: request.apply }),
+      convergence.reconcile({ root: plan.root, service, apply: request.apply }),
     ).pipe(Effect.provide(credentialConvergence.pipe(Layer.provide(dependencies)))),
   );
 };
@@ -185,7 +196,8 @@ test.each([
 test.each(["failed", "corrupt"] as const)(
   "db:creds:apply clears a %s retry record once the database matches",
   async (record) => {
-    const plan = databasePlan("postgres");
+    // A corrupt record is rebuilt from catalog candidates only; `custom` is never pending.
+    const plan = withAuthorOwnedDatabase(databasePlan("postgres"));
     await withFailedDatabase(
       plan,
       async (harness) => {

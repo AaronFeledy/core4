@@ -156,8 +156,8 @@ const activation = (
   };
   let warnings = makeCommandWarnings();
   // Each command invocation collects its own warnings; one collector dedupes a repeat.
-  const nextInvocation = () => {
-    warnings = makeCommandWarnings();
+  const nextInvocation = (collector = makeCommandWarnings()) => {
+    warnings = collector;
     return warnings;
   };
   const paths =
@@ -1010,6 +1010,108 @@ test("rewrites a corrupt retry record with a system database refused on the kept
   expect(await Effect.runPromise(warnings.list)).toMatchObject([
     { code: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED", context: { reason: "unsafe-name" } },
   ]);
+  expect(await record.read()).toEqual({ kind: "known", services: new Set([fixture.db.name]) });
+});
+
+/** The fixture app plus a second catalog database, `db2`, with storage of its own. */
+const withSecondDatabase = (fixture: ReturnType<typeof activation>): AppPlan => {
+  const db2 = ServiceName.make("db2");
+  return {
+    ...fixture.target,
+    stores: [...fixture.target.stores, { name: "db2-data", kind: "data", scope: "service" }],
+    services: {
+      ...fixture.target.services,
+      [db2]: {
+        ...fixture.db,
+        name: db2,
+        mounts: fixture.db.mounts.map((mount) =>
+          mount.type === "volume" ? { ...mount, store: "db2-data" } : mount,
+        ),
+      },
+    },
+  };
+};
+
+const resolvingSession = {
+  resolveEnvironment: (env: Record<string, unknown>) =>
+    Effect.succeed(
+      Object.fromEntries(
+        Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+      ),
+    ),
+};
+
+test("keeps an unselected catalog database pending when a selected start rebuilds a corrupt record", async () => {
+  const fixture = activation("postgres");
+  const record = retryRecord(fixture);
+  await record.corrupt();
+  const whole = withSecondDatabase(fixture);
+
+  // The selected start executes only the fixture database; db2 is retained.
+  await Effect.runPromise(
+    fixture.withServices(
+      Effect.gen(function* () {
+        const worker = yield* makeActivationCredentialWorker({
+          plan: fixture.target,
+          previousPlan: whole,
+          desiredPlan: whole,
+          provider: fixture.provider,
+          session: resolvingSession,
+        });
+        if (worker === undefined) throw new TypeError("Expected the activation credential worker");
+        return yield* worker.finish({ changed: false, services: { [fixture.db.name]: { action: "kept" } } });
+      }),
+    ),
+  );
+
+  expect(fixture.calls.exec).toBe(1);
+  expect(await record.read()).toEqual({ kind: "known", services: new Set([ServiceName.make("db2")]) });
+});
+
+test("remembers a warned failure when a sibling database attempt ends in a defect", async () => {
+  const fixture = activation("mssql");
+  const whole = withSecondDatabase(fixture);
+  const record = retryRecord(fixture);
+  const collector = makeCommandWarnings();
+  const warned = Promise.withResolvers<void>();
+  const warnings = fixture.nextInvocation({
+    ...collector,
+    admit: (warning, safe) => {
+      const admitted = collector.admit(warning, safe);
+      if (warning.code === "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED") warned.resolve();
+      return admitted;
+    },
+  });
+  const provider: RuntimeProviderShape = {
+    ...fixture.provider,
+    execStream: insufficientPrivilege,
+    // db2 dies only after the fixture database's failure was reported.
+    inspect: (target) =>
+      target.service === fixture.db.name
+        ? fixture.provider.inspect(target)
+        : Effect.promise(() => warned.promise).pipe(Effect.andThen(Effect.die("db2 inspection defect"))),
+  };
+
+  const exit = await Effect.runPromiseExit(
+    fixture.withServices(
+      Effect.gen(function* () {
+        const worker = yield* makeActivationCredentialWorker({
+          plan: whole,
+          previousPlan: whole,
+          provider,
+          session: resolvingSession,
+        });
+        if (worker === undefined) throw new TypeError("Expected the activation credential worker");
+        return yield* worker.finish({
+          changed: true,
+          services: { [fixture.db.name]: { action: "created" }, db2: { action: "created" } },
+        });
+      }),
+    ),
+  );
+
+  expect(Exit.isFailure(exit) && Cause.hasDies(exit.cause)).toBe(true);
+  expect(await convergenceFailed(warnings)).toBe(true);
   expect(await record.read()).toEqual({ kind: "known", services: new Set([fixture.db.name]) });
 });
 

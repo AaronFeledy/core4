@@ -176,9 +176,9 @@ export const COMMAND_WARNING_CODES = {
   },
   LANDO_DATABASE_CREDENTIAL_RETRY_NOT_RECORDED: {
     summary:
-      "Lando could not read or update its record of failed database credential checks, so an unchanged start may not retry a failed check.",
+      "Lando could not read or save its record of failed database credential checks. A failed read checks every Lando-managed database the run keeps; a failed save means an unchanged start may not retry a failed check.",
     remediation:
-      "Restore access to credential-convergence-failures in your Lando data directory. Until then, `lando restart --service <service>` checks that database's credentials again.",
+      "Restore access to credential-convergence-failures in your Lando data directory. Until then, restarting a database service checks its credentials again. A newer-format record or a held lock carries the state store's own remediation instead.",
     context: {
       operation: "Record operation that failed: read or write.",
     },

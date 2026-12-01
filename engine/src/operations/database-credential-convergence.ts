@@ -18,7 +18,7 @@ import { recordCredentialConvergence } from "../lifecycle/credential-convergence
 import { routeOwnerFromPlan } from "../lifecycle/route-owner.ts";
 import { requireOwningEngine } from "../providers/app-placement.ts";
 import { withAppMutationLock } from "./app-mutation-lock.ts";
-import { catalogDatabase } from "./database-convergence/catalog.ts";
+import { catalogCandidate, catalogDatabase } from "./database-convergence/catalog.ts";
 import { prepareReconciliation } from "./database-convergence/reconcile.ts";
 import { targetError } from "./database-convergence/target.ts";
 
@@ -143,7 +143,7 @@ const reconcile = Effect.fn("DatabaseCredentialConvergence.reconcile")(function*
     ownerKey,
     [{ service: target.service.name, outcome: "verified" }],
     Object.values(target.plan.services).flatMap((service) =>
-      service.connection === undefined ? [] : [service.name],
+      catalogCandidate({ plan: target.plan, service }) === undefined ? [] : [service.name],
     ),
   );
   if (prepared.preview.outcome === "already-matched") {

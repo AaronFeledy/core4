@@ -108,6 +108,8 @@ export type LifecycleDeclaration = TransitionTable | ObligationTable | "observed
 export type StoreLifecycle =
   | LifecycleDeclaration
   | { readonly presence: TransitionTable }
+  /** Presence of one key in a keyed collection field (`of`), rather than of the whole record. */
+  | { readonly membership: { readonly of: string; readonly transitions: TransitionTable } }
   | { readonly fields: Readonly<Record<string, LifecycleDeclaration>> };
 
 /** Where the bucket spec is written: repo-relative file and the `schema:` expression text. */
@@ -157,7 +159,7 @@ export const INTERNAL_PERSISTED_STORES = [
       file: "engine/src/lifecycle/credential-convergence-failures.ts",
       schema: "CredentialConvergenceFailures",
     },
-    lifecycle: { presence: credentialConvergenceFailureTransitions },
+    lifecycle: { membership: { of: "services[]", transitions: credentialConvergenceFailureTransitions } },
   },
   {
     id: "managed-file-journal",

@@ -8,8 +8,8 @@ import {
   type RuntimeProviderShape,
   StateStore,
 } from "@lando/sdk/services";
-import { Clock, Effect, Option, Ref, Result, Semaphore } from "effect";
-import { catalogDatabase } from "../operations/database-convergence/catalog.ts";
+import { Clock, Effect, Exit, Option, Ref, Result, Semaphore } from "effect";
+import { catalogCandidate, catalogDatabase } from "../operations/database-convergence/catalog.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import {
   attemptActivationCredential,
@@ -56,11 +56,12 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
   readonly session: EnvironmentValueResolverSession;
 }) {
   const { plan, previousPlan, provider, session } = input;
-  const retained = [input.desiredPlan, input.complete === true ? undefined : previousPlan].flatMap((view) =>
-    view?.provider === plan.provider && planDataId(view) === planDataId(plan)
-      ? Object.values(view.services).filter((service) => plan.services[service.name] === undefined)
-      : [],
+  const retainedViews = [input.desiredPlan, input.complete === true ? undefined : previousPlan].flatMap(
+    (view) => (view?.provider === plan.provider && planDataId(view) === planDataId(plan) ? [view] : []),
   );
+  const retainedIn = (view: AppPlan) =>
+    Object.values(view.services).filter((service) => plan.services[service.name] === undefined);
+  const retained = retainedViews.flatMap(retainedIn);
   const targets = activationDatabaseTargets(plan, retained);
   if (targets.size === 0) return undefined;
   const paths = yield* Effect.serviceOption(PathsService);
@@ -102,18 +103,44 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
   if (Option.isNone(paths) || Option.isNone(redaction)) return undefined;
   const ownerKey = routeOwnerFromPlan(plan).ownerKey;
   const remembered = yield* readCredentialConvergenceFailures(store, ownerKey);
-  const candidates = [...targets.values()]
-    .filter((target) => target.isCatalogCandidate())
-    .map(({ service }) => service.name);
-  // One write per activation; an untrustworthy record is rewritten even when nothing was attempted.
-  const remember = (results: ReadonlyArray<readonly [ServiceName, CredentialAttempt | undefined]>) => {
-    const outcomes = results.flatMap(([service, result]): CredentialConvergenceOutcome[] =>
-      result?.kind === "failed" || result?.kind === "verified" ? [{ service, outcome: result.kind }] : [],
-    );
-    return outcomes.length === 0 && remembered.kind === "known"
+  // A selected or per-group apply executes a subset; the retained catalog databases of the same
+  // owner keep their remembered failures when a corrupt record is rebuilt.
+  const candidates = [
+    ...new Set([
+      ...[...targets.values()]
+        .filter((target) => target.isCatalogCandidate())
+        .map(({ service }) => service.name),
+      ...retainedViews.flatMap((view) =>
+        retainedIn(view)
+          .filter(
+            (service) =>
+              service.connection !== undefined && catalogCandidate({ plan: view, service }) !== undefined,
+          )
+          .map((service) => service.name),
+      ),
+    ]),
+  ];
+  // Outcomes are kept as they settle, so a sibling's defect or an interruption cannot drop them.
+  const settled = yield* Ref.make(new Map<ServiceName, CredentialConvergenceOutcome["outcome"]>());
+  const settle =
+    (service: ServiceName) =>
+    <E>(exit: Exit.Exit<CredentialAttempt | undefined, E>) => {
+      const kind = Exit.isSuccess(exit) ? exit.value?.kind : undefined;
+      return kind === "failed" || kind === "verified"
+        ? Ref.update(settled, (map) => new Map(map).set(service, kind))
+        : Effect.void;
+    };
+  // One write per activation; an untrustworthy record is rewritten even when nothing settled.
+  const remember = Effect.flatMap(Ref.get(settled), (map) =>
+    map.size === 0 && remembered.kind === "known"
       ? Effect.void
-      : recordCredentialConvergence(store, ownerKey, outcomes, candidates);
-  };
+      : recordCredentialConvergence(
+          store,
+          ownerKey,
+          [...map].map(([service, outcome]) => ({ service, outcome })),
+          candidates,
+        ),
+  );
   const adminSeedRoot = paths.value.roots.userDataRoot;
   const redactor = redaction.value;
   const seedWarningEmitted = yield* Ref.make(false);
@@ -209,6 +236,7 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
             kind: "inline",
             containerId: dependency.containerId,
           }).pipe(
+            Effect.onExit(settle(dependency.dependency)),
             Effect.ensuring(
               Effect.flatMap(Clock.monotonicTimeNanos, (end) =>
                 Ref.update(remaining, (ms) => Math.max(0, ms - Number(end - start) / 1_000_000)),
@@ -252,7 +280,7 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
             ? done
             : yield* attempt(target, applied.createdVolumes, {
                 kind: work === "observe" ? "observe-only" : "residual",
-              });
+              }).pipe(Effect.onExit(settle(service.name)));
         if (result?.kind === "failed") {
           const { reason, mutation, completed } = result.failure;
           yield* publishCommandWarnings([
@@ -275,15 +303,11 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
         return [service.name, result] as const;
       }),
       { concurrency: "unbounded" },
-    );
-    yield* remember(results);
+    ).pipe(Effect.ensuring(remember));
     return results.flatMap(([, result]) =>
       result?.kind === "verified" && result.change !== undefined ? [result.change] : [],
     );
   });
-  // A refused gate fails the apply before `finish`, so its outcomes are recorded on their own.
-  const rememberGateOutcomes = Effect.flatMap(Ref.get(early), (attempted) =>
-    remember([...attempted].map(([service, { result }]) => [service, result] as const)),
-  );
-  return { continueHealthyDependency, finish, rememberGateOutcomes };
+  // A refused gate fails the apply before `finish`, so its settled outcomes are recorded on their own.
+  return { continueHealthyDependency, finish, rememberGateOutcomes: remember };
 });

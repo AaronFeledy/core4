@@ -16,6 +16,7 @@ import type { StateStoreError } from "@lando/sdk/errors";
 import { ServiceName } from "@lando/sdk/schema";
 import { StateStore, type StateStoreShape, type StateWrite } from "@lando/sdk/services";
 import { defineTransitions, illegalTransitionMessage, planTransition } from "@lando/sdk/transitions";
+import { storeErrorRemediation } from "@lando/state-store";
 import { Effect, Schema } from "effect";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 
@@ -24,7 +25,11 @@ export const CREDENTIAL_CONVERGENCE_FAILURES_VERSION = 1 as const;
 export const CredentialConvergenceFailures = Schema.Struct({ services: Schema.Array(ServiceName) });
 type CredentialConvergenceFailures = typeof CredentialConvergenceFailures.Type;
 
-/** `present`: the service's last convergence failed. The file exists only while some service is. */
+/**
+ * Membership of one service in `services`: `present` means its last convergence failed. Service
+ * writes act on that one entry; `forget` acts on every entry at once. The file exists only while
+ * some service is present.
+ */
 export const credentialConvergenceFailureTransitions = defineTransitions<"absent" | "present">()({
   "record-failure": { from: ["absent"], to: "present", settledIn: ["present"] },
   "record-verified": { from: ["present"], to: "absent", settledIn: ["absent"] },
@@ -66,17 +71,25 @@ const bucket = (store: StateStoreShape, ownerKey: string) =>
     onCorrupt: "fail",
   });
 
-const corrupt = (error: StateStoreError) => error.reason === "decode";
+/** Only a read can find an undecodable document; an encode failure on write is not corruption. */
+const corrupt = (error: StateStoreError) => error.reason === "decode" && error.operation === "get";
+
+const UNAVAILABLE_REMEDIATION =
+  "Restore access to credential-convergence-failures in your Lando data directory. Until then, restarting a database service checks its credentials again.";
 
 const unavailable =
   (operation: "read" | "write") =>
-  (_error: StateStoreError): Effect.Effect<void> =>
+  (error: StateStoreError): Effect.Effect<void> =>
     publishCommandWarnings([
       {
         code: "LANDO_DATABASE_CREDENTIAL_RETRY_NOT_RECORDED",
-        message: `Lando could not ${operation} its record of failed database credential checks, so an unchanged start may not retry a failed check.`,
+        message:
+          operation === "read"
+            ? "Lando could not read its record of failed database credential checks, so this run checks every Lando-managed database it keeps."
+            : "Lando could not save its record of failed database credential checks, so an unchanged start may not retry a failed check.",
+        // A lock timeout names its holder and a newer record names the Lando version that wrote it.
         remediation:
-          "Restore access to credential-convergence-failures in your Lando data directory. Until then, `lando restart --service <service>` checks that database's credentials again.",
+          error.reason === "lock" ? error.remediation : storeErrorRemediation(error, UNAVAILABLE_REMEDIATION),
         context: { operation },
       },
     ]);
