@@ -5,7 +5,7 @@ import { DateTime, Effect, Stream, absurd, flow } from "effect";
 // allow: SIZE_OK — This command dispatcher keeps confirmation, recovery, and result publication in one ordered action state machine; family policy, readiness, seeding, and compatibility are separate modules.
 
 import { planCredentialClassification } from "@lando/redaction/plan-values";
-import { databaseClientEnvironment } from "@lando/sdk/database-creds";
+import { databaseClientEnvironment, systemDatabaseRefusal } from "@lando/sdk/database-creds";
 import {
   SqlConfirmRequiredError,
   SqlRecoveryOperationError,
@@ -15,7 +15,7 @@ import {
 import type { DataTransferResult, PrunePolicy, SnapshotId, SnapshotInfo } from "@lando/sdk/schema";
 import { snapshotHandle, snapshotInPruneBucket } from "@lando/sdk/schema";
 import type { SqlExec } from "./actions.ts";
-import { refuseSystemDatabaseWrite, requireVolume, runExport, runImport, runReset } from "./actions.ts";
+import { requireVolume, runExport, runImport, runReset } from "./actions.ts";
 import { requireAppliedSqliteTargets } from "./applied-sqlite.ts";
 import { checkedSqlExecution } from "./checked-execution.ts";
 import {
@@ -87,17 +87,20 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
     providerId: rawDeps.providerId,
   });
   const creds = resolveSqlCreds(connection);
+  // A reset drops the configured database and an import or file seed replaces its contents.
   if (
     input.action === "reset" ||
     input.action === "import" ||
     (input.action === "seed" && input.file !== undefined)
-  )
-    yield* refuseSystemDatabaseWrite({
+  ) {
+    const refusal = systemDatabaseRefusal({
       plan: rawDeps.plan,
       service: target.name,
       family: target.family,
       database: creds.database,
     });
+    if (refusal !== undefined) return yield* refusal;
+  }
   const env = databaseClientEnvironment(target.family, creds);
   const selectedCredentials =
     target.family === "mssql"

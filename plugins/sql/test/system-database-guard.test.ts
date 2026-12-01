@@ -13,21 +13,21 @@ const connection = (family: DatabaseConnection["family"], database: string): Dat
 });
 
 test.each([
-  ["reset", "mysql:8.0", "mysql"],
-  ["reset", "mongodb", "admin"],
-  ["import", "mariadb", "information_schema"],
-  ["import", "mongodb", "local"],
+  ["reset", "mysql:8.0", "mysql", "mysql"],
+  ["reset", "mongodb", "mongodb", "admin"],
+  ["import", "mariadb", "mariadb", "information_schema"],
+  ["import", "mongodb", "mongodb", "local"],
+  ["seed", "mariadb", "mariadb", "mysql"],
 ] as const)(
-  "refuses %s into the %s system database %s before touching the service",
-  async (action, type, database) => {
-    const family = type.startsWith("mysql") ? "mysql" : type === "mariadb" ? "mariadb" : "mongodb";
+  "refuses %s into the %s (%s) system database %s before touching the service",
+  async (action, type, family, database) => {
     const harness = makeSqlTestDeps({ password: "secret", type, connection: connection(family, database) });
 
     const error = await Effect.runPromise(
       executeDbCommand(harness.deps, {
         action,
         yes: true,
-        ...(action === "import" ? { file: "dump.sql" } : {}),
+        ...(action === "reset" ? {} : { file: "dump.sql" }),
       }).pipe(Effect.flip),
     );
 

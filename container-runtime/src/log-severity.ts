@@ -10,7 +10,7 @@
  * `[core:emerg]`. Coverage is not universal; callers keep recency as the fallback.
  */
 
-export const SEVERITY_HEAD_CHARS = 512;
+const SEVERITY_HEAD_CHARS = 512;
 
 /** Lower-cased level values that mean error or worse in structured fields. */
 const ERROR_LEVEL_WORDS = [

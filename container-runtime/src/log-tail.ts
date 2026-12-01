@@ -84,7 +84,7 @@ export const truncateLogLine = (
   return LOG_LINE_TRUNCATED_MARKER;
 };
 
-export const omittedLinesEntry = (count: number): string =>
+const omittedLinesEntry = (count: number): string =>
   `[lando omitted ${count} ${count === 1 ? "line" : "lines"}]`;
 
 const markerLength = (gap: number): number => (gap === 0 ? 0 : omittedLinesEntry(gap).length);
