@@ -1271,6 +1271,8 @@ const startService = Effect.fnUntraced(function* (
       let retry: EngineHttpResponse | undefined;
       if (isHostPortBindRejection(response) && assigned.size > 0) {
         yield* prepareCreationEnvironment(deps, plan, service);
+        // Keep the container this recovery replaces if image inspection fails.
+        preparedCreateImage ??= yield* prepareCreateImage(deps, service);
         const recoveryId =
           startedIdentity ??
           (yield* inspectOwnedNativeId(
