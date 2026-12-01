@@ -8,6 +8,7 @@ import {
   type ValidationIssuePath,
   type ValidationIssueSource,
   formatValidationIssuePath,
+  routeHostnameUrlProblem,
 } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 
@@ -42,6 +43,7 @@ const objectFieldErrors = (route: RouteObjectInput, ctx: RouteContext): Readonly
   const keyPath = formatValidationIssuePath(ctx.path);
   const hostname = parseRouteHostname(route.hostname);
   const pathPrefix = route.pathPrefix === undefined ? undefined : parseRoutePathPrefix(route.pathPrefix);
+  const urlProblem = Result.isSuccess(hostname) ? routeHostnameUrlProblem(route.hostname) : undefined;
   return [
     ...(Result.isFailure(hostname)
       ? [
@@ -52,6 +54,11 @@ const objectFieldErrors = (route: RouteObjectInput, ctx: RouteContext): Readonly
           },
         ]
       : []),
+    ...(urlProblem === undefined
+      ? []
+      : [
+          { path: [...ctx.path, "hostname"], message: urlProblem.message, suggestion: urlProblem.suggestion },
+        ]),
     ...(pathPrefix !== undefined && Result.isFailure(pathPrefix)
       ? [
           {
@@ -91,7 +98,12 @@ export const normalizeRoute = (
     });
   }
   return Result.match(parseRouteShorthand(route), {
-    onSuccess: (normalized) => Result.succeed({ ...normalized, filters: [], source }),
+    onSuccess: (normalized) => {
+      const urlProblem = routeHostnameUrlProblem(normalized.hostname);
+      return urlProblem === undefined
+        ? Result.succeed({ ...normalized, filters: [], source })
+        : Result.fail([{ path: ctx.path, message: urlProblem.message, suggestion: urlProblem.suggestion }]);
+    },
     onFailure: (message) =>
       Result.fail([
         {

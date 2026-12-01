@@ -13,6 +13,7 @@ import {
   hostnameMatchesRoute,
   isWildcardHostname,
   routeHostnameMatchSource,
+  routeHostnameUrlProblem,
 } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 
@@ -270,4 +271,71 @@ test("rejects a port-bearing RoutePlan hostname on decode and encode", () => {
   expect(Result.isFailure(decoded)).toBe(true);
   expect(Result.isFailure(encoded)).toBe(true);
   if (Result.isFailure(decoded)) expect(decoded.failure.message).toContain("hostname");
+});
+
+test.each([
+  "app.lndo.site",
+  "APP-1.lando.test",
+  "localhost",
+  "127.0.0.1",
+  "8.3.app.lndo.site",
+  "web.123a",
+  "web.0xg",
+  "web.*",
+  "web.1*",
+  "*.site",
+  "xn--bcher-kva.example",
+])("accepts URL-carriable route hostname %s", (hostname) => {
+  // Given / When / Then
+  expect(routeHostnameUrlProblem(hostname)).toBeUndefined();
+});
+
+test.each(["web.123", "127.1", "1.2.3.4.5", "010.1.1.1", "256.1.1.1", "web.0x1f", "web.0X", "*.123", "123"])(
+  "refuses route hostname %s whose last label is read as a number",
+  (hostname) => {
+    // Given / When
+    const problem = routeHostnameUrlProblem(hostname);
+    // Then
+    expect(problem).toBeDefined();
+    expect(problem?.message).toContain(hostname);
+    expect(problem?.message).toContain("number");
+    expect(problem?.suggestion).toContain("127.0.0.1");
+  },
+);
+
+test("matches the runtime URL parser for every concrete route hostname", () => {
+  const hostnames = [
+    "app.lndo.site",
+    "APP-1.lando.test",
+    "localhost",
+    "127.0.0.1",
+    "0.0.0.0",
+    "8.3.app.lndo.site",
+    "web.123a",
+    "web.0xg",
+    "web.123",
+    "127.1",
+    "1.2.3.4.5",
+    "1.2.3.4",
+    "010.1.1.1",
+    "256.1.1.1",
+    "web.0x1f",
+    "web.0X",
+    "web.0x",
+    "web.00",
+    "web.1.2.3.4",
+    "123",
+  ];
+  for (const hostname of hostnames) {
+    const carried = URL.parse(`http://${hostname}/`)?.hostname === hostname.toLowerCase();
+    expect([hostname, routeHostnameUrlProblem(hostname) === undefined]).toEqual([hostname, carried]);
+  }
+});
+
+test("still decodes a route hostname recorded before planning refused it", () => {
+  // Given / When
+  const decoded = Schema.decodeUnknownSync(RoutePlan)(routeFixture("web.123", "http"));
+  // Then
+  expect(decoded.hostname).toBe("web.123");
+  expect(Schema.decodeUnknownSync(RouteHostname)("web.123")).toBe("web.123");
 });

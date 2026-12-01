@@ -1,11 +1,12 @@
 import { RequestPolicy } from "@lando/http-client/live";
+import { transportFailure } from "@lando/http-client/transport-failure";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ScannerError } from "@lando/sdk/errors";
-import { type ProbeOutcome, ProbeTimeoutError, runProbe } from "@lando/sdk/probe";
+import { type ProbeOutcome, runProbe } from "@lando/sdk/probe";
 import type { AppId, AppPlan, ScanPlan, ServiceName } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
 import type { ScanAttempt, ScanEndpoint, ScanVerdict } from "@lando/sdk/services";
-import { Clock, Duration, Effect, Predicate, Ref } from "effect";
+import { Clock, Duration, Effect, Ref } from "effect";
 import type * as HttpClient from "effect/http/HttpClient";
 import type * as HttpClientError from "effect/http/HttpClientError";
 import { type AttemptStatus, type ScanClassification, classify } from "./classify.ts";
@@ -64,6 +65,9 @@ export interface ScanTarget {
   readonly url: string;
   readonly idlePort?: number;
 }
+
+export const failedScanEndpoint = ({ service, url }: Pick<ScanEndpoint, "service" | "url">, detail: string) =>
+  ({ service, url, reachable: false, verdict: "lando-error", detail }) as const satisfies ScanEndpoint;
 
 const retries = (verdict: ScanVerdict): boolean => verdict === "lando-error" || verdict === "service-error";
 
@@ -128,11 +132,8 @@ const makeAttempt = Effect.fnUntraced(function* (
   } else if (completed._tag === "Failure") {
     const message = transportMessage(completed.failure);
     const { reason } = completed.failure;
-    const refused =
-      reason._tag === "TransportError" &&
-      Predicate.hasProperty(reason.cause, "code") &&
-      reason.cause.code === "ECONNREFUSED";
-    yield* Ref.set(status, { _tag: "transport", message, refused });
+    const failure = transportFailure(reason._tag === "TransportError" ? reason.cause : completed.failure);
+    yield* Ref.set(status, { _tag: "transport", message, failure });
   } else {
     yield* Ref.set(status, completed.success);
   }
@@ -199,6 +200,7 @@ export const scanTarget = Effect.fnUntraced(function* (
   const status = yield* Ref.make<AttemptStatus>({
     _tag: "transport",
     message: "URL probe did not run",
+    failure: { reason: "transport" },
   });
   const attempts = yield* Ref.make(0);
   const classification = yield* Ref.make<ScanClassification>({ verdict: "lando-error" });
@@ -221,17 +223,24 @@ export const scanTarget = Effect.fnUntraced(function* (
     makeAttempt(deps, config, { target, status, attempts, redactor, classification, startedAt }),
   ).pipe(mapFailures((cause) => probeRunError(target.url, cause, redactor)));
   const finalStatus = yield* Ref.get(status);
+  const completedAttempts = yield* Ref.get(attempts);
   const statusCode = finalStatus._tag === "response" ? finalStatus.status : undefined;
 
-  const deadline =
-    result.lastError instanceof ProbeTimeoutError ||
-    (result.outcome !== "green" && config.deadlineMs !== undefined && result.elapsedMs >= config.deadlineMs);
+  // A deadline that expires between attempts keeps the last completed attempt's evidence; only an
+  // interrupted first attempt or a timed-out last attempt reports the deadline itself.
   const observed = yield* Ref.get(classification);
+  const deadline =
+    config.deadlineMs !== undefined &&
+    result.elapsedMs >= config.deadlineMs &&
+    (completedAttempts === 0 || finalStatus._tag === "timeout");
   const verdict = deadline ? "lando-error" : observed.verdict;
+  const cause = deadline ? "timeout" : observed.cause;
+  const trustKind = deadline ? undefined : observed.trustKind;
   const detail = deadline
     ? `deadline exceeded after ${result.elapsedMs}ms`
     : (observed.detail ??
       (verdict === "ready" ? undefined : redactor.redactString(redDetail(finalStatus, result.elapsedMs))));
+  const next = deadline || observed.next === undefined ? undefined : redactor.redactString(observed.next);
   const response = !deadline && finalStatus._tag === "response";
   return {
     service: target.service,
@@ -239,10 +248,13 @@ export const scanTarget = Effect.fnUntraced(function* (
     reachable: response,
     verdict,
     ...(response && statusCode !== undefined ? { statusCode } : {}),
+    ...(cause === undefined ? {} : { cause }),
+    ...(trustKind === undefined ? {} : { trustKind }),
     ...(response && finalStatus.routerMarker !== undefined
       ? { routerMarker: redactor.redactString(finalStatus.routerMarker) }
       : {}),
     outcome: response ? (verdict === "ready" ? "green" : "yellow") : "red",
     ...(detail === undefined ? {} : { detail }),
+    ...(next === undefined ? {} : { next }),
   };
 });

@@ -221,6 +221,42 @@ test("refuses a peer secret that would be written into the dotenv file", async (
   });
 });
 
+test("keeps a secret database password as a runtime binding beside the dotenv settings", async () => {
+  // Given the Laravel recipe's shape: DB_* in the dotenv block and the password in the environment.
+  const planned = await Effect.runPromise(
+    plan({
+      services: {
+        database: { type: "mariadb:11.4", creds: { password: "${secret:DB}" } },
+        appserver: {
+          type: "php:8.4",
+          environment: { DB_PASSWORD: "{{ services.database.creds.password }}" },
+          dotenv: {
+            seed: ".env.example",
+            values: {
+              DB_CONNECTION: "mysql",
+              DB_HOST: "database",
+              DB_PORT: "{{ services.database.port }}",
+              DB_DATABASE: "{{ services.database.creds.database }}",
+              DB_USERNAME: "{{ services.database.creds.user }}",
+            },
+          },
+        },
+      },
+    }),
+  );
+  // Then the password stays a deferred descriptor and never reaches the file Lando writes.
+  const appserver = planned.services[ServiceName.make("appserver")];
+  expect(appserver?.environment.DB_PASSWORD).toEqual({ _tag: "SecretRef", reference: "DB" });
+  expect(Object.hasOwn(appserver?.dotenv?.values ?? {}, "DB_PASSWORD")).toBe(false);
+  expect(Object.keys(appserver?.dotenv?.values ?? {}).sort()).toEqual([
+    "DB_CONNECTION",
+    "DB_DATABASE",
+    "DB_HOST",
+    "DB_PORT",
+    "DB_USERNAME",
+  ]);
+});
+
 test("a schedule companion does not inherit the parent's dotenv", async () => {
   const planned = await Effect.runPromise(
     plan({

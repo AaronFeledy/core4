@@ -100,3 +100,19 @@ test("registered warning codes use Lando's prefix and document their condition, 
     context: { httpPort: "8080", httpsPort: "8443" },
   },
 ] satisfies readonly LandoCommandWarning[];
+
+test("an unreachable-URL warning requires the URL even when it supplies a cause", () => {
+  type WithoutUrl = { code: "LANDO_URL_UNREACHABLE"; message: string; context: { cause: "dns" } };
+  const acceptsMissingUrl: WithoutUrl extends LandoCommandWarning ? true : false = false;
+  expect(acceptsMissingUrl).toBe(false);
+});
+
+test("an unreachable-URL cause is the scan failure set, not arbitrary text", () => {
+  type UnknownCause = {
+    code: "LANDO_URL_UNREACHABLE";
+    message: string;
+    context: { url: string; cause: "other" };
+  };
+  const acceptsUnknownCause: UnknownCause extends LandoCommandWarning ? true : false = false;
+  expect(acceptsUnknownCause).toBe(false);
+});

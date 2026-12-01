@@ -899,15 +899,19 @@
     },
     {
       "fixture": "docs/guides/laravel-horizon/fixtures/laravel-horizon",
-      "digest": "8a4e5fc073e4ce6c3b7e020bb0c52e4433368adfd2eb60f63400f1323cafd93a"
+      "digest": "d025d79514b52c3d444c088e3ae91444c869365ef52b253d00db232570e85374"
     },
     {
       "fixture": "docs/guides/laravel-reverb/fixtures/laravel-reverb",
-      "digest": "817bbd1a916491d652c54144ef76d259a1bf401ab434973b7fa5e6b00c36c56a"
+      "digest": "f79767d8142b69339792c5ae0c1df8a2149e654b0e282b2d0a9ce0abf3df7b2a"
+    },
+    {
+      "fixture": "docs/guides/laravel-testing/fixtures/phpunit-shadow",
+      "digest": "5b2d996de6c201e244ca311a177bf7ad8db90fb62bba4036ae665ba37d62d192"
     },
     {
       "fixture": "docs/guides/laravel-vite/fixtures/laravel-vite",
-      "digest": "957868f5b560a6e6fa1ecc98e5a1298799e59044f5b84c140802e3d89a21a1b9"
+      "digest": "347b8b8fb65b38d64deab04251cfb7b46ccb5f7de362e2ebaf5cb2fc37ec378a"
     },
     {
       "fixture": "docs/guides/list-and-info/fixtures/scratch-info-web",
@@ -1492,6 +1496,10 @@
       "digest": "8424f84debb532205bd39c048222da1dd0ef23cdfb9e12bd0b659e29d5ff9416"
     },
     {
+      "fixture": "docs/guides/route-shorthand/fixtures/route-numeric-last-label",
+      "digest": "8a9ac26e2c5e1daa1e489a960510c1558ac478011206b2ad24dc28831da9b24d"
+    },
+    {
       "fixture": "docs/guides/route-shorthand/fixtures/route-object-invalid",
       "digest": "6070da4773316c8f391522e8d9218642cabdcc363a5780b66e077592bd43e542"
     },
@@ -1525,6 +1533,10 @@
     {
       "fixture": "docs/guides/router-and-scanner/fixtures/router-and-scanner-tuned",
       "digest": "f9dc492815367c2b5a0370c86bb67e24ad35b6163c48caa8d75b41c6190680cd"
+    },
+    {
+      "fixture": "docs/guides/router-and-scanner/fixtures/unreachable-upstream",
+      "digest": "2d1df8a21bd4e89447053c1e291e57bec5002829d209a227389cf4e53575bce2"
     },
     {
       "fixture": "docs/guides/ruby/fixtures/ruby-demo",

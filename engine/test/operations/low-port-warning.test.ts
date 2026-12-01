@@ -1,12 +1,15 @@
 import { expect, test } from "bun:test";
 import { PortablePath, ServiceName } from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 import { selectLowPortWarnings } from "../../src/operations/low-port-warning.ts";
 import { publishStartWarnings } from "../../src/operations/start-warnings.ts";
 import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
-import { layer } from "../../src/services/event-service.ts";
+import { layer as eventServiceLayer } from "../../src/services/event-service.ts";
+import * as BunFileSystem from "../../src/services/file-system.ts";
 import { plan, web } from "./start-progress-topology-support.ts";
+
+const layer = Layer.merge(eventServiceLayer, BunFileSystem.layer);
 
 const lowPortService = {
   ...web,

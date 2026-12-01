@@ -203,6 +203,19 @@ describe("makeRouterFileWatcherCheck", () => {
     expect(corpus).toContain("not independently revalidated");
   });
 
+  test("strips terminal escapes from a record written before classification", async () => {
+    // Given: a stored record whose detail still carries Traefik's color escapes.
+    const record = matchingRecord({
+      detail: "\u001b[31mERR\u001b[0m Cannot start the provider *file.Provider",
+    });
+    // When: doctor projects it.
+    const reports = await runCheck(() => Effect.succeed(record));
+    // Then: the report is plain text.
+    expect(reports).toHaveLength(1);
+    expect(reports[0]?.context.detail).toBe("ERR Cannot start the provider *file.Provider");
+    expect(reports[0]?.context.detail).not.toContain("\u001b");
+  });
+
   test("fails with a stale last-observation report for a matching permission record", async () => {
     // Given: a matching lando watcher diagnostic with failureClass permission.
     const record = matchingRecord({ failureClass: "permission" });

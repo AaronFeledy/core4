@@ -16,7 +16,7 @@ import {
   APP_LABEL_VALUE_KIB,
 } from "./global-config-map-limits.ts";
 import { HostEvents } from "./host-events.ts";
-import { DomainName } from "./hostname.ts";
+import { DomainName, domainWithoutNumericLastLabel } from "./hostname.ts";
 import { ScannerConfig } from "./networking.ts";
 import { NotifyConfig } from "./notify-config.ts";
 import { AbsolutePath, ProviderId } from "./primitives.ts";
@@ -392,9 +392,10 @@ export const GlobalConfig = Schema.Struct({
   proxy: Schema.optionalKey(
     Schema.Struct({
       defaultDomain: DomainName.pipe(
+        Schema.check(domainWithoutNumericLastLabel),
         withDefaultKey("lndo.site", {
           description:
-            "Plain DNS domain used when routes omit a custom domain (global proxy.defaultDomain), without a scheme, port, path, or wildcard.",
+            "Plain DNS domain used when routes omit a custom domain (global proxy.defaultDomain), without a scheme, port, path, or wildcard; its last label cannot be a number.",
         }),
       ),
     }),

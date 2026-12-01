@@ -179,14 +179,14 @@ const cases: readonly CandidateCase[] = [
   {
     scenario: "leaves browser normalization of an exact hostname to the caller",
     hostname: "127.1",
-    routes: [route("127.1", "https")],
-    expected: [[0, "https", 8443, [0]]],
-    urls: ["https://127.1:8443"],
+    routes: [route("127.*", "http")],
+    expected: [[0, "http", 8080, [0]]],
+    urls: ["http://127.1:8080"],
   },
   {
     scenario: "leaves browser validation of a substituted pattern hostname to the caller",
     hostname: "web.123",
-    routes: [route("*.123", "http")],
+    routes: [route("web.*", "http")],
     expected: [[0, "http", 8080, [0]]],
     urls: ["http://web.123:8080"],
   },
