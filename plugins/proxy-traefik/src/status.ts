@@ -42,10 +42,6 @@ export const persistedStatus = Effect.fnUntraced(function* (dependencies: Traefi
           )
       : undefined;
   const running = markerText !== undefined;
-  if (marker && runtime !== "running")
-    yield* dependencies.fileSystem
-      .remove(statePath)
-      .pipe(Effect.catch((cause) => (isConcurrentRemoval(cause) ? Effect.void : Effect.fail(cause))));
   const ports =
     markerText !== undefined ? authorityPortsFrom(markerText.split("\n")) : DEFAULT_AUTHORITY_PORTS;
   const routeFiles = (yield* dependencies.fileSystem.readDir(directory)).filter(
