@@ -25,6 +25,7 @@ import {
 } from "./x-extension-environment-proof.ts";
 import { evolveHistoricalExtraArgs } from "./x-extension-extra-args-proof.ts";
 import { evolveHistoricalNetworks } from "./x-extension-networks-proof.ts";
+import { evolveHistoricalPackageCache } from "./x-extension-package-cache-proof.ts";
 import { evolveHistoricalProjectUser } from "./x-extension-project-user-proof.ts";
 import { evolveHistoricalReadiness } from "./x-extension-readiness-proof.ts";
 import { evolveHistoricalSchedule } from "./x-extension-schedule-proof.ts";
@@ -198,8 +199,10 @@ test.each(mutations)(
       await loadNormalizedArtifact("schema:ConfigTranslateEncodeInput"),
       "$.context.services",
     );
-    const evolved = evolveHistoricalDotenv(
-      evolveHistoricalRouteMembers(evolveSchemaParity(expected, "services"), "authoring"),
+    const evolved = evolveHistoricalPackageCache(
+      evolveHistoricalDotenv(
+        evolveHistoricalRouteMembers(evolveSchemaParity(expected, "services"), "authoring"),
+      ),
     );
     expect(jsonEquals(evolved, current)).toBe(true);
     const changed = mutateFirst(current, change);

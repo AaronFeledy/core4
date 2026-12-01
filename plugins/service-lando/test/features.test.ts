@@ -37,6 +37,7 @@ const EXPECTED_CATALOG_FEATURE_PRIORITIES: Readonly<Record<string, number>> = {
   "service-lando.mysql": 600,
   "service-lando.nginx": 600,
   "service-lando.node": 600,
+  "service-lando.node-package-cache": 750,
   "service-lando.opensearch": 600,
   "service-lando.php": 600,
   "service-lando.adminer": 600,

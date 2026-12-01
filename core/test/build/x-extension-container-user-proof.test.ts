@@ -31,6 +31,7 @@ import {
 import { evolveHistoricalExtraArgs } from "./x-extension-extra-args-proof.ts";
 import { evolveHistoricalNativeInit } from "./x-extension-native-init-proof.ts";
 import { evolveHistoricalNetworks } from "./x-extension-networks-proof.ts";
+import { evolveHistoricalPackageCache } from "./x-extension-package-cache-proof.ts";
 import { evolveHistoricalProbePort, evolveHistoricalServicePort } from "./x-extension-port-proof.ts";
 import { evolveHistoricalProjectUser } from "./x-extension-project-user-proof.ts";
 import { evolveHistoricalReadiness } from "./x-extension-readiness-proof.ts";
@@ -214,15 +215,17 @@ test.each([
       ),
     ),
   );
-  const expected = evolveHistoricalDotenv(
-    evolveHistoricalRouteMembers(
-      evolveSchemaParity(
-        evolveHistoricalExtraArgs(
-          evolveHistoricalRouteText(
-            evolveHistoricalServiceKeys(evolveHistoricalEndpointKind(historical, "bare")),
+  const expected = evolveHistoricalPackageCache(
+    evolveHistoricalDotenv(
+      evolveHistoricalRouteMembers(
+        evolveSchemaParity(
+          evolveHistoricalExtraArgs(
+            evolveHistoricalRouteText(
+              evolveHistoricalServiceKeys(evolveHistoricalEndpointKind(historical, "bare")),
+            ),
           ),
+          "bare",
         ),
-        "bare",
       ),
     ),
   );
