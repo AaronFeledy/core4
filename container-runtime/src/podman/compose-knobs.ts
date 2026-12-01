@@ -201,10 +201,7 @@ interface RealizePodmanComposeKnobsOptions {
 
 const decodeComposeKnobs = Schema.decodeUnknownResult(PodmanComposeKnobs);
 
-const serviceKnobValues = (
-  service: Pick<ServicePlan, "name" | "extensions">,
-  fail: InvalidKnob,
-): PodmanComposeKnobValues => {
+const serviceKnobValues = (service: ServicePlan, fail: InvalidKnob): PodmanComposeKnobValues => {
   const compose = service.extensions.compose;
   if (compose === undefined) return {};
 
@@ -239,41 +236,50 @@ export const composeKnobIdentity = (
   return withoutInertExtensions(KNOB_TYPE_AST, values);
 };
 
+type ComposeStopKnob = "stop_signal" | "stop_grace_period";
+
 interface ComposeStopKnobRead {
   /** Authored `stop_signal` as written; canonicalization belongs to its consumer. */
   readonly signal?: string;
   /** Authored `stop_grace_period` in whole seconds. */
   readonly timeoutSeconds?: number;
-  /** The first stop knob that could not be read, with its declared knob name. */
-  readonly invalid?: { readonly message: string; readonly details: Record<string, unknown> };
+  /** The stop knob that could not be read. */
+  readonly invalid?: { readonly knob: ComposeStopKnob; readonly message: string };
 }
 
-class StopKnobInvalid extends Error {
-  constructor(
-    message: string,
-    readonly details: Record<string, unknown>,
-  ) {
-    super(message);
+const decodeComposeStopKnobs = Schema.decodeUnknownResult(
+  Schema.Struct(Struct.pick(ServiceConfig.fields, ["stop_signal", "stop_grace_period"])),
+);
+
+class StopKnobInvalid extends Error {}
+
+/**
+ * The helper's stop contract, read with the create path's decoder and truncation. Only the
+ * stop knobs are decoded, so an invalid unrelated knob cannot hide an authored stop setting.
+ */
+export const readComposeStopKnobs = (service: Pick<ServicePlan, "extensions">): ComposeStopKnobRead => {
+  const compose = service.extensions.compose;
+  if (compose === undefined) return {};
+  const decoded = decodeComposeStopKnobs(compose);
+  if (Result.isFailure(decoded)) {
+    const issues = SchemaIssue.makeFormatterStandardSchemaV1()(decoded.failure.issue).issues;
+    const knob: ComposeStopKnob = issues.every((issue) => issue.path?.[0] === "stop_grace_period")
+      ? "stop_grace_period"
+      : "stop_signal";
+    return { invalid: { knob, message: `Compose runtime knob \`${knob}\` could not be realized.` } };
   }
-}
-
-// Use the create knob decoder and truncation for the helper's stop contract.
-export const readComposeStopKnobs = (
-  service: Pick<ServicePlan, "name" | "extensions">,
-): ComposeStopKnobRead => {
-  const fail: InvalidKnob = (message, details) => {
-    throw new StopKnobInvalid(message, details);
-  };
+  const { stop_signal: signal, stop_grace_period: grace } = decoded.success;
   try {
-    const knobs = serviceKnobValues(service, fail);
-    const timeoutSeconds = wholeSeconds("stop_grace_period", knobs.stop_grace_period, fail);
+    const timeoutSeconds = wholeSeconds("stop_grace_period", grace, (message) => {
+      throw new StopKnobInvalid(message);
+    });
     return {
-      ...(knobs.stop_signal === undefined ? {} : { signal: knobs.stop_signal }),
+      ...(signal === undefined ? {} : { signal }),
       ...(timeoutSeconds === undefined ? {} : { timeoutSeconds }),
     };
   } catch (cause) {
     if (!(cause instanceof StopKnobInvalid)) throw cause;
-    return { invalid: { message: cause.message, details: cause.details } };
+    return { invalid: { knob: "stop_grace_period", message: cause.message } };
   }
 };
 

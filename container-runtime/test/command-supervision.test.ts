@@ -10,6 +10,7 @@ import {
   COMMAND_SUPERVISION_EXTENSION_KEY,
   commandSupervisionMode,
   commandSupervisionStop,
+  commandSupervisionStopIssue,
   sameServiceCommand,
   serviceProcessLowering,
   serviceSupervisionIdentity,
@@ -154,6 +155,24 @@ describe("service process lowering", () => {
         undefined,
       ).stop,
     ).toBeUndefined();
+  });
+});
+
+describe("supervised stop settings in a supplied plan", () => {
+  test("an invalid unrelated knob does not replace an authored stop signal with the default", () => {
+    expect(
+      commandSupervisionStop(
+        service({ extensions: { compose: { stop_signal: "SIGUSR1", privileged: "sometimes" } } }),
+      ),
+    ).toEqual({ signal: { number: 10, name: "SIGUSR1" }, timeoutSeconds: 10 });
+  });
+
+  test.each([
+    ["stop_signal", { stop_signal: 15 }],
+    ["stop_grace_period", { stop_grace_period: "soon" }],
+    ["stop_grace_period", { stop_grace_period: -1 }],
+  ] as const)("an undecodable stop knob is reported at %s", (field, compose) => {
+    expect(commandSupervisionStopIssue(service({ extensions: { compose } }))).toMatchObject({ field });
   });
 });
 

@@ -50,17 +50,14 @@ const resolveCommandSupervisionStop = (
 ): CommandSupervisionStop | CommandSupervisionStopIssue => {
   const read = readComposeStopKnobs(service);
   if (read.invalid !== undefined) {
-    const knob = read.invalid.details.knob;
-    if (knob === "stop_signal" || knob === "stop_grace_period") {
-      return {
-        field: knob,
-        message: read.invalid.message,
-        remediation:
-          knob === "stop_signal"
-            ? "Use a signal name such as SIGTERM, or remove the key to use SIGTERM."
-            : "Use a non-negative number of seconds, or remove the key to use ten seconds.",
-      };
-    }
+    return {
+      field: read.invalid.knob,
+      message: read.invalid.message,
+      remediation:
+        read.invalid.knob === "stop_signal"
+          ? "Use a signal name such as SIGTERM, or remove the key to use SIGTERM."
+          : "Use a non-negative number of seconds, or remove the key to use ten seconds.",
+    };
   }
   const authored = read.signal ?? DEFAULT_STOP_SIGNAL;
   const signal = parseStopSignal(authored);
