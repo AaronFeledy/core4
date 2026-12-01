@@ -118,6 +118,7 @@ export const withProviderErrorRedaction = (
     ) => effect(runtime.restoreVolume(spec, options)),
     listVolumes: (filter) => effect(runtime.listVolumes(filter)),
     locateVolume: (ref) => effect(runtime.locateVolume(ref)),
+    volumeHolders: (ref, lookup) => effect(runtime.volumeHolders(ref, lookup)),
     ...(adoptDataRoot === undefined
       ? {}
       : { adoptDataRoot: (plan, witness) => effect(adoptDataRoot.call(runtime, plan, witness)) }),

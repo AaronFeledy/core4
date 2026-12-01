@@ -114,7 +114,11 @@ describe("UrlScanner onAttempt", () => {
     );
     expect(http.requests).toHaveLength(1);
     expect(attempts[0]?.willRetry).toBe(false);
-    expect(successOf(timed.exit).endpoints[0]?.verdict).toBe("lando-error");
+    // The deadline ends the run, but the completed response is still what was observed.
+    expect(successOf(timed.exit).endpoints[0]).toMatchObject({
+      verdict: "service-error",
+      statusCode: 502,
+    });
   });
   test("reports every completed response and transport attempt with redacted detail", async () => {
     const http = requestSequence([

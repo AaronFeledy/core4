@@ -129,7 +129,7 @@ lando restart
 lando info
 ```
 
-Use a plain DNS domain like `lndo.test`, with no scheme, port, path, or wildcard. Each label can have at most 63 characters, and the whole domain at most 253. `lando config set` rejects other values with an issue naming `proxy.defaultDomain` and leaves the config file unchanged. Preview validation without writing with `--dry-run`:
+Use a plain DNS domain like `lndo.test`, with no scheme, port, path, or wildcard. Each label can have at most 63 characters, and the whole domain at most 253. The last label cannot be a number: browsers read `web.lndo.123` as an IPv4 address and reject or rewrite it, so `lndo.123` is refused. `lando config set` rejects other values with an issue naming `proxy.defaultDomain` and leaves the config file unchanged. Preview validation without writing with `--dry-run`:
 
 ```sh
 lando config set proxy.defaultDomain lndo.site:8080 --dry-run --format=json
@@ -141,7 +141,7 @@ Default hostnames move to the new domain, like `web.myapp.lndo.test`, and so do 
 
 Restarting an app with routing enabled also moves the Traefik dashboard to `traefik.lndo.test/dashboard/`. Traefik picks up the change without recreating its container. Global services publish their routes when the global app starts, so run `lando global:restart` to move global Mailpit to `https://mailpit.lndo.test`.
 
-Lando does not add DNS for your domain. Point `*.lndo.test` at `127.0.0.1` with dnsmasq or your resolver, or add each hostname to `/etc/hosts`. Until then, if URL checking is on, `lando restart` marks each affected row with `!` and an `unreachable` reason such as `ENOTFOUND`. Those are Lando-side problems. Rows that get an HTTP response say what your app or web server returned; a `•` row is your app's own answer, not a Lando warning.
+Lando does not add DNS for your domain. Point `*.lndo.test` at `127.0.0.1` with dnsmasq or your resolver, or add each hostname to `/etc/hosts`. Until then, if URL checking is on, `lando restart` marks each affected row `unreachable` with cause `dns` and a reason such as `ENOTFOUND`, and its `LANDO_URL_UNREACHABLE` warning carries the DNS advice. Those are Lando-side problems. Rows that get an HTTP response say what your app or web server returned; a `•` row is your app's own answer, not a Lando warning. Traefik leaves its own 502 and 504 responses unmarked, so Lando warns about a gateway error only when the expected listener is missing or loopback-only; see [Turn the router off and tune the post-start URL scanner](../services/router-and-scanner.mdx#tune-the-scanner-per-service).
 
 ## Set router ports
 

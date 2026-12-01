@@ -71,6 +71,7 @@ import { observeTraefikState, persistedStatus } from "./status.ts";
 import { normalizeDefaultDomain, removeAllCertificates, removeAppCertificates } from "./tls.ts";
 import { clearWatcherDiagnostic, writeWatcherDiagnostic } from "./watcher-diagnostic-state.ts";
 import {
+  WATCHER_FAILURE_SUMMARIES,
   boundWatcherDetail,
   classifyWatcherFailure,
   watcherHostLabel,
@@ -105,7 +106,7 @@ const observeWatcherStartup = Effect.fn("TraefikRouter.observeWatcherStartup")(f
     platform: dependencies.paths.platform,
   });
   const error = new RouterWatcherError({
-    message: `The Traefik router encountered a ${hit.failureClass} file watcher failure on ${watcherHost}.`,
+    message: `The Traefik router could not watch its route files on ${watcherHost}: ${WATCHER_FAILURE_SUMMARIES[hit.failureClass]}.`,
     proxyId: TRAEFIK_PROXY_ID,
     failureClass: hit.failureClass,
     watcherHost,

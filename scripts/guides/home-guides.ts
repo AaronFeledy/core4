@@ -25,8 +25,8 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  * lifecycle-lock.ts, plan.ts, registry.ts, scanner.ts, service.ts, and
  * teardown-evidence.ts; the remaining plugins/service-lando/src/services/php-*.ts files;
  * logs-input.ts; plugins/proxy-traefik, plugins/ca-mkcert, plugins/renderer-lando,
- * plugins/ssh-agent, plugins/lando3, and plugins/notify-lando; engine/src/operations,
- * engine/src/planner, landofile/src; and bundled recipe sources.
+ * plugins/ssh-agent, plugins/lando3, and plugins/notify-lando; the remaining
+ * engine/src/operations files, engine/src/planner, landofile/src; and bundled recipe sources.
  */
 export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
@@ -269,6 +269,19 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "service-compose",
     guide: "docs/guides/services/compose-passthrough.mdx",
     sources: ["plugins/service-lando/src/services/compose.ts"],
+  },
+  {
+    feature: "post-start-url-scan",
+    guide: "docs/guides/services/router-and-scanner.mdx",
+    sources: [
+      "engine/src/operations/post-start-scan.ts",
+      "engine/src/operations/post-start-scan-outcome.ts",
+      "engine/src/subsystems/scanner/classify.ts",
+      "engine/src/subsystems/scanner/connection-targets.ts",
+      "engine/src/subsystems/scanner/live.ts",
+      "engine/src/subsystems/scanner/redactor.ts",
+      "engine/src/subsystems/scanner/scan-target.ts",
+    ],
   },
   {
     feature: "php-xdebug",

@@ -1259,6 +1259,8 @@ describe("provider data plane", () => {
     expect(result.failure).toBeInstanceOf(VolumeOperationError);
     if (!(result.failure instanceof VolumeOperationError)) throw new Error("Expected volume failure");
     expect(result.failure.operation).toBe("removeVolume");
+    if (status === 409) expect(result.failure.inUseBy).toEqual([]);
+    else expect(result.failure).not.toHaveProperty("inUseBy");
     if (reason === undefined) {
       expect(result.failure.details).toMatchObject({ status: 500 });
     } else {

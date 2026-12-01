@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { Deferred, Effect, Exit, Fiber } from "effect";
 
 import { executeDbCommand } from "../src/execute.ts";
-import { makeSqlTestDeps } from "./support/fakes.ts";
+import { makeSqlTestDeps, sqlResult } from "./support/fakes.ts";
 
 const harnesses: ReturnType<typeof makeSqlTestDeps>[] = [];
 const setup = () => {
@@ -127,4 +127,35 @@ test("replacement after claim prevents all database mutation", async () => {
   expect(Exit.isFailure(exit)).toBe(true);
   expect(harness.transfers()).toHaveLength(0);
   expect(harness.lifecycle()).toEqual(["lock"]);
+});
+
+test("a snapshot seed returns only after the resumed database answers", async () => {
+  const harness = setup();
+  const steps: string[] = [];
+  let notReady = 2;
+  const deps = {
+    ...harness.deps,
+    resume: (...args: Parameters<typeof harness.deps.resume>) =>
+      harness.deps.resume(...args).pipe(Effect.tap(() => Effect.sync(() => steps.push("resume")))),
+    exec: (...args: Parameters<typeof harness.deps.exec>) => {
+      const [, command] = args;
+      if (!steps.includes("resume") || !/COUNT\(\*\)|information_schema/u.test(command.join(" ")))
+        return harness.deps.exec(...args);
+      if (notReady > 0) {
+        notReady -= 1;
+        steps.push("not-ready");
+        return sqlResult({ exitCode: 1, stdout: "", stderr: "Can't connect to MySQL server" });
+      }
+      steps.push("ready");
+      return harness.deps.exec(...args);
+    },
+  };
+
+  const result = await Effect.runPromise(
+    executeDbCommand(deps, { action: "seed", snapshotId: "before-reset", yes: false }),
+  );
+
+  expect(result.seedStatus).toBe("seeded");
+  expect(harness.restores()).toHaveLength(1);
+  expect(steps).toEqual(["resume", "not-ready", "not-ready", "ready"]);
 });
