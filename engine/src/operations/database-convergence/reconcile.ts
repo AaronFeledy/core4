@@ -108,7 +108,6 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
     family,
     service: service.name,
     database: creds.database,
-    plan,
   });
   if (systemDatabase !== undefined) return yield* systemDatabase;
   const observed = yield* observeTarget(input);

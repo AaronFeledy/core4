@@ -36,27 +36,28 @@ export const isSystemDatabase = (family: DatabaseFamily, database: string): bool
 };
 
 /**
+ * The database `creds.database` defaults to: the app's data name, or `<name>_db` when that name is
+ * a system database of the family. No family reserves a name ending in `_db`, and the suffix keeps
+ * the name a plain identifier in every family.
+ */
+export const defaultDatabaseName = (family: DatabaseFamily, dataName: string): string =>
+  isSystemDatabase(family, dataName) ? `${dataName}_db` : dataName;
+
+/**
  * The refusal for a `creds.database` that names a system database of its family, or `undefined`
- * for any other name. The message says when the name is the app's own name, which
- * `creds.database` defaults to.
+ * for any other name. Lando never defaults to one, so the name is always authored.
  */
 export const systemDatabaseRefusal = (input: {
   readonly family: DatabaseFamily;
   readonly service: string;
   readonly database: string;
-  readonly plan: { readonly name: string; readonly identity?: { readonly dataName?: string } };
 }): SqlCredentialTargetError | undefined => {
   if (!isSystemDatabase(input.family, input.database)) return undefined;
   const { product, names } = SYSTEM_DATABASES[input.family];
-  const appName = input.plan.identity?.dataName ?? input.plan.name;
-  const defaulted =
-    input.database === appName
-      ? ` \`creds.database\` defaults to the app's name, and this app is named \`${appName}\`.`
-      : "";
   return new SqlCredentialTargetError({
     reason: "unsafe-name",
     service: input.service,
-    message: `\`${input.database}\` is a ${product} system database, so Lando does not use it as the app's database.${defaulted}`,
+    message: `\`${input.database}\` is a ${product} system database, so Lando does not use it as the app's database.`,
     remediation: `Set \`creds.database\` under \`services.${input.service}\` to a name that is not a ${product} system database (${names.join(", ")}).`,
   });
 };

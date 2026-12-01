@@ -94,7 +94,6 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
     (input.action === "seed" && input.file !== undefined)
   ) {
     const refusal = systemDatabaseRefusal({
-      plan: rawDeps.plan,
       service: target.name,
       family: target.family,
       database: creds.database,

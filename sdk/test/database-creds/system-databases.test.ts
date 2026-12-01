@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { isSystemDatabase, systemDatabaseNames, systemDatabaseRefusal } from "@lando/sdk/database-creds";
-
-const plan = { name: "shop", identity: { dataName: "shop" } };
+import {
+  defaultDatabaseName,
+  isSystemDatabase,
+  systemDatabaseNames,
+  systemDatabaseRefusal,
+} from "@lando/sdk/database-creds";
 
 describe("system databases", () => {
   test.each([
@@ -23,7 +26,7 @@ describe("system databases", () => {
   });
 
   test("refuses an authored system database with name guidance", () => {
-    const refusal = systemDatabaseRefusal({ family: "mssql", service: "db", database: "master", plan });
+    const refusal = systemDatabaseRefusal({ family: "mssql", service: "db", database: "master" });
 
     expect(refusal).toMatchObject({
       _tag: "SqlCredentialTargetError",
@@ -35,21 +38,21 @@ describe("system databases", () => {
     });
   });
 
-  test("says when the name is the app's own name that creds.database defaults to", () => {
-    const refusal = systemDatabaseRefusal({
-      family: "mongodb",
-      service: "db",
-      database: "admin",
-      plan: { name: "admin", identity: { dataName: "admin" } },
-    });
-
-    expect(refusal?.message).toContain("`creds.database` defaults to the app's name");
-    expect(refusal?.message).toContain("`admin`");
+  test.each([
+    ["postgres", "template1", "template1_db"],
+    ["mysql", "sys", "sys_db"],
+    ["mysql", "mysql", "mysql_db"],
+    ["mariadb", "performance_schema", "performance_schema_db"],
+    ["mongodb", "admin", "admin_db"],
+    ["mssql", "Master", "Master_db"],
+    ["postgres", "shop", "shop"],
+    ["mssql", "MYSQL", "MYSQL"],
+  ] as const)("%s defaults an app named %s to the database %s", (family, dataName, database) => {
+    expect(defaultDatabaseName(family, dataName)).toBe(database);
+    expect(isSystemDatabase(family, database)).toBe(false);
   });
 
   test("leaves an ordinary database name alone", () => {
-    expect(
-      systemDatabaseRefusal({ family: "mongodb", service: "db", database: "shop", plan }),
-    ).toBeUndefined();
+    expect(systemDatabaseRefusal({ family: "mongodb", service: "db", database: "shop" })).toBeUndefined();
   });
 });

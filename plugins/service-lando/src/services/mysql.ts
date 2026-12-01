@@ -72,16 +72,12 @@ const MYSQL_LOG_SOURCES: ReadonlyArray<LogSource> = [
   },
 ];
 
-const mysqlCredsFor = (appName: string, service: ServiceConfig): ServiceCreds => {
+const mysqlCredsFor = (dataName: string, service: ServiceConfig): ServiceCreds => {
   const authored = service.creds;
   return resolveServiceCreds({
     family: "mysql",
-    defaults: {
-      user: "lando",
-      password: DEFAULT_PASSWORD,
-      database: appName,
-      rootPassword: DEFAULT_PASSWORD,
-    },
+    dataName,
+    defaults: { user: "lando", password: DEFAULT_PASSWORD, rootPassword: DEFAULT_PASSWORD },
     ...(authored === undefined ? {} : { authored }),
     ...(service.environment === undefined ? {} : { environment: service.environment }),
   });

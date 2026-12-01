@@ -644,6 +644,7 @@
       "classifyDatabaseClientResult",
       "databaseClientEnvironment",
       "databaseLocalCheck",
+      "defaultDatabaseName",
       "isSystemDatabase",
       "mysqlFamilyToolArgv",
       "mysqlFamilyToolNames",

@@ -111,18 +111,13 @@ const mariadbCreds = (
     readonly environment?: Environment | undefined;
   },
 ): ServiceCreds => {
-  const appName = dataNameFor(input);
   const creds = service.creds;
   return resolveServiceCreds({
     family: "mariadb",
     ...(creds === undefined ? {} : { authored: creds }),
     ...(service.environment === undefined ? {} : { environment: service.environment }),
-    defaults: {
-      user: "lando",
-      password: DEFAULT_PASSWORD,
-      database: appName,
-      rootPassword: DEFAULT_PASSWORD,
-    },
+    dataName: dataNameFor(input),
+    defaults: { user: "lando", password: DEFAULT_PASSWORD, rootPassword: DEFAULT_PASSWORD },
   });
 };
 

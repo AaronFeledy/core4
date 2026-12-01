@@ -24,4 +24,9 @@ export {
   mysqlFamilyToolNames,
   mysqlFamilyToolShellWord,
 } from "./mysql-family-tools.ts";
-export { isSystemDatabase, systemDatabaseNames, systemDatabaseRefusal } from "./system-databases.ts";
+export {
+  defaultDatabaseName,
+  isSystemDatabase,
+  systemDatabaseNames,
+  systemDatabaseRefusal,
+} from "./system-databases.ts";
