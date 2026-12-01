@@ -363,7 +363,7 @@ The two documents share the `serviceDefaults` namespace, not its member set. Glo
 
 #### 7.5.1 Root and path resolution primitive
 
-`@lando/core/paths` is the pure Effect-free module exposing `resolveLandoRoots`, `makeLandoPaths`, and `normalizeHostPlatform`. `PathsService` is the level-`minimal` Effect tag wrapping the same primitive (§3.4). `RootOverrides` supports roots, platform, environment, and home for host/test isolation. The primitive returns `LandoPaths` builders for every §9.3 and §12 path. It is host- and test-overridable but MUST NOT be a plugin contribution surface (§4.2).
+`@lando/core/paths` is the pure Effect-free module exposing `resolveLandoRoots`, `makeLandoPaths`, and `normalizeHostPlatform`. `PathsService` is the level-`minimal` Effect tag wrapping the same primitive (§3.4). `RootOverrides` supports roots, platform, environment, and home for host/test isolation. `normalizeHostPlatform({ platform?, env? })` resolves `"wsl"` when `platform` is `"wsl"` or when `platform` is `"linux"` and the inspected environment defines `WSL_DISTRO_NAME` or `WSL_INTEROP`; passing an explicit `platform` without `env` MUST NOT consult ambient `process.env` for WSL detection. The primitive returns `LandoPaths` builders for every §9.3 and §12 path. It is host- and test-overridable but MUST NOT be a plugin contribution surface (§4.2).
 
 ### 7.6 Environment overrides
 

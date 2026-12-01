@@ -429,6 +429,7 @@ export type AppliedPlanLookup = "ancestor" | "exact";
 export interface ProviderRuntimeSnapshot {
   readonly providerId: ProviderId;
   readonly runtimeObserved: boolean;
+  readonly runtimeIdle?: boolean;
   readonly appliedPlans: ReadonlyArray<AppPlan>;
   readonly services: ReadonlyArray<ServiceRuntimeInfo>;
   readonly volumes: ReadonlyArray<VolumeInfo>;

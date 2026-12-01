@@ -1,8 +1,17 @@
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
 import { RouterService } from "@lando/sdk/services";
 import { Context, Effect } from "effect";
 
 export type GlobalRouterStartupPlan = Pick<AppPlan, "services" | "router" | "requires">;
+
+export const appliedGlobalRouterStartupPlan = (
+  plan: Pick<AppPlan, "router" | "requires">,
+  services: ReadonlyArray<ServicePlan>,
+): GlobalRouterStartupPlan => ({
+  services: Object.fromEntries(services.map((service) => [service.name, service])),
+  ...(plan.router === undefined ? {} : { router: plan.router }),
+  ...(plan.requires === undefined ? {} : { requires: plan.requires }),
+});
 
 /**
  * Global services that back the active router. A plan that recorded its router carries the

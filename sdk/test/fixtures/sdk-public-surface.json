@@ -2357,6 +2357,7 @@
       "FileSystem",
       "GlobalAppService",
       "HealthcheckRunner",
+      "HostEnvironment",
       "InteractionService",
       "LandofileService",
       "Logger",

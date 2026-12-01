@@ -518,8 +518,12 @@ export const pullImage = <E = never>(
 
 export const getContainerDiedEvents = (
   api: PodmanApiClient,
-  options: Omit<ContainerDiedEventsOptions, "ctx"> = {},
-) => runtimeGetContainerDiedEvents(api, { ...options, ctx: providerContextForEnv({ ...process.env }) });
+  options: Omit<ContainerDiedEventsOptions, "ctx"> & { readonly ctx?: ProviderErrorContext } = {},
+) =>
+  runtimeGetContainerDiedEvents(api, {
+    ...options,
+    ctx: options.ctx ?? providerContextForEnv({ ...process.env }),
+  });
 
 export { composePath, emitCompose, renderCompose } from "./provider-context.ts";
 
@@ -561,6 +565,7 @@ export interface ProviderLayerOptions {
   readonly podmanMachine?: PodmanMachineRunner;
   readonly platform: HostPlatform;
   readonly arch?: string;
+  readonly env?: Readonly<Record<string, string | undefined>>;
   readonly runtimeBundleDownloader?: RuntimeBundleDownloader;
   readonly artifactDownload?: ArtifactDownload;
   readonly nftCacheDir?: string;
@@ -611,7 +616,7 @@ type RuntimeProviderWithContainerEvents = RuntimeProviderWithServiceControls & {
 export const makeRuntimeProvider = Effect.fnUntraced(function* (options: ProviderLayerOptions) {
   const ctx = yield* runtimeDiagnosticContext({
     ...LANDO_CTX_BASE,
-    env: { ...process.env },
+    env: { ...(options.env ?? process.env) },
   });
   return yield* makeRuntimeProviderWithContext(options, ctx);
 });
@@ -619,6 +624,7 @@ export const makeRuntimeProvider = Effect.fnUntraced(function* (options: Provide
 const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX: ProviderErrorContext) => {
   const providerId = ProviderId.make("lando");
   const platform = options.platform;
+  const effectiveEnv = options.env ?? process.env;
   const family = hostPlatformFamily(platform);
   const externalSocketPath = options.socketPath;
   const managedSocketPath =
@@ -700,6 +706,8 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
           managedRuntimePodmanArgv0(runtimeBinDir, platform),
           MANAGED_MACHINE_NAME,
           platform,
+          undefined,
+          effectiveEnv,
         ));
   const artifactDownloadMissing = (): ProviderUnavailableError =>
     new ProviderUnavailableError({
@@ -720,7 +728,7 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
           stateDir,
           platform,
           arch,
-          ...(url === undefined ? {} : { env: {} }),
+          ...(url === undefined ? { env: effectiveEnv } : { env: {} }),
           ...(url === undefined ? {} : { url }),
           ...(sha256 === undefined ? {} : { sha256 }),
           artifactDownload: options.artifactDownload ?? missingArtifactDownload,
@@ -733,7 +741,7 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
     options.runtimeRunDir !== undefined &&
     options.runtimeConfigDir !== undefined &&
     options.providerPidPath !== undefined;
-  const rootlessProbes = options.rootlessProbes ?? makeSystemRootlessProbes();
+  const rootlessProbes = options.rootlessProbes ?? makeSystemRootlessProbes(effectiveEnv);
   const ensureGuard = Semaphore.makeUnsafe(1);
   const withLaunchLock = <A, E>(body: Effect.Effect<A, E>) =>
     ensureGuard.withPermits(1)(options.runtimeLock?.(body) ?? body);
@@ -1083,9 +1091,9 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
     const userManagerHost =
       options.userManagerHost ??
       (options.rootlessProbes === undefined
-        ? makeSystemUserManagerHost(existsSync, processRunner)
+        ? makeSystemUserManagerHost(existsSync, processRunner, effectiveEnv)
         : undefined);
-    const setupAccountUser = userManagerHost?.account()?.user ?? resolveProcessUserName();
+    const setupAccountUser = userManagerHost?.account()?.user ?? resolveProcessUserName(effectiveEnv);
     const windowsStdinOptions =
       processRunner === undefined
         ? undefined
@@ -1685,6 +1693,7 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
           const result = yield* setupProviderLando({
             withRuntimeLock: withLaunchLock,
             endpointOwnership: shouldManageRuntime ? "managed" : "external",
+            env: effectiveEnv,
             ...(podmanApi === undefined ? {} : { podmanApi }),
             ...(options.podmanCommand === undefined ? {} : { podmanCommand: options.podmanCommand }),
             ...(options.podmanMachine === undefined ? {} : { podmanMachine: options.podmanMachine }),
@@ -1891,7 +1900,7 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
               startFailureRemediation: makeLandoStartFailureRemediation(platform),
               platform,
               ...(socketPath === undefined ? {} : { daemonUrl: socketPath }),
-              userDataRoot: options.userDataRoot ?? process.env.LANDO_USER_DATA_ROOT,
+              userDataRoot: options.userDataRoot ?? effectiveEnv.LANDO_USER_DATA_ROOT,
               ...(options.eventService === undefined ? {} : { eventService: options.eventService }),
               ...(applyOptions.signal === undefined ? {} : { signal: applyOptions.signal }),
               ...(applyOptions.resolveServiceEnvironment === undefined
@@ -2031,7 +2040,7 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
       }),
       getRuntimeServiceStatus: runtimeServiceStatus,
       getContainerDiedEvents:
-        podmanApi === undefined ? Effect.succeed([]) : getContainerDiedEvents(podmanApi),
+        podmanApi === undefined ? Effect.succeed([]) : getContainerDiedEvents(podmanApi, { ctx: LANDO_CTX }),
       teardownRuntimeService:
         managedRuntimeServicePaths === undefined
           ? Effect.succeed({ terminated: false })
@@ -2126,12 +2135,13 @@ export const plugin = definePlugin({
           ),
         readAppliedPlanStrict: (ctx, appId) => loadAppliedPlanStrict(ctx.stateStore, appId),
         make: Effect.fn("RuntimeProvider.make")(function* (ctx) {
-          const { paths, platform, resolveContainerHelper, sanitizeAppliedPlan, eventService } =
+          const { paths, platform, env, resolveContainerHelper, sanitizeAppliedPlan, eventService } =
             yield* providerHostInputs;
           const downloader = yield* Downloader;
           const runtimeState = yield* makePluginRuntimeState(ctx);
           return yield* makeRuntimeProvider({
             platform,
+            env,
             stateDir: `${paths.roots.userDataRoot}/providers`,
             userDataRoot: paths.roots.userDataRoot,
             appliedPlanState: ctx.stateStore,
