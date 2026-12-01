@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { makeLandoPaths } from "@lando/paths";
 import { FileNotFoundError, GlobalAppError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
-import { AbsolutePath, ProviderId } from "@lando/sdk/schema";
+import { AbsolutePath, ProviderId, type ServiceRunStatus } from "@lando/sdk/schema";
 import {
   CertificateAuthority,
   FileSystem,
@@ -14,6 +14,7 @@ import { makeTestCertificateAuthority } from "@lando/sdk/test";
 import { Effect, Layer, Stream } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import { layer, makeTraefikRouterService } from "../src/proxy.ts";
+import { traefikStateFromRun } from "../src/status.ts";
 import { makeApplyRuntime } from "./apply-runtime-fixture.ts";
 import { makeAckStore } from "./observe-routes-fixture.ts";
 import { routeFileBasename, routeMetadataLine, routeOwner } from "./route-owner-fixture.ts";
@@ -145,6 +146,20 @@ test("status keeps a marker the router lock holder wrote while status observed t
     state: "running",
     ports: { http: 8081, https: 8444 },
   });
+});
+
+test.each<readonly [ServiceRunStatus, "running" | "stopped" | "unknown"]>([
+  ["running", "running"],
+  ["absent", "stopped"],
+  ["created", "stopped"],
+  ["exited", "stopped"],
+  ["dead", "stopped"],
+  ["paused", "unknown"],
+  ["restarting", "unknown"],
+  ["removing", "unknown"],
+  ["unknown", "unknown"],
+])("a Traefik container observed %s is reported as router state %s", (run, expected) => {
+  expect(traefikStateFromRun(run)).toBe(expected);
 });
 
 test("startup revalidation tolerates concurrent marker removal and preserves other removal errors", async () => {
