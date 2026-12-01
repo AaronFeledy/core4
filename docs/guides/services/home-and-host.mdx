@@ -7,7 +7,7 @@ tags: [docs, service, home, host]
 
 # Keep a service home across rebuilds and reach your host
 
-A service's home directory is where tools keep files such as `~/.npm`, `~/.ssh`, and shell history. Lando puts that directory on a persistent store so a rebuild does not throw it away. Home persistence is on by default whenever Lando knows where the planned user's home is. When it doesn't, for example because you supplied the image yourself, Lando plans no home store and moves on; set `home.path` if you want one anyway. Stock PHP services keep Composer downloads in a [separate shared cache](../tooling/php-composer-workflows.mdx). Stock Node services keep npm and pnpm downloads in another; see [Share package downloads across apps](./node.mdx#share-package-downloads-across-apps).
+A service's home directory is where tools keep files such as `~/.npmrc`, `~/.ssh`, and shell history. Lando puts that directory on a persistent store so a rebuild does not throw it away. Home persistence is on by default whenever Lando knows where the planned user's home is. When it doesn't, for example because you supplied the image yourself, Lando plans no home store and moves on; set `home.path` if you want one anyway. Stock PHP services keep Composer downloads in a [separate shared cache](../tooling/php-composer-workflows.mdx). Stock Node services keep npm and pnpm downloads in another; see [Share package downloads across apps](./node.mdx#share-package-downloads-across-apps).
 
 For shell and client history, including how to leave history off disk for one `shell --service` or `ssh` session, see [Keep shell and client history across rebuilds](../tooling/lando-shell.mdx#keep-shell-and-client-history-across-rebuilds).
 
@@ -162,7 +162,7 @@ Lando also binds a few files of its own into every service: its helper directory
 - A bind or volume at `/etc/profile.d` or `/etc` keeps your mount, and Lando leaves its profile file out without a warning.
 - A `tmpfs` is different: it holds nothing on your host, so Lando's helper directory, commands, and profile file all still mount beneath a `tmpfs` at `/run`, `/usr/local/bin`, or `/etc/profile.d`, with no warning.
 
-Home contents stay out of build keys. Filling up `~/.npm` will not trigger a rebuild.
+Home contents stay out of build keys. Filling up `~/.cache` will not trigger a rebuild.
 
 ## Reach your host from inside a service
 

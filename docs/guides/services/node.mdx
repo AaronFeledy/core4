@@ -538,17 +538,19 @@ lando exec app -- npm config get cache
 
 It prints a path under `/var/lib/lando/node-cache`.
 
-Lando loads the cache through `NODE_OPTIONS`, ahead of any options you set
-there, so your own Node options keep working. If you point `npm_config_cache`
-or the pnpm store variable somewhere else in `environment:`, Lando leaves it
-alone. An existing pnpm `node_modules` keeps the store it was installed from,
-so pnpm never asks to reinstall because of the cache. Yarn keeps its own cache
-in the service home.
+Lando loads the cache through the service's `NODE_OPTIONS`, ahead of any
+options you set in `environment:`, so your own Node options keep working. A
+`NODE_OPTIONS` you set for one tooling command or `lando exec` replaces the
+service's value, and that command uses npm's default cache. If you point
+`npm_config_cache` or the pnpm store variable somewhere else in `environment:`,
+Lando leaves it alone. An existing pnpm `node_modules` keeps the store it was
+installed from. Yarn keeps its own cache in the service home.
 
 The shared cache survives rebuilds and ordinary `lando destroy` runs. Run
 `lando destroy --purge-caches` from any app that uses the cache, even if
-another app created it. Lando removes the shared cache once no container uses
-it, and the next install in each app downloads packages again.
+another app created it. If another app is still running with the cache, Lando
+keeps it and lists it as skipped; stop that app and run the command again.
+After a purge, the next install in each app downloads packages again.
 
 Auth files such as `.npmrc` stay in the service home, not in the cache.
 Tarballs from a private registry that land in the shared cache are visible to
@@ -563,8 +565,9 @@ services:
     packageCache: false
 ```
 
-A custom image or replacement Compose build never gets the shared cache. A
-mount you author at `/var/lib/lando/node-cache` replaces the shared volume.
+A custom image or replacement Compose build never gets the shared cache, and
+Lando rejects `packageCache` on one. A mount you author at
+`/var/lib/lando/node-cache` replaces the shared volume.
 
   <Scenario id="shared-package-cache" render={false} reason="Plan-time JSON proof of the shared Node package cache mount and opt-out">
     <Step name="plan">
@@ -579,6 +582,12 @@ expect(lastRun.stdout).toMatch(/\/var\/lib\/lando\/node-cache/);`} displayCode={
 lastRun = yield* context.runCli("lando info --format=json");
 expect(lastRun.exitCode).toBe(0);
 expect(lastRun.stdout).not.toMatch(/lando-cache-node-packages/);`} displayCode={`lando info --format=json`} />
+    </Step>
+    <Step name="custom-image-rejects-package-cache">
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-demo\nservices:\n  app:\n    type: node:22\n    image: node:22-alpine\n    primary: true\n    packageCache: false\n"));
+lastRun = yield* context.runCli("lando info --format=json");
+expect(lastRun.exitCode).not.toBe(0);
+expect(lastRun.stdout + lastRun.stderr).toMatch(/owns its toolchain through a custom image or build, so packageCache is not allowed/);`} displayCode={`lando info --format=json`} />
     </Step>
   </Scenario>
 
@@ -604,7 +613,19 @@ expect(lastRun.stdout).not.toMatch(/lando-cache-node-packages/);`} displayCode={
         <Verify command="lando exec app -- node -p 'Math.round(v8.getHeapStatistics().heap_size_limit / 1048576)'" expect={{ stdout: { regex: "^15[0-9]{2}\\s*$" } }} />
       </Step>
     </Hidden>
+    <Hidden reason="A NODE_OPTIONS set for one command replaces the service value and uses npm's default cache">
+      <Step name="command-node-options">
+        <Verify command="lando exec app -- env NODE_OPTIONS= npm config get cache" expect={{ stdout: { regex: "^/root/[.]npm\\s*$" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="A purge keeps the shared cache while another app still runs with it">
+      <Step name="purge-keeps-cache-in-use">
+        <UseFixture name="node-cache-first" />
+        <Verify command="lando destroy -y --volumes --purge-caches --format=json" expect={{ stdout: { regex: "\"resource\":\\s*\"lando-cache-node-packages\",\\s*\"reason\":\\s*\"in use\"" } }} />
+      </Step>
+    </Hidden>
     <Step name="cleanup">
+      <UseFixture name="node-cache-second" />
       <Cleanup />
       <Run command="lando destroy -y --volumes" />
       <UseFixture name="node-cache-first" />

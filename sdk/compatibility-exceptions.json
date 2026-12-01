@@ -4072,7 +4072,7 @@
     "justification": "Unreleased. The config-lint rule registry gains `service.phpunit-env`, so `ConfigLintRuleId` gains one arm. Every previously registered rule identifier remains valid; only a PHP service that shadows a PHPUnit `<env>` name reports the new warning."
   },
   {
-    "fingerprint": "sha256:62464471b0e2e94bd55361a30f24ff8426743228f0f1b2a8189224020ae4aebb",
+    "fingerprint": "sha256:d84b7d4441da00bf7a45e087f4b569460700eb09771f31a2991e0298a7297257",
     "changeKind": "unsupported-construct",
     "locations": [
       {
@@ -4096,10 +4096,10 @@
         "path": "$.anyOf"
       }
     ],
-    "justification": "Unreleased. ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
+    "justification": "Unreleased. ServiceConfig gains optional boolean packageCache so a catalog-owned Node service can turn off Lando's shared npm and pnpm download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
   },
   {
-    "fingerprint": "sha256:addc6ba032dc75a9339318d2b4aa21906f44bc72085668bf4d7c8d9bf36f634b",
+    "fingerprint": "sha256:e8cf680dcd9fde2d64af85402d85f8bdc5789691ea257f70b17839410f9897ad",
     "changeKind": "unsupported-construct",
     "locations": [
       {
@@ -4123,10 +4123,10 @@
         "path": "$.anyOf"
       }
     ],
-    "justification": "Unreleased. ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
+    "justification": "Unreleased. ServiceConfig gains optional boolean packageCache so a catalog-owned Node service can turn off Lando's shared npm and pnpm download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
   },
   {
-    "fingerprint": "sha256:e0719504e8f64d384c958b7014413a4cc67aad7c23e8c24fc30fbe14b75a0c0a",
+    "fingerprint": "sha256:5f28a7861f409e00e6046275d151f6317df22a4dca8e9f206ebef768729c94d0",
     "changeKind": "unsupported-construct",
     "locations": [
       {
@@ -4134,10 +4134,10 @@
         "path": "$.anyOf"
       }
     ],
-    "justification": "Unreleased. ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
+    "justification": "Unreleased. ServiceConfig gains optional boolean packageCache so a catalog-owned Node service can turn off Lando's shared npm and pnpm download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
   },
   {
-    "fingerprint": "sha256:a4b19fef536068479e24aae9e88e2443979332946090800388bd54f3d5d9b1af",
+    "fingerprint": "sha256:c41eee874028d66888dc64827819ce1d83d395732664e16caf09e6e59930494d",
     "changeKind": "unsupported-construct",
     "locations": [
       {
@@ -4165,10 +4165,10 @@
         "path": "$.fragment.anyOf"
       }
     ],
-    "justification": "Unreleased. ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
+    "justification": "Unreleased. ServiceConfig gains optional boolean packageCache so a catalog-owned Node service can turn off Lando's shared npm and pnpm download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
   },
   {
-    "fingerprint": "sha256:23e3ae4050cfe77a27f52ea4b85eb24f39674d21096fe7af2025656e151eea88",
+    "fingerprint": "sha256:7a37c0e45a79ab5a43215f59cc66aa3a229e0b58153ee50956efb0625ba2918d",
     "changeKind": "unsupported-construct",
     "locations": [
       {
@@ -4176,10 +4176,10 @@
         "path": "$.context.services.anyOf"
       }
     ],
-    "justification": "Unreleased. ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
+    "justification": "Unreleased. ServiceConfig gains optional boolean packageCache so a catalog-owned Node service can turn off Lando's shared npm and pnpm download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
   },
   {
-    "fingerprint": "sha256:6fd7a22306b9df32d6e787df543aa50754059d220e308155be02fee2858cc5da",
+    "fingerprint": "sha256:f536e17cc5f2b5b6f33ea6363ac14be4167008b69969c62621d8cf52f6ad5813",
     "changeKind": "unsupported-construct",
     "locations": [
       {
@@ -4187,10 +4187,10 @@
         "path": "$.anyOf"
       }
     ],
-    "justification": "Unreleased. ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
+    "justification": "Unreleased. ServiceConfig gains optional boolean packageCache so a catalog-owned Node service can turn off Lando's shared npm and pnpm download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
   },
   {
-    "fingerprint": "sha256:cedf6a6f83ec7cba6f13c80131cf7ee34fb5fddb4c3dceb1cc2a400fe398ec13",
+    "fingerprint": "sha256:52992e867a33c2499c0281ecc2c5f1703e46a0aa8342f983a6955e0949b7621c",
     "changeKind": "unsupported-keyword",
     "locations": [
       {
@@ -4214,10 +4214,10 @@
         "path": "$.landofile.services.patternProperties"
       }
     ],
-    "justification": "Unreleased. ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
+    "justification": "Unreleased. ServiceConfig gains optional boolean packageCache so a catalog-owned Node service can turn off Lando's shared npm and pnpm download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
   },
   {
-    "fingerprint": "sha256:606ec6a71cd8926c7c45642fca70b495fdee91c9732c5fb110dc1efdfcf33ebd",
+    "fingerprint": "sha256:2c869e20d8fa612aa768b55ad91ad4dedda08a1a7f817eb01fd1bdfd0a381fc6",
     "changeKind": "unsupported-construct",
     "locations": [
       {
@@ -4225,10 +4225,10 @@
         "path": "$.anyOf"
       }
     ],
-    "justification": "Unreleased. ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
+    "justification": "Unreleased. ServiceConfig gains optional boolean packageCache so a catalog-owned Node service can turn off Lando's shared npm and pnpm download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
   },
   {
-    "fingerprint": "sha256:896db44b50564f3632038a9bf9b6ee1e7b1556b28a184589ef7813b6e16a54fa",
+    "fingerprint": "sha256:43ee748f3e9089d76c83249926596c55ce0225514d8a9df9ffef7e173932f1bb",
     "changeKind": "unsupported-construct",
     "locations": [
       {
@@ -4236,10 +4236,10 @@
         "path": "$.anyOf"
       }
     ],
-    "justification": "Unreleased. ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
+    "justification": "Unreleased. ServiceConfig gains optional boolean packageCache so a catalog-owned Node service can turn off Lando's shared npm and pnpm download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
   },
   {
-    "fingerprint": "sha256:1354bbebd9e02aadcceab7bc5926d09e03ce32979c5f2b87bddf79728d701df4",
+    "fingerprint": "sha256:f6bb73125357df2b3a55b4f08daf8b77662b1b19ee73a101f2b1c836e23498ea",
     "changeKind": "unsupported-construct",
     "locations": [
       {
@@ -4247,10 +4247,10 @@
         "path": "$.services.anyOf"
       }
     ],
-    "justification": "Unreleased. ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
+    "justification": "Unreleased. ServiceConfig gains optional boolean packageCache so a catalog-owned Node service can turn off Lando's shared npm and pnpm download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
   },
   {
-    "fingerprint": "sha256:b0e2ec66f69c49b31a35b49505e07fa403bd3feb0d645dac91964c6e663b2a10",
+    "fingerprint": "sha256:7ea55a763d764d6001e62ea90d6a82e09dd5190bed3334141626826e46629c9d",
     "changeKind": "unsupported-construct",
     "locations": [
       {
@@ -4258,6 +4258,6 @@
         "path": "$.services.anyOf"
       }
     ],
-    "justification": "Unreleased. ServiceConfig gains optional packageCache (literal false) so a catalog-owned stock Node service can skip Lando's shared package-manager download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
+    "justification": "Unreleased. ServiceConfig gains optional boolean packageCache so a catalog-owned Node service can turn off Lando's shared npm and pnpm download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
   }
 ]
