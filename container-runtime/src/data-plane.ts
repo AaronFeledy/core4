@@ -1971,6 +1971,8 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
               ...(options.helperReclaim === undefined ? {} : { helperReclaim: options.helperReclaim }),
             });
             if (recovered) {
+              // Reclaiming holders does not prevent another process from replacing the volume.
+              yield* verifyExpectedIdentity({ ref, expectedGeneration, operation: "removeVolume" });
               return yield* deleteVolume.pipe(
                 Effect.catchCause((retryCause) => {
                   const stillInUse = retryCause.reasons.some(

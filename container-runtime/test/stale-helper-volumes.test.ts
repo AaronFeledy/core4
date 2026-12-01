@@ -7,6 +7,7 @@ import { makeProviderDataPlane } from "../src/data-plane.ts";
 import { dockerLifecycleDialect } from "../src/dialect.ts";
 import { ephemeralDataHelperLabels } from "../src/ephemeral-data-helpers.ts";
 import type { HelperOwnerIdentity } from "../src/helper-owner.ts";
+import { VOLUME_INSTANCE_LABEL } from "../src/labels.ts";
 import { bringDown } from "../src/podman/bring-down.ts";
 import { volumeCreationLabels } from "../src/volume-creation.ts";
 import { networkPlan } from "./authored-network-fixture.ts";
@@ -56,6 +57,45 @@ test("volume removal reclaims stale holders and retries once", async () => {
   expect(
     engine.calls.filter((call) => call.method === "DELETE" && call.path === "/volumes/data"),
   ).toHaveLength(2);
+});
+
+test("volume removal refuses the retry when the volume was replaced after reclamation", async () => {
+  const engine = helperEngine([staleHelper("stale")]);
+  const replaced = "00000000-0000-4000-8000-000000000002";
+  const plane = makeProviderDataPlane({
+    providerId: "test",
+    capabilities: { volumeSnapshot: "none" },
+    redactor,
+    api: {
+      ...engine.api,
+      request: (input) =>
+        engine.api.request(input).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              if (input.method !== "DELETE" || input.path !== "/volumes/data") return;
+              // Another process recreated the volume between the reclamation and the retry.
+              engine.volumes.set("data", { Name: "data", Labels: { [VOLUME_INSTANCE_LABEL]: replaced } });
+            }),
+          ),
+        ),
+    },
+  });
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      return yield* plane
+        .removeVolume({ app: AppId.make("app"), store: "data" }, generation)
+        .pipe(Effect.result);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "VolumeOperationError", operation: "removeVolume" },
+  });
+  expect(engine.volumes.get("data")?.Labels?.[VOLUME_INSTANCE_LABEL]).toBe(replaced);
+  expect(
+    engine.calls.filter((call) => call.method === "DELETE" && call.path === "/volumes/data"),
+  ).toHaveLength(1);
 });
 
 test("volume removal retries when another process already removed a stale holder", async () => {
