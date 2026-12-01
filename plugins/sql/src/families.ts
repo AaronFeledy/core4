@@ -1,4 +1,8 @@
-import { DATABASE_FAMILY_LOCAL_CLIENT_ARGS, type DatabaseFamily } from "@lando/sdk/database-creds";
+import {
+  DATABASE_FAMILY_LOCAL_CLIENT_ARGS,
+  type DatabaseFamily,
+  quoteMysqlIdentifier,
+} from "@lando/sdk/database-creds";
 // allow: SIZE_OK — Declarative family switches keep client commands and dump policies together; streaming mechanics live in separate modules.
 import {
   type DumpCompletenessRule,
@@ -277,7 +281,7 @@ export const resetCommand = (family: SqlFamily, creds: SqlCommandCreds): Readonl
     case "mariadb":
       return mysqlClient(family, creds, [
         "-e",
-        `DROP DATABASE IF EXISTS \`${creds.database}\`; CREATE DATABASE \`${creds.database}\`;`,
+        `DROP DATABASE IF EXISTS ${quoteMysqlIdentifier(creds.database)}; CREATE DATABASE ${quoteMysqlIdentifier(creds.database)};`,
       ]);
     case "postgres":
       return postgresClient(creds, [

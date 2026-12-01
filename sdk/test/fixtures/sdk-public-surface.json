@@ -643,7 +643,8 @@
       "LANDO_DB_ENV_KEYS",
       "classifyDatabaseClientResult",
       "databaseClientEnvironment",
-      "databaseLocalCheck"
+      "databaseLocalCheck",
+      "quoteMysqlIdentifier"
     ],
     "./digest": ["canonicalJson", "createSourceTreeDigest", "sha256Hex"],
     "./docs/components": [
