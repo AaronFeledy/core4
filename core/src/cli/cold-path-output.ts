@@ -27,12 +27,10 @@ export type ColdHelpStyle = {
   readonly pluginTopics?: readonly { readonly token: string; readonly summary: string }[];
 };
 
-export const HELP_TOPICS = ["app", "apps", "meta", "plugin", "global", "recipes", "scratch"] as const;
-export type HelpTopic = (typeof HELP_TOPICS)[number];
-
-const HELP_TOPIC_SET: ReadonlySet<string> = new Set(HELP_TOPICS);
-
-export const isHelpTopic = (token: string): token is HelpTopic => HELP_TOPIC_SET.has(token);
+const FIXED_HELP_TOPICS = ["app", "apps", "meta", "plugin", "global", "recipes", "scratch"] as const;
+type FixedHelpTopic = (typeof FIXED_HELP_TOPICS)[number];
+const FIXED_HELP_TOPIC_SET: ReadonlySet<string> = new Set(FIXED_HELP_TOPICS);
+const isFixedHelpTopic = (token: string): token is FixedHelpTopic => FIXED_HELP_TOPIC_SET.has(token);
 
 export const COMMON_COMMAND_IDS = [
   "app:start",
@@ -119,10 +117,44 @@ const catalogEntries = (): readonly ManifestCommand[] => Object.values(COMMAND_R
 
 const visibleEntries = (): readonly ManifestCommand[] => catalogEntries().filter((entry) => !isHidden(entry));
 
+/**
+ * The namespace a built-in command is typed under through its top-level alias, such as `storage`
+ * for `app:storage:list`, when that namespace is a registered command topic.
+ */
+const aliasNamespaceOf = (entry: ManifestCommand): string | undefined => {
+  const { primary } = toRow(entry);
+  const [namespace, ...rest] = primary.split(":");
+  return namespace !== undefined &&
+    rest.length > 0 &&
+    primary !== entry.spec.id &&
+    Object.hasOwn(COMMAND_TOPICS, namespace)
+    ? namespace
+    : undefined;
+};
+
+const ALIAS_HELP_TOPICS: readonly string[] = [
+  ...new Set(
+    visibleEntries()
+      .filter((entry) => !isDeferred(entry))
+      .flatMap((entry) => aliasNamespaceOf(entry) ?? []),
+  ),
+]
+  .filter((namespace) => !isFixedHelpTopic(namespace))
+  .toSorted();
+
+export const HELP_TOPICS: readonly string[] = [...FIXED_HELP_TOPICS, ...ALIAS_HELP_TOPICS];
+const HELP_TOPIC_SET: ReadonlySet<string> = new Set(HELP_TOPICS);
+
+declare const helpTopicBrand: unique symbol;
+export type HelpTopic = string & { readonly [helpTopicBrand]: true };
+
+export const isHelpTopic = (token: string): token is HelpTopic => HELP_TOPIC_SET.has(token);
+
 export const visibleHelpRows = (aliasPolicy?: HelpAliasPolicy): readonly ThisAppHelpRow[] =>
   visibleEntries().map((entry) => toRow(entry, aliasPolicy));
 
-const padWidth = (names: readonly string[]): number => Math.max(14, ...names.map((name) => name.length));
+/** The name column, one wider than the longest name, so a summary starts at least two spaces after it. */
+const padWidth = (names: readonly string[]): number => Math.max(14, ...names.map((name) => name.length + 1));
 
 const formatExtras = (extras: ReadonlyArray<string>, style: StyleFns): string =>
   extras.length === 0 ? "" : ` ${style.dim(`(${extras.join(", ")})`)}`;
@@ -156,6 +188,7 @@ export const commonRows = (aliasPolicy?: HelpAliasPolicy): readonly ThisAppHelpR
 
 const topicEntries = (topic: HelpTopic): readonly ManifestCommand[] => {
   const entries = visibleEntries().filter((entry) => !isDeferred(entry));
+  if (!isFixedHelpTopic(topic)) return entries.filter((entry) => aliasNamespaceOf(entry) === topic);
   switch (topic) {
     case "app":
       return entries.filter((entry) => entry.spec.id.startsWith("app:") && !isCommon(entry));
@@ -273,7 +306,8 @@ export const renderColdTopicHelp = (topic: string, options?: ColdHelpStyle): str
   if (!isHelpTopic(topic)) return "";
   const style = resolveStyle(options);
   const rows = topicEntries(topic).map((entry) => toRow(entry, options?.aliasPolicy));
-  const lines = topicPageLines(topic, COMMAND_TOPICS[topic].description, rows, style);
+  const topics: Readonly<Record<string, { readonly description: string }>> = COMMAND_TOPICS;
+  const lines = topicPageLines(topic, topics[topic]?.description ?? "", rows, style);
   if (topic === "plugin") {
     lines.push("", style.bold("AUTHORING"), ...formatSection(authoringRows(options?.aliasPolicy), style));
   }

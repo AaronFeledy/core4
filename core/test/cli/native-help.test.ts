@@ -282,6 +282,8 @@ describe("native unknown-command failures", () => {
     // Then
     expect(result.exitCode).toBe(2);
     expect(result.stderr).toContain("lando help --all");
+    // With nothing to suggest, no empty suggestions line is printed.
+    expect(result.stderr).not.toContain("suggestions:");
   });
 
   test("Given a typo of a built-in, when dispatched, then the closest command is named without bug-report locations", async () => {

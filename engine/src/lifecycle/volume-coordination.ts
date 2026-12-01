@@ -187,7 +187,7 @@ export const withHeldVolumesRemoved = Effect.fn("Lifecycle.withHeldVolumesRemove
         provider.id,
         target,
         "must be held exclusively before deletion or rebinding.",
-        "Run the storage reset inside the lifecycle volume coordination that holds the physical-volume lock.",
+        "Run the deletion inside the lifecycle volume coordination that holds the physical-volume lock.",
       );
     return binding;
   });
@@ -270,7 +270,7 @@ export const withHeldVolumesRemoved = Effect.fn("Lifecycle.withHeldVolumesRemove
         provider.id,
         volume.ref,
         "is still present after its delete returned.",
-        "Inspect the volume; another process may have recreated it, so no service was started on it.",
+        "Inspect the volume; another process may have recreated it.",
       );
     bindings = rebindVolume(bindings, volume.binding, volume.ref, absent);
   }

@@ -130,6 +130,24 @@ describe("cold-path topic and all help", () => {
     expect(help).not.toContain("meta:events:follow");
   });
 
+  test.each([
+    ["storage", ["storage:list", "storage:prune", "storage:reset"]],
+    ["agent", ["agent:skills:install", "agent:skills:remove", "agent:skills:update"]],
+  ] as const)("the top-level alias namespace %s is a topic listing its commands", (topic, commands) => {
+    // Given a namespace formed only by top-level aliases of built-in commands
+    // When its topic help renders
+    const help = renderColdTopicHelp(topic, { style: false });
+
+    // Then it is a topic whose rows are exactly those commands
+    expect(isHelpTopic(topic)).toBe(true);
+    const [, rows = ""] = help.split(`\n${topic.toUpperCase()}\n`);
+    expect(rows.split("\n").flatMap((line) => line.match(/^ {2}(\S+)/u)?.[1] ?? [])).toEqual([...commands]);
+    // The longest name still leaves two spaces before its summary.
+    expect(rows.split("\n").filter((line) => line.startsWith("  "))).toEqual(
+      commands.map(() => expect.stringMatching(/^ {2}\S+ {2,}\S/u)),
+    );
+  });
+
   test("renderColdTopicHelp returns empty for an unknown topic", () => {
     // Given / When
     const help = renderColdTopicHelp("nope", { style: false });

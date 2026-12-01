@@ -4270,5 +4270,20 @@
       }
     ],
     "justification": "Unreleased. ServiceConfig gains optional boolean packageCache so a catalog-owned Node service can turn off Lando's shared npm and pnpm download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
+  },
+  {
+    "fingerprint": "sha256:16eab5777d9f91a615aa72dd3d667f3057c5fd3e7aa5466bf5e7fe08ddf65bdc",
+    "changeKind": "enum-widened",
+    "locations": [
+      {
+        "surface": "command:meta:doctor",
+        "path": "$.checks.items.section"
+      },
+      {
+        "surface": "command:meta:doctor",
+        "path": "$.skipped.items.section"
+      }
+    ],
+    "justification": "Unreleased. Doctor gains the app-only unused-volumes section, which reports volumes the app owns that no Landofile service mounts. Existing section ids are unchanged, so consumers that filter on known sections keep working and can ignore the new id."
   }
 ]

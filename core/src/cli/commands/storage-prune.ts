@@ -1,0 +1,70 @@
+import type { previewStoragePrune } from "@lando/engine/operations/storage-prune";
+import type { StoragePruneResult } from "@lando/sdk/app";
+import type { Redactor } from "@lando/sdk/secrets";
+import { DateTime, type Effect } from "effect";
+import { escapeDiagnosticText } from "../diagnostic-text";
+import { heldAdvice } from "./storage";
+
+type Preview = Effect.Success<ReturnType<typeof previewStoragePrune>>;
+
+/** The creation date as the user's calendar shows it; JSON keeps the UTC instant. */
+const createdOn = (createdAt: DateTime.Utc | undefined, timeZone: DateTime.TimeZone): string =>
+  createdAt === undefined
+    ? "creation date unknown"
+    : `created ${DateTime.formatIsoDate(DateTime.setZone(createdAt, timeZone))}`;
+
+/** One redacted, terminal-safe disclosure shared by the terminal prompt and MCP elicitation. */
+export const storagePruneConfirmation = (
+  preview: Pick<Preview, "app" | "volumes">,
+  redactor: Redactor,
+  timeZone: DateTime.TimeZone,
+): string => {
+  const count = preview.volumes.filter(({ candidate }) => candidate !== undefined).length;
+  const noun = count === 1 ? "volume" : "volumes";
+  return [
+    `Delete ${count} unused ${noun} of ${preview.app}? No service in the Landofile mounts ${count === 1 ? "it" : "them"}. Lando takes no snapshot.`,
+    ...preview.volumes.map(({ listed: { store, createdAt, usage }, candidate }) => {
+      if (candidate !== undefined)
+        return usage.kind === "helpers"
+          ? `  ${store} (${createdOn(createdAt, timeZone)}; held only by Lando data helpers)`
+          : `  ${store} (${createdOn(createdAt, timeZone)})`;
+      switch (usage.kind) {
+        case "held":
+          return `Kept: ${store} (mounted by container ${usage.holders.join(", ")}; ${heldAdvice(usage.heldBy, "rerun")})`;
+        case "helpers":
+        case "unheld":
+        case "unproven":
+          return `Kept: ${store} (Lando could not prove it created this volume)`;
+        default:
+          return usage satisfies never;
+      }
+    }),
+  ]
+    .map((line) => escapeDiagnosticText(redactor.redactString(line)))
+    .join("\n");
+};
+
+export const renderStoragePruneResult = ({ removed, skipped }: StoragePruneResult): string => {
+  if (removed.length === 0 && skipped.length === 0) return "No unused volumes to prune.";
+  return [
+    ...removed.map(({ store }) => `Deleted: ${store}`),
+    ...skipped.map((entry) => {
+      switch (entry.reason) {
+        case "held":
+          return `Kept: ${entry.store} (${entry.holders.length === 0 ? "in use" : `mounted by container ${entry.holders.join(", ")}`}${entry.heldBy === undefined ? "" : `; ${heldAdvice(entry.heldBy, "rerun")}`})`;
+        case "helpers":
+          return `Kept: ${entry.store} (in use by Lando data helper ${entry.holders.join(", ")}; wait for that data operation to finish and rerun, or run \`lando doctor\` if it keeps blocking)`;
+        case "unproven":
+          return `Kept: ${entry.store} (${entry.detail})`;
+        case "not-approved":
+          return `Kept: ${entry.store} (changed or not approved; rerun to review it)`;
+        case "gone":
+          return `Gone: ${entry.store} (already removed by something else)`;
+        default:
+          return entry satisfies never;
+      }
+    }),
+  ]
+    .map(escapeDiagnosticText)
+    .join("\n");
+};

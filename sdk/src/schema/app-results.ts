@@ -8,6 +8,7 @@ import { CheckResult } from "./networking.ts";
 import { OwnedResourcesCleanupResult } from "./resource-ownership.ts";
 import { ServiceInfo, StartedService } from "./service-info.ts";
 import { ContainerBringDownReceipt, ServiceShutdownObservation } from "./service-shutdown.ts";
+import { VolumeIdentity } from "./volume-identity.ts";
 
 // ==== Lifecycle results
 // Outcomes returned when an App handle changes its services or resources.
@@ -205,6 +206,153 @@ export const StorageResetAppResult = Schema.Struct({
   storage: StorageResetResult.annotate({ description: "Volumes replaced or kept by `lando storage:reset`." }),
 }).annotate({ description: "A selected start on fresh storage, with the storage reset outcome." });
 export type StorageResetAppResult = typeof StorageResetAppResult.Type;
+
+// ==== Read-only storage inventory ====
+
+const StorageListMount = Schema.Struct({
+  service: Schema.String.annotate({ description: "Service that mounts the store." }),
+  target: Schema.String.annotate({ description: "Container path the service mounts it at." }),
+  serviceReset: Schema.Literals(["replaced", "home", "shared", "cache", "global", "subpath"]).annotate({
+    description: "Whether a reset naming only this service replaces the store, or why it keeps it.",
+  }),
+  pathReset: Schema.Boolean.annotate({
+    description: "Whether naming only this service and this mount's path selects the store for reset.",
+  }),
+});
+
+const StorageListStore = Schema.Struct({
+  ...StorageResetStore,
+  mounts: Schema.Array(StorageListMount).annotate({
+    description: "Planned mounts and their reset behavior.",
+  }),
+  presence: Schema.Literals(["present", "absent", "unknown"]).annotate({
+    description: "Observed native volume presence, independent of reset eligibility.",
+  }),
+});
+
+const VolumeHeldBy = Schema.Literals(["app", "other"]).annotate({
+  description:
+    "`app` when every holder other than a Lando data helper is a container of this app, which `lando start` removes or recreates once the Landofile no longer matches it; `other` when a holder is a container Lando does not manage for this app.",
+});
+
+const StorageUnusedVolume = Schema.Struct({
+  store: StorageResetStore.store,
+  scope: Schema.optionalKey(StorageScope).annotate({
+    description: "Scope when present in provider metadata.",
+  }),
+  createdAt: Schema.optionalKey(Schema.DateTimeUtcFromString).annotate({
+    description: "Creation time when reported by the provider.",
+  }),
+  usage: Schema.Union([
+    Schema.Struct({
+      kind: Schema.Literal("unheld").annotate({ description: "Identity and no holders verified." }),
+    }),
+    Schema.Struct({
+      kind: Schema.Literal("held").annotate({
+        description: "One or more containers still mount the volume.",
+      }),
+      holders: Schema.NonEmptyArray(Schema.String).annotate({ description: "Names of holding containers." }),
+      heldBy: VolumeHeldBy,
+    }),
+    Schema.Struct({
+      kind: Schema.Literal("helpers").annotate({
+        description:
+          "Only Lando data helper containers hold the volume; prune removes the ones it proves stale.",
+      }),
+      holders: Schema.NonEmptyArray(Schema.String).annotate({
+        description: "Names of the helper containers.",
+      }),
+    }),
+    Schema.Struct({
+      kind: Schema.Literal("unproven").annotate({ description: "The exact native binding was not proven." }),
+    }),
+  ]).annotate({ description: "Observed holder status, only queried for an exact native volume binding." }),
+});
+
+export const StorageListResult = Schema.Struct({
+  app: Schema.String.annotate({ description: "The app whose storage was listed." }),
+  stores: Schema.Array(StorageListStore).annotate({ description: "Planned stores in plan order." }),
+  unused: Schema.Union([
+    Schema.Struct({
+      observed: Schema.Literal(true).annotate({ description: "The inventory was read successfully." }),
+      volumes: Schema.Array(StorageUnusedVolume).annotate({
+        description: "Owned volumes no longer in the plan.",
+      }),
+    }),
+    Schema.Struct({
+      observed: Schema.Literal(false).annotate({ description: "No complete inventory was observed." }),
+      reason: Schema.String.annotate({
+        description: "Why the unused volume inventory could not be observed.",
+      }),
+    }),
+  ]).annotate({ description: "Unused app data volumes or an explanation of why they could not be listed." }),
+}).annotate({ description: "Planned and unused storage reported by `lando storage:list`." });
+export type StorageListResult = typeof StorageListResult.Type;
+
+// ==== Exact unused-volume removal ====
+
+export const StoragePruneCandidate = Schema.Struct({
+  ownerRoot: VolumeIdentity.fields.ownerRoot,
+  nativeName: VolumeIdentity.fields.nativeName,
+  coordinationKey: VolumeIdentity.fields.coordinationKey,
+  generation: VolumeIdentity.fields.generation,
+  engine: Schema.NonEmptyString.annotate({ description: "Identity of the provider's owning engine." }),
+}).annotate({ description: "The exact volume identity frozen before a prune decision." });
+export type StoragePruneCandidate = typeof StoragePruneCandidate.Type;
+
+const PruneVolumeFields = {
+  store: StorageResetStore.store,
+  scope: StorageUnusedVolume.fields.scope,
+};
+
+export const StoragePruneResult = Schema.Struct({
+  app: Schema.String.annotate({ description: "The app whose unused storage was considered." }),
+  removed: Schema.Array(Schema.Struct(PruneVolumeFields)).annotate({
+    description: "Unused volumes that were deleted.",
+  }),
+  skipped: Schema.Array(
+    Schema.Union([
+      Schema.Struct({
+        ...PruneVolumeFields,
+        reason: Schema.Literal("held").annotate({ description: "A container still uses the volume." }),
+        holders: Schema.Array(Schema.String).annotate({
+          description: "Known holders; the engine may refuse deletion without naming them.",
+        }),
+        heldBy: Schema.optionalKey(VolumeHeldBy).annotate({
+          description:
+            "Whose containers hold the volume; absent when the engine refused without Lando observing the holders.",
+        }),
+      }),
+      Schema.Struct({
+        ...PruneVolumeFields,
+        reason: Schema.Literal("helpers").annotate({
+          description: "A Lando data helper still uses the volume and was not proven stale.",
+        }),
+        holders: Schema.NonEmptyArray(Schema.String).annotate({
+          description: "Names of the helper containers.",
+        }),
+      }),
+      Schema.Struct({
+        ...PruneVolumeFields,
+        reason: Schema.Literal("unproven").annotate({ description: "Exact volume ownership was unproven." }),
+        detail: Schema.String.annotate({ description: "Which part of the proof was missing." }),
+      }),
+      Schema.Struct({
+        ...PruneVolumeFields,
+        reason: Schema.Literal("not-approved").annotate({
+          description: "This exact volume was not approved for deletion.",
+        }),
+      }),
+      Schema.Struct({
+        ...PruneVolumeFields,
+        reason: Schema.Literal("gone").annotate({
+          description: "Something outside this prune removed the volume before Lando could.",
+        }),
+      }),
+    ]),
+  ).annotate({ description: "Unused volumes kept and the reason for each." }),
+}).annotate({ description: "Result of removing the app's unused volumes with `lando storage:prune`." });
+export type StoragePruneResult = typeof StoragePruneResult.Type;
 
 export const RebuildAppResult = Schema.Struct({
   app: Schema.String.annotate({ description: "Name of the rebuilt app." }),
