@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import type { SqlCommandCreds } from "../src/families.ts";
 import { countCommand, dumpCommand, loadCommand, resetCommand, versionCommand } from "../src/families.ts";
+import { mssqlBackupCommand, mssqlBackupServicePath } from "../src/mssql.ts";
 
 // Names the credential schemas admit (any string) that a server reads differently when spliced
 // unquoted: quote characters of every family, statement separators, case, punctuation, and text
@@ -82,6 +83,11 @@ const lexStatements = (sql: string, quotes: ReadonlyArray<Quote>): ReadonlyArray
 const MYSQL_QUOTES = [{ open: "`", close: "`", kind: "identifier" }] as const satisfies ReadonlyArray<Quote>;
 const POSTGRES_QUOTES = [
   { open: '"', close: '"', kind: "identifier" },
+  { open: "'", close: "'", kind: "string" },
+] as const satisfies ReadonlyArray<Quote>;
+
+const TSQL_QUOTES = [
+  { open: "[", close: "]", kind: "identifier" },
   { open: "'", close: "'", kind: "string" },
 ] as const satisfies ReadonlyArray<Quote>;
 
@@ -208,6 +214,43 @@ describe("authored database names in client commands", () => {
     expect(optionValue(argv, "-c")).toBe(
       'DROP SCHEMA public CASCADE; CREATE SCHEMA public; GRANT ALL ON SCHEMA public TO "Lando";',
     );
+  });
+
+  test("sqlcmd runs every SQL Server command with scripting variables off", () => {
+    for (const database of AUTHORED_NAMES) {
+      const creds = credsFor({ user: "sa", database, port: 1433 });
+      for (const argv of [
+        mssqlBackupCommand(database, 1433),
+        loadCommand("mssql", creds),
+        resetCommand("mssql", creds),
+        countCommand("mssql", creds),
+        versionCommand("mssql", creds),
+      ]) {
+        expect(argv).toContain("-x");
+      }
+    }
+  });
+
+  test("sqlcmd backup, restore, and reset name exactly the configured database", () => {
+    for (const database of AUTHORED_NAMES) {
+      const creds = credsFor({ user: "sa", database, port: 1433 });
+      const path = mssqlBackupServicePath(database);
+      expect(lexStatements(optionValue(mssqlBackupCommand(database, 1433), "-Q"), TSQL_QUOTES)).toEqual([
+        { shape: "BACKUP DATABASE ? TO DISK = N? WITH INIT", identifiers: [database], strings: [path] },
+      ]);
+      expect(lexStatements(optionValue(loadCommand("mssql", creds), "-Q"), TSQL_QUOTES)).toEqual([
+        { shape: "RESTORE DATABASE ? FROM DISK = N? WITH REPLACE", identifiers: [database], strings: [path] },
+      ]);
+      expect(lexStatements(optionValue(resetCommand("mssql", creds), "-Q"), TSQL_QUOTES)).toEqual([
+        {
+          shape: "ALTER DATABASE ? SET SINGLE_USER WITH ROLLBACK IMMEDIATE",
+          identifiers: [database],
+          strings: [],
+        },
+        { shape: "DROP DATABASE ?", identifiers: [database], strings: [] },
+        { shape: "CREATE DATABASE ?", identifiers: [database], strings: [] },
+      ]);
+    }
   });
 
   test("mysql reset doubles backticks inside the database name", () => {

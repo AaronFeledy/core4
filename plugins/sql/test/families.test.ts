@@ -288,6 +288,7 @@ describe("family command builders", () => {
       "-C",
       "-b",
       "-r1",
+      "-x",
       "-d",
       "appdb",
       "-Q",

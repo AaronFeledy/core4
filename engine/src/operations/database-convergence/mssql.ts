@@ -1,3 +1,4 @@
+import { quoteMssqlIdentifier, quoteMssqlString } from "@lando/sdk/database-creds";
 import { Effect } from "effect";
 import { classifyAdminFailure, firstTrimmedLine, step } from "./client.ts";
 import type {
@@ -14,9 +15,6 @@ const SYSTEM_DATABASES = new Set(["master", "model", "msdb", "tempdb"]);
 const IDENT_MAX = 128;
 const CONNECT_TIMEOUT = "2";
 const QUERY_TIMEOUT = "5";
-
-const ident = (value: string): string => `[${value.replaceAll("]", "]]")}]`;
-const lit = (value: string): string => `N'${value.replaceAll("'", "''")}'`;
 
 const isSafeSqlcmdValue = (value: string): boolean =>
   value.length > 0 && value.length <= IDENT_MAX && !/[\p{Cc}\p{Cs}]/u.test(value) && !value.includes("\x00");
@@ -133,7 +131,7 @@ export const mssql = (context: AdapterContext): CredentialAdapter => {
       [
         "SET NOCOUNT ON;",
         // Tab-separated name and state for stable parsing under -h -1 -W.
-        `SELECT CONCAT(name COLLATE DATABASE_DEFAULT, CHAR(9), state_desc COLLATE DATABASE_DEFAULT) FROM sys.databases WHERE name = ${lit(desired.database)};`,
+        `SELECT CONCAT(name COLLATE DATABASE_DEFAULT, CHAR(9), state_desc COLLATE DATABASE_DEFAULT) FROM sys.databases WHERE name = ${quoteMssqlString(desired.database)};`,
       ].join("\n"),
     );
     if (inventory.state === "rejected") {
@@ -166,7 +164,7 @@ export const mssql = (context: AdapterContext): CredentialAdapter => {
           sqlRequest(
             context,
             adminCredential.password,
-            `CREATE DATABASE ${ident(desired.database)};`,
+            `CREATE DATABASE ${quoteMssqlIdentifier(desired.database)};`,
             adminLogin,
           ),
         ),
@@ -197,7 +195,7 @@ export const mssql = (context: AdapterContext): CredentialAdapter => {
           sqlRequest(
             context,
             adminCredential.password,
-            `ALTER LOGIN ${ident("sa")} WITH PASSWORD = ${lit(password)};`,
+            `ALTER LOGIN ${quoteMssqlIdentifier("sa")} WITH PASSWORD = ${quoteMssqlString(password)};`,
             adminLogin,
           ),
         ),
@@ -242,7 +240,7 @@ export const mssql = (context: AdapterContext): CredentialAdapter => {
     return sqlRequest(
       context,
       candidate.password,
-      `SET XACT_ABORT ON; BEGIN TRANSACTION; CREATE LOGIN [lando_admin] WITH PASSWORD = ${lit(managed.password)}; ALTER SERVER ROLE [sysadmin] ADD MEMBER [lando_admin]; COMMIT TRANSACTION;`,
+      `SET XACT_ABORT ON; BEGIN TRANSACTION; CREATE LOGIN [lando_admin] WITH PASSWORD = ${quoteMssqlString(managed.password)}; ALTER SERVER ROLE [sysadmin] ADD MEMBER [lando_admin]; COMMIT TRANSACTION;`,
     );
   });
   const listSiblings = Effect.fnUntraced(function* (candidate: AdminCredential) {

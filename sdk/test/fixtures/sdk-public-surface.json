@@ -644,6 +644,8 @@
       "classifyDatabaseClientResult",
       "databaseClientEnvironment",
       "databaseLocalCheck",
+      "quoteMssqlIdentifier",
+      "quoteMssqlString",
       "quoteMysqlIdentifier",
       "quotePostgresIdentifier"
     ],
