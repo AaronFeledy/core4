@@ -2233,6 +2233,7 @@
       "reset",
       "resolveLifecycleCommandId",
       "routeHostnameMatchSource",
+      "routeHostnameUrlProblem",
       "routeListenerPreference",
       "routeUrlPartFact",
       "routerPortPairFromAcquisition",

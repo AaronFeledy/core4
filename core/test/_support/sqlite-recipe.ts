@@ -13,17 +13,23 @@ export const expectSqliteRecipePlan = (plan: AppPlan, recipeId: string): void =>
   expect(plan.services[ServiceName.make("database")]).toBeUndefined();
   const environment =
     recipeId === "laravel"
-      ? { DB_CONNECTION: "sqlite" }
+      ? {}
       : recipeId === "django"
         ? { DATABASE_URL: "sqlite:////app/db.sqlite3" }
         : { RAILS_ENV: "development" };
   expect(service?.environment).toMatchObject(environment);
   if (recipeId === "laravel") {
+    expect(service?.dotenv).toEqual({
+      file: ".env",
+      seed: ".env.example",
+      values: { DB_CONNECTION: "sqlite" },
+    });
     for (const planned of [service, plan.services[ServiceName.make("worker")]]) {
       if (planned === undefined) continue;
       expect(
         Object.fromEntries(Object.entries(planned.environment).filter(([key]) => key.startsWith("DB_"))),
-      ).toEqual({ DB_CONNECTION: "sqlite" });
+      ).toEqual({});
+      expect(planned.dotenv?.values).toEqual({ DB_CONNECTION: "sqlite" });
     }
   }
   if (recipeId === "rails") expect(service?.environment.DATABASE_URL).toBeUndefined();

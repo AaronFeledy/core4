@@ -1,5 +1,4 @@
 import { inventoryProtectsApp, protectedSlotError } from "@lando/container-runtime/applied-state";
-import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderUnavailableError, ScannerError } from "@lando/sdk/errors";
 import {
@@ -28,12 +27,14 @@ import {
 } from "../../operations/service-connections.ts";
 import { admitRecordedApp, planAppKind } from "../../providers/app-placement.ts";
 import { endpointScanPolicy } from "../../services/endpoint-scan.ts";
-import { type ScanSourceService, appendScanPath, publishedHostPorts } from "./connection-targets.ts";
+import { type ScanSourceService, prepareScanAddress, publishedHostPorts } from "./connection-targets.ts";
+import { resolveScanRedactor } from "./redactor.ts";
 import {
   SCANNER_ID,
   type UrlScanConfig,
   type UrlScannerDeps,
   defaultUrlScanConfig,
+  failedScanEndpoint,
   scanConfigFromPlan,
   scanTarget,
 } from "./scan-target.ts";
@@ -44,13 +45,6 @@ export {
   type UrlScannerDeps,
   defaultUrlScanConfig,
 } from "./scan-target.ts";
-
-const resolveRedactor = Effect.gen(function* () {
-  const redaction = yield* Effect.serviceOption(RedactionService);
-  if (redaction._tag === "None")
-    return createStandaloneRedactor("secrets", { sourceEnv: { ...process.env } });
-  return yield* redaction.value.forProfile("secrets", { sourceEnv: { ...process.env } });
-});
 
 export const makeUrlScanner = (
   deps: UrlScannerDeps,
@@ -71,15 +65,19 @@ export const makeUrlScanner = (
       if (options?.plan === undefined && options?.urls === undefined && !config.enabled) {
         return { appId, endpoints: [] };
       }
-      const redactor = yield* resolveRedactor;
+      const redactor = yield* resolveScanRedactor;
       const candidates =
         options?.urls === undefined
           ? (yield* deps.listEndpoints(appId, options?.plan)).flatMap((source) => {
               const service = options?.plan?.services[source.service] ?? source.servicePlan;
-              return activeHostHttpAddresses(source).flatMap(({ endpoint, url }) => {
-                const config = resolveConfig(service, endpoint);
+              return activeHostHttpAddresses(source).flatMap((address) => {
+                const config = resolveConfig(service, address.endpoint);
                 if (!config.enabled) return [];
-                const target = { service: source.service, url: appendScanPath(url, config.path), endpoint };
+                const target = {
+                  service: source.service,
+                  endpoint: address.endpoint,
+                  ...prepareScanAddress(address, config.path),
+                };
                 return [{ target, config, service }];
               });
             })
@@ -93,7 +91,8 @@ export const makeUrlScanner = (
                 return [];
               const service = options.plan?.services[supplied.service];
               const resolved = resolveConfig(service, supplied.endpoint);
-              return resolved.enabled ? [{ target: supplied, config: resolved, service }] : [];
+              const target: typeof supplied & { readonly problem?: string } = supplied;
+              return resolved.enabled ? [{ target, config: resolved, service }] : [];
             });
       const targets = [
         ...new Map(
@@ -107,6 +106,14 @@ export const makeUrlScanner = (
       const scanned = yield* Effect.forEach(
         targets,
         ({ target, config, service }) => {
+          if (target.problem !== undefined)
+            return Effect.succeed({
+              ...failedScanEndpoint(
+                { service: target.service, url: redactor.redactString(target.url) },
+                redactor.redactString(target.problem),
+              ),
+              outcome: "red" as const,
+            });
           const authority = service?.listenerAuthority;
           const idlePort =
             authority?.owner === "application" &&
@@ -166,7 +173,7 @@ const listEndpointsFromProvider = (provider: RuntimeProviderShape) =>
     appId: AppId,
     suppliedPlan?: AppPlan,
   ): Effect.fn.Return<ReadonlyArray<ScanSourceService>, ScannerError> {
-    const redactor = yield* resolveRedactor;
+    const redactor = yield* resolveScanRedactor;
     const plans =
       provider.appliedPlans === undefined
         ? []
@@ -210,7 +217,7 @@ export const layer: Layer.Layer<UrlScanner, never, RuntimeProviderRegistry | Htt
       return makeUrlScanner({
         http,
         listEndpoints: Effect.fn("UrlScanner.listEndpoints")(function* (appId, suppliedPlan) {
-          const redactor = yield* resolveRedactor;
+          const redactor = yield* resolveScanRedactor;
           const selected = Effect.gen(function* () {
             if (suppliedPlan !== undefined) {
               const applied = yield* registry.readAppliedPlanStrict(suppliedPlan);

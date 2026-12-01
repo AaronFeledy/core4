@@ -4,28 +4,21 @@ import {
   isLocalProbeHost,
 } from "@lando/http-client/local-ca-trust";
 import type { LandoCommandWarning } from "@lando/sdk/schema";
-import { ConfigService } from "@lando/sdk/services";
 import { Cause, Duration, Effect, Layer, Option } from "effect";
+import { resolveProxyDefaultDomain } from "../config/proxy-default-domain.ts";
 import { CertificateAuthorityResolver } from "../plugins/certificate-authority-resolver.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 
 const ROOT_READ_BUDGET = Duration.seconds(2);
-const DEFAULT_DOMAIN = "lndo.site";
+
+export const LOCAL_CA_TRUST_REMEDIATION = "Run `lando setup` without `--skip-install-ca`.";
 
 export const localCaUntrustedWarning = (): LandoCommandWarning => ({
   code: "LANDO_LOCAL_CA_UNTRUSTED",
   message:
     "This machine's system trust store does not include the local CA, so browsers may warn on this app's HTTPS URLs.",
-  remediation: "Run `lando setup` without `--skip-install-ca`.",
+  remediation: LOCAL_CA_TRUST_REMEDIATION,
   context: { certsTrusted: "false" },
-});
-
-const readDomain = Effect.gen(function* () {
-  const config = yield* Effect.serviceOption(ConfigService);
-  if (Option.isNone(config)) return DEFAULT_DOMAIN;
-  const loaded = yield* Effect.option(config.value.load);
-  if (Option.isNone(loaded)) return DEFAULT_DOMAIN;
-  return loaded.value.proxy?.defaultDomain ?? DEFAULT_DOMAIN;
 });
 
 const readRoot = Effect.gen(function* () {
@@ -47,7 +40,7 @@ const readRoot = Effect.gen(function* () {
 export const layer = Layer.effect(
   LocalCaTrustSource,
   Effect.gen(function* () {
-    const domain = yield* Effect.cached(readDomain);
+    const domain = yield* Effect.cached(resolveProxyDefaultDomain);
     const root = yield* Effect.cached(readRoot);
     const prepare = Effect.fnUntraced(function* (hostname: string) {
       const zone = yield* domain;

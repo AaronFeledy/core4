@@ -62,8 +62,12 @@ const checkSuffix = (check: CheckResult): string => {
   switch (check.verdict) {
     case "ready":
       return check.statusCode === undefined ? "" : ` ${check.detail ?? check.statusCode}`;
-    case "expected":
-      return ` · expected${check.detail === undefined ? "" : `: ${check.detail}`}`;
+    case "expected": {
+      const next =
+        check.next === undefined ? undefined : `${check.next.charAt(0).toLowerCase()}${check.next.slice(1)}`;
+      const parts = [check.detail, next].filter((part) => part !== undefined);
+      return ` · expected${parts.length === 0 ? "" : `: ${parts.join("; ")}`}`;
+    }
     case "app-error":
       return redirect && check.detail !== undefined
         ? ` · ${check.detail}`
