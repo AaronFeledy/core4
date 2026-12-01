@@ -240,7 +240,9 @@ for (const { flag, args } of [
 }
 const invalid = yield* run(["storage:reset", "-s", "db", "--path", "/a b", "-y"]);
 expect(invalid.exitCode).toBe(1);
-expect(invalid.stderr).toContain("lando storage:reset -s db --path '/a b'");`} />
+// Rerun advice quotes the path for the host shell: POSIX single quotes, Windows double quotes.
+const quotedPath = process.platform === "win32" ? '"/a b"' : "'/a b'";
+expect(invalid.stderr).toContain("lando storage:reset -s db --path " + quotedPath);`} />
     </Step>
   </Scenario>
 
