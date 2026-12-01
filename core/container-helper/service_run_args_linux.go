@@ -44,6 +44,8 @@ func parseServiceRunArgs(args []string) (serviceRunOptions, bool) {
 				number > serviceRunMaxSignal ||
 				number == serviceRunReservedSignalLow ||
 				number == serviceRunReservedSignalHigh ||
+				// SIGCHLD wakes the reaper, so it can never also request a stop.
+				number == int(syscall.SIGCHLD) ||
 				strconv.Itoa(number) != args[index+1] ||
 				signalSet {
 				return serviceRunOptions{}, false

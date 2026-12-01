@@ -55,11 +55,16 @@ const STOP_SIGNAL_MAX = 64;
  * convention: realtime signal 0 is kernel number 34 and `RTMAX` is 64.
  */
 const STOP_SIGNAL_RESERVED: ReadonlySet<number> = new Set([32, 33]);
+/** The helper's reaper consumes SIGCHLD, so it can never also request a stop. */
+const STOP_SIGNAL_CHILD = 17;
 const STOP_SIGNAL_RTMIN = 34;
 
 /** A number the helper and an engine can both act on. */
 const deliverable = (number: number): boolean =>
-  number >= STOP_SIGNAL_MIN && number <= STOP_SIGNAL_MAX && !STOP_SIGNAL_RESERVED.has(number);
+  number >= STOP_SIGNAL_MIN &&
+  number <= STOP_SIGNAL_MAX &&
+  !STOP_SIGNAL_RESERVED.has(number) &&
+  number !== STOP_SIGNAL_CHILD;
 
 export interface CanonicalStopSignal {
   /** What `service-run --stop-signal` receives. */
@@ -77,7 +82,8 @@ const canonical = (number: number): CanonicalStopSignal => {
  * Canonicalize an authored `stop_signal`: an optional `SIG` prefix, a signal
  * name, a decimal, `RTMIN` / `RTMAX` (also `SIGRTMIN` / `SIGRTMAX`), or
  * `RTMIN+n` / `RTMAX-n`. Returns undefined for anything a container engine
- * would not accept, so the caller can fail before mutation.
+ * would not accept or the helper cannot treat as a stop request, so the
+ * caller can fail before mutation.
  */
 export const parseStopSignal = (text: string): CanonicalStopSignal | undefined => {
   const trimmed = text.trim();
@@ -89,7 +95,7 @@ export const parseStopSignal = (text: string): CanonicalStopSignal | undefined =
   const upper = trimmed.toUpperCase();
   const named = upper.startsWith("SIG") ? upper.slice(3) : upper;
   const numeric = STOP_SIGNAL_BY_NAME[STOP_SIGNAL_ALIASES[named] ?? named];
-  if (numeric !== undefined) return canonical(numeric);
+  if (numeric !== undefined) return deliverable(numeric) ? canonical(numeric) : undefined;
   // A bare RTMIN/RTMAX is the same signal as offset zero, and both engines
   // accept it; the helper receives the kernel number either way.
   if (named === "RTMIN" || named === "RTMAX") {

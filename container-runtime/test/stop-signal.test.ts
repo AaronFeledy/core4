@@ -25,7 +25,6 @@ describe("parseStopSignal", () => {
     ["RTMAX-0", 64, "64"],
     ["RTMAX-30", 34, "34"],
     ["IOT", 6, "SIGABRT"],
-    ["CLD", 17, "SIGCHLD"],
     ["POLL", 29, "SIGIO"],
   ])("canonicalizes %s to %d/%s", (text, number, name) => {
     expect(parseStopSignal(text)).toEqual({ number, name });
@@ -53,6 +52,11 @@ describe("parseStopSignal", () => {
     "RTMAX-99",
     "RTMIN-1",
     "15 16",
+    // The helper's reaper consumes SIGCHLD, so it cannot request a stop.
+    "SIGCHLD",
+    "CHLD",
+    "CLD",
+    "17",
   ])("rejects %p", (text) => {
     expect(parseStopSignal(text)).toBeUndefined();
   });
