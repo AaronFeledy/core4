@@ -871,6 +871,8 @@ const identityFromCreateResponse = (
 interface CreateContainerResult {
   readonly endpoints: ReadonlyArray<EndpointPlan>;
   readonly identity?: string;
+  /** The image facts the successful create used, after any forced pull. */
+  readonly prepared: PreparedCreateImage;
 }
 
 const createContainer = Effect.fnUntraced(function* (
@@ -888,7 +890,7 @@ const createContainer = Effect.fnUntraced(function* (
   const response = yield* request(deps, { method: "POST", ...createRequest });
   if (response.status === 201 || response.status === 200 || response.status === 409) {
     const identity = yield* identityFromCreateResponse(deps, plan, service, name, response);
-    return { endpoints, ...(identity === undefined ? {} : { identity }) };
+    return { endpoints, prepared: preparedImage, ...(identity === undefined ? {} : { identity }) };
   }
   if (
     deps.options.retryCreateOnMissingImage === true &&
@@ -912,7 +914,7 @@ const createContainer = Effect.fnUntraced(function* (
     });
     if (retry.status === 201 || retry.status === 200 || retry.status === 409) {
       const identity = yield* identityFromCreateResponse(deps, plan, service, name, retry);
-      return { endpoints, ...(identity === undefined ? {} : { identity }) };
+      return { endpoints, prepared: preparedImage, ...(identity === undefined ? {} : { identity }) };
     }
     if (!isHostPortBindRejection(retry)) {
       return yield* Effect.fail(
@@ -944,7 +946,7 @@ const createContainer = Effect.fnUntraced(function* (
   const bindRetry = yield* request(deps, { method: "POST", ...createRequest });
   if (bindRetry.status === 201 || bindRetry.status === 200 || bindRetry.status === 409) {
     const identity = yield* identityFromCreateResponse(deps, plan, service, name, bindRetry);
-    return { endpoints: rebound, ...(identity === undefined ? {} : { identity }) };
+    return { endpoints: rebound, prepared: preparedImage, ...(identity === undefined ? {} : { identity }) };
   }
   return yield* Effect.fail(
     podmanFailure(deps, {
@@ -1244,6 +1246,7 @@ const startService = Effect.fnUntraced(function* (
     );
     createEndpoints = created.endpoints;
     startedIdentity = created.identity;
+    preparedCreateImage = created.prepared;
     changed = true;
   }
   if (needsIdentity && startedIdentity === undefined) {

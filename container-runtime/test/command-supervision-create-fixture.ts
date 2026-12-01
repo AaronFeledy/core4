@@ -65,10 +65,12 @@ export const fakeApi = (
     readonly existing?: ReadonlyArray<string>;
     readonly existingLabels?: unknown;
     readonly firstCreateMissingImage?: boolean;
+    readonly firstStartBindRejection?: boolean;
   } = {},
 ) => {
   const requests: EngineHttpRequest[] = [];
   let createdOnce = false;
+  let startedOnce = false;
   const containers = new Map<string, { readonly id: string; readonly labels: unknown; running: boolean }>();
   for (const name of options.existing ?? [])
     containers.set(name, { id: `id-${name}`, labels: options.existingLabels ?? {}, running: true });
@@ -109,6 +111,10 @@ export const fakeApi = (
         const name = match?.[1] === undefined ? undefined : nameFor(decodeURIComponent(match[1]));
         const entry = name === undefined ? undefined : containers.get(name);
         if (method === "POST" && match?.[2] === "start" && entry !== undefined) {
+          if (options.firstStartBindRejection === true && !startedOnce) {
+            startedOnce = true;
+            return { status: 500, body: '{"message":"bind: address already in use"}' };
+          }
           entry.running = true;
           return { status: 204, body: "" };
         }
