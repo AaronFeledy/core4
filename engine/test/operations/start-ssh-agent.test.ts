@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { SshAgentTransportError } from "@lando/sdk/errors";
+import type { MessageWarnEvent } from "@lando/sdk/events";
 import { AbsolutePath, AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
 import { EventService, PathsService, SshService } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
@@ -121,7 +122,7 @@ for (const [label, caps, reason] of [
 ] as const) {
   test(`sidecar mode with ${label} starts without the overlay and warns`, async () => {
     // Given
-    const warnings: string[] = [];
+    const warnings: MessageWarnEvent[] = [];
     // When
     const result = await run(
       Effect.gen(function* () {
@@ -133,14 +134,19 @@ for (const [label, caps, reason] of [
           { mode: "sidecar" },
           { use: Effect.succeed },
         );
-        warnings.push(...(yield* events.query("message.warn")).map((event) => event.body));
+        warnings.push(...(yield* events.query("message.warn")));
         return result;
       }),
     );
     // Then
     expect(result.services[ServiceName.make("web")]?.mounts).toEqual([]);
     expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain(reason);
+    expect(warnings[0]).toMatchObject({
+      code: "LANDO_SSH_AGENT_UNAVAILABLE",
+      context: { phase: "start", error: "SshAgentUnavailableError", reason },
+      remediation: expect.any(String),
+    });
+    expect(warnings[0]?.body).toContain(reason);
   });
 }
 

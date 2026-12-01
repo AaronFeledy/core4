@@ -433,8 +433,13 @@ test("an offline helper failure warns and captures an unverified point", async (
   await Effect.runPromise(startApp({}, f.target).pipe(Effect.provide(f.layer)));
 
   expect(f.captured[0]?.metadata?.dataVersion).toMatchObject({ series: "10.11", source: "applied-plan" });
-  const warnings = f.events.flatMap((event) => (event._tag === "message.warn" ? [event.body] : []));
-  expect(warnings).toEqual([expect.stringMatching(/web.*could not be verified|could not verify.*web/iu)]);
+  const warnings = f.events.flatMap((event) => (event._tag === "message.warn" ? [event] : []));
+  expect(warnings).toMatchObject([
+    { code: "LANDO_DATABASE_VERSION_UNVERIFIED", context: { service: "web" } },
+  ]);
+  expect(warnings[0]?.body).toMatch(/web.*could not be verified|could not verify.*web/iu);
+  expect(warnings[0]?.context?.reason).toBe("the storage helper failed");
+  expect(warnings[0]).not.toHaveProperty("remediation");
 });
 
 test.each([false, true])(

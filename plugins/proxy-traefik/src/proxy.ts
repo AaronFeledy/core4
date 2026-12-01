@@ -55,7 +55,7 @@ import {
   advertisedPorts,
   assertAdvertisedForward,
   mapSetupError,
-  publishFallbackWarn,
+  publishAcquisitionNotices,
 } from "./proxy-setup.ts";
 import type { TraefikProxyDependencies, TraefikRouterLists, TraefikRouterPin } from "./proxy-types.ts";
 import { isOwnerRouteFileName } from "./route-file-metadata.ts";
@@ -71,6 +71,7 @@ import { observeTraefikState, persistedStatus } from "./status.ts";
 import { normalizeDefaultDomain, removeAllCertificates, removeAppCertificates } from "./tls.ts";
 import { clearWatcherDiagnostic, writeWatcherDiagnostic } from "./watcher-diagnostic-state.ts";
 import {
+  WATCHER_FAILURE_SUMMARIES,
   boundWatcherDetail,
   classifyWatcherFailure,
   watcherHostLabel,
@@ -105,7 +106,7 @@ const observeWatcherStartup = Effect.fn("TraefikRouter.observeWatcherStartup")(f
     platform: dependencies.paths.platform,
   });
   const error = new RouterWatcherError({
-    message: `The Traefik router encountered a ${hit.failureClass} file watcher failure on ${watcherHost}.`,
+    message: `The Traefik router could not watch its route files on ${watcherHost}: ${WATCHER_FAILURE_SUMMARIES[hit.failureClass]}.`,
     proxyId: TRAEFIK_PROXY_ID,
     failureClass: hit.failureClass,
     watcherHost,
@@ -393,9 +394,13 @@ export const makeTraefikRouterService = (
                 previousAcquisition.mode !== decision.mode ||
                 previousAcquisition.httpPort !== decision.httpPort ||
                 previousAcquisition.httpsPort !== decision.httpsPort;
-              if (decision.notices.length > 0 && (intent === "configure" || acquisitionPairChanged)) {
-                yield* publishFallbackWarn(dependencies, decision);
-              }
+              yield* publishAcquisitionNotices(dependencies, {
+                ...decision,
+                notices:
+                  intent === "configure" || acquisitionPairChanged
+                    ? decision.notices
+                    : decision.notices.filter((notice) => notice.kind === "helper"),
+              });
               yield* ensureDashboardFile(dependencies, defaultDomain);
               yield* dependencies.globalApp.ensureRunning([TRAEFIK_PROXY_ID, TRAEFIK_DIAGNOSTICS_ID]);
               yield* finalizeRouterStartup(dependencies, advertised, "setup");

@@ -11,6 +11,7 @@ export * from "./artifacts.ts";
 export * from "./build-plan.ts";
 export * from "./certificate-authority-contribution.ts";
 export * from "./command-trace.ts";
+export * from "./command-warning-codes.ts";
 export * from "./compiled-landofile.ts";
 export * from "./compiled-tooling-task.ts";
 export {
@@ -97,6 +98,8 @@ export {
   validateDeprecationNotice,
 } from "./deprecation.ts";
 export * from "./docs.ts";
+export * from "./dotenv.ts";
+export * from "./dotenv-plan.ts";
 export * from "./downloader.ts";
 export * from "./editor.ts";
 export * from "./embedding-plugin-policy.ts";
@@ -131,6 +134,10 @@ export {
   RouteHostname,
   RoutePathPrefix,
   certificateNameForHostname,
+  hostnameMatchesRoute,
+  isWildcardHostname,
+  routeHostnameMatchSource,
+  routeHostnameUrlProblem,
 } from "./hostname.ts";
 export * from "./image-reference.ts";
 export * from "./json-schema.ts";
@@ -196,10 +203,12 @@ export * from "./service-mount.ts";
 export * from "./service-probe.ts";
 export * from "./service-probe-url.ts";
 export * from "./service-resolution.ts";
+export * from "./service-route.ts";
 export * from "./service-run-observation.ts";
 export * from "./service-shutdown.ts";
 export * from "./services/index.ts";
 export * from "./sqlite.ts";
+export * from "./storage-reset.ts";
 export * from "./subscriber.ts";
 export * from "./template.ts";
 export * from "./tool-manifest.ts";

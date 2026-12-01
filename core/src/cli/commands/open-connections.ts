@@ -3,7 +3,7 @@ import {
   collectPlanConnections,
   collectPlanObservations,
 } from "@lando/engine/operations/connection-collector";
-import type { AppPlan, StartedService } from "@lando/sdk/schema";
+import { type AppPlan, type StartedService, isWildcardHostname } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect } from "effect";
 
@@ -14,15 +14,9 @@ export const collectOpenConnections = Effect.fn("OpenApp.collectConnections")(fu
   selection: OpenTargetSelection,
   provider?: RuntimeProviderShape,
 ) {
-  const routes = plan.routes.filter(
-    (route) =>
-      routerEnabled(plan) &&
-      !route.hostname.includes("*") &&
-      (selection.route === undefined || route.hostname === selection.route),
-  );
+  const routes = plan.routes.filter((route) => routerEnabled(plan) && !isWildcardHostname(route.hostname));
   const services = Object.fromEntries(
     Object.entries(plan.services).filter(([, service]) => {
-      if (selection.route !== undefined) return routes.some((route) => route.service === service.name);
       if (selection.service !== undefined && service.name !== selection.service) return false;
       if (selection.all === true)
         return (
@@ -47,7 +41,7 @@ export const collectOpenConnections = Effect.fn("OpenApp.collectConnections")(fu
       services: Object.fromEntries([entry]),
       routes: routes.filter((route) => route.service === entry[1].name),
     });
-  if (selection.service === undefined && selection.route === undefined && selection.all !== true) {
+  if (selection.service === undefined && selection.all !== true) {
     const observed: StartedService[] = [];
     for (const entry of entries) {
       const listeners = defaultHttpListeners(entry[1].endpoints, entry[1].certs !== undefined);
@@ -63,10 +57,7 @@ export const collectOpenConnections = Effect.fn("OpenApp.collectConnections")(fu
         continue;
       const rows = yield* collect(entry);
       observed.push(...rows);
-      const routeRows = rows.map((row) => ({
-        ...row,
-        connections: row.connections.filter((connection) => connection.source === "route"),
-      }));
+      const routeRows = rows.map((row) => ({ ...row, connections: [] }));
       if (resolveOpenTargets(plan, selection, routeRows).length > 0) return rows;
     }
     for (const entry of entries) {

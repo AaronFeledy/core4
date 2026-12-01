@@ -1,6 +1,6 @@
 # Lando v4: Binary Build and Release Engineering
 
-> **Part 15 of 21** · [Index](./README.md)
+> **Part 15 of 22** · [Index](./README.md)
 > **Read next:** [16 Deprecation and Surface Evolution](./16-deprecation-and-surface-evolution.md)
 
 This part specifies how the §13 distribution artifacts are built, signed, published, installed, and updated.
@@ -66,6 +66,7 @@ The deprecation gate runs immediately after codegen. For Lando-owned surfaces, i
 | `command-reference` | Command registry, manifest, and bundled command descriptors | CLI command reference for built-in and bundled plugin commands | Derived regeneration and docs build |
 | `compose-key-matrix` | Compose dispositions | Compose compatibility reference | Derived regeneration and docs build |
 | `config-lint-rule-reference` | `CONFIG_LINT_RULES` descriptors | `docs/reference/config-lint-rules.mdx` | Derived regeneration, reference-rendering tests, and docs build |
+| `warning-code-reference` | `COMMAND_WARNING_CODES` | `docs/reference/warning-codes.mdx` | Derived regeneration, reference-rendering tests, and docs build |
 | `opentui-native-stubs` | Native-root catalog, release targets, installed OpenTUI metadata, lockfile | Target mapping and non-target stubs | Derived drift and per-target relocated smoke |
 | `php-base-images` | PHP prerequisites and supported versions | Versioned PHP Dockerfiles | Derived drift and image tests |
 | `ci-workflow` | CI platform and supply-chain configuration | PR CI workflow | Committed-workflow regeneration and diff |

@@ -27,6 +27,7 @@ Use the URLs and connection details from `lando info` to reach your services. Wh
 | `lando stop` | Stop this app. Keeps its containers and named volumes. Alias of `app:stop`. Pass `-s` / `--service` to stop only the services you name. |
 | `lando restart` | Stop then start, keeping unchanged containers. Alias of `app:restart`. Pass `-s` / `--service` to restart only the services you name. |
 | `lando rebuild` | Force an image pull, cache refresh, and app-build rerun, then recreate containers. Asks first. Alias of `app:rebuild`. |
+| `lando storage:reset -s <service>` | Delete the selected service's resettable volumes without a snapshot and start it on fresh storage. Asks first. Use `--path` to target a container mount path. Alias of `app:storage:reset`. |
 | `lando destroy -y` | Remove this app's containers and networks. Named volumes stay unless you pass `--volumes` or `--purge`. Alias of `app:destroy`. |
 | `lando doctor` | Report setup, provider, proxy, and cert health. Alias of `meta:doctor`. |
 | `lando poweroff -y` | Stop every Lando app on this host. Alias of `apps:poweroff`. |
@@ -97,7 +98,9 @@ With `--format=json`, `result.servicesStarted` lists the services in the start, 
 
 `lando stop --service redis` (or `-s`, repeatable) stops only the services you name. Their dependents keep running. Their containers, named volumes, the app network, and the applied state record stay, so `lando info` lists a stopped service as `stopped` and `lando start` starts just the stopped containers again. Routes for the stopped services come down; routes for services that stay running stay published. A later bare `lando stop` still stops the whole app.
 
-Lando does not run the app's pre-stop or post-stop hooks, and it warns, without failing, when a service you left running depends on one you stopped. With `--format=json`, `result.servicesStopped` lists only services whose running container Lando stopped, `result.servicesKeptRunning` lists the other services that are still running, and `result.containers` says what happened to each selected container. A `stop -s` that finds a service's container already stopped or absent reports it in neither service field.
+Lando skips the app's pre-stop and post-stop hooks. If a running service depends on one you stopped, the command succeeds with a warning. With `--format=json`, look for `LANDO_DEPENDENCY_STOPPED`: `context.service` names the running service and `context.dependencies` lists its stopped dependencies, separated by commas.
+
+The JSON result lists newly stopped services in `result.servicesStopped` and services still running in `result.servicesKeptRunning`. A service that was already stopped or absent appears in neither list. Check `result.containers` for each selected container's outcome.
 
 `lando stop -s` refuses while an accelerated start is unfinished, because the recorded attempt still owns its sessions. The error names the recorded start command; run it to finish the attempt, or run bare `lando stop`. Follow [Stop one service](../tutorial/app-lifecycle.mdx#stop-one-service) for an example.
 
@@ -195,6 +198,8 @@ Run it again with `--volumes` when you want those named volumes gone; Lando remo
 still holds, and reports `unchanged` when there is nothing left to remove.
 `lando info` keeps working after a plain `destroy`: it lists each service as `stopped` with the volumes Lando kept.
 See [Tear down](../tutorial/app-lifecycle.mdx#tear-down).
+
+To replace one service's data volumes without tearing down the app, use `lando storage:reset -s <service>` instead. Lando takes no snapshot, so export any data you need first. See [Reset service storage](./storage.mdx).
 
 Once the teardown succeeds, `destroy` also removes the app's saved build output. Only this folder's output goes: another checkout that uses the same app name keeps its own. A destroy that fails partway keeps the saved build output, so `lando logs --build` still prints it.
 

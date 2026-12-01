@@ -4,20 +4,23 @@ import { basename, dirname, join } from "node:path";
 import { CREATE_CONFIG_LABEL } from "@lando/container-runtime/create-fingerprint";
 import { commonContainerLabels } from "@lando/container-runtime/plan";
 import type { CertificatePair } from "@lando/sdk/certificates";
+import { FailureRoleAnnotation } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
-import { CaError } from "@lando/sdk/errors";
+import { CaError, EventError } from "@lando/sdk/errors";
 import { type AppPlan, ServiceName } from "@lando/sdk/schema";
-import { PathsService } from "@lando/sdk/services";
+import { EventService, PathsService } from "@lando/sdk/services";
 import { TEST_CERTIFICATES } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Effect, Exit, Fiber } from "effect";
+import { Cause, Context, Effect, Exit, Fiber } from "effect";
 
 import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
 import {
+  removeServiceCertificates,
   serviceCertificatePaths,
   serviceCertificatesOwnerDir,
 } from "../../src/lifecycle/service-certificate-paths.ts";
 import { prepareServiceCertificates } from "../../src/lifecycle/service-certificates.ts";
+import { layer as eventLayer } from "../../src/services/event-service.ts";
 import {
   DAY_MS,
   SERVICE_NAMES,
@@ -34,6 +37,46 @@ const fingerprint = (plan: AppPlan, name = "web") => {
   if (target === undefined) throw new Error(`missing service ${name}`);
   return commonContainerLabels(plan, target)[CREATE_CONFIG_LABEL];
 };
+
+test("certificate cleanup surfaces failure to publish its removal warning as a cleanup defect", async () => {
+  await withHarness(async ({ certsDir, paths }) => {
+    await mkdir(dirname(certsDir), { recursive: true });
+    await writeFile(certsDir, "");
+    const dir = serviceCertificatesOwnerDir(certsDir, "owner");
+    const publicationFailure = new EventError({
+      event: "message.warn",
+      message: "Warning subscriber failed.",
+      remediation: "Repair the subscriber.",
+    });
+
+    const exit = await Effect.runPromiseExit(
+      removeServiceCertificates("owner").pipe(
+        Effect.updateService(EventService, (events) => ({
+          ...events,
+          publish: (event) =>
+            event._tag === "message.warn" &&
+            event.code === "LANDO_SERVICE_CERTIFICATES_NOT_REMOVED" &&
+            typeof event.context === "object" &&
+            event.context !== null &&
+            "path" in event.context &&
+            event.context.path === dir
+              ? Effect.fail(publicationFailure)
+              : events.publish(event),
+        })),
+        Effect.provide(eventLayer),
+        Effect.provideService(PathsService, paths),
+      ),
+    );
+
+    if (Exit.isSuccess(exit)) throw new TypeError("Expected warning publication to fail certificate cleanup");
+    expect(
+      exit.cause.reasons.filter(Cause.isDieReason).map((reason) => ({
+        defect: reason.defect,
+        role: Context.getOrUndefined(Cause.reasonAnnotations(reason), FailureRoleAnnotation),
+      })),
+    ).toEqual([{ defect: publicationFailure, role: "cleanup" }]);
+  });
+});
 
 const sourceIdentities = (plan: AppPlan, name: string) =>
   (plan.services[ServiceName.make(name)]?.mounts ?? []).map((mount) =>

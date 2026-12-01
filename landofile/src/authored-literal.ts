@@ -92,6 +92,7 @@ const isEnvMap = (path: ValidationIssuePath): boolean =>
   (path.length === 4 && (path[0] === "events" || path[0] === "hostEvents") && path[3] === "env") ||
   (path[0] === "services" &&
     ((path.length === 3 && (path[2] === "environment" || path[2] === "labels")) ||
+      (path.length === 4 && path[2] === "dotenv" && path[3] === "values") ||
       (path.length === 5 && path[2] === "extensions" && path[3] === "compose" && path[4] === "labels")));
 
 export function* sensitiveLandofileOccurrences(

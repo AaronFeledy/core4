@@ -10,6 +10,10 @@ import {
   ServiceName,
   certificateNameForHostname,
   getJsonSchema,
+  hostnameMatchesRoute,
+  isWildcardHostname,
+  routeHostnameMatchSource,
+  routeHostnameUrlProblem,
 } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 
@@ -53,6 +57,61 @@ test.each(["wild.*.site", "a**b.*x*.site"])(
     expect(parseRouteHostname(hostname)).toEqual(Result.succeed(hostname));
   },
 );
+
+test.each([
+  ["app.test", false],
+  ["127.0.0.1", false],
+  ["*.app.test", true],
+  ["a*b.test", true],
+  ["x.*.test", true],
+] as const)("classifies hostname %s as wildcard: %s", (hostname, expected) => {
+  expect(isWildcardHostname(hostname)).toBe(expected);
+});
+
+test.each([
+  ["*.app.lndo.site", "docs.app.lndo.site", true],
+  ["*.app.lndo.site", "Docs.App.lndo.site", true],
+  ["*.app.lndo.site", "app.lndo.site", false],
+  ["*.app.lndo.site", "a.b.app.lndo.site", false],
+  ["*.app.lndo.site", "my_site.app.lndo.site", false],
+  ["*.app.lndo.site", "docsxappxlndoxsite", false],
+  ["*-app.lndo.site", "foo-app.lndo.site", true],
+  ["*-app.lndo.site", "-app.lndo.site", false],
+  ["api*.app.lndo.site", "api2.app.lndo.site", true],
+  ["api*.app.lndo.site", "api.app.lndo.site", false],
+  ["wild.*.app.lndo.site", "wild.x.app.lndo.site", true],
+  ["wild.*.app.lndo.site", "wild.app.lndo.site", false],
+  ["wild.*.app.lndo.site", "wild.x.y.app.lndo.site", false],
+  ["*.*.lndo.site", "a.b.lndo.site", true],
+  ["*.*.lndo.site", "a.lndo.site", false],
+  ["a*b*c.lndo.site", "axbyc.lndo.site", true],
+  ["a*b*c.lndo.site", "abc.lndo.site", false],
+  ["app.lndo.site", "APP.lndo.site", true],
+  ["app.lndo.site", "xapp.lndo.site", false],
+] as const)("route hostname %s matches %s: %s", (pattern, hostname, expected) => {
+  expect(hostnameMatchesRoute(hostname, pattern)).toBe(expected);
+});
+
+function* stringsUpTo(alphabet: string, length: number, prefix = ""): Iterable<string> {
+  yield prefix;
+  if (length === 0) return;
+  for (const character of alphabet) yield* stringsUpTo(alphabet, length - 1, prefix + character);
+}
+
+test("matches the router's wildcard expression for every short pattern and hostname", () => {
+  const hostnames = [...stringsUpTo("ab-._", 5)];
+  for (const pattern of stringsUpTo("a-.*", 4)) {
+    if (!isWildcardHostname(pattern)) continue;
+    const expression = new RegExp(routeHostnameMatchSource(pattern), "u");
+    expect(hostnames.filter((hostname) => hostnameMatchesRoute(hostname, pattern))).toEqual(
+      hostnames.filter((hostname) => expression.test(hostname)),
+    );
+  }
+});
+
+test("rejects a long hostname against a many-wildcard near miss", () => {
+  expect(hostnameMatchesRoute(`${"a".repeat(62)}b.x`, `${"*-".repeat(30)}a.x`)).toBe(false);
+});
 
 test.each([
   "",
@@ -212,4 +271,71 @@ test("rejects a port-bearing RoutePlan hostname on decode and encode", () => {
   expect(Result.isFailure(decoded)).toBe(true);
   expect(Result.isFailure(encoded)).toBe(true);
   if (Result.isFailure(decoded)) expect(decoded.failure.message).toContain("hostname");
+});
+
+test.each([
+  "app.lndo.site",
+  "APP-1.lando.test",
+  "localhost",
+  "127.0.0.1",
+  "8.3.app.lndo.site",
+  "web.123a",
+  "web.0xg",
+  "web.*",
+  "web.1*",
+  "*.site",
+  "xn--bcher-kva.example",
+])("accepts URL-carriable route hostname %s", (hostname) => {
+  // Given / When / Then
+  expect(routeHostnameUrlProblem(hostname)).toBeUndefined();
+});
+
+test.each(["web.123", "127.1", "1.2.3.4.5", "010.1.1.1", "256.1.1.1", "web.0x1f", "web.0X", "*.123", "123"])(
+  "refuses route hostname %s whose last label is read as a number",
+  (hostname) => {
+    // Given / When
+    const problem = routeHostnameUrlProblem(hostname);
+    // Then
+    expect(problem).toBeDefined();
+    expect(problem?.message).toContain(hostname);
+    expect(problem?.message).toContain("number");
+    expect(problem?.suggestion).toContain("127.0.0.1");
+  },
+);
+
+test("matches the runtime URL parser for every concrete route hostname", () => {
+  const hostnames = [
+    "app.lndo.site",
+    "APP-1.lando.test",
+    "localhost",
+    "127.0.0.1",
+    "0.0.0.0",
+    "8.3.app.lndo.site",
+    "web.123a",
+    "web.0xg",
+    "web.123",
+    "127.1",
+    "1.2.3.4.5",
+    "1.2.3.4",
+    "010.1.1.1",
+    "256.1.1.1",
+    "web.0x1f",
+    "web.0X",
+    "web.0x",
+    "web.00",
+    "web.1.2.3.4",
+    "123",
+  ];
+  for (const hostname of hostnames) {
+    const carried = URL.parse(`http://${hostname}/`)?.hostname === hostname.toLowerCase();
+    expect([hostname, routeHostnameUrlProblem(hostname) === undefined]).toEqual([hostname, carried]);
+  }
+});
+
+test("still decodes a route hostname recorded before planning refused it", () => {
+  // Given / When
+  const decoded = Schema.decodeUnknownSync(RoutePlan)(routeFixture("web.123", "http"));
+  // Then
+  expect(decoded.hostname).toBe("web.123");
+  expect(Schema.decodeUnknownSync(RouteHostname)("web.123")).toBe("web.123");
 });

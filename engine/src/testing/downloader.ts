@@ -72,7 +72,7 @@ export const makeTestDownloader = Effect.fnUntraced(function* (): Effect.fn.Retu
     redactText: redact,
     publish: (event) =>
       Effect.sync(() => void captured.push(event)).pipe(
-        Effect.andThen(event._tag === "message.warn" ? Queue.offer(retries, undefined) : Effect.void),
+        Effect.andThen(event._tag === "message.info" ? Queue.offer(retries, undefined) : Effect.void),
         Effect.asVoid,
       ),
   };

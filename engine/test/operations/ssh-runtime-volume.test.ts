@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
 import { GlobalAppError, SshError } from "@lando/sdk/errors";
+import type { MessageWarnEvent } from "@lando/sdk/events";
 import { AbsolutePath, AppId, AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import {
@@ -168,7 +169,7 @@ test.each(["win32", "linux", "darwin"] as const)(
     // Given
     const selected: string[] = [];
     let setups = 0;
-    const warnings: string[] = [];
+    const warnings: MessageWarnEvent[] = [];
     // When
     const session = await Effect.runPromise(
       Effect.gen(function* () {
@@ -180,7 +181,7 @@ test.each(["win32", "linux", "darwin"] as const)(
           { mode: "sidecar" },
           { use: Effect.succeed },
         );
-        warnings.push(...(yield* events.query("message.warn")).map((event) => event.body));
+        warnings.push(...(yield* events.query("message.warn")));
         return overlaid;
       }).pipe(
         Effect.provideService(SshService, {
@@ -210,7 +211,7 @@ test.each(["win32", "linux", "darwin"] as const)(
 
 test("stopped sidecar warns and leaves the app without an overlay", async () => {
   // Given
-  const warnings: string[] = [];
+  const warnings: MessageWarnEvent[] = [];
   let setups = 0;
   // When
   const result = await Effect.runPromise(
@@ -223,7 +224,7 @@ test("stopped sidecar warns and leaves the app without an overlay", async () => 
         { mode: "sidecar" },
         { use: Effect.succeed },
       );
-      warnings.push(...(yield* events.query("message.warn")).map((event) => event.body));
+      warnings.push(...(yield* events.query("message.warn")));
       return result;
     }).pipe(
       Effect.provideService(SshService, {
@@ -245,8 +246,12 @@ test("stopped sidecar warns and leaves the app without an overlay", async () => 
   expect(result.services[ServiceName.make("web")]?.mounts).toEqual([]);
   expect(result.stores).toEqual([]);
   expect(setups).toBe(1);
-  expect(warnings[0]).toContain("The SSH agent sidecar stopped before its agent answered.");
-  expect(warnings[0]).toContain("global:logs --service ssh-agent");
+  expect(warnings[0]).toMatchObject({
+    code: "LANDO_SSH_AGENT_UNAVAILABLE",
+    context: { phase: "start", error: "SshAgentUnavailableError", reason: "sidecar-not-running" },
+  });
+  expect(warnings[0]?.body).toContain("The SSH agent sidecar stopped before its agent answered.");
+  expect(warnings[0]?.remediation).toContain("global:logs --service ssh-agent");
 });
 
 test.each(["docker", "podman", "missing-volume"])(
@@ -406,7 +411,7 @@ test.each([
     Effect.gen(function* () {
       const events = yield* EventService;
       yield* withStartedSshAgent(plan, app, capabilities, { mode: "sidecar" }, { use: Effect.succeed });
-      return (yield* events.query("message.warn")).map((event) => event.body);
+      return yield* events.query("message.warn");
     }).pipe(
       Effect.provideService(SshService, {
         ...ssh,
@@ -434,11 +439,14 @@ test.each([
   );
   // Then
   expect(warnings).toHaveLength(1);
-  expect(warnings[0]).toContain("sidecar-not-running");
-  expect(warnings[0]).toContain(`starting without it. ${redactor.redactString(message)}.`);
-  expect(warnings[0]).toContain("lando restart");
-  expect(warnings[0]).not.toContain("lando setup");
-  expect(warnings[0]).not.toContain("super-secret");
+  expect(warnings[0]).toMatchObject({
+    code: "LANDO_SSH_AGENT_UNAVAILABLE",
+    context: { phase: "start", error: "SshAgentUnavailableError", reason: "sidecar-not-running" },
+  });
+  expect(warnings[0]?.body).toContain(`starting without it. ${redactor.redactString(message)}.`);
+  expect(warnings[0]?.remediation).toContain("lando restart");
+  expect(warnings[0]?.remediation).not.toContain("lando setup");
+  expect(`${warnings[0]?.body} ${warnings[0]?.remediation ?? ""}`).not.toContain("super-secret");
 });
 
 test.each([false, true])(

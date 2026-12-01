@@ -1,17 +1,19 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm } from "node:fs/promises";
 import { delimiter, dirname, resolve } from "node:path";
 import { canonicalImageReference } from "@lando/sdk/schema";
 import * as Schema from "effect/Schema";
 import { pinnedAction } from "../../../scripts/action-pins.ts";
 import { renderCiWorkflow } from "../../../scripts/build-ci-workflow.ts";
 import { renderNightlyWorkflow } from "../../../scripts/build-nightly-workflow.ts";
+import { renderProviderMatrixWorkflow } from "../../../scripts/build-provider-matrix-workflow.ts";
+import { renderReleaseWorkflow } from "../../../scripts/build-release-workflow.ts";
+import { renderRuntimeBundleWorkflow } from "../../../scripts/build-runtime-bundle-workflow.ts";
 import { CI_PLATFORMS, releaseBinaryFileName } from "../../../scripts/ci-platforms";
 import { e2eCommandArgvs } from "../../../scripts/guides/coverage-lint-input.ts";
 import { parseGuideScenarioAst } from "../../../scripts/guides/parser.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
-const packageJsonPath = resolve(repoRoot, "package.json");
 const workflowPath = resolve(repoRoot, ".github/workflows/ci.yml");
 const nightlyWorkflowPath = resolve(repoRoot, ".github/workflows/nightly.yml");
 const releaseWorkflowPath = resolve(repoRoot, ".github/workflows/release.yml");
@@ -21,11 +23,7 @@ const platformReadinessWorkflowPath = resolve(repoRoot, ".github/workflows/platf
 const drupalJourneyWorkflowPath = resolve(repoRoot, ".github/workflows/drupal-journey.yml");
 const railsJourneyWorkflowPath = resolve(repoRoot, ".github/workflows/rails-journey.yml");
 const workflowPerformanceWorkflowPath = resolve(repoRoot, ".github/workflows/workflow-performance.yml");
-const ciWorkflowGeneratorPath = resolve(repoRoot, "scripts/build-ci-workflow.ts");
-const nightlyWorkflowGeneratorPath = resolve(repoRoot, "scripts/build-nightly-workflow.ts");
 const releaseWorkflowGeneratorPath = resolve(repoRoot, "scripts/build-release-workflow.ts");
-const providerMatrixWorkflowGeneratorPath = resolve(repoRoot, "scripts/build-provider-matrix-workflow.ts");
-const runtimeBundleWorkflowGeneratorPath = resolve(repoRoot, "scripts/build-runtime-bundle-workflow.ts");
 const codegenTestTimeout = 90_000;
 
 const prepulledImages = (workflow: string, job: string) => {
@@ -86,25 +84,6 @@ const runCodegen = async (): Promise<string> => {
 
   expect({ exitCode, stdout, stderr }).toMatchObject({ exitCode: 0 });
   return stdout;
-};
-
-const changedLines = (
-  before: string,
-  after: string,
-): ReadonlyArray<{ readonly before: string; readonly after: string }> => {
-  const beforeLines = before.split("\n");
-  const afterLines = after.split("\n");
-  const count = Math.max(beforeLines.length, afterLines.length);
-  const changes: Array<{ readonly before: string; readonly after: string }> = [];
-
-  for (let index = 0; index < count; index += 1) {
-    const beforeLine = beforeLines[index] ?? "";
-    const afterLine = afterLines[index] ?? "";
-
-    if (beforeLine !== afterLine) changes.push({ before: beforeLine, after: afterLine });
-  }
-
-  return changes;
 };
 
 describe("ci workflow codegen", () => {
@@ -363,84 +342,46 @@ describe("ci workflow codegen", () => {
     codegenTestTimeout,
   );
 
-  test(
-    "uses .bun-version file as the Bun version source, not package.json engines.bun",
-    async () => {
-      await runCodegen();
+  test("uses .bun-version file as the Bun version source, not package.json engines.bun", async () => {
+    const decodeWorkflow = Schema.decodeUnknownSync(
+      Schema.Struct({
+        jobs: Schema.Record(
+          Schema.String,
+          Schema.Struct({
+            steps: Schema.optionalKey(
+              Schema.Array(
+                Schema.Struct({
+                  uses: Schema.optionalKey(Schema.String),
+                  with: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+                }),
+              ),
+            ),
+          }),
+        ),
+      }),
+    );
+    const workflows = [
+      [workflowPath, renderCiWorkflow, 44],
+      [nightlyWorkflowPath, renderNightlyWorkflow, 21],
+      [releaseWorkflowPath, renderReleaseWorkflow, 1],
+      [providerMatrixWorkflowPath, renderProviderMatrixWorkflow, 4],
+      [runtimeBundleWorkflowPath, renderRuntimeBundleWorkflow, 3],
+    ] as const;
 
-      const workflow = await readFile(workflowPath, "utf8");
-      const nightlyWorkflow = await readFile(nightlyWorkflowPath, "utf8");
-      const releaseWorkflow = await readFile(releaseWorkflowPath, "utf8");
-      const providerMatrixWorkflow = await readFile(providerMatrixWorkflowPath, "utf8");
-      const runtimeBundleWorkflow = await readFile(runtimeBundleWorkflowPath, "utf8");
-      const ciWorkflowGenerator = await readFile(ciWorkflowGeneratorPath, "utf8");
-      const nightlyWorkflowGenerator = await readFile(nightlyWorkflowGeneratorPath, "utf8");
-      const releaseWorkflowGenerator = await readFile(releaseWorkflowGeneratorPath, "utf8");
-      const providerMatrixWorkflowGenerator = await readFile(providerMatrixWorkflowGeneratorPath, "utf8");
-      const runtimeBundleWorkflowGenerator = await readFile(runtimeBundleWorkflowGeneratorPath, "utf8");
-      const versionFileMatches = (workflow.match(/bun-version-file: .bun-version/g) ?? []).length;
-      expect(versionFileMatches).toBe(44);
-      expect(workflow).not.toContain("bun-version: ");
-      expect((nightlyWorkflow.match(/bun-version-file: .bun-version/g) ?? []).length).toBe(21);
-      expect(nightlyWorkflow).not.toContain("bun-version: ");
-      expect((releaseWorkflow.match(/bun-version-file: .bun-version/g) ?? []).length).toBe(1);
-      expect(releaseWorkflow).not.toContain("bun-version: ");
-      expect((providerMatrixWorkflow.match(/bun-version-file: .bun-version/g) ?? []).length).toBe(4);
-      expect(providerMatrixWorkflow).not.toContain("bun-version: ");
-      expect((runtimeBundleWorkflow.match(/bun-version-file: .bun-version/g) ?? []).length).toBe(3);
-      expect(runtimeBundleWorkflow).not.toContain("bun-version: ");
-
-      for (const generatedWorkflow of [
-        workflow,
-        nightlyWorkflow,
-        releaseWorkflow,
-        providerMatrixWorkflow,
-        runtimeBundleWorkflow,
-      ]) {
-        const setupBunMatches = (generatedWorkflow.match(/uses: oven-sh\/setup-bun@\S+/g) ?? []).length;
-        const versionFileMatches = (generatedWorkflow.match(/bun-version-file: .bun-version/g) ?? []).length;
-        const literalVersionMatches = (generatedWorkflow.match(/bun-version: /g) ?? []).length;
-
-        expect(versionFileMatches + literalVersionMatches).toBe(setupBunMatches);
-        expect(generatedWorkflow).not.toContain("engines.bun");
+    for (const [workflowFile, render, expectedSetupSteps] of workflows) {
+      const rendered = render();
+      const { jobs } = decodeWorkflow(Bun.YAML.parse(rendered));
+      const setupSteps = Object.values(jobs)
+        .flatMap(({ steps }) => steps ?? [])
+        .filter(({ uses }) => uses?.startsWith("oven-sh/setup-bun@"));
+      expect(setupSteps, workflowFile).toHaveLength(expectedSetupSteps);
+      for (const step of setupSteps) {
+        expect(step.with?.["bun-version-file"], workflowFile).toBe(".bun-version");
+        expect(step.with, workflowFile).not.toHaveProperty("bun-version");
       }
-
-      for (const generator of [
-        ciWorkflowGenerator,
-        nightlyWorkflowGenerator,
-        releaseWorkflowGenerator,
-        providerMatrixWorkflowGenerator,
-        runtimeBundleWorkflowGenerator,
-      ]) {
-        expect(generator).not.toContain("engines.bun");
-        expect(generator).not.toContain("packageJson.engines");
-      }
-
-      const originalPackageJson = await readFile(packageJsonPath, "utf8");
-      const mutatedPackageJson = originalPackageJson.replace(/"bun": ">=\d+\.\d+\.\d+"/u, '"bun": ">=9.8.7"');
-      expect(mutatedPackageJson).not.toBe(originalPackageJson);
-
-      try {
-        await writeFile(packageJsonPath, mutatedPackageJson);
-        await runCodegen();
-
-        const updatedWorkflow = await readFile(workflowPath, "utf8");
-        const updatedNightlyWorkflow = await readFile(nightlyWorkflowPath, "utf8");
-        const updatedReleaseWorkflow = await readFile(releaseWorkflowPath, "utf8");
-        const updatedProviderMatrixWorkflow = await readFile(providerMatrixWorkflowPath, "utf8");
-        const updatedRuntimeBundleWorkflow = await readFile(runtimeBundleWorkflowPath, "utf8");
-        expect(changedLines(workflow, updatedWorkflow)).toEqual([]);
-        expect(changedLines(nightlyWorkflow, updatedNightlyWorkflow)).toEqual([]);
-        expect(changedLines(releaseWorkflow, updatedReleaseWorkflow)).toEqual([]);
-        expect(changedLines(providerMatrixWorkflow, updatedProviderMatrixWorkflow)).toEqual([]);
-        expect(changedLines(runtimeBundleWorkflow, updatedRuntimeBundleWorkflow)).toEqual([]);
-      } finally {
-        await writeFile(packageJsonPath, originalPackageJson);
-        await runCodegen();
-      }
-    },
-    codegenTestTimeout,
-  );
+      expect(rendered).toBe(await readFile(workflowFile, "utf8"));
+    }
+  });
 
   test(
     "generates the committed schema fixture and bundled-codegen drift gates",

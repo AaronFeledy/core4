@@ -6,6 +6,7 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import { Effect, Layer, Queue, Stream } from "effect";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import * as BunShellRunner from "../../src/services/shell-runner.ts";
+import { admitPublishedEvent } from "../_support/event-service-double.ts";
 
 const nonInteractiveRepl = (): never => {
   throw new TypeError("Interactive host tooling is unavailable in tests.");
@@ -28,10 +29,17 @@ export const withBunScript = async <T>(content: string, run: (root: string) => P
 
 export const recordingScriptEvents = (events: LandoEvent[]) =>
   EventService.of({
+    // The double reuses the production admission, so a repeated warning is refused here too.
     publish: (event: LandoEvent) =>
-      Effect.sync(() => {
-        events.push(event);
-      }),
+      admitPublishedEvent(event).pipe(
+        Effect.flatMap((admitted) =>
+          admitted
+            ? Effect.sync(() => {
+                events.push(event);
+              })
+            : Effect.void,
+        ),
+      ),
     subscribe: () => Stream.empty,
     subscribeQueue: Queue.unbounded<never>(),
     waitFor: () => Effect.never,

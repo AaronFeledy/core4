@@ -191,13 +191,18 @@ test.each(
       expect([...containers]).toEqual([desired.id]);
       expect([...volumes]).toEqual(["old-data", "new-data"]);
       expect(retired).toBe(1);
-      // The warning names both apps and the kept volumes; its wording is not pinned.
-      const warnings = byTag(harness.events, "message.warn").filter(
+      // Retirement is narration: it names both apps and the kept volumes, and is not a warning.
+      const notices = byTag(harness.events, "message.info").filter(
         (event) => event.body.includes(old.name) && event.body.includes("renamed"),
       );
-      expect(warnings).toHaveLength(1);
-      expect(warnings[0]?.body).not.toContain("old-data");
-      expect(warnings[0]?.body).not.toContain("shared-cache");
+      expect(notices).toHaveLength(1);
+      expect(notices[0]?.body).not.toContain("old-data");
+      expect(notices[0]?.body).not.toContain("shared-cache");
+      expect(
+        byTag(harness.events, "message.warn").filter((event) =>
+          event.body.includes("removed the containers"),
+        ),
+      ).toEqual([]);
       expect(byTag(harness.events, "pre-destroy")).toEqual([]);
     } finally {
       rmSync(harness.userDataRoot, { recursive: true, force: true });

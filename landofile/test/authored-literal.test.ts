@@ -143,6 +143,7 @@ test("committed proof walks authored directives and list env without proving unr
       db: {
         creds: override({ password: "wordpress" }),
         environment: override(["API_TOKEN=list-private", "PUBLIC=visible"]),
+        dotenv: { values: { DB_PASSWORD: "dotenv-private" } },
         labels: { "api.secret": "label-private" },
         extensions: { compose: { labels: { "api.token": "compose-private" } } },
       },
@@ -167,6 +168,7 @@ test("committed proof walks authored directives and list env without proving unr
     new Set([
       "wordpress",
       "list-private",
+      "dotenv-private",
       "label-private",
       "compose-private",
       "task-private",
@@ -178,4 +180,7 @@ test("committed proof walks authored directives and list env without proving unr
   expect(
     [...sensitiveLandofileOccurrences(prepared.value)].find(({ value }) => value === "list-private")?.path,
   ).toEqual(["services", "db", "environment", 0]);
+  expect(
+    [...sensitiveLandofileOccurrences(prepared.value)].find(({ value }) => value === "dotenv-private")?.path,
+  ).toEqual(["services", "db", "dotenv", "values", "DB_PASSWORD"]);
 });

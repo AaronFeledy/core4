@@ -130,7 +130,7 @@ keep their original bytes.
 
 ### Information and warning messages
 
-- **Structure**: `i {body}` for information and `! {body}` for warnings, one ASCII marker followed by one space.
+- **Structure**: `i {body}` for information and `! {body}` for warnings, one ASCII marker followed by one space. A warning's notice text is its body plus its remediation, joined by a space, or by a line break when the body spans lines.
 - **Layout**: each marker occupies one cell. Emoji presentation of `ℹ` and `⚠` can overlap the following space in Windows terminal fonts, so TTY messages use text `i` and the task warning marker `!`.
 - **Modes**: plain and non-TTY messages retain the shared undecorated formatter.
 

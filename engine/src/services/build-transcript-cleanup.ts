@@ -4,10 +4,10 @@ import { basename, dirname, join } from "node:path";
 import { ProviderInternalError } from "@lando/sdk/errors";
 import { PathsService, StateStore, type StateStoreShape } from "@lando/sdk/services";
 import { Effect } from "effect";
-import { recordCommandWarning } from "../landofile/command-warnings.ts";
 import { withBuiltArtifactsLock } from "./build-artifact-lock.ts";
 import { openArtifactBuildResults, removeArtifactBuildResults } from "./build-artifact-results.ts";
 import { cleanupBuiltImages } from "./build-image-cleanup.ts";
+import { warnBuildOutputCleanupFailure } from "./build-output-cleanup-warning.ts";
 import type { BuildOwner } from "./build-owner.ts";
 import { clearAppBuildResults, openAppBuildResults } from "./build-results.ts";
 import {
@@ -62,18 +62,6 @@ export interface SweepAppBuildTranscriptsInput extends RemoveBuildTranscriptsInp
 const isNotEmpty = (cause: unknown): boolean =>
   cause instanceof Error && "code" in cause && (cause.code === "ENOTEMPTY" || cause.code === "EEXIST");
 
-export const warnBuildOutputCleanupFailure = (input: {
-  readonly providerId: string;
-  readonly message: string;
-  readonly redact?: (text: string) => string;
-}): Effect.Effect<void> =>
-  recordCommandWarning({
-    code: "LANDO_BUILD_OUTPUT_CLEANUP_FAILED",
-    message: input.redact === undefined ? input.message : input.redact(input.message),
-    remediation: "Delete the reported path manually or fix its permissions, then rebuild.",
-    context: { provider: input.providerId },
-  });
-
 /**
  * Remove the app's whole build output directory. A symlink at that path is unlinked, never followed.
  * Best effort: a failure is reported once and never fails the caller.
@@ -124,7 +112,16 @@ export const removeBuildTranscripts = (input: RemoveBuildTranscriptsInput): Effe
       cause instanceof ProviderInternalError
         ? cause
         : buildTranscriptError(providerId, directory, cause, "remove"),
-  }).pipe(Effect.catch((failure) => warnBuildOutputCleanupFailure({ providerId, message: failure.message })));
+  }).pipe(
+    Effect.catch((failure) =>
+      warnBuildOutputCleanupFailure({
+        providerId,
+        kind: "remove",
+        path: directory,
+        message: failure.message,
+      }),
+    ),
+  );
 };
 
 /** Remove a directory the sweep emptied; a non-empty or already-gone directory is the normal case. */
@@ -197,22 +194,47 @@ const sweepBuildTranscripts = Effect.fnUntraced(function* (input: SweepBuildTran
   });
 });
 
-/** Sweep the phase directory an index this app owns uses. Best effort: never fails the build. */
-export const sweepAppBuildTranscripts = (input: SweepAppBuildTranscriptsInput): Effect.Effect<void> =>
-  Effect.gen(function* () {
-    // Another owner's reused record keeps pointing at this owner's artifact transcript, so every
-    // owner's records count as references here.
-    const entries =
-      input.phase === "artifact"
-        ? ((yield* (yield* openArtifactBuildResults(input.stateStore)).get)?.results ?? [])
-        : ((yield* (yield* openAppBuildResults(input.stateStore, input.owner)).get) ?? []);
-    yield* sweepBuildTranscripts({ ...input, entries });
-  }).pipe(
+/**
+ * Sweep the phase directory an index this app owns uses. Best effort: never fails the build, and a
+ * sweep never runs without its index, because an unread index would make every referenced
+ * transcript look unreferenced.
+ */
+export const sweepAppBuildTranscripts = Effect.fnUntraced(function* (
+  input: SweepAppBuildTranscriptsInput,
+): Effect.fn.Return<void> {
+  const providerId = input.providerId ?? "lando";
+  // Another owner's reused record keeps pointing at this owner's artifact transcript, so every
+  // owner's records count as references here.
+  const records = Effect.fnUntraced(function* () {
+    if (input.phase === "artifact") {
+      const bucket = yield* openArtifactBuildResults(input.stateStore);
+      return (yield* bucket.get)?.results ?? [];
+    }
+    const bucket = yield* openAppBuildResults(input.stateStore, input.owner);
+    return (yield* bucket.get) ?? [];
+  });
+  const entries: SweepBuildTranscriptsInput["entries"] | undefined = yield* records().pipe(
     Effect.catch((failure) =>
       warnBuildOutputCleanupFailure({
-        providerId: input.providerId ?? "lando",
+        providerId,
+        kind: "index",
+        owner: String(input.owner.key),
+        phase: input.phase,
+        message: failure.message ?? "Build output records could not be read.",
+        redact: input.redact,
+      }).pipe(Effect.as(undefined)),
+    ),
+  );
+  if (entries === undefined) return;
+  yield* sweepBuildTranscripts({ ...input, entries }).pipe(
+    Effect.catch((failure) =>
+      warnBuildOutputCleanupFailure({
+        providerId,
+        kind: "sweep",
+        path: makeBuildTranscriptPhaseDir(input),
         message: failure.message,
         redact: input.redact,
       }),
     ),
   );
+});

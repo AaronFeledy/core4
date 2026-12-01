@@ -3,10 +3,10 @@ import { type AppPlan, GlobalConfig, PortablePath } from "@lando/sdk/schema";
 import { ConfigService, EnvironmentValueResolver, StateStore } from "@lando/sdk/services";
 import { TestRouterService } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
-import { CommandWarnings, makeCommandWarnings } from "../../src/landofile/command-warnings.ts";
 import { prepareServiceCertificates } from "../../src/lifecycle/service-certificates.ts";
 import { selectPreparedProvider } from "../../src/providers/prepared.ts";
 import { applyScratchStartup } from "../../src/scratch-app/startup.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 const mount = {
@@ -31,7 +31,7 @@ const configLayer = Layer.succeed(
 );
 
 const start = async (volumeBaseline: typeof recorded | undefined) => {
-  const warnings = makeCommandWarnings(false);
+  const warnings = makeCommandWarnings();
   const harness = makeHarness({
     plannedApp: recorded,
     applyOutcome: () => ({

@@ -32,11 +32,12 @@ import { evolveHistoricalComposeKnobValues } from "./x-extension-compose-knob-va
 import { configOutputLandofile } from "./x-extension-config-output.ts";
 import { evolveHistoricalConsolePort } from "./x-extension-console-port-proof.ts";
 import { evolveHistoricalContainerUser } from "./x-extension-container-user-proof.ts";
+import { evolveHistoricalDotenv } from "./x-extension-dotenv-proof.ts";
 import { evolveHistoricalEndpointKind } from "./x-extension-endpoint-kind-proof.ts";
 import { evolveHistoricalEndpointMetadata } from "./x-extension-endpoint-metadata-proof.ts";
 import {
   evolveHistoricalEnvironment,
-  evolveHistoricalRouteMember,
+  evolveHistoricalRouteMembers,
   evolveHistoricalRouteText,
 } from "./x-extension-environment-proof.ts";
 import { evolveHistoricalExtraArgs } from "./x-extension-extra-args-proof.ts";
@@ -139,7 +140,7 @@ const beforeSchemaParity = (): JsonSchema =>
   );
 
 const expectedLandofile = (): JsonSchema =>
-  evolveHistoricalRouteMember(evolveSchemaParity(beforeSchemaParity(), "bare"));
+  evolveHistoricalDotenv(evolveHistoricalRouteMembers(evolveSchemaParity(beforeSchemaParity(), "bare")));
 
 describe("closed x-* extension artifact repair", () => {
   test("pins the independently reviewed tooling sensitivity delta and source provenance", async () => {

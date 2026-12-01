@@ -30,7 +30,7 @@ import type {
   ToolingStepRunners,
 } from "../tooling/step-runner.ts";
 import { publishEventOutputProgress } from "./event-output-progress.ts";
-import { eventStepFailure, stepRetryRemediation } from "./event-step-failure.ts";
+import { eventStepFailure, rememberEventStepSource, stepRetryRemediation } from "./event-step-failure.ts";
 import { eventStepLabel } from "./event-step-identity.ts";
 import {
   type EventStepOutputTail,
@@ -114,6 +114,7 @@ const stepFailure = (
       label: eventStepLabel(options.event, leaf.source, leaf.authoredIndex),
       index: leaf.authoredIndex,
       kind: leaf.kind,
+      source: leaf.source,
       ...(leaf.kind === "cmd" && leaf.service !== undefined ? { service: leaf.service } : {}),
       hostShell: leafTargetsHost(leaf),
     },
@@ -128,16 +129,19 @@ const nonzeroFailure = (
   outputTail: string,
 ): LandofileEventStepFailedError => {
   const label = eventStepLabel(options.event, leaf.source, leaf.authoredIndex);
-  return new LandofileEventStepFailedError({
-    message: `Event ${label} failed with exit code ${result.exitCode}.`,
-    event: options.event,
-    index: leaf.authoredIndex,
-    kind: leaf.kind,
-    ...(String(result.service) === "" ? {} : { service: String(result.service) }),
-    exitCode: result.exitCode,
-    outputTail,
-    remediation: stepRetryRemediation(label, leafTargetsHost(leaf, result)),
-  });
+  return rememberEventStepSource(
+    new LandofileEventStepFailedError({
+      message: `Event ${label} failed with exit code ${result.exitCode}.`,
+      event: options.event,
+      index: leaf.authoredIndex,
+      kind: leaf.kind,
+      ...(String(result.service) === "" ? {} : { service: String(result.service) }),
+      exitCode: result.exitCode,
+      outputTail,
+      remediation: stepRetryRemediation(label, leafTargetsHost(leaf, result)),
+    }),
+    leaf.source,
+  );
 };
 
 const hostEventChildEnv = (
@@ -267,6 +271,7 @@ const runTask = Effect.fnUntraced(function* (
       {
         name: leaf.task,
         cwd: String(options.plan.root),
+        plan: options.plan,
         ...(options.signal === undefined ? {} : { signal: options.signal }),
       },
       String(options.plan.root),

@@ -40,6 +40,7 @@ export const executeSeed = Effect.fn("Sql.seed")(function* (
       readonly redactionTokens: string[];
     };
     readonly store: VolumeRef;
+    readonly failedSeedResetTarget?: Effect.Effect<string | undefined> | undefined;
   },
 ) {
   const reject = (status: SqlSeedStateError["status"]) => seedStateError(input.service, status);
@@ -48,7 +49,13 @@ export const executeSeed = Effect.fn("Sql.seed")(function* (
     return yield* Effect.fail(reject("unknown"));
   const state = yield* deps.initialization(identity);
   const status = (yield* state.read)?.state._tag ?? "unknown";
-  if (status !== "fresh") return yield* Effect.fail(reject(status));
+  if (status !== "fresh") {
+    const target =
+      status === "failed" && input.failedSeedResetTarget !== undefined
+        ? yield* input.failedSeedResetTarget
+        : undefined;
+    return yield* seedStateError(input.service, status, target);
+  }
   const command = countCommand(input.family, input.creds);
   const counted = yield* checkedSqlExecution(deps.exec(input.service, command, input.env), {
     service: input.service,

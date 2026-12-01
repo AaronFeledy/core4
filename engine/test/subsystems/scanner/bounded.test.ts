@@ -141,7 +141,7 @@ describe("bounded scanner", () => {
   });
 
   test.each([0, 25])(
-    "reports measured deadline instead of a stale response with %ims cleanup",
+    "keeps the last completed response when the deadline interrupts the next attempt (%ims cleanup)",
     async (cleanupMs) => {
       // Given: one rejected response followed by a request stuck before headers.
       let attempts = 0;
@@ -161,11 +161,12 @@ describe("bounded scanner", () => {
       );
       // When: the overall deadline interrupts the second attempt.
       const timed = await runExitUnderClock(scanner.scan(appId), "1 second");
-      // Then: the deadline, not stale HTTP 502 or configured five seconds, is reported.
+      // Then: the completed response is reported and the deadline only bounds the run.
       expect(successOf(timed.exit).endpoints[0]).toMatchObject({
-        outcome: "red",
-        verdict: "lando-error",
-        detail: `deadline exceeded after ${250 + cleanupMs}ms`,
+        outcome: "yellow",
+        verdict: "service-error",
+        statusCode: 502,
+        detail: "HTTP 502",
       });
       expect(timed.elapsedMs).toBe(250 + cleanupMs);
       expect(attempts).toBe(2);

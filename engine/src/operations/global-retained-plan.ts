@@ -4,7 +4,7 @@ import {
   ownsServiceContainer,
 } from "@lando/container-runtime/native-ownership";
 import { GlobalAppError } from "@lando/sdk/errors";
-import { MessageInfoEvent, MessageWarnEvent } from "@lando/sdk/events";
+import { MessageInfoEvent } from "@lando/sdk/events";
 import {
   type AppPlan,
   LANDO_DATA_ROOT_LABEL,
@@ -26,6 +26,7 @@ import { readGlobalResolution } from "../global-app/resolution.ts";
 import { adoptPlanDataRoot } from "../lifecycle/volume-coordination.ts";
 import { requireOwningEngine } from "../providers/app-placement.ts";
 import { prepareProvider } from "../providers/prepared.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { serviceInDataRoot } from "./data-root-scope.ts";
 import { composeGlobalRecordedPlan } from "./global-recorded-plan.ts";
 import { selectGlobalPlan } from "./global-selected-plan.ts";
@@ -101,26 +102,29 @@ export const retireGlobalReplacement = Effect.fn("GlobalApp.retireReplacement")(
   );
   const unverified = retained.filter((store) => !cleanup.includes(store));
   if (retained.length > 0) {
-    const events = yield* Effect.serviceOption(EventService);
-    if (Option.isSome(events))
-      yield* events.value.publish(
-        MessageWarnEvent.make({
-          body: [
-            "Persisted global mounts changed; replacement stores do not inherit their data.",
-            ...(cleanup.length === 0
-              ? []
-              : [
-                  `Retained volumes: ${cleanup.map(({ name }) => name).join(", ")}. To delete them, run \`lando global:destroy --volumes\`.`,
-                ]),
-            ...(unverified.length === 0
-              ? []
-              : [
-                  `Retained without verified ownership: ${unverified.map(({ name }) => name).join(", ")}. Lando will not automatically delete them.`,
-                ]),
-          ].join(" "),
-          timestamp: DateTime.nowUnsafe(),
-        }),
-      );
+    const verifiedNames = cleanup.map(({ name }) => name);
+    const unverifiedNames = unverified.map(({ name }) => name);
+    yield* publishCommandWarnings([
+      {
+        code: "LANDO_GLOBAL_VOLUMES_RETAINED",
+        message: [
+          "Persisted global mounts changed; replacement stores do not inherit their data.",
+          ...(verifiedNames.length === 0 ? [] : [`Retained volumes: ${verifiedNames.join(", ")}.`]),
+          ...(unverifiedNames.length === 0
+            ? []
+            : [
+                `Retained without verified ownership: ${unverifiedNames.join(", ")}. Lando will not automatically delete them.`,
+              ]),
+        ].join(" "),
+        ...(verifiedNames.length === 0
+          ? {}
+          : {
+              remediation:
+                "If you want the global app's containers, networks, and global service- and app-scoped data volumes destroyed, run `lando global:destroy --volumes`.",
+            }),
+        context: { retained: verifiedNames.join(","), unverified: unverifiedNames.join(",") },
+      },
+    ]);
   }
   yield* provider.bringDown(
     { app: retirement.id, plan: retirement },

@@ -38,6 +38,7 @@ const NDJSON_COMMANDS = [
   "app:rebuild",
   "app:ssh",
   "app:start",
+  "app:storage:reset",
   "apps:scratch:logs",
   "apps:scratch:run",
   "meta:doctor",

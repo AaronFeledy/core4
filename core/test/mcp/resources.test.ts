@@ -3,9 +3,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RuntimeLayerFactory } from "@lando/engine/runtime/runtime-layer-factory";
+import type { McpAppGenerationsSource } from "@lando/mcp/apps";
 import { McpRuntimeConfig, McpService } from "@lando/mcp/service";
 import { startStdioClient, testAppGenerations } from "@lando/mcp/testing";
-import { AbsolutePath, ProviderId } from "@lando/sdk/schema";
+import { AbsolutePath, COMMAND_WARNING_CODES, ProviderId } from "@lando/sdk/schema";
 import {
   AppPlanner,
   LandofileService,
@@ -29,8 +30,9 @@ const secret = "mcp-resource-config-planted-secret";
 
 const withResourceSession = async <A, E>(
   run: (client: Client) => Effect.Effect<A, E>,
-  withApp = true,
+  options: { readonly withApp?: boolean; readonly apps?: McpAppGenerationsSource } = {},
 ): Promise<A> => {
+  const { withApp = true, apps } = options;
   const root = await mkdtemp(join(tmpdir(), "lando-mcp-resources-"));
   let mutations = 0;
   const rejectMutation = () =>
@@ -105,7 +107,7 @@ const withResourceSession = async <A, E>(
               commandEntries: [],
               defaultAllowlist: [],
               resources,
-              apps: testAppGenerations(Layer.succeedContext(retained)),
+              apps: apps ?? testAppGenerations(Layer.succeedContext(retained)),
             });
             const host = serviceLayer.pipe(
               Layer.provide(Layer.succeedContext(retained)),
@@ -182,10 +184,34 @@ test.each(resources.map((entry) => [entry.uri, entry] as const))(
   },
 );
 
+test("reads the SDK warning catalog when app acquisition fails, even when a code matches a registered secret", async () => {
+  let acquisitions = 0;
+  const apps = Effect.succeed({
+    acquire: () =>
+      Effect.sync(() => acquisitions++).pipe(
+        Effect.andThen(Effect.fail({ _tag: "FixtureGenerationError", message: "App generation failed." })),
+      ),
+  });
+  const response = await withEnvVar("GUIDE_SECRET", "LANDO_DATABASE_CREDENTIALS_REJECTED", () =>
+    withResourceSession((client) => client.request("resources/read", { uri: "lando://warning-codes" }), {
+      withApp: false,
+      apps,
+    }),
+  );
+  expect(response.error).toBeUndefined();
+  const { contents } = Schema.decodeUnknownSync(
+    Schema.Struct({ contents: Schema.Tuple([Schema.Struct({ text: Schema.String })]) }),
+  )(response.result);
+  expect(JSON.parse(contents[0].text)).toEqual(COMMAND_WARNING_CODES);
+  expect(acquisitions).toBe(1);
+});
+
 test.each(["lando://app/config", "lando://app/info"])(
   "missing-app resource %s preserves the app-resolution error tag",
   async (uri) => {
-    const response = await withResourceSession((client) => client.request("resources/read", { uri }), false);
+    const response = await withResourceSession((client) => client.request("resources/read", { uri }), {
+      withApp: false,
+    });
     const error = Schema.decodeUnknownSync(
       Schema.Struct({
         code: Schema.Literal(-32603),

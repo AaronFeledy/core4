@@ -1,9 +1,11 @@
-import type { StartAppOptions, StartAppResult } from "@lando/sdk/app";
+import type { StartAppOptions, StartAppResult, StorageResetRequest } from "@lando/sdk/app";
+import type { ServiceStorageResetError } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import type { AppPlan, PreparedFileSyncTarget, ServiceName } from "@lando/sdk/schema";
 import { EventService, RouterService, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
 import { DateTime, Effect } from "effect";
-import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
+import { type ResolvedAppTarget, resolveDesiredAppTargetAtRoot } from "../landofile/app-resolution.ts";
+import { reconcileDotenvFiles } from "../lifecycle/dotenv-files.ts";
 import { routeUrlRouterError } from "../lifecycle/route-url-bindings.ts";
 import { withLaunchVolumeCoordination } from "../lifecycle/volume-coordination.ts";
 import { ensureAppPlacementState, requireOwningEngine } from "../providers/app-placement.ts";
@@ -31,6 +33,14 @@ import {
 import { type PreparedStartOverlays, prepareStartOverlays } from "./start-overlays.ts";
 import { launchAdmittedSelectedStart } from "./start-selected.ts";
 import { preflightStopApp } from "./stop-internal.ts";
+import { type StorageResetProof, preflightStorageReset } from "./storage-reset.ts";
+import {
+  type ReviewedStorageReset,
+  planReviewedStorageReset,
+  requireReviewedVolumes,
+} from "./storage-reset-approval.ts";
+import { selectionRequired } from "./storage-reset-refusals.ts";
+import type { StorageResetSelection } from "./storage-reset-selection.ts";
 import { retireSupersededRealizations, validateSelectedRename } from "./superseded-realizations.ts";
 import { type PrepareUpgrade, withUpgradeRestorePoints } from "./upgrade-restore-points.ts";
 import {
@@ -56,6 +66,11 @@ export interface AdmittedApp extends AdmittedBase {
   readonly overlays: PreparedStartOverlays;
   readonly preparedTargets: readonly PreparedFileSyncTarget[] | undefined;
 }
+/** What an admitted reset selects and what its proof established. */
+export interface AdmittedStorageReset {
+  readonly selection: StorageResetSelection;
+  readonly proven: StorageResetProof;
+}
 export interface AdmittedServices extends AdmittedBase {
   readonly scope: "services";
   readonly selectedPlan: AppPlan;
@@ -63,7 +78,12 @@ export interface AdmittedServices extends AdmittedBase {
   /** The current applied plan, read after any resume; restart refuses without one. */
   readonly appliedPlan: AppPlan | undefined;
   readonly preparedTargets: readonly PreparedFileSyncTarget[] | undefined;
+  /** Set only by admission, only for an operation that asked for a reset. */
+  readonly storageReset?: AdmittedStorageReset | undefined;
 }
+export type AdmittedStartServices = AdmittedServices & { readonly storageReset?: undefined };
+export type AdmittedStorageResetServices = AdmittedServices & { readonly storageReset: AdmittedStorageReset };
+
 interface StartActivation {
   readonly operation: "start";
   readonly target: ResolvedAppTarget;
@@ -71,6 +91,14 @@ interface StartActivation {
   readonly signal: AbortSignal | undefined;
   readonly noSnapshot?: boolean | undefined;
   readonly managed: StartManagedScope | undefined;
+  readonly resetStorage?: never;
+  readonly reviewed?: never;
+}
+export interface StorageResetActivation
+  extends Omit<StartActivation, "services" | "resetStorage" | "reviewed"> {
+  readonly services: readonly [ServiceName, ...ServiceName[]];
+  readonly resetStorage: StorageResetRequest;
+  readonly reviewed?: ReviewedStorageReset;
 }
 interface RestartActivation {
   readonly operation: "restart";
@@ -86,41 +114,68 @@ interface RebuildActivation extends Omit<RestartActivation, "operation"> {
 
 type AppActivationError = StartAppError;
 type AppActivationServices = Effect.Services<ReturnType<typeof launchAdmittedApp>>;
+type ResetActivationError = AppActivationError | ServiceStorageResetError;
 type ActivationBody<A, E, R, Admission> = (admission: Admission) => Effect.Effect<A, E, R>;
+type OrdinaryActivation = StartActivation | RestartActivation | RebuildActivation;
+type OrdinaryActivationCall<A, E, R> = [
+  OrdinaryActivation,
+  ActivationBody<A, E, R, AdmittedApp | AdmittedStartServices>,
+];
+type StorageResetCall<A, E, R> = [
+  StorageResetActivation,
+  ActivationBody<A, E, R, AdmittedStorageResetServices>,
+];
+type ActivationCall<A, E, R> = OrdinaryActivationCall<A, E, R> | StorageResetCall<A, E, R>;
 
-export function withAppActivation<A, E, R>(
-  request: StartActivation | RestartActivation | RebuildActivation,
-  body: ActivationBody<A, E, R, AdmittedApp | AdmittedServices>,
-): Effect.Effect<A, E | AppActivationError, R | AppActivationServices> {
+const isStorageResetCall = <A, E, R>(call: ActivationCall<A, E, R>): call is StorageResetCall<A, E, R> =>
+  call[0].operation === "start" && call[0].resetStorage !== undefined;
+
+function activate<A, E, R, TE, TR>(
+  resolved: Effect.Effect<ResolvedAppTarget, TE, TR>,
+  ...call: ActivationCall<A, E, R>
+): Effect.Effect<A, E | TE | ResetActivationError, R | TR | AppActivationServices> {
+  const [request] = call;
   return withVolumeTransitionNotices(
     withAppMutationLock(
       appLockTarget(request.target.plan),
       Effect.gen(function* () {
-        const target = yield* reconcileAppDataIdentity(request.target);
+        const reviewed = request.operation === "start" ? request.reviewed : undefined;
+        const target = yield* reconcileAppDataIdentity(yield* resolved);
         const plan = target.plan;
-        yield* requireSelectableRouter(plan);
-        const routeError = routeUrlRouterError(plan, yield* RouterService);
-        if (routeError !== undefined) return yield* routeError;
         let scoped = false;
         let selectedPlan = plan;
+        let resetSelection: StorageResetSelection | undefined;
         switch (request.operation) {
-          case "start":
-            scoped = request.services !== undefined && request.services.length > 0;
-            if (scoped) selectedPlan = yield* selectRebuildPlan(plan, request.services);
-            break;
           case "restart":
             scoped = request.services !== undefined && request.services.length > 0;
             if (scoped) selectedPlan = yield* selectRestartPlan(plan, request.services);
             break;
-          case "rebuild":
-            selectedPlan = yield* selectRebuildPlan(plan, request.services);
+          case "start":
+          case "rebuild": {
             scoped = request.services !== undefined && request.services.length > 0;
+            if (request.operation === "rebuild" || request.resetStorage === undefined) {
+              if (scoped) selectedPlan = yield* selectRebuildPlan(plan, request.services);
+              break;
+            }
+            // Selection and its approval are pure plan math, so they run before any provider call
+            // and before an accelerated-start resume can mutate the app.
+            const { relaunchPlan, ...selection } = yield* planReviewedStorageReset(
+              plan,
+              request.services,
+              request,
+            );
+            resetSelection = selection;
+            selectedPlan = relaunchPlan;
             break;
+          }
           default:
             return request satisfies never;
         }
+        yield* requireSelectableRouter(plan);
+        const routeError = routeUrlRouterError(plan, yield* RouterService);
+        if (routeError !== undefined) return yield* routeError;
         const registry = yield* RuntimeProviderRegistry;
-        yield* registry.readAppliedPlanStrict(plan);
+        const previouslyAppliedPlan = yield* registry.readAppliedPlanStrict(plan);
         let placement = yield* ensureAppPlacementState(target.app, plan.provider);
         yield* validateSelectedRename(target, placement.superseded, scoped);
         const pending =
@@ -130,18 +185,21 @@ export function withAppActivation<A, E, R>(
         const sameAttempt =
           pending !== null &&
           request.operation === "start" &&
+          resetSelection === undefined &&
           digest(services ?? null) === digest(pending.record.services ?? null);
         const selectedProvider = yield* registry.select(plan);
         yield* requireOwningEngine(selectedProvider, target.app.kind, [
           placement.plan,
           ...placement.superseded,
         ]);
+        const discardedStores = new Set(resetSelection?.reset.map((entry) => entry.store.name) ?? []);
         const prepare = yield* Effect.cached(prepareProvider(selectedProvider));
         const assess = () =>
           assessDataVersions(
             selectedPlan,
             placement.plan === undefined ? placement.superseded : [placement.plan, ...placement.superseded],
             prepare,
+            discardedStores,
           );
         // Resuming, retiring a name, and rotating file sync can all replace containers while keeping their data.
         let assessment = yield* assess();
@@ -203,10 +261,14 @@ export function withAppActivation<A, E, R>(
         });
         return yield* withLaunchVolumeCoordination({
           plan,
-          // A halt also tears down the applied plan, so restart and rebuild lock its volumes up front.
+          // A reset store's ownership is the reset proof's job: coordination binds it and the
+          // proof refuses a mismatched volume with `unproven-volume` instead of a generic error.
+          ...(discardedStores.size === 0 ? {} : { ownershipTolerantStores: discardedStores }),
+          // Teardown and reset may remove applied containers, so lock their plan's volumes up front.
           additionalPlans: [
             ...(capture ? placement.superseded : []),
-            ...((capture || request.operation !== "start") && placement.plan !== undefined
+            ...((capture || request.operation !== "start" || resetSelection !== undefined) &&
+            placement.plan !== undefined
               ? [placement.plan]
               : []),
           ],
@@ -248,6 +310,23 @@ export function withAppActivation<A, E, R>(
                     ? placement.plan
                     : yield* preflightSelectedRelaunch(target, selectedPlan, request.operation);
               }
+              // Proof and holder evidence read the state a resume left, under this coordination's
+              // exclusive volume locks, and refuse before an init event or any stop.
+              const admittedReset =
+                resetSelection === undefined
+                  ? undefined
+                  : {
+                      selection: resetSelection,
+                      proven: (yield* preflightStorageReset({
+                        plan,
+                        applied: appliedPlan,
+                        selection: resetSelection,
+                        provider,
+                      })).proof,
+                    };
+              if (admittedReset !== undefined && reviewed !== undefined)
+                yield* requireReviewedVolumes(plan, admittedReset.selection, reviewed, admittedReset.proven);
+              yield* reconcileDotenvFiles(plan, previouslyAppliedPlan);
               if (resumed === undefined) yield* runAppInitEvents(plan);
               const dataVersionChanges = () => {
                 const changes = [
@@ -269,17 +348,19 @@ export function withAppActivation<A, E, R>(
                 dataVersionChanges,
                 removedByResume: resumed?.servicesRemoved ?? [],
               };
-              const admission = scoped
-                ? {
-                    ...base,
-                    scope: "services" as const,
-                    selectedPlan,
-                    overlays,
-                    appliedPlan,
-                    preparedTargets,
-                  }
-                : { ...base, scope: "app" as const, overlays, preparedTargets };
-              return yield* body(admission);
+              const selected = {
+                ...base,
+                scope: "services" as const,
+                selectedPlan,
+                overlays,
+                appliedPlan,
+                preparedTargets,
+              };
+              if (isStorageResetCall(call)) {
+                if (admittedReset === undefined) return yield* selectionRequired(plan);
+                return yield* call[1]({ ...selected, storageReset: admittedReset });
+              }
+              return yield* call[1](scoped ? selected : { ...base, scope: "app", overlays, preparedTargets });
             }),
           ),
         });
@@ -287,6 +368,28 @@ export function withAppActivation<A, E, R>(
     ),
   );
 }
+
+/** Start, restart, and rebuild. Only a reset selects stores, so a reset refusal here is a defect. */
+export const withAppActivation = <A, E, R>(
+  request: OrdinaryActivation,
+  body: ActivationBody<A, E, R, AdmittedApp | AdmittedStartServices>,
+) =>
+  activate(Effect.succeed(request.target), request, body).pipe(
+    Effect.catchTag("ServiceStorageResetError", (refusal) => Effect.die(refusal)),
+  );
+
+/** A confirmed reset replans at the previewed root under the lock; a library reset keeps its target. */
+export const withStorageResetActivation = <A, E, R>(
+  request: StorageResetActivation,
+  body: ActivationBody<A, E, R, AdmittedStorageResetServices>,
+) =>
+  activate(
+    request.reviewed === undefined
+      ? Effect.succeed(request.target)
+      : resolveDesiredAppTargetAtRoot(request.reviewed.target.root),
+    request,
+    body,
+  );
 
 export const startAppForTarget = Effect.fn("AppOperation.startForTarget")(function* (
   options: StartAppOptions | undefined,

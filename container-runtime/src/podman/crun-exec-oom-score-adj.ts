@@ -1,4 +1,4 @@
-import type { CommandWarning } from "@lando/sdk/schema";
+import type { LandoCommandWarning } from "@lando/sdk/schema";
 import { Option, Schema } from "effect";
 import { podmanVersionMeetsFloor } from "./version-floor.ts";
 
@@ -23,7 +23,7 @@ const RootlessCrunInfo = Schema.Struct({
 // libpod reports the runtime's `--version` banner; its first line is `crun version 1.31`.
 const CRUN_BANNER_VERSION = /^crun version ((\d+)\.(\d+)(?:\.\d+)?)/u;
 
-export const crunExecAdvisory = (info: unknown): CommandWarning | undefined => {
+export const crunExecAdvisory = (info: unknown): LandoCommandWarning | undefined => {
   const decoded = Schema.decodeUnknownOption(RootlessCrunInfo)(info);
   if (Option.isNone(decoded)) return undefined;
   const podmanVersion = decoded.value.version.Version;

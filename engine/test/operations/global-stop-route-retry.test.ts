@@ -170,13 +170,16 @@ test("selected global stop without a selectable router stops the service and war
     expect(result).toMatchObject({ outcome: "stopped", servicesStopped: ["ssh-agent"] });
     expect(harness.stopped.map((stopped) => stopped.containerId)).toEqual(["ssh-agent-container"]);
     expect(harness.removed).toEqual([]);
-    const warnings = harness.events.flatMap((event) => (event._tag === "message.warn" ? [event.body] : []));
+    const warnings = harness.events.flatMap((event) => (event._tag === "message.warn" ? [event] : []));
     expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain("not updated");
-    expect(warnings[0]).toContain(plan.id);
-    expect(warnings[0]).toContain("ssh-agent");
-    expect(warnings[0]).toContain(reason.message);
-    expect(warnings[0]).toContain(reason.remediation);
+    expect(warnings[0]).toMatchObject({
+      code: "LANDO_ROUTES_NOT_REPUBLISHED",
+      remediation: reason.remediation,
+      context: { owner: String(plan.id), stopped: "ssh-agent" },
+    });
+    expect(warnings[0]?.body).toContain("not updated");
+    expect(warnings[0]?.body).toContain(reason.message);
+    expect(warnings[0]?.body).not.toContain(reason.remediation);
   } finally {
     await rm(dataRoot, { recursive: true, force: true });
   }

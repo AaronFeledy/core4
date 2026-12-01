@@ -575,6 +575,74 @@ A command without `streamingMode` gets no sink from the CLI and refuses
 `--format=ndjson` with `RendererSelectionError`, naming the formats it does
 support. Any other value fails to load with `PluginDescriptorMismatchError`.
 
+### Warn without failing the command
+
+When a command finishes its work but the user should know about a problem, such
+as a quota that is nearly used, publish a `message.warn` event instead of
+failing. Read `EventService` from `@lando/sdk/services` and publish a
+`MessageWarnEvent` from `@lando/sdk/events`:
+
+```ts
+import { MessageWarnEvent } from "@lando/sdk/events";
+import { EventService } from "@lando/sdk/services";
+import { DateTime, Effect } from "effect";
+
+run: Effect.fn("Quota.check")(function* () {
+  const events = yield* EventService;
+  yield* events.publish(
+    MessageWarnEvent.make({
+      body: "Quota is nearly used.",
+      code: "ACME_QUOTA_LOW",
+      remediation: "Run `lando quota:raise`.",
+      context: { used: "95" },
+      timestamp: yield* DateTime.now,
+    }),
+  );
+  return "checked";
+}),
+```
+
+`body` says what happened. The other three fields are optional: `remediation`
+says what to do about it, `code` names the condition for scripts, and `context`
+identifies what the warning is about. Start your code with your plugin's name
+in upper snake case, as in `ACME_QUOTA_LOW` for `acme`. Lando reserves `LANDO_`
+for its own codes.
+
+A person at a terminal sees one notice on stderr, the body followed by the
+remediation. `--format=json` and `--format=yaml` list the warning in the
+envelope's `warnings` array:
+
+```json
+{
+  "code": "ACME_QUOTA_LOW",
+  "message": "Quota is nearly used.",
+  "remediation": "Run `lando quota:raise`.",
+  "context": { "used": "95" }
+}
+```
+
+Lando reports each warning once per command, so you don't need to track whether
+you've already published it. Two warnings are the same when they share a `code`
+and `context`. Without `context`, they are the same when the `code`, `body`,
+and `remediation` all match. To report one condition for two services, give
+each warning its own `context`, such as `{ service: "db" }` and
+`{ service: "cache" }`.
+
+A few rules keep warnings useful to scripts:
+
+- Give every warning a script might act on a `code`. Start it with your
+  plugin's name, as in `ACME_QUOTA_LOW`, and leave the `LANDO_` prefix to Lando.
+  Scripts match on the code, so don't rename it once it ships. A warning
+  without a `code` is reported as `LANDO_MESSAGE_WARN`.
+- `context` values are strings. Convert numbers and booleans yourself. Any
+  other value fails validation.
+- Lando masks registered secrets in the warning before it prints or returns
+  it. A `context` key is a field name such as `service` or `path`, so never
+  build one from a value that could be secret.
+- One command reports at most 100 warnings and 64 KiB of them as JSON, and
+  counts the rest in a single `LANDO_WARNINGS_OMITTED` warning, which takes one
+  of those 100 entries.
+
 ## Verify
 
 Check your generated service and package before you start replacing the example.
@@ -585,6 +653,40 @@ Check your generated service and package before you start replacing the example.
       <Run command="lando meta:plugin:new @acme/lando-plugin-demo ./demo --template bare --cspace acme --description Demo-plugin --no-interactive --format=json" />
       <Verify file="demo/src/service.ts" expect={{ regex: "extends Context\\.Service<[\\s\\S]*@acme/lando-plugin-demo/Greeter[\\s\\S]*static readonly layer = Layer\\.effect\\([\\s\\S]*Greeter\\.of\\([\\s\\S]*Effect\\.fn\\(\"Greeter\\.greet\"\\)" }} />
       <Verify file="demo/package.json" expect={{ regex: "\"name\":\\s*\"@acme/lando-plugin-demo\"[\\s\\S]*\"effect\":\\s*\"\\d+\\.\\d+\\.\\d+\"[\\s\\S]*\"typescript\":\\s*\"\\^7\\.0\\.2\"" }} />
+    </Step>
+  </Scenario>
+  <Scenario id="command-warning" render={false} reason="A plugin command's coded and uncoded warnings reach the JSON envelope once each">
+    <Step name="read-command-warnings">
+      <Run runtime="library" displayCode="" code={`const { mkdir } = yield* Effect.promise(() => import("node:fs/promises"));
+const plugin = join(context.testDir, ".lando", "plugins", "guide");
+const name = "@acme/lando-plugin-quota";
+const write = (path: string, text: string) => Effect.promise(() => Bun.write(path, text));
+yield* Effect.promise(() => mkdir(plugin, { recursive: true }));
+yield* write(join(context.testDir, ".lando.yml"), "name: quota-guide\n");
+yield* write(join(plugin, "..", "registry.json"), JSON.stringify({ [name]: { name, version: "1.0.0", path: plugin } }));
+yield* write(join(plugin, "package.json"), JSON.stringify({ landoPlugin: {
+  name, version: "1.0.0", api: 4, entry: "index.ts",
+  contributes: { commands: [{ id: "fixture:warn", summary: "Warn without failing" }] },
+} }));
+yield* write(join(plugin, "index.ts"), 'export const commands = new Map([["fixture:warn", async () => (await import("./warn.ts")).spec]]);');
+yield* write(join(plugin, "warn.ts"), [
+  'import { MessageWarnEvent } from "@lando/sdk/events";',
+  'import { EventService } from "@lando/sdk/services";',
+  'import { DateTime, Effect, Schema } from "effect";',
+  'export const spec = { id: "fixture:warn", namespace: "fixture", bootstrap: "app", resultSchema: Schema.String, run: Effect.fn("Quota.check")(function* () {',
+  '  const events = yield* EventService;',
+  '  for (const _ of [1, 2]) yield* events.publish(MessageWarnEvent.make({ body: "Quota is nearly used.", code: "ACME_QUOTA_LOW", remediation: "Run \`lando quota:raise\`.", context: { used: "95" }, timestamp: yield* DateTime.now }));',
+  '  yield* events.publish(MessageWarnEvent.make({ body: "Free-form notice.", timestamp: yield* DateTime.now }));',
+  '  return "checked";',
+  '}) };',
+].join("\n"));
+const run = yield* context.runCli("lando fixture:warn --format=json");
+expect(run.exitCode, run.stderr).toBe(0);
+expect(JSON.parse(run.stdout)).toMatchObject({ ok: true, result: "checked" });
+expect(JSON.parse(run.stdout).warnings).toEqual([
+  { code: "ACME_QUOTA_LOW", message: "Quota is nearly used.", remediation: "Run \`lando quota:raise\`.", context: { used: "95" } },
+  { code: "LANDO_MESSAGE_WARN", message: "Free-form notice." },
+]);`} />
     </Step>
   </Scenario>
 </Guide>

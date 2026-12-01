@@ -140,6 +140,42 @@ export class ServiceRestorePointError extends Schema.TaggedError<ServiceRestoreP
   },
 ) {}
 
+/**
+ * A refused `storage:reset` request for named services. Every reason is a refusal
+ * before the reset stops, removes, or deletes anything.
+ */
+export class ServiceStorageResetError extends Schema.TaggedError<ServiceStorageResetError>()(
+  "ServiceStorageResetError",
+  {
+    app: Schema.String,
+    reason: Schema.Literals([
+      "invalid-request",
+      "selection-required",
+      "nothing-to-reset",
+      "target-not-mounted",
+      "target-not-resettable",
+      "selection-changed",
+      "unproven-volume",
+      "unexpected-holder",
+    ]).annotate({ description: "Why the storage reset was refused." }),
+    service: Schema.optionalKey(Schema.String).annotate({
+      description: "Service the refusal names, when one mount decided it.",
+    }),
+    store: Schema.optionalKey(Schema.String).annotate({ description: "Native volume name, when known." }),
+    target: Schema.optionalKey(Schema.String).annotate({
+      description: "Container destination the request named, when one did.",
+    }),
+    stores: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
+      description: "Authoritative native volume names the current selection would reset.",
+    }),
+    holders: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
+      description: "Services that mount a reset store or hold one live.",
+    }),
+    message: Schema.String,
+    remediation: Remediation,
+  },
+) {}
+
 /** Post-apply readiness failure; the applied app remains available for diagnosis. */
 export class ServiceNotReadyError extends Schema.TaggedError<ServiceNotReadyError>()("ServiceNotReadyError", {
   message: Schema.String.annotate({ description: "Human-readable post-apply readiness failure." }),
@@ -237,6 +273,8 @@ export class ProviderSetupUnsupportedHostError extends Schema.TaggedError<Provid
 export class VolumeOperationError extends Schema.TaggedError<VolumeOperationError>()("VolumeOperationError", {
   ...ProviderErrorBase,
   store: Schema.optional(Schema.String),
+  /** The engine refused deletion because the volume is in use; names may be unavailable. */
+  inUseBy: Schema.optionalKey(Schema.Array(Schema.String)),
 }) {}
 
 export class ServiceCopyError extends Schema.TaggedError<ServiceCopyError>()("ServiceCopyError", {

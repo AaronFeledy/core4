@@ -4,7 +4,7 @@
 
 import {
   DownloadProgressEvent,
-  MessageWarnEvent,
+  MessageInfoEvent,
   PostDownloadEvent,
   PreDownloadEvent,
 } from "@lando/sdk/events";
@@ -31,7 +31,7 @@ interface PostEventInput {
   readonly timestamp: DateTime.Utc;
 }
 
-interface RetryWarningInput {
+interface RetryNoticeInput {
   readonly reason: string;
   readonly nextAttempt: number;
   readonly maxAttempts: number;
@@ -73,8 +73,8 @@ export const makeDownloadEventBuilders = (context: DownloadEventContext) => {
         ...(input.attempts > 0 ? { attempts: input.attempts } : {}),
         timestamp: input.timestamp,
       }),
-    retryWarning: (input: RetryWarningInput): MessageWarnEvent =>
-      MessageWarnEvent.make({
+    retryNotice: (input: RetryNoticeInput): MessageInfoEvent =>
+      MessageInfoEvent.make({
         body: redact(
           `Retrying ${context.filename ?? "download"} from ${origin} (attempt ${input.nextAttempt} of ${input.maxAttempts}): ${input.reason}.`,
         ),

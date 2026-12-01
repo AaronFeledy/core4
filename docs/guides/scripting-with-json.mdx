@@ -439,13 +439,31 @@ projects inside `result`. Warnings land in `warnings`. A closed pipe exits
 such as `app:logs` and `app:exec` emit only the terminal envelope under
 `yaml`; per-frame streaming stays a JSON concern.
 
-Plugin `message.warn` events also land in `warnings` for JSON and YAML
-results, whether the command succeeds or fails. Each uses the code
-`LANDO_MESSAGE_WARN` and puts the event body in `message`, with secrets
-redacted. Existing coded warnings keep their own codes and remediation.
-For JSON streams, read warnings from the terminal result frame's
-`envelope.warnings`; YAML streaming commands put them in the terminal
-envelope document. Human warning output is unchanged.
+JSON and YAML results list command warnings in `warnings`, whether they came
+from Lando or a plugin and whether the command succeeded or failed. Each
+entry has a `code` and a `message`, plus `remediation` and
+string-valued `context` when the publisher supplied them. Lando redacts
+secrets, and a warning published without a code gets `LANDO_MESSAGE_WARN`.
+Look up Lando's codes in the [warning code reference](../reference/warning-codes.mdx).
+For plugin codes, see
+[Warn without failing the command](./plugins/authoring-new-plugin.mdx#warn-without-failing-the-command).
+
+Lando reports a repeated warning once per command. Text mode follows the same
+rule: it prints the message and its remediation once on stderr.
+
+A warning carried by the event subscription appears as a `message.warn` frame,
+with the text in `payload.body` and any `code`, `remediation`, and `context`.
+Read the terminal `envelope.warnings` for the bounded list, including warnings
+raised after the subscription closes. If the reader falls behind and Lando
+drops event frames, the result adds `LANDO_EVENT_FRAMES_DROPPED`. YAML
+streaming commands put the warnings in the terminal envelope document.
+
+One command keeps at most 100 warnings, and at most 64 KiB of them as JSON. A
+warning that doesn't fit is left out whole, never cut short. When any were
+left out, one `LANDO_WARNINGS_OMITTED` entry follows the warnings and counts
+as one of the 100, with the number left out in `context.omitted`. Notices
+Lando adds about the output itself, such as `LANDO_EVENT_FRAMES_DROPPED`, come
+after it and don't count against either limit.
 
 `lando exec` and tooling commands add `LANDO_NODE_PACKAGE_MANAGER_STALE` when
 a Node service's Yarn or pnpm pin in `package.json` changed after the service
@@ -756,9 +774,11 @@ set/unset use the same rule. `telemetry off` applies it to `telemetry.enabled`.
 A problem in another layer does not block the write. Once the candidate file
 is valid, the successful envelope carries a warning
 with code `LANDO_CONFIG_OTHER_SOURCE_INVALID`, whose `message` and
-`remediation` name the source and the fix. Unknown-key typos surface once per
-command as warning code `LANDO_MESSAGE_WARN` from every command, `lando
-config` and `lando doctor` included. Text mode prints warnings once.
+`remediation` name the source and the fix. Commands that load resolved config
+without rejecting unknown keys, such as `lando config`, report each unknown key
+once as `LANDO_CONFIG_UNKNOWN_KEY`. Read the key from `context.path` and its
+source from `context.file` or, for a non-file source, `context.layer`.
+`remediation` holds the closest match when there is one.
 
 The generated command reference lists every built-in and bundled plugin command
 and documents the universal `--format json` flag once in its machine-readable

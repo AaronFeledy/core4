@@ -8,7 +8,12 @@ import {
 } from "@lando/sdk/expressions";
 import { type ValueOrigins, isPlainRecord } from "@lando/sdk/landofile";
 import {
+  isServiceDotenvValuePath,
+  isServiceEnvironmentValuePath,
+} from "@lando/sdk/landofile/execution-sites";
+import {
   EnvironmentValue,
+  PUBLIC_ROUTE_FACTS,
   type ParsedPendingSite,
   SecretRef,
   type ValidationIssuePath,
@@ -18,13 +23,13 @@ import {
 import { Effect, Result, Schema } from "effect";
 import { type InvocationProgram, evaluateInvocationSite, siteExpression } from "./invocation-sites.ts";
 import type { AuthoredOrigin } from "./provenance.ts";
-import { ROUTE_URL_SITE_REMEDIATION, isServiceEnvironmentValuePath } from "./route-url-expression.ts";
+import { ROUTE_URL_SITE_REMEDIATION } from "./route-url-expression.ts";
 import { eligibleBindingPath } from "./secret-reference.ts";
 import { readsServiceUrl } from "./service-url-reads.ts";
 
 export * from "./invocation-sites.ts";
 export { routeUrlSiteError } from "./route-url-expression.ts";
-export { isPublicRouteFact, serviceUrlReads } from "./service-url-reads.ts";
+export { isPublicRouteFact, isServiceUrlInvocationPath, serviceUrlReads } from "./service-url-reads.ts";
 export {
   dynamicToolingNames,
   dynamicToolingReferenceIssues,
@@ -149,9 +154,8 @@ export const consumeSites = (input: {
     }
     const selfName = environmentSite ? site.path[1] : undefined;
     const self = typeof selfName === "string" ? input.context.services?.[selfName] : undefined;
-    // A service reads its own route facts as `service.url`, `service.hostname`, and `service.origin`.
     const selfRoute = isPlainRecord(self)
-      ? { url: self.url, hostname: self.hostname, origin: self.origin }
+      ? Object.fromEntries(PUBLIC_ROUTE_FACTS.map((fact) => [fact, self[fact]] as const))
       : undefined;
     const plannerSelf = isPlainRecord(input.context.service) ? input.context.service : undefined;
     const serviceSelf =
@@ -227,8 +231,31 @@ export const consumeSites = (input: {
         }),
       );
     const value = evaluated.success;
-    const rendered =
-      input.renderText && typeof value === "number" && Number.isFinite(value) ? String(value) : value;
+    const dotenvValue = isServiceDotenvValuePath(site.path);
+    const renderNumber =
+      (input.renderText || dotenvValue) && typeof value === "number" && Number.isFinite(value);
+    const rendered = renderNumber || (dotenvValue && typeof value === "boolean") ? String(value) : value;
+    // A dotenv value is written into a project file, so a deferred binding or any
+    // non-scalar result is refused here instead of surfacing as a decode failure later.
+    if (dotenvValue && typeof rendered !== "string") {
+      const secret =
+        isPlainRecord(rendered) && (rendered._tag === "SecretRef" || rendered._tag === "BoundText");
+      const [service, key] = [site.path[1], site.path[4]];
+      return Result.fail(
+        new ConfigExpressionError({
+          message: secret
+            ? "A dotenv value must be literal text, but this expression resolves to a secret reference."
+            : "A dotenv value must be text, a finite number, or a boolean.",
+          path: site.path,
+          source: site.source,
+          expression: siteExpression(site, input.document, input.pathPrefix?.length),
+          filePath: "file" in site.source ? site.source.file : "<landofile>",
+          remediation: secret
+            ? `Lando never writes secret values into project files. Deliver this value through services.${String(service)}.environment.${String(key)} instead.`
+            : "Return text, a finite number, or a boolean; Lando writes the resolved value into the dotenv file.",
+        }),
+      );
+    }
     // Load refuses a literal URL reference outside a service environment; a computed member
     // access can still produce the descriptor, so the destination is checked on the value too.
     const misplacedRoute = containsRouteText(rendered) && !environmentSite;

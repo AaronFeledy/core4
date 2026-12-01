@@ -116,10 +116,14 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
       command: countCommand(target.family, creds),
       env,
     });
-    const resumeDatabase = (serviceName: string, identity: Parameters<typeof deps.resume>[1]) =>
-      resumeSqlRuntime({ deps, service: serviceName, identity, readiness: waitForDatabase }).pipe(
-        Effect.provideService(SqlEnvironmentSession, session),
-      );
+    // Every physical operation that resumes the database waits until it answers queries again.
+    const recoveryDeps = {
+      ...deps,
+      resume: (serviceName: string, identity: Parameters<typeof deps.resume>[1]) =>
+        resumeSqlRuntime({ deps, service: serviceName, identity, readiness: waitForDatabase }).pipe(
+          Effect.provideService(SqlEnvironmentSession, session),
+        ),
+    };
     if (
       input.action === "seed" &&
       [input.file, input.snapshotId, input.fromApp, input.fromPath].filter((source) => source !== undefined)
@@ -183,6 +187,8 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
         service,
         serviceName: target.name,
         count: countTables,
+        failedSeedResetTarget: (store) =>
+          deps.failedSeedResetTarget?.(target.name, store) ?? Effect.succeed(undefined),
       });
 
     if (action === "import") {
@@ -320,7 +326,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
     ) =>
       runPhysicalOperation({
         ...operation,
-        deps: { ...deps, resume: resumeDatabase },
+        deps: recoveryDeps,
         plan: deps.plan,
         service,
         serviceName: target.name,
@@ -452,7 +458,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
       }
       case "seed":
         transfer = yield* withPhysicalVolumeLock({
-          deps,
+          deps: recoveryDeps,
           plan: deps.plan,
           service,
           serviceName: target.name,
@@ -460,9 +466,10 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
           creds,
           env,
           body: (context) =>
-            executeSeed({ ...deps, resume: resumeDatabase }, context, {
+            executeSeed(recoveryDeps, context, {
               ...io,
               store: context.volume,
+              failedSeedResetTarget: deps.failedSeedResetTarget?.(target.name, context.volume.store),
               ...(restoreSource === undefined ? {} : { snapshot: restoreSource }),
               ...(seedSource === undefined ? {} : { source: seedSource }),
             }).pipe(

@@ -218,6 +218,8 @@ const clonePlannedDraft = (
   const plannedRules = {
     name: { replace: name },
     dependencyEnvironments: "inherit",
+    // A companion publishes no route of its own, so it defaults no route hostname.
+    routeHostnameEnv: "drop",
     extraArgsProcess: "drop",
     dataVersionProcess: "drop",
     authoredStorage: "inherit",
@@ -236,6 +238,7 @@ const clonePlannedDraft = (
     // the parent's redirect build steps after the request's own extra steps.
     logSources: { replace: [] },
     plannedPort: "drop",
+    dotenv: "drop",
     routes: { replace: undefined },
     extensions: { replace: companionExtensions(parent.extensions ?? {}, resetStopSignal) },
     // The clone shares the parent's service-scoped stores: same files, same

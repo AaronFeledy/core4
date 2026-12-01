@@ -14,6 +14,7 @@ import {
 import { ComposeVolumesField } from "./compose-volumes.ts";
 import { ServiceCredsConfig } from "./database-connection.ts";
 import { DeprecationNotice } from "./deprecation.ts";
+import { ServiceDotenvConfig } from "./dotenv.ts";
 import { EndpointInput } from "./endpoint.ts";
 import { ComposeEnvironmentInput, ToolingEnvironment } from "./environment-input.ts";
 import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
@@ -848,6 +849,10 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
     }),
     environment: Schema.optionalKey(ComposeEnvironmentInput),
     env_file: Schema.optionalKey(ComposeEnvFileInput),
+    dotenv: Schema.optionalKey(ServiceDotenvConfig).annotate({
+      description:
+        "Settings Lando keeps in a fenced block of an app-relative dotenv file, such as .env, instead of this service's process environment. Values must be literal text after evaluation; a secret reference belongs under environment.",
+    }),
     labels: Schema.optionalKey(ComposeLabelsInput),
 
     ...ComposeServiceKnobFields,
@@ -1153,6 +1158,9 @@ export type ToolingDefaultsShape = typeof ToolingDefaultsShape.Type;
  * - `desc:` / `description:` / `summary:` — short help text. `desc` is
  *   accepted as an alias for `description` by script-backed tooling.
  * - `flags:` / `args:` / `disabled:` — shared tooling input declarations and visibility.
+ * - `env:` — literal environment values for the script process, plus public
+ *   route facts such as `{{ services.web.url }}` that Lando resolves when the
+ *   script runs. Names cannot be `LANDO` or start with `LANDO_`.
  *
  * Unsupported fields (`aliases`, `topLevelAlias`, `bootstrap`,
  * `passThrough`, `sources`, `generates`, `status`,
@@ -1170,6 +1178,10 @@ export const BunShellScriptFrontMatter = Schema.Struct({
   description: Schema.optionalKey(Schema.String),
   summary: Schema.optionalKey(Schema.String),
   ...ToolingAuthoredInputFields,
+  env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)).annotateKey({
+    description:
+      "Environment values for the script process: literal text, or a public service route fact such as {{ services.web.url }} that Lando resolves when the script runs.",
+  }),
   disabled: Schema.optionalKey(Schema.Boolean),
 });
 export type BunShellScriptFrontMatter = typeof BunShellScriptFrontMatter.Type;

@@ -1,6 +1,6 @@
 # Lando v4: Deprecation and Surface Evolution
 
-> **Part 16 of 21** · [Index](./README.md)
+> **Part 16 of 22** · [Index](./README.md)
 > **Read next:** [17 Executable Guides and Scenarios](./17-executable-tutorials.md)
 
 This part defines the single machine-readable deprecation contract for every public surface.
@@ -23,6 +23,8 @@ This part defines the single machine-readable deprecation contract for every pub
 `AppPlacementError`, required `RuntimeProviderRegistry.appliedPlansFor`, `resolveAppliedPlan`, and `resolveTeardownEvidence` members (§5.3.1), and `GlobalAppService.providerId` (§20.5) are additive pre-release SDK contract changes. Registry implementations MUST supply the required members; consumers MUST preserve the declared placement-error channels, including scratch acquisition. These unreleased contract additions require public-surface fixture updates, not a deprecation cycle or compatibility adapters.
 
 Newer-format state protection (§5.5.2, §12.7.1) changes unreleased contracts in two groups. Breaking for provider plugins: `RuntimeProviderContribution.appliedStateInventory` becomes required, the targeted `readAppliedPlanStrict` is added as required on the contribution and the registry, the optional `assertAppliedStateReadable` is removed, and every `AppliedStateInventory.unreadable` entry now requires a `reason`. Additive: `AppliedStateVersionError` and its place in the provider error channels, `StateStoreError` reason `newer-version` with `storedVersion` and `supportedVersion`, the `onNewerVersion` bucket policy, `InfoAppResult.appliedStateIssue`, `AppsListResult.pruneFailures`, optional `appliedStateIssues` on global consumer impact and `GlobalConsumerProtectionError`, and the widened `ManagedFileTransactionError.cause`, which also accepts a `StateStoreError`. These changes require refreshed public-surface fixtures and schema artifacts, with no adapter and no deprecation cycle. Detection reads only the existing stamp, so the applied-state format version does not change.
+
+The optional `LandofileEventStepFailedError.cause` is an additive unreleased diagnostic field. It carries a redacted tagged cause subject to the refusal disclosure limits (§8.7). It does not change event control flow or the applied-state format.
 
 `ListenerAuthority`, `ServicePlan.listenerAuthority`, and `ServiceFeatureContext.setListenerAuthority` replace the unreleased `startupFailureHint` and `setStartupFailureHint` contracts. The replacement requires updated public-surface fixtures, regenerated schema artifacts, and app-plan cache invalidation, not a deprecation cycle or compatibility adapter. Historical applied plans remain readable for observation and teardown without reconstructing authority.
 

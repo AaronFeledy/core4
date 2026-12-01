@@ -5,18 +5,17 @@ import { adoptionReceiptsFromSummary } from "@lando/container-runtime/native-own
 import { makeResourceOwnershipStore } from "@lando/container-runtime/provider-assembly";
 import { withAppMutationLock } from "@lando/engine/operations/app-mutation-lock";
 import { RuntimeCwd } from "@lando/engine/runtime/cwd";
+import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import { makeLandoPaths } from "@lando/paths";
 import { hasC0OrDel, hyperlink } from "@lando/renderer/console-layout";
 import type { AppLockTimeoutError, CacheError, LandoCommandError, StateStoreError } from "@lando/sdk/errors";
-import { AbsolutePath, type CommandWarning } from "@lando/sdk/schema";
+import { AbsolutePath, type LandoCommandWarning } from "@lando/sdk/schema";
 import type { FileSystem, LandoPaths, StateStoreShape } from "@lando/sdk/services";
 import { ConfigService, PathsService, ProcessRunner, StateStore } from "@lando/sdk/services";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Result, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
-
-import { recordCommandWarning } from "../command-warnings";
 import { type RenderContext, contextAllowsHyperlinks } from "../renderer-boundary";
 import {
   type AppsDiscoveryEvidence,
@@ -206,7 +205,7 @@ const listServicesInternal = Effect.fnUntraced(function* <E, R>(
         ...(app.appRoot === "" ? {} : { appRoot: app.appRoot }),
       }),
     );
-  const ownershipWarnings = new Map<string, CommandWarning>();
+  const ownershipWarnings = new Map<string, LandoCommandWarning>();
   const discoverEvidence = (): Effect.Effect<AppsDiscoveryEvidence> =>
     Effect.tryPromise(async () => {
       if (options.discoverContainersEvidence !== undefined) {
@@ -362,7 +361,7 @@ const listServicesInternal = Effect.fnUntraced(function* <E, R>(
   );
   const visible =
     pruneCandidate === undefined ? filtered : filtered.filter((entry) => !pruned.includes(entry));
-  for (const warning of ownershipWarnings.values()) yield* recordCommandWarning(warning);
+  yield* publishCommandWarnings([...ownershipWarnings.values()]);
   return {
     apps: visible,
     ...(appliedStateIssues.length === 0 ? {} : { appliedStateIssues }),

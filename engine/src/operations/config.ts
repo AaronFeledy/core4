@@ -14,7 +14,6 @@ import { GlobalConfigView, validationIssue } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
 import { writeFileAtomicViaRename } from "../cache/atomic";
 import { configSourceStack, decodeConfigStack, validateConfigCandidate } from "../config/config-repair.ts";
-import { recordConfigWarning } from "../config/config-warnings.ts";
 import { getAtPath } from "../config-write/dot-path";
 import type { EditorRunner } from "../config-write/editor.ts";
 import {
@@ -24,6 +23,7 @@ import {
 } from "../config-write/key-schema.ts";
 import { runEditVerb, runSetVerb, runUnsetVerb } from "../config-write/verbs";
 import type { ValueType } from "../config-write/write-core";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { GlobalConfigSources } from "../services/config.ts";
 import { shellArg } from "../services/shell-quote.ts";
 
@@ -398,8 +398,7 @@ export const config = Effect.fn("AppOperation.config")(function* (
     const stack = yield* configSourceStack(options.configPath);
     const decoded = yield* decodeConfigStack(stack, "warn");
     if (Result.isFailure(decoded)) return yield* Effect.fail(decoded.failure);
-    for (const message of decoded.success.warnings)
-      yield* recordConfigWarning({ code: "LANDO_MESSAGE_WARN", message });
+    yield* publishCommandWarnings(decoded.success.warnings);
     const origin = mergeGlobalConfigSources(stack).originAt(["telemetry", "enabled"]).layer.layer;
     const source = origin === "env" ? "env" : origin === "default" ? "default" : "config";
     return {
@@ -446,8 +445,7 @@ export const config = Effect.fn("AppOperation.config")(function* (
   const stack = yield* configSourceStack(options.configPath);
   const decoded = yield* decodeConfigStack(stack, "warn");
   if (Result.isFailure(decoded)) return yield* Effect.fail(decoded.failure);
-  for (const message of decoded.success.warnings)
-    yield* recordConfigWarning({ code: "LANDO_MESSAGE_WARN", message });
+  yield* publishCommandWarnings(decoded.success.warnings);
   const merged = yield* Schema.encodeEffect(GlobalConfigView)(decoded.success.config).pipe(
     mapFailures(
       (cause) =>

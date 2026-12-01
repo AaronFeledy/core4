@@ -12,8 +12,7 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  *   not in the app-level Mailpit guide.
  * - Apache TLS, MSSQL healthcheck, Nginx config and RabbitMQ probes: the
  *   service guides do not check the listener, healthcheck, config or readiness.
- * - `db:seed`: shown but not run. `lando run --help`: covers the command spec,
- *   not the operation or input parser.
+ * - `lando run --help`: covers the command spec, not the operation or input parser.
  * - 1Password: the guide inspects config without accessing the store.
  * - Template engines: no scenario. `lando shell`: the guide runs `lando config`.
  * - GitHub Actions planning/contexts/events/actions modules and
@@ -25,8 +24,8 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  * lifecycle-lock.ts, plan.ts, registry.ts, scanner.ts, service.ts, and
  * teardown-evidence.ts; the remaining plugins/service-lando/src/services/php-*.ts files;
  * logs-input.ts; plugins/proxy-traefik, plugins/ca-mkcert, plugins/renderer-lando,
- * plugins/ssh-agent, plugins/lando3, and plugins/notify-lando; engine/src/operations,
- * engine/src/planner, landofile/src; and bundled recipe sources.
+ * plugins/ssh-agent, plugins/lando3, and plugins/notify-lando; the remaining
+ * engine/src/operations files, engine/src/planner, landofile/src; and bundled recipe sources.
  */
 export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
@@ -36,6 +35,21 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "container-runtime/src/ephemeral-data-helpers.ts",
       "container-runtime/src/helper-owner.ts",
       "container-runtime/src/stale-data-helpers.ts",
+    ],
+  },
+  {
+    feature: "storage-reset",
+    guide: "docs/guides/cli/storage.mdx",
+    sources: [
+      "engine/src/operations/storage-reset.ts",
+      "engine/src/operations/storage-reset-app.ts",
+      "engine/src/operations/storage-reset-approval.ts",
+      "engine/src/operations/storage-reset-execution.ts",
+      "engine/src/operations/storage-reset-ledger.ts",
+      "engine/src/operations/storage-reset-planned.ts",
+      "engine/src/operations/storage-reset-refusals.ts",
+      "engine/src/operations/storage-reset-selection.ts",
+      "core/src/cli/command-specs/app/storage/reset.ts",
     ],
   },
   {
@@ -85,6 +99,22 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "service-apache",
     guide: "docs/guides/services/apache.mdx",
     sources: ["plugins/service-lando/src/services/apache.ts"],
+  },
+  {
+    feature: "phpunit-env-shadow",
+    guide: "docs/guides/recipes/laravel-testing.mdx",
+    sources: ["engine/src/operations/phpunit-env-shadow.ts"],
+  },
+  {
+    feature: "service-dotenv",
+    guide: "docs/guides/services/dotenv-files.mdx",
+    sources: [
+      "engine/src/lifecycle/dotenv-files.ts",
+      "engine/src/operations/dotenv-warning.ts",
+      "engine/src/planner/dotenv.ts",
+      "sdk/src/schema/dotenv.ts",
+      "sdk/src/schema/dotenv-plan.ts",
+    ],
   },
   {
     feature: "service-dotnet",
@@ -252,6 +282,19 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "service-compose",
     guide: "docs/guides/services/compose-passthrough.mdx",
     sources: ["plugins/service-lando/src/services/compose.ts"],
+  },
+  {
+    feature: "post-start-url-scan",
+    guide: "docs/guides/services/router-and-scanner.mdx",
+    sources: [
+      "engine/src/operations/post-start-scan.ts",
+      "engine/src/operations/post-start-scan-outcome.ts",
+      "engine/src/subsystems/scanner/classify.ts",
+      "engine/src/subsystems/scanner/connection-targets.ts",
+      "engine/src/subsystems/scanner/live.ts",
+      "engine/src/subsystems/scanner/redactor.ts",
+      "engine/src/subsystems/scanner/scan-target.ts",
+    ],
   },
   {
     feature: "php-xdebug",

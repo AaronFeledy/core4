@@ -1,5 +1,4 @@
 import { posix } from "node:path";
-import { MessageWarnEvent } from "@lando/sdk/events";
 import {
   type AppPlan,
   type DataStorePlan,
@@ -8,11 +7,11 @@ import {
   effectiveExcludes,
   serviceAppMount,
 } from "@lando/sdk/schema";
-import { EventService } from "@lando/sdk/services";
 import { quoteYamlScalar } from "@lando/sdk/yaml";
-import { Context, DateTime, Effect } from "effect";
+import { Context, Effect } from "effect";
 import { isDependencyEnvironmentStore } from "../planner/dependency-environments.ts";
 import { serviceFeatureBuildSteps } from "../planner/extensions.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 
 const VolumeTransitionNotices = Context.Reference<Set<string> | undefined>(
   "@lando/engine/VolumeTransitionNotices",
@@ -85,10 +84,10 @@ const below = (target: string, parent: string): boolean =>
 export const publishVolumeTransitionNotices = Effect.fn("AppOperation.volumeTransitionNotices")(function* (
   applied: AppPlan | undefined,
   desired: AppPlan,
+  discardedStores?: ReadonlySet<string>,
 ) {
   if (applied === undefined) return;
   const notices = yield* VolumeTransitionNotices;
-  const events = yield* EventService;
   const appliedStores = new Map(applied.stores.map((store) => [store.name, store]));
   const desiredStores = new Map(desired.stores.map((store) => [store.name, store]));
   for (const service of Object.values(desired.services)) {
@@ -102,6 +101,7 @@ export const publishVolumeTransitionNotices = Effect.fn("AppOperation.volumeTran
     };
     const desiredVolumes = dataVolumes(service, desiredStores);
     for (const old of dataVolumes(previous, appliedStores).values()) {
+      if (discardedStores?.has(old.store)) continue;
       const managed = isDependencyEnvironmentStore(applied, previous, old);
       const next = desiredVolumes.get(old.target);
       const replacement =
@@ -145,24 +145,27 @@ export const publishVolumeTransitionNotices = Effect.fn("AppOperation.volumeTran
         previous.serviceTypeId !== undefined &&
         service.serviceTypeId !== undefined &&
         previous.serviceTypeId === service.serviceTypeId;
-      const advice = managed
+      const compatibility =
+        managed || sameType
+          ? undefined
+          : previous.serviceTypeId === undefined || service.serviceTypeId === undefined
+            ? "Service-type compatibility is unverified because a recorded declaration identity is missing."
+            : `The service type changed from ${previous.serviceTypeId} to ${service.serviceTypeId}.`;
+      const remediation = managed
         ? replacement
-          ? " Lando prepares a fresh dependency environment; do not reattach the previous store."
-          : ""
+          ? "Lando prepares a fresh dependency environment; do not reattach the previous store."
+          : undefined
         : sameType
-          ? ` To mount it at its previous location, set ${storage} under services.${service.name} in your Landofile.`
-          : ` ${
-              previous.serviceTypeId === undefined || service.serviceTypeId === undefined
-                ? "Service-type compatibility is unverified because a recorded declaration identity is missing."
-                : `The service type changed from ${previous.serviceTypeId} to ${service.serviceTypeId}.`
-            }
-Export the data from the old service first, then import it using the new service's supported tools.`;
-      yield* events.publish(
-        MessageWarnEvent.make({
-          body: `${message}\nLando leaves ${old.store} untouched.${advice}`,
-          timestamp: DateTime.nowUnsafe(),
-        }),
-      );
+          ? `To mount it at its previous location, set ${storage} under services.${service.name} in your Landofile.`
+          : "Export the data from the old service first, then import it using the new service's supported tools.";
+      yield* publishCommandWarnings([
+        {
+          code: "LANDO_DATA_VOLUME_NOT_CARRIED",
+          message: `${message}\nLando leaves ${old.store} untouched.${compatibility === undefined ? "" : ` ${compatibility}`}`,
+          ...(remediation === undefined ? {} : { remediation }),
+          context: { service: String(service.name), target: old.target, store: old.store },
+        },
+      ]);
     }
 
     const oldAppMount = serviceAppMount(previous);
@@ -171,6 +174,7 @@ Export the data from the old service first, then import it using the new service
     const excludes = new Set(effectiveExcludes(newAppMount));
     for (const old of previous.mounts) {
       if (old.type !== "volume" || old.origin !== "derived") continue;
+      if (discardedStores?.has(old.store)) continue;
       if (previous.home?.state === "persisted" && previous.home.target === old.target) continue;
       if (!below(old.target, oldAppMount.target) || !below(old.target, newAppMount.target)) continue;
       if (excludes.has(posix.relative(newAppMount.target, old.target))) continue;
@@ -181,15 +185,16 @@ Export the data from the old service first, then import it using the new service
       );
       if (shadowed || !claimNotice(old.target)) continue;
       const hasAppBuild = serviceFeatureBuildSteps(service.extensions).some((step) => step.phase === "app");
-      const advice = hasAppBuild
-        ? ""
-        : " Rerun the dependency install or other setup the service needs there.";
-      yield* events.publish(
-        MessageWarnEvent.make({
-          body: `Service ${service.name} will see app-mount contents at ${old.target} instead of volume ${old.store}.\nLando left ${old.store} untouched and did not copy its contents to the host.${advice}`,
-          timestamp: DateTime.nowUnsafe(),
-        }),
-      );
+      yield* publishCommandWarnings([
+        {
+          code: "LANDO_VOLUME_REPLACED_BY_APP_MOUNT",
+          message: `Service ${service.name} will see app-mount contents at ${old.target} instead of volume ${old.store}.\nLando left ${old.store} untouched and did not copy its contents to the host.`,
+          ...(hasAppBuild
+            ? {}
+            : { remediation: "Rerun the dependency install or other setup the service needs there." }),
+          context: { service: String(service.name), target: old.target, store: old.store },
+        },
+      ]);
     }
   }
 });
@@ -199,11 +204,12 @@ export const publishPlacementVolumeTransitionNotices = Effect.fn(
 )(function* (
   placement: { readonly plan: AppPlan | undefined; readonly superseded: readonly AppPlan[] },
   desired: AppPlan,
+  discardedStores?: ReadonlySet<string>,
 ) {
   for (const applied of [
     ...(placement.plan === undefined ? [] : [placement.plan]),
     ...placement.superseded,
   ]) {
-    yield* publishVolumeTransitionNotices(applied, desired);
+    yield* publishVolumeTransitionNotices(applied, desired, discardedStores);
   }
 });

@@ -209,13 +209,16 @@ Check that the server reports 10.11 and that your app can read the recovered dat
 
 If you start on the old series before restoring, Lando refuses a downgrade it can verify and names the matching verified point, if one exists. If Lando can't verify the files before replacing the container, the official image's Lando launcher still checks them before starting MariaDB. That refusal appears as `ServiceNotReadyError` (or `ServiceStartError` when a dependent service is blocked). A custom `command:`, `entrypoint:`, or `build:` skips these checks.
 
-If you have no restore point, use a verified export taken before the upgrade. To make one before changing versions, run `lando db:export before-upgrade.sql.gz --service db` while the old server is running. The export holds the configured database, not other databases or user accounts. Importing a dump made on the newer version into the older version isn't guaranteed to work. **Back up other services first:** `--volumes` deletes the data of every service in the app, not only `db`. With `type:` already set to the old version:
+If you have no restore point, use a verified export taken before the upgrade. To make one before changing versions, run `lando db:export before-upgrade.sql.gz --service db` while the old server is running. The export holds the configured database, not other databases or user accounts. Importing a dump made on the newer version into the older version isn't guaranteed to work.
+
+Verify the export before resetting: Lando deletes `db`'s data volume without a snapshot. With `type:` set to the old version, reset `db` and import the export:
 
 ```sh
-lando destroy -y --volumes
-lando start
+lando storage:reset -s db -y
 lando db:import before-upgrade.sql.gz --service db --yes
 ```
+
+Other services keep their data. See [Give one service fresh storage](../tutorial/app-lifecycle.mdx#give-one-service-fresh-storage).
 
   <Scenario id="upgrade" layer="e2e" timeout={600000} tags={['@smoke']} render>
     <Step name="scaffold"><UseFixture name="mariadb-pinned" /></Step>
@@ -291,9 +294,9 @@ lando db:import before-upgrade.sql.gz --service db --yes
       <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"ServiceDataVersionError")(?=.*"direction":"downgrade")(?=.*"dataVersion":"11[.]4")(?=.*"imageVersion":"10[.]11")(?=.*"evidence":"record")' } }} />
     </Step>
     <Step name="fallback">
-      <Run command="lando destroy -y --volumes" />
-      <Run command="lando start" />
+      <Verify command="lando storage:reset -s db -y --format=json" expect={{ stdout: { regex: '"store":\\s*"[^"]*db--mariadb-data"(?:(?!"store")[\\s\\S])*?"previous":\\s*"removed",\\s*"fresh":\\s*"created"' } }} />
       <Run command="lando db:import before-upgrade.sql.gz --service db --yes" />
+      <Verify command="lando mariadb -N -e 'SELECT VERSION()'" expect={{ stdout: { regex: "^10[.]11[.]" } }} />
     </Step>
     <Step name="cleanup"><Cleanup /><Run command="lando destroy -y --volumes" /></Step>
   </Scenario>

@@ -1,12 +1,14 @@
 import { expect, test } from "bun:test";
 import * as DeprecationServiceLayer from "@lando/engine/deprecation/service";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
+import * as LandoEventService from "@lando/engine/services/event-service";
 import { McpRuntimeConfig, McpService } from "@lando/mcp/service";
 import { startStdioClient, testAppGenerations } from "@lando/mcp/testing";
 import { RedactionService } from "@lando/redaction/service";
+import { MessageWarnEvent } from "@lando/sdk/events";
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
-import { StreamFrameSink } from "@lando/sdk/services";
-import { Deferred, Effect, Fiber, Layer, Schema } from "effect";
+import { EventService, StreamFrameSink } from "@lando/sdk/services";
+import { DateTime, Deferred, Effect, Fiber, Layer, Schema } from "effect";
 import { mcpRegistryWithPlugins } from "../../src/cli/commands/meta/mcp-plugins";
 import { serviceLayer } from "../../src/mcp-command-executor";
 import { pluginFixtureGraph } from "./plugin-fixture";
@@ -23,7 +25,9 @@ const fixture = (spec: ExecutableCommandSpec, options: Parameters<typeof pluginF
               env: { ...process.env },
               commandEntries: registry.commandEntries,
               defaultAllowlist: [],
-              apps: testAppGenerations(DeprecationServiceLayer.layer),
+              apps: testAppGenerations(
+                Layer.merge(DeprecationServiceLayer.layer, LandoEventService.layerRuntime),
+              ),
             }),
           ),
         ),
@@ -233,6 +237,51 @@ test("cancelling a plugin call interrupts its retained-runtime work and finalize
       }),
     ),
   );
+});
+
+test("a plugin command's coded warning reaches that call's warnings", async () => {
+  const warning = {
+    code: "FIXTURE_QUOTA_LOW",
+    body: "Quota is nearly used.",
+    remediation: "Run `lando quota:raise`.",
+    context: { used: "95" },
+  };
+  const spec: ExecutableCommandSpec = {
+    ...base,
+    run: () =>
+      Effect.gen(function* () {
+        const events = yield* EventService;
+        yield* events.publish(MessageWarnEvent.make({ ...warning, timestamp: yield* DateTime.now }));
+        return {};
+      }),
+  };
+
+  const response = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const service = yield* McpService;
+        const client = yield* startStdioClient(service.serve({ transport: "stdio", allow: [spec.id] }));
+        return yield* client.request("tools/call", { name: spec.id, arguments: {} });
+      }),
+    ).pipe(Effect.provide(fixture(spec))),
+  );
+
+  expect(response).toMatchObject({
+    result: {
+      isError: false,
+      structuredContent: {
+        ok: true,
+        warnings: [
+          {
+            code: "FIXTURE_QUOTA_LOW",
+            message: "Quota is nearly used.",
+            remediation: "Run `lando quota:raise`.",
+            context: { used: "95" },
+          },
+        ],
+      },
+    },
+  });
 });
 
 test("calling a deprecated plugin command lists the command in that call's deprecations", async () => {

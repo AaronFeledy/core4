@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
 import { AppPlacementError, ScratchAppError } from "@lando/sdk/errors";
 import {
-  MessageWarnEvent,
   PostDestroyEvent,
   PostScratchDestroyEvent,
   PostStopEvent,
@@ -28,9 +27,11 @@ import { canonicalMissingAppRoot } from "../operations/app-mutation-lock.ts";
 import { withDestroyProgress } from "../operations/destroy-progress.ts";
 import { removeSnapshots, scratchOwnedSnapshots } from "../operations/destroy-snapshots.ts";
 import { requireOwningEngine } from "../providers/app-placement.ts";
+import { warnBuildOutputCleanupFailure } from "../services/build-output-cleanup-warning.ts";
 import { BuildOwner } from "../services/build-owner.ts";
 import { clearAppBuildResults } from "../services/build-results.ts";
-import { removeAppBuildOutput, warnBuildOutputCleanupFailure } from "../services/build-transcript-cleanup.ts";
+import { removeAppBuildOutput } from "../services/build-transcript-cleanup.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { cleanupScratchInventory, cleanupScratchOwnedState } from "./owned-cleanup.ts";
 import { ScratchRegistry } from "./registry.ts";
 import { ScratchResourceScanner } from "./scanner.ts";
@@ -103,11 +104,16 @@ export const makeScratchReaper = Effect.gen(function* () {
         const placement = yield* Effect.result(requireOwningEngine(provider, "scratch", [recorded]));
         if (Result.isFailure(placement)) {
           if (reason !== "explicit") return yield* placement.failure;
-          yield* events.publish(
-            MessageWarnEvent.make({
-              body: `${placement.failure.message} Resources may remain on the recorded engine. Reconnect to it and run \`lando scratch:gc --prune\` to remove verified orphans.`,
-              timestamp: DateTime.nowUnsafe(),
-            }),
+          yield* publishCommandWarnings(
+            [
+              {
+                code: "LANDO_SCRATCH_RESOURCES_MAY_REMAIN",
+                message: `${placement.failure.message} Resources may remain on the recorded engine.`,
+                remediation: "Reconnect to it and run `lando scratch:gc --prune` to remove verified orphans.",
+                context: { scratch: input.id },
+              },
+            ],
+            { events },
           );
         }
       }
@@ -222,7 +228,15 @@ export const makeScratchReaper = Effect.gen(function* () {
               : clearAppBuildResults(stateStore, buildOwner)
           ).pipe(
             Effect.catch((failure) =>
-              warnBuildOutputCleanupFailure({ providerId: scratchProviderId, message: failure.message }),
+              // The composite cleanup fails before it names a directory, so identify the scratch
+              // owner and give recovery guidance that does not prescribe deleting a path.
+              warnBuildOutputCleanupFailure({
+                providerId: scratchProviderId,
+                kind: "index",
+                owner: String(input.id),
+                phase: "composite",
+                message: failure.message,
+              }),
             ),
           );
         yield* events.publish(

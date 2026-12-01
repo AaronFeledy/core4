@@ -7,6 +7,7 @@ import { GlobalConfigSources } from "@lando/engine/services/config";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import * as LandoHttpClient from "@lando/http-client";
 import { makeLandoPaths } from "@lando/paths";
+import { MessageWarnEvent } from "@lando/sdk/events";
 import { AbsolutePath, AppId, GlobalConfig, ProviderId, ServiceName } from "@lando/sdk/schema";
 import {
   ConfigService,
@@ -45,7 +46,7 @@ test.each([
       intervalSeconds: 1,
       retries: 1,
     });
-    const warnings: string[] = [];
+    const warnings: MessageWarnEvent[] = [];
     const selections: string[] = [];
     const inspecting = Effect.runSync(Deferred.make<void>());
     let probes = 0;
@@ -74,7 +75,7 @@ test.each([
     const events = EventService.of({
       publish: (event) =>
         Effect.sync(() => {
-          if (event._tag === "message.warn" && typeof event.body === "string") warnings.push(event.body);
+          if (Schema.is(MessageWarnEvent)(event)) warnings.push(event);
         }),
       subscribe: () => Stream.empty,
       subscribeQueue: Effect.die("unused subscription"),
@@ -154,8 +155,16 @@ test.each([
       if (scenario.status === "unavailable") {
         expect(readiness?.status).toBe("failed");
         expect(warnings).toHaveLength(1);
-        expect(warnings[0]).toContain(shell?.evidence ?? "missing evidence");
-        expect(warnings[0]).toContain(shell?.remediation ?? "missing remediation");
+        expect(warnings[0]).toMatchObject({
+          code: "LANDO_SSH_AGENT_UNAVAILABLE",
+          remediation: shell?.remediation ?? "missing remediation",
+          context: {
+            phase: "setup",
+            error: "SshAgentUnavailableError",
+            reason: "sidecar-not-running",
+          },
+        });
+        expect(warnings[0]?.body).toContain(shell?.evidence ?? "missing evidence");
         expect(shell?.evidence).toContain(scenario.state === "exited" ? "stopped" : "30 seconds");
         expect(shell?.evidence).toContain("Last probe failure:");
         expect(shell?.evidence).toContain(

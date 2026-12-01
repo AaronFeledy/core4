@@ -208,6 +208,7 @@ const makeProvider = (
     removeVolumeSnapshot: () => Effect.die("not used"),
     restoreVolume: () => Effect.die("not used"),
     locateVolume: () => Effect.die("not used"),
+    volumeHolders: () => Effect.die("not used"),
     listVolumes: () => Effect.succeed([]),
     removeVolume: () => Effect.void,
     copyToService: () => Effect.die("not used"),

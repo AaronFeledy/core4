@@ -25,6 +25,8 @@ const IPV4_LITERAL_PATTERN = /^(?:0|[1-9][0-9]{0,2})(?:\.(?:0|[1-9][0-9]{0,2})){
 const isIpv4Literal = (value: string): boolean =>
   IPV4_LITERAL_PATTERN.test(value) && value.split(".").every((part) => Number(part) <= 255);
 
+const NUMERIC_LAST_LABEL_PATTERN = /^(?:[0-9]+|0[xX][0-9A-Fa-f]*)$/u;
+
 const isIpv6Literal = (value: string): boolean => {
   if (!value.includes(":") || !/^[A-Fa-f0-9:.]+(?![\s\S])/u.test(value)) {
     return false;
@@ -52,6 +54,77 @@ export const RouteHostname = Schema.String.check(
     "Dot-separated host pattern of letters, digits, hyphens, and * wildcards, without empty labels or leading or trailing hyphens; at most 63 characters per label and 253 overall.",
 });
 export type RouteHostname = typeof RouteHostname.Type;
+
+/** Whether a route hostname holds a wildcard, so it matches many request hosts and names no URL. */
+export const isWildcardHostname = (hostname: string): boolean => hostname.includes("*");
+
+export interface RouteHostnameUrlProblem {
+  readonly message: string;
+  readonly suggestion: string;
+}
+
+/**
+ * Why no URL can carry a route hostname: its last label is a number, so browsers and other URL
+ * parsers read the name as an IPv4 address and reject or rewrite it. A last label holding `*`
+ * names no URL, and a canonical dotted-quad IPv4 literal is already an address, so both are exempt.
+ * Planning policy, not plan shape: hostnames recorded in applied state stay readable.
+ */
+export const routeHostnameUrlProblem = (hostname: string): RouteHostnameUrlProblem | undefined => {
+  const labels = hostname.split(".");
+  const last = labels[labels.length - 1] ?? "";
+  if (last.includes("*") || !NUMERIC_LAST_LABEL_PATTERN.test(last) || isIpv4Literal(hostname))
+    return undefined;
+  return {
+    message: `Route hostname ${JSON.stringify(hostname)} has a last label that is read as a number, so browsers and other URL parsers treat the name as an IPv4 address and reject or rewrite it.`,
+    suggestion:
+      "Use a last label that is not a number, such as web.123.lndo.site or web-123.test, or a full IPv4 address such as 127.0.0.1.",
+  };
+};
+
+// Check a suffix in a hostname, where a bare IPv4 address is no longer an exception.
+export const domainWithoutNumericLastLabel = Schema.makeFilter(
+  (domain: string) => routeHostnameUrlProblem(`x.${domain}`) === undefined,
+  {
+    message:
+      "Expected a domain whose last label is not a number; browsers and other URL parsers read a numeric last label as an IPv4 address.",
+  },
+);
+
+/**
+ * Anchored regular-expression source a router loads for a wildcard route hostname.
+ * Each `*` becomes `[a-z0-9-]+`; every other character is literal.
+ */
+export const routeHostnameMatchSource = (routeHostname: string): string =>
+  `^${routeHostname
+    .toLowerCase()
+    .replace(/[.*+?^${}()|[\]\\]/g, (character) => (character === "*" ? "[a-z0-9-]+" : `\\${character}`))}$`;
+
+const WILDCARD_CHARACTER = /^[a-z0-9-]$/u;
+
+/**
+ * Whether a router selects `routeHostname` for a request whose host is `hostname`. Case-insensitive.
+ * Each `*` takes one or more letters, digits, or hyphens and never a dot, so it stays inside one label.
+ * Runs in time proportional to hostname length times pattern length; it builds no regular expression.
+ */
+export const hostnameMatchesRoute = (hostname: string, routeHostname: string): boolean => {
+  const host = hostname.toLowerCase();
+  const pattern = routeHostname.toLowerCase();
+  if (!isWildcardHostname(pattern)) return host === pattern;
+  // A position j means pattern[0..j) matched everything read so far.
+  let positions = new Set([0]);
+  for (const character of host) {
+    const next = new Set<number>();
+    for (const j of positions) {
+      if (j > 0 && pattern[j - 1] === "*" && WILDCARD_CHARACTER.test(character)) next.add(j);
+      const token = pattern[j];
+      if (token === undefined) continue;
+      if (token === "*" ? WILDCARD_CHARACTER.test(character) : token === character) next.add(j + 1);
+    }
+    if (next.size === 0) return false;
+    positions = next;
+  }
+  return positions.has(pattern.length);
+};
 
 export const DomainName = Schema.String.check(
   Schema.isPattern(DOMAIN_NAME_PATTERN, {

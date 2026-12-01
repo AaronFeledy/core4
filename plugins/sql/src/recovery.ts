@@ -1,7 +1,7 @@
 import { isProviderError } from "@lando/redaction/provider-error";
 import { mapFailures } from "@lando/sdk/command-result";
 import { DataTransferError, SqlCommandFailedError, SqlRecoveryOperationError } from "@lando/sdk/errors";
-import { MessageWarnEvent } from "@lando/sdk/events";
+import { commandWarningEvent } from "@lando/sdk/events";
 import { SnapshotId, type SnapshotMetadata } from "@lando/sdk/schema";
 import { DateTime, Effect, Exit, Option, absurd } from "effect";
 
@@ -169,10 +169,16 @@ export const runPhysicalOperation = <A, E>(input: SqlPhysicalOperation<A, E>) =>
               DateTime.now.pipe(
                 Effect.flatMap((timestamp) =>
                   input.publish(
-                    MessageWarnEvent.make({
-                      body: `Database ${input.serviceName} was updated, but older recovery snapshots could not be pruned. Lando retries after the next import, reset, or restore; run lando db:snapshots to see them.`,
+                    commandWarningEvent(
+                      {
+                        message: `Database ${input.serviceName} was updated, but older recovery snapshots could not be pruned.`,
+                        code: "LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED",
+                        remediation:
+                          "Lando retries after the next import, reset, or restore. Run `lando db:snapshots` to see them.",
+                        context: { service: input.serviceName },
+                      },
                       timestamp,
-                    }),
+                    ),
                   ),
                 ),
                 Effect.catch(() =>

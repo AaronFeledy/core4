@@ -304,14 +304,19 @@ Open a resolved app URL in the host browser.
 
 Aliases: `lando open`
 
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `hostname` | Open this hostname through the route of this app that serves it, exact or wildcard. |
+
 Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--all` | Open every resolved route. |
+| `--all` | Open all eligible exact routes, or all eligible HTTP(S) publications if no route qualifies. |
 | `--print` | Print the resolved URL(s) instead of opening a browser. |
 | `--qr` | Print the resolved URL(s) and a QR instead of opening a browser. |
-| `--route` | Select an exact route hostname to open. |
 | `--service, -s` | Scope resolution to a single service's routes. |
 
 ## `lando app:pull`
@@ -588,6 +593,20 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--service, -s` | Service to stop, without stopping its dependents (repeatable) |
+
+## `lando app:storage:reset`
+
+Replace selected services' data volumes and start on fresh storage.
+
+Aliases: `lando storage:reset`
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--path` | Reset only the volume mounted at this container path (repeatable). |
+| `--service, -s` | Select a service whose storage to reset (repeatable). |
+| `--yes, -y` | Skip confirmation. Lando takes no snapshot; export wanted data first. |
 
 ## `lando apps:gc`
 

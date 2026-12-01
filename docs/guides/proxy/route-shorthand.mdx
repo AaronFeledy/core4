@@ -54,7 +54,7 @@ lando app:config:lint
 
 | Piece | Rule | Example |
 | --- | --- | --- |
-| `hostname` | Dot-separated labels. Letters, digits, hyphens, and `*`. No leading or trailing hyphen on a label. Each label at most 63 characters; whole hostname at most 253 | `app.lndo.site` |
+| `hostname` | Dot-separated labels. Letters, digits, hyphens, and `*`. No leading or trailing hyphen on a label. Each label at most 63 characters; whole hostname at most 253. The last label cannot be a number, except a full IPv4 address such as `127.0.0.1` or a last label that contains `*` | `app.lndo.site` |
 | `:port` | Numeric, 1 through 65535. Becomes the route's `endpoint` | `app.lndo.site:8080` |
 | `/path` | Starts with `/`. Becomes the route's `pathPrefix` | `app.lndo.site/admin` |
 
@@ -70,6 +70,10 @@ Routing accepts a `*` anywhere inside a label. HTTPS (the default scheme) is str
 Partial leftmost wildcards such as `*-app.lndo.site` and `api*.app.lndo.site` are certificate-coverable. The issued SAN is always `*.` plus the rest of the hostname after the leftmost label (`*.lndo.site` and `*.app.lndo.site` in those examples). That certificate identity is broader than the route match: any single label under that rest satisfies the cert, even names the route does not select. Prefer an exact hostname or a full leftmost `*.rest` when you want the SAN to match the route tightly. See [Trust local HTTPS certificates](../subsystems/certificates-mkcert.mdx).
 
 Quote any string that contains `*` so YAML does not read it as an alias.
+
+### The last label cannot be a number
+
+Browsers read a hostname ending in a number as an IPv4 address. They reject `web.123` and rewrite `127.1` to `127.0.0.1`. Use a name like `web-123.test` or a full IPv4 address such as `127.0.0.1`. A last label containing `*` (`web.*`, `web.1*`) is exempt because the pattern isn't itself a URL, but it is a deep wildcard, so write it as an object route with `scheme: http`. `proxy.defaultDomain` must end in a non-numeric label, with no IPv4 exemption, so `lndo.123` isn't allowed.
 
 Three things a shorthand cannot say:
 
@@ -247,7 +251,38 @@ lando start
 lando info
 ```
 
-Use the HTTPS URLs and ports printed by `lando info`. Matching uses the scheme,
+`lando info` prints a URL, including the router port when needed, for each
+assigned exact route. A pending route has no URL yet. A wildcard route names
+many hostnames, so no single URL stands for it, and
+`lando info` lists it under Route patterns instead. With the router on the
+default HTTPS port, the `wild` service's entry there reads:
+
+```text
+*.route-order.lndo.site [https pattern]
+```
+
+In `lando info --format=json`, that route is an entry in the service's `routes`
+with `hostMatch: "pattern"`. It has a `port` and no `url`. These are its fields
+(`endpoint` is left out here):
+
+```json
+{
+  "host": "*.route-order.lndo.site",
+  "protocol": "https",
+  "pathPrefix": "",
+  "hostMatch": "pattern",
+  "port": 443,
+  "binding": "assigned",
+  "state": "active"
+}
+```
+
+An exact route has `hostMatch: "exact"` and a `url` once assigned. A plain
+`lando open` and terminal links in `lando info` use only active exact routes
+among the router entries. To reach a pattern route,
+[name a hostname it matches](#open-a-hostname-a-wildcard-matches).
+
+Matching uses the scheme,
 case-insensitive hostname and path prefix on the router's selected listener port.
 The shorthand `:port` selects a **backend** container port. It can declare an internal
 HTTP listener there when none exists, but it never opens a new public host port. Two
@@ -256,7 +291,8 @@ two public ports. Set public listener ports under `router:` instead.
 
 The proxy merges every running app into one router table, so this ordering spans
 all apps running at the same time, not just yours. Exact hostnames beat wildcard
-hostnames, then a longer path prefix beats a shorter one. A route's rank comes
+hostnames, then a longer path prefix beats a shorter one within the same band
+unless both prefixes reach the path weight cap. A route's rank comes
 only from its own hostname specificity and path prefix length, never from how
 many routes an app declares or the order you declare them in. The diagnostic
 fallback always sits below every app route. Two routes of equal specificity have
@@ -269,6 +305,46 @@ authored entries. `both` overlaps each individual scheme; it cannot hide a confl
 After layer merging, an omitted filter list equals an empty list for this conflict check. Filter `name` controls layer merging,
 not HTTP execution, so changing only that name does not create a distinct route.
 Layer precedence and filter merging happen before this check.
+
+## Open a hostname a wildcard matches
+
+Pass `lando open` a hostname and it opens that hostname through the route of
+this app that serves it:
+
+```sh
+lando open docs.route-order.lndo.site
+```
+
+Give only the hostname. Lando adds the scheme, the router port, and the route's
+path prefix. With the router on the default HTTPS port, this opens the `wild`
+service at `https://docs.route-order.lndo.site`. Add `--print` to see the URL without
+opening a browser. You can't combine a hostname with `--service` or `--all`.
+
+A wildcard matches a hostname by three rules:
+
+- Each `*` stands for one or more letters, digits, or hyphens.
+- A `*` never matches a dot, so it stays inside one label.
+- A `*` can be part of a label, as in `*-app.lndo.site`.
+
+| Route | Matches | Doesn't match |
+| --- | --- | --- |
+| `*.app.lndo.site` | `docs.app.lndo.site` | `app.lndo.site`, `a.b.app.lndo.site` |
+| `*-app.lndo.site` | `foo-app.lndo.site` | `-app.lndo.site`, `foo.app.lndo.site` |
+
+`lando open` prefers a published exact route for the hostname if no
+higher-priority rule answers its URL. If that service isn't running, the command
+fails and names it instead of falling back to a wildcard. If the router hasn't
+published the exact route, a published wildcard can still serve the hostname.
+For example, when both routes are published, `lando open app.route-order.lndo.site`
+opens `web`, not `wild`.
+
+Lando reads what the router has published, so start the app first. Only this
+app's routes are considered. A route of another running app can outrank yours in
+the shared router table, and `lando open` can't see that.
+
+The hostname has to be concrete. `lando open "*.route-order.lndo.site"` exits 2
+because a pattern names no single URL, and a hostname no route of this app
+matches exits 1 with the route hostnames the app declares.
 
 ## Add filters
 
@@ -376,6 +452,8 @@ A route like `api..lndo.site:99999` fails lint with `valid: false`, a `path` of 
 
 An object route with `hostname: app.lndo.site:8080/api` fails lint with a `path` of `["services", "app", "routes", 0, "hostname"]` and a suggestion to move the port to `endpoint` and the path to `pathPrefix`.
 
+An object route whose hostname ends in a numeric label, such as `hostname: web.123`, fails lint at the same path with a suggestion to use a last label that is not a number.
+
 Skip lint and `lando start` reports the same entries, at the same paths, in one `LandofileValidationError`. `RouteInputError` is reserved for a conflict between two routes that planning can only see once endpoints resolve.
 
 <Guide>
@@ -426,6 +504,36 @@ Skip lint and `lando start` reports the same entries, at the same paths, in one 
     </Step>
   </Scenario>
 
+  <Scenario id="wildcard-routes-reported-as-patterns" render={false} reason="Prove lando info and lando start report wildcard routes as hostname patterns with no URL, and concrete routes with one, and that lando open resolves a concrete hostname through the exact or wildcard route that serves it">
+    <Step name="start">
+      <UseFixture name="route-shorthand-demo" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="open-hostname">
+      <Verify command={`lando open docs.app.lndo.site --print --jq '.result.targets[0].url'`} expect={{ stdout: { regex: "^\\s*https://docs\\.app\\.lndo\\.site:38443\\s*$" } }} />
+      <Verify command={`lando open foo-app.lndo.site --print --jq '.result.targets[0].url'`} expect={{ stdout: { regex: "^\\s*https://foo-app\\.lndo\\.site:38443\\s*$" } }} />
+      <Verify command={`lando open lets.combine.x.lndo.site --print --jq '.result.targets[0].url'`} expect={{ stdout: { regex: "^\\s*http://lets\\.combine\\.x\\.lndo\\.site:38080/everything/for-real\\s*$" } }} />
+      <Verify command={`lando open app.lndo.site --print --jq '.result.targets[0].url'`} expect={{ stdout: { regex: "^\\s*https://app\\.lndo\\.site:38443\\s*$" } }} />
+      <Verify command="lando open a.b.app.lndo.site --print --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"OpenTargetUnresolvedError\"" } }} />
+      <Verify command={`lando open "*.app.lndo.site" --print --format=json`} expectExit={2} expect={{ stdout: { regex: "\"_tag\":\\s*\"CommandInputValidationError\"" } }} />
+    </Step>
+    <Step name="inspect-info">
+      <Verify command={`lando info --jq '[.result.services[] | select(.service == "app") | .routes[] | select(.host == "*.app.lndo.site" and .protocol == "https") | .hostMatch][0]'`} expect={{ stdout: { regex: "^\\s*pattern\\s*$" } }} />
+      <Verify command={`lando info --jq '[.result.services[] | select(.service == "app") | .routes[] | select(.host == "lets.combine.*.lndo.site") | .hostMatch + " " + .pathPrefix + " " + (.port | tostring)][0]'`} expect={{ stdout: { regex: "^\\s*pattern /everything/for-real 38080\\s*$" } }} />
+      <Verify command={`lando info --jq '[.result.services[] | select(.service == "app") | .routes[] | select(.host == "app.lndo.site" and .protocol == "https") | .url][0]'`} expect={{ stdout: { regex: "^\\s*https://app\\.lndo\\.site:38443\\s*$" } }} />
+      <Verify command={`lando info --jq '[.result.services[] | .routes[] | select(.hostMatch == "pattern" and .url != null)] | length'`} expect={{ stdout: { regex: "^\\s*0\\s*$" } }} />
+      <Verify command={`lando info --jq '[.result.services[] | .connections[] | select(.source == "route")] | length'`} expect={{ stdout: { regex: "^\\s*0\\s*$" } }} />
+    </Step>
+    <Step name="inspect-start">
+      <Verify command={`lando start --jq '[.result.servicesStarted[] | .routes[] | select(.hostMatch == "pattern")] | length'`} expect={{ stdout: { regex: "^\\s*[1-9][0-9]*\\s*$" } }} />
+      <Verify command={`lando start --jq '[.result.servicesStarted[] | .routes[] | select(.hostMatch == "pattern" and .url != null)] | length'`} expect={{ stdout: { regex: "^\\s*0\\s*$" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
   <Scenario id="invalid-shorthand-rejected" render>
     <Step name="scaffold-invalid">
       <UseFixture name="route-shorthand-invalid" />
@@ -452,6 +560,25 @@ Skip lint and `lando start` reports the same entries, at the same paths, in one 
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"suggestion\":\\s*\"[^\"]*endpoint[^\"]*pathPrefix" } }} />
     </Step>
     <Step name="cleanup-invalid-object">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="numeric-last-label-rejected" render>
+    <Step name="scaffold-numeric-last-label">
+      <UseFixture name="route-numeric-last-label" />
+    </Step>
+    <Step name="lint-numeric-last-label">
+      <Run command="lando app:config:lint --format=json" expectExit={1} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"valid\":\\s*false" } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\\s*\"services\",\\s*\"app\",\\s*\"routes\",\\s*0,\\s*\"hostname\"\\s*\\]" } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "IPv4" } }} />
+    </Step>
+    <Step name="refresh-numeric-last-label">
+      <Run command="lando app:cache:refresh --format=json" expectExit={1} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "web\\.123" }} />
+    </Step>
+    <Step name="cleanup-numeric-last-label">
       <Cleanup />
     </Step>
   </Scenario>

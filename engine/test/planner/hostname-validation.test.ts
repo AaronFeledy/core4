@@ -143,6 +143,30 @@ test.each([
   });
 });
 
+test.each([
+  { route: "web.123", tail: [] },
+  { route: { hostname: "web.123" }, tail: ["hostname"] },
+])("lint and planning refuse a route hostname a URL reads as a number (%j)", async ({ route, tail }) => {
+  await withApp({ type: "nginx", routes: [route] }, async (root) => {
+    const [lint, planned] = await lintAndPlan(root);
+    const issue = { rule: "landofile.route", path: ["services", "web", "routes", 0, ...tail] };
+    expect(lint.valid).toBe(false);
+    expect(lint.violations).toMatchObject([{ ...issue, severity: "error" }]);
+    if (Result.isSuccess(planned) || !(planned.failure instanceof LandofileValidationError))
+      throw new Error("Expected a LandofileValidationError for an IPv4-shaped route hostname");
+    expect(planned.failure.issues).toMatchObject([issue]);
+    expect(planned.failure.issues[0]?.message).toContain("number");
+  });
+});
+
+test("lint and planning accept a full IPv4 route hostname", async () => {
+  await withApp({ type: "nginx", routes: ["127.0.0.1"] }, async (root) => {
+    const [lint, planned] = await lintAndPlan(root);
+    expect(lint.violations).toEqual([]);
+    expect(Result.isSuccess(planned)).toBe(true);
+  });
+});
+
 test.each(["*-app.lndo.site", { hostname: "wild.*.app.lndo.site", scheme: "http" }])(
   "lint and planning accept certificate-coverable HTTPS or deeper HTTP wildcards (%j)",
   async (route) => {

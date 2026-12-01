@@ -10,9 +10,11 @@ import { tryParseJson } from "./engine-json.ts";
 import {
   type VolumeHolder,
   ephemeralDataHelperLabels,
+  isVolumeDeleteConflict,
   isVolumeInUse,
   leftoverHelperRemediation,
   listVolumeHolders,
+  readVolumeHolders,
   volumeInUseMessage,
   volumeInUseRemediation,
 } from "./ephemeral-data-helpers.ts";
@@ -1578,8 +1580,44 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
       ),
     );
   return {
-    locateVolume: (ref: Parameters<RuntimeProviderShape["locateVolume"]>[0]) =>
-      locateVolume(observation, ref),
+    locateVolume: (
+      ref: Parameters<RuntimeProviderShape["locateVolume"]>[0],
+      lookup?: Parameters<RuntimeProviderShape["locateVolume"]>[1],
+    ) => locateVolume(observation, ref, lookup),
+    volumeHolders: ((ref, lookup?) => {
+      const read = readVolumeHolders(
+        (input) => request(options, "volumeHolders", input),
+        volumeName(ref.store),
+      ).pipe(
+        Effect.flatMap((inventory) =>
+          inventory.kind === "complete"
+            ? Effect.succeed(inventory.holders)
+            : Effect.fail(
+                volumeError(
+                  options,
+                  "volumeHolders",
+                  `Lando couldn't determine which containers mount ${ref.store}: ${inventory.kind === "unavailable" ? inventory.detail : "incomplete container list"}.`,
+                  undefined,
+                  undefined,
+                  ref.store,
+                ),
+              ),
+        ),
+      );
+      if (lookup?.reclaimStaleHelpers !== true) return read;
+      return read.pipe(
+        Effect.flatMap((holders) => {
+          const helpers = holders.filter((holder) => holder.helper === true);
+          if (helpers.length === 0) return Effect.succeed(holders);
+          return removeAllStaleVolumeHolders(options.api.request, {
+            providerId: options.providerId,
+            holders: helpers,
+            redactor: options.redactor,
+            ...(options.helperReclaim === undefined ? {} : { helperReclaim: options.helperReclaim }),
+          }).pipe(Effect.andThen(read));
+        }),
+      );
+    }) satisfies RuntimeProviderShape["volumeHolders"],
     observeVolume: (target: MountedVolumeTarget) => observeMountedVolume(observation, target),
     adoptVolume: (target: VolumeAdoptionTarget) => adoptMountedVolume(observation, target),
     run: (spec: EphemeralRunSpec): Effect.Effect<ExecResult, ProviderError, Scope.Scope> =>
@@ -1931,10 +1969,14 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
         Effect.tap((response) => ensure2xx(options, "removeVolume", response, ref.store)),
         Effect.asVoid,
       );
+      const isInUseFailure = (error: ProviderError): error is VolumeOperationError =>
+        error instanceof VolumeOperationError && isVolumeInUse(error.details);
+      const hasInUseFailure = (cause: Cause.Cause<ProviderError>) =>
+        cause.reasons.some((reason) => Cause.isFailReason(reason) && isInUseFailure(reason.error));
       const volumeInUseFailure = (cause: Cause.Cause<ProviderError>, holders: ReadonlyArray<VolumeHolder>) =>
         Effect.failCause(
           mapFailureCause(cause, (error) => {
-            if (!(error instanceof VolumeOperationError) || !isVolumeInUse(error.details)) return error;
+            if (!isInUseFailure(error)) return error;
             return new VolumeOperationError({
               providerId: options.providerId,
               operation: "removeVolume",
@@ -1946,22 +1988,20 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
                 options.redactor,
               ),
               remediation: volumeInUseRemediation(options.redactor),
+              ...(isVolumeDeleteConflict(error.details)
+                ? { inUseBy: holders.map(({ name }) => options.redactor.redactString(name)) }
+                : {}),
               details: redactDetails(error.details, options.redactor),
               cause: error,
             });
           }),
         );
-      return verifyExpectedIdentity({ ref, expectedGeneration, operation: "removeVolume" }).pipe(
-        Effect.andThen(deleteVolume),
+      const verifyGeneration = () =>
+        verifyExpectedIdentity({ ref, expectedGeneration, operation: "removeVolume" });
+      const remove = deleteVolume.pipe(
         Effect.catchCause(
           Effect.fnUntraced(function* (cause) {
-            const inUse = cause.reasons.some(
-              (reason) =>
-                Cause.isFailReason(reason) &&
-                reason.error instanceof VolumeOperationError &&
-                isVolumeInUse(reason.error.details),
-            );
-            if (!inUse) return yield* Effect.failCause(cause);
+            if (!hasInUseFailure(cause)) return yield* Effect.failCause(cause);
             const holders =
               options.api.request === undefined ? [] : yield* listVolumeHolders(options.api.request, volume);
             const recovered = yield* removeAllStaleVolumeHolders(options.api.request, {
@@ -1971,15 +2011,10 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
               ...(options.helperReclaim === undefined ? {} : { helperReclaim: options.helperReclaim }),
             });
             if (recovered) {
-              return yield* deleteVolume.pipe(
+              // Another process can replace the volume while stale holders are reclaimed.
+              const retry = deleteVolume.pipe(
                 Effect.catchCause((retryCause) => {
-                  const stillInUse = retryCause.reasons.some(
-                    (reason) =>
-                      Cause.isFailReason(reason) &&
-                      reason.error instanceof VolumeOperationError &&
-                      isVolumeInUse(reason.error.details),
-                  );
-                  if (!stillInUse) return Effect.failCause(retryCause);
+                  if (!hasInUseFailure(retryCause)) return Effect.failCause(retryCause);
                   return Effect.gen(function* () {
                     const remaining =
                       options.api.request === undefined
@@ -1989,11 +2024,13 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
                   });
                 }),
               );
+              return yield* verifyGeneration().pipe(Effect.andThen(retry));
             }
             return yield* volumeInUseFailure(cause, holders);
           }),
         ),
       );
+      return verifyGeneration().pipe(Effect.andThen(remove));
     }) satisfies RuntimeProviderShape["removeVolume"],
     copyToService: ((target, spec) =>
       Effect.tryPromise({

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
+  LandoEvent,
   PrivilegeService,
   ProcessResult,
   ProcessRunner,
@@ -381,7 +382,9 @@ describe("installSocketProxy", () => {
     );
     expect(resolved.helperInstalled).toBe(false);
     expect(resolved.socketsActive).toBe(false);
-    expect(resolved.decision.notices.join(" ")).toContain(owner);
+    expect(resolved.decision.notices).toMatchObject([
+      { kind: "helper", reason: "other-root", message: expect.stringContaining(owner) },
+    ]);
     expect(runner.calls()).toEqual([]);
     expect(privilege.calls()).toEqual([]);
   });
@@ -673,8 +676,10 @@ describe("setup classification after helper install", () => {
   test("records occupied-hop when elevate exits nonzero and does not throw", async () => {
     // Given: preferred ports EACCES and elevation is refused (helper fail continues try-list).
     const files = new Map<string, string>();
+    const events: LandoEvent[] = [];
     const refused = makePrivilege(fail(1, "refused"));
     const service = makeTraefikRouterService({
+      events: { publish: (event) => Effect.sync(() => void events.push(event)) },
       stateStore: makeAckStore([]),
       probeForward: () => Effect.succeed({ kind: "success" }),
       certificateAuthority: makeTestCertificateAuthority(),
@@ -717,6 +722,13 @@ describe("setup classification after helper install", () => {
     // Then: try-list continues to occupied-hop and setup still succeeds.
     const raw = files.get(acquisitionStateFile({ platform: "linux", globalAppRoot: "/lando/global" }));
     const decoded = Schema.decodeUnknownSync(AcquisitionState)(JSON.parse(raw ?? "null"));
+    expect(events.filter((event) => event._tag === "message.warn")).toMatchObject([
+      {
+        code: "LANDO_ROUTER_HELPER_UNAVAILABLE",
+        context: { httpPort: "8080", httpsPort: "8443", reason: expect.stringMatching(/exit 1/) },
+        remediation: expect.stringContaining("lando setup"),
+      },
+    ]);
     expect(decoded.mode).toBe("occupied-hop");
     expect(decoded.httpPort).toBe(DEFAULT_HTTP_TRY_LIST[1]);
     expect(decoded.httpsPort).toBe(DEFAULT_HTTPS_TRY_LIST[1]);

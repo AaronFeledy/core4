@@ -35,7 +35,7 @@ const withdraw = (router: RouterServiceShape | undefined) => {
       Effect.result,
       Effect.map((result) => ({
         result,
-        warnings: events.flatMap((e) => (e._tag === "message.warn" ? [e.body] : [])),
+        warnings: events.flatMap((e) => (e._tag === "message.warn" ? [e] : [])),
       })),
     ),
   );
@@ -50,10 +50,12 @@ test("an unavailable router with no installed router skips withdrawal with a war
     Result.succeed({ kind: "skipped", reason: `${reason.message} ${reason.remediation}` }),
   );
   expect(warnings).toHaveLength(1);
-  expect(warnings[0]).toContain("not withdrawn");
-  expect(warnings[0]).toContain(owner.id);
-  expect(warnings[0]).toContain(reason.message);
-  expect(warnings[0]).toContain(reason.remediation);
+  expect(warnings[0]).toMatchObject({
+    code: "LANDO_ROUTES_NOT_WITHDRAWN",
+    context: { owner: String(owner.id), cause: "no-router" },
+    body: `Routes for ${owner.id} were not withdrawn because no router is available. ${reason.message}`,
+    remediation: reason.remediation,
+  });
 });
 
 test("a runtime without a router service warns when selected stop cannot republish routes", async () => {
@@ -74,8 +76,12 @@ test("a runtime without a router service warns when selected stop cannot republi
       ),
     ),
   );
-  expect(events.flatMap((event) => (event._tag === "message.warn" ? [event.body] : []))).toEqual([
-    expect.stringContaining("were not updated after stopping web because no router is available"),
+  expect(events.flatMap((event) => (event._tag === "message.warn" ? [event] : []))).toEqual([
+    expect.objectContaining({
+      code: "LANDO_ROUTES_NOT_REPUBLISHED",
+      body: expect.stringContaining("were not updated after stopping web because no router is available"),
+      context: { owner: String(owner.id), stopped: "web" },
+    }),
   ]);
 });
 
@@ -86,8 +92,12 @@ test("a runtime without a router service skips withdrawal with a warning", async
     Result.succeed({ kind: "skipped", reason: "No router service is available in this runtime." }),
   );
   expect(warnings).toHaveLength(1);
-  expect(warnings[0]).toContain("not withdrawn");
-  expect(warnings[0]).toContain(owner.id);
+  expect(warnings[0]).toMatchObject({
+    code: "LANDO_ROUTES_NOT_WITHDRAWN",
+    context: { owner: String(owner.id), cause: "no-router" },
+    body: `Routes for ${owner.id} were not withdrawn because no router is available. No router service is available in this runtime.`,
+  });
+  expect(warnings[0]).not.toHaveProperty("remediation");
 });
 
 test.each([false, true])(
@@ -149,10 +159,12 @@ test("an unavailable router whose installed routers fail to withdraw skips and r
   const detail = `${failure.message} ${failure.remediation}`;
   expect(result).toEqual(Result.succeed({ kind: "skipped", reason: detail }));
   expect(warnings).toHaveLength(1);
-  expect(warnings[0]).toContain("not withdrawn");
-  expect(warnings[0]).toContain(owner.id);
-  expect(warnings[0]).toContain("an installed router could not remove them");
-  expect(warnings[0]).toContain(failure.message);
-  expect(warnings[0]).toContain(failure.remediation);
-  expect(warnings[0]).not.toContain(reason.message);
+  expect(warnings[0]).toMatchObject({
+    code: "LANDO_ROUTES_NOT_WITHDRAWN",
+    context: { owner: String(owner.id), cause: "router-failed" },
+    remediation: failure.remediation,
+  });
+  expect(warnings[0]?.body).toContain("an installed router could not remove them");
+  expect(warnings[0]?.body).toContain(failure.message);
+  expect(warnings[0]?.body).not.toContain(reason.message);
 });

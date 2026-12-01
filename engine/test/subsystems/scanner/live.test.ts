@@ -1,9 +1,19 @@
 import { describe, expect, test } from "bun:test";
 import { AbsolutePath, type AppPlan, ProviderId, type ScanPlan, ServiceName } from "@lando/sdk/schema";
-import { DateTime } from "effect";
+import { DateTime, Effect } from "effect";
 
 import * as liveModule from "../../../src/subsystems/scanner/live.ts";
-import { appId, drive, endpointsOf, httpStatus, publishedEndpoint, requestSequence } from "./support.ts";
+import {
+  appId,
+  drive,
+  endpointsOf,
+  httpStatus,
+  marker,
+  publishedEndpoint,
+  requestSequence,
+  secret,
+  withFakeRedaction,
+} from "./support.ts";
 
 const { makeUrlScanner } = liveModule;
 
@@ -198,6 +208,26 @@ describe("makeUrlScanner", () => {
     ]);
   });
 
+  test("skips supplied wildcard hostnames but scans a concrete hostname with a star in the path", async () => {
+    const http = requestSequence([httpStatus(200)]);
+    const source = endpointsOf([]);
+    const scanner = makeUrlScanner({ http: http.http, listEndpoints: source.listEndpoints });
+
+    const result = await drive(
+      scanner.scan(appId, {
+        urls: [
+          { service: web, url: "http://*.x.test/" },
+          { service: web, url: "http://x.test/a*b" },
+        ],
+      }),
+    );
+
+    expect(http.requests.map(({ url }) => url)).toEqual(["http://x.test/a*b"]);
+    expect(result.endpoints.map(({ url, outcome }) => ({ url, outcome }))).toEqual([
+      { url: "http://x.test/a*b", outcome: "green" },
+    ]);
+  });
+
   test("does not rediscover endpoints when every supplied URL is non-HTTP", async () => {
     // Given an explicit TCP-only list and a discoverable HTTP endpoint.
     const http = requestSequence([httpStatus(200)]);
@@ -233,6 +263,93 @@ describe("makeUrlScanner", () => {
       },
     ]);
     expect(http.requests).toEqual([]);
+  });
+
+  test("settles an unrequestable discovered route without probing", async () => {
+    // Given a recorded route whose hostname no URL parser accepts.
+    const http = requestSequence([httpStatus(200)]);
+    const scanner = makeUrlScanner({
+      http: http.http,
+      listEndpoints: () =>
+        Effect.succeed([
+          {
+            service: web,
+            connections: [],
+            routes: [
+              {
+                host: "web.123",
+                hostMatch: "exact",
+                protocol: "http",
+                port: 8000,
+                pathPrefix: "",
+                url: "http://web.123:8000",
+                endpoint: { port: 8000, transport: "tcp", names: [], primary: false },
+                binding: "assigned",
+                state: "active",
+              },
+            ],
+          },
+        ]),
+    });
+    // When the scanner discovers it.
+    const result = await drive(scanner.scan(appId));
+    // Then the address is named instead of probed.
+    expect(http.requests).toEqual([]);
+    expect(result.endpoints).toMatchObject([
+      {
+        service: web,
+        url: "http://web.123:8000/",
+        reachable: false,
+        verdict: "lando-error",
+        outcome: "red",
+      },
+    ]);
+    expect(result.endpoints[0]?.detail).toContain("http://web.123:8000/");
+    expect(result.endpoints[0]?.cause).toBeUndefined();
+  });
+
+  test("redacts an unrequestable discovered address before returning it", async () => {
+    // Given a recorded route no URL parser accepts and a scan path that carries a secret.
+    const http = requestSequence([httpStatus(200)]);
+    const service = planWithScanner({
+      enabled: true,
+      path: "/health?token=s3cr3t-token",
+      okCodes: [],
+      retries: 0,
+      timeoutMs: 1000,
+    }).services[web];
+    if (service === undefined) throw new Error("expected a planned service");
+    const scanner = makeUrlScanner({
+      http: http.http,
+      listEndpoints: () =>
+        Effect.succeed([
+          {
+            service: web,
+            connections: [],
+            routes: [
+              {
+                host: "web.123",
+                hostMatch: "exact",
+                protocol: "http",
+                port: 8000,
+                pathPrefix: "",
+                url: "http://web.123:8000",
+                endpoint: { port: 8000, transport: "tcp", names: [], primary: false },
+                binding: "assigned",
+                state: "active",
+              },
+            ],
+            servicePlan: service,
+          },
+        ]),
+    });
+    // When the scanner discovers it.
+    const result = await drive(withFakeRedaction(scanner.scan(appId)));
+    // Then the address it names is redacted like any other scanner detail.
+    expect(http.requests).toEqual([]);
+    expect(result.endpoints[0]?.detail).not.toContain(secret);
+    expect(result.endpoints[0]?.url).not.toContain(secret);
+    expect(result.endpoints[0]?.detail).toContain(marker);
   });
 
   test("enabled false short-circuits without probing", async () => {

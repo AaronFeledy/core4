@@ -1177,6 +1177,24 @@ describe("provider data plane", () => {
     });
   });
 
+  test("metadata-only location proves presence of a legacy volume without acquiring a witness", async () => {
+    const { api, requests } = makeWitnessVolumeApi();
+    const provider = makeProviderDataPlane({
+      providerId: "test",
+      endpointNamespace: "unix:///run/test.sock",
+      api,
+      capabilities: { volumeSnapshot: "none" },
+      redactor: passthroughRedactor,
+      pullHelperImage: () => Effect.die("metadata lookup must not acquire a helper image"),
+    });
+    const result = await Effect.runPromise(
+      provider.locateVolume({ app: AppId.make("app"), store: "data" }, { metadataOnly: true }),
+    );
+    expect(result.presence).toBe("present");
+    expect(result.identity).toBeUndefined();
+    expect(requests.map(({ method, path }) => [method, path])).toEqual([["GET", "/volumes/data"]]);
+  });
+
   test("keeps creation-label identity authoritative when a witness is also readable", async () => {
     // Given: a Lando-created volume carrying its complete creation fact.
     const { api, requests } = makeWitnessVolumeApi(adoptedGeneration, {
@@ -1259,6 +1277,8 @@ describe("provider data plane", () => {
     expect(result.failure).toBeInstanceOf(VolumeOperationError);
     if (!(result.failure instanceof VolumeOperationError)) throw new Error("Expected volume failure");
     expect(result.failure.operation).toBe("removeVolume");
+    if (status === 409) expect(result.failure.inUseBy).toEqual([]);
+    else expect(result.failure).not.toHaveProperty("inUseBy");
     if (reason === undefined) {
       expect(result.failure.details).toMatchObject({ status: 500 });
     } else {

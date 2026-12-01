@@ -1,7 +1,7 @@
 import type { LandofileWriteValidationError } from "@lando/sdk/errors";
 import type { ValidationIssue, ValidationIssuePath } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
-import { collectDocumentDiagnostics } from "./diagnostics.ts";
+import { captureCommandWarnings } from "../services/command-warnings.ts";
 import { type ConfigDocument, persistMutation, resolveDocumentEffect as resolve } from "./document.ts";
 import { setAtPath, unsetAtPath } from "./dot-path";
 import { type ConfigSchemaName, configKeySummary } from "./key-schema.ts";
@@ -33,7 +33,7 @@ type WritePathPolicy = (path: ValidationIssuePath) => LandofileWriteValidationEr
 const interpretationLabel = (value: unknown): string => {
   if (typeof value === "string") return "text";
   if (value === null) return "null";
-  if (typeof value === "object") return "JSON";
+  if (typeof value === "object") return "yaml";
   return typeof value;
 };
 
@@ -128,13 +128,13 @@ export const runSetVerb = Effect.fnUntraced(function* <
   const attempts: DecodeAttempt[] = [];
   let baseline: readonly ValidationIssue[] | undefined;
   for (const candidate of candidates) {
-    const evaluated = yield* collectDocumentDiagnostics(
+    const evaluated = yield* captureCommandWarnings(
       Effect.suspend(() => resolve(input.decode(candidate.next))),
     );
     const decoded = evaluated.value;
     const remainingIssues = Result.isFailure(decoded) ? decoded.failure : [];
     if (Result.isFailure(decoded) && baseline === undefined) {
-      const { value: original } = yield* collectDocumentDiagnostics(
+      const { value: original } = yield* captureCommandWarnings(
         Effect.suspend(() => resolve((input.decodeBaseline ?? input.decode)(tree))),
       );
       baseline = Result.isFailure(original) ? original.failure : [];
@@ -157,6 +157,7 @@ export const runSetVerb = Effect.fnUntraced(function* <
         shouldWrite: changed && !input.dryRun,
         decoded,
         warnings: evaluated.warnings,
+        omitted: evaluated.omitted,
       });
       return {
         key: input.key,
@@ -211,13 +212,11 @@ export const runUnsetVerb = Effect.fnUntraced(function* <
   yield* Effect.fromResult(parsedPath);
   const path = yield* Effect.fromResult(resolveConfigPath(tree, input.key, input.file));
   const mutation = unsetAtPath(tree, path);
-  const evaluated = yield* collectDocumentDiagnostics(
-    Effect.suspend(() => resolve(input.decode(mutation.next))),
-  );
+  const evaluated = yield* captureCommandWarnings(Effect.suspend(() => resolve(input.decode(mutation.next))));
   const decoded = evaluated.value;
   const remainingIssues = Result.isFailure(decoded) ? decoded.failure : [];
   const original = Result.isFailure(decoded)
-    ? (yield* collectDocumentDiagnostics(
+    ? (yield* captureCommandWarnings(
         Effect.suspend(() => resolve((input.decodeBaseline ?? input.decode)(tree))),
       )).value
     : decoded;
@@ -240,6 +239,7 @@ export const runUnsetVerb = Effect.fnUntraced(function* <
     shouldWrite: !input.dryRun && mutation.changed,
     decoded,
     warnings: evaluated.warnings,
+    omitted: evaluated.omitted,
   });
   return {
     key: input.key,

@@ -1,6 +1,6 @@
 import { LandofileValidationError } from "@lando/sdk/errors";
 import type { ExecutionSiteMatch } from "@lando/sdk/landofile/execution-sites";
-import { executionSiteAt } from "@lando/sdk/landofile/execution-sites";
+import { executionSiteAt, isServiceDotenvValuePath } from "@lando/sdk/landofile/execution-sites";
 import { type LandofileLayer, type ValidationIssuePath, formatValidationIssuePath } from "@lando/sdk/schema";
 import { SECRET_BINDING_SITES } from "./secret-reference.ts";
 import { valueAtPath } from "./validation-suggestions.ts";
@@ -86,6 +86,14 @@ export const unsupportedSecretReference = (
     readonly suggestion: string;
     readonly extra?: string;
   } => {
+    if (isServiceDotenvValuePath(path)) {
+      const key = String(path[4]);
+      return {
+        suggestion:
+          `Lando never writes secret values into project files. Set services.${String(path[1])}.environment.${key} to the ${binding} instead, or write ` +
+          "$${secret:...} to keep the text literal.",
+      };
+    }
     switch (site) {
       case undefined:
         return { suggestion: genericSuggestion() };

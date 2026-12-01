@@ -186,6 +186,8 @@ import {
   StartAppResult,
   StopAppOutcome,
   StopAppResult,
+  StorageResetAppResult,
+  StorageResetResult,
   ToolingResult,
 } from "./app-results.ts";
 import {
@@ -201,6 +203,7 @@ import {
 import { BuildPlan, BuildStep } from "./build-plan.ts";
 import { CommandContribution } from "./command-contribution.ts";
 import { CommandTrace, CommandTraceSpan } from "./command-trace.ts";
+import { CommandWarningCode, CommandWarningDescriptor } from "./command-warning-codes.ts";
 import {
   CompilationContext,
   CompiledLandofile,
@@ -275,6 +278,8 @@ import {
   DeprecationUse,
   getSchemaDeprecation,
 } from "./deprecation.ts";
+import { ServiceDotenvConfig } from "./dotenv.ts";
+import { ServiceDotenvPlan } from "./dotenv-plan.ts";
 import {
   ArtifactManifestEntry,
   DownloadRequest,
@@ -557,6 +562,7 @@ import { ServiceContainerChange, ServiceInfo, ServiceInfoLogSource, StartedServi
 import { ServiceLauncherMarker, ServiceLaunchers } from "./service-launchers.ts";
 import { MountObservation, ObservedMount, ServiceInfoMount } from "./service-mount.ts";
 import { GeneratedCertificateEndpoint } from "./service-resolution.ts";
+import { ServiceRoute } from "./service-route.ts";
 import {
   BringDownOutcome,
   ContainerBringDownReceipt,
@@ -580,6 +586,7 @@ import {
   VarnishServiceConfig,
 } from "./services/index.ts";
 import { SqliteTargetConfig } from "./sqlite.ts";
+import { StorageResetApproval, StorageResetRequest, StorageResetScope } from "./storage-reset.ts";
 import { PublishedGlobalConfigKey, SubscriberManifestEntry, SubscriberSelector } from "./subscriber.ts";
 import { TemplateRenderContext } from "./template.ts";
 import {
@@ -853,6 +860,8 @@ const basePublicSchemaRegistry = schemaRegistry({
   ServiceConfigInput,
   ServiceFileConfig,
   SqliteTargetConfig,
+  ServiceDotenvConfig,
+  ServiceDotenvPlan,
   PhpComposerConfig,
   CronExpression,
   ScheduleConfig,
@@ -991,6 +1000,11 @@ const basePublicSchemaRegistry = schemaRegistry({
   StopAppResult,
   RestartAppResult,
   RebuildAppResult,
+  StorageResetScope,
+  StorageResetApproval,
+  StorageResetRequest,
+  StorageResetResult,
+  StorageResetAppResult,
   DestroyAppResult,
   BuiltImageCleanup,
   DestroyAppOutcome,
@@ -1011,6 +1025,7 @@ const basePublicSchemaRegistry = schemaRegistry({
   LogicalEndpoint,
   GeneratedCertificateEndpoint,
   ServiceConnection,
+  ServiceRoute,
   ServiceState,
   ServiceLauncherMarker,
   ServiceLaunchers,
@@ -1181,6 +1196,8 @@ const basePublicSchemaRegistry = schemaRegistry({
   CommandResultFormat,
   FailureRole,
   CommandWarning,
+  CommandWarningCode,
+  CommandWarningDescriptor,
   TrustStoreState,
   TrustStoreStatus,
   TrustStoreChange,
@@ -1336,6 +1353,7 @@ const PUBLIC_SCHEMA_DESCRIPTIONS = {
   GeneratedCertificateEndpoint:
     "Owned launcher HTTPS listener that can serve the service's generated certificate.",
   ServiceConnection: "Scoped service connection with explicit binding and activity evidence.",
+  ServiceRoute: "Router route reported for a service, with binding and activity evidence.",
   ServiceState: "Shared observed and supervised service lifecycle vocabulary.",
   ServiceLauncherMarker: "Colon-prefixed kebab-case launcher marker such as :local-bin or :node-install-run.",
   ServiceLaunchers:

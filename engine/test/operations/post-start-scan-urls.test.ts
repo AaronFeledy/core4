@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
-import { type ServiceConnection, ServiceName } from "@lando/sdk/schema";
+import { type ServiceConnection, ServiceName, type ServiceRoute } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { runPostStartScan, startupScanUrls } from "../../src/operations/post-start-scan.ts";
+import { prepareScanAddress } from "../../src/subsystems/scanner/connection-targets.ts";
 import { plan, web } from "./start-progress-topology-support.ts";
 
 const host = (url: string) =>
@@ -37,21 +38,32 @@ test("scans only active assigned host HTTP connections and deduplicates them", (
       endpoint: assigned.endpoint,
     },
   ];
-  const urls = startupScanUrls(plan, [{ name: "web", state: "running", connections }]);
-  expect(urls).toEqual([{ service: web.name, url: "http://localhost:8080/", endpoint: assigned.endpoint }]);
+  const urls = startupScanUrls(plan, [{ name: "web", state: "running", connections, routes: [] }]);
+  expect(urls).toEqual([
+    { service: web.name, url: "http://localhost:8080/", endpoint: assigned.endpoint, via: "publication" },
+  ]);
 });
 
-test.each([
-  "http://*.demo.test",
-  "https://wild.*.demo.test",
-  "http://web*.demo.test/prefix",
-  "https://%2A.demo.test",
-])("excludes wildcard %s without rejecting an asterisk in a path", (wildcard) => {
+test("skips a hostname pattern but scans a concrete route with an asterisk in its path", () => {
+  const url = "https://web.demo.test/files/*";
+  const exact = {
+    endpoint: host(url).endpoint,
+    host: "web.demo.test",
+    binding: "assigned",
+    state: "active",
+    protocol: "https",
+    port: 443,
+    pathPrefix: "/files/*",
+    hostMatch: "exact",
+    url,
+  } satisfies ServiceRoute;
+  const { url: _url, ...route } = exact;
+  const pattern = { ...route, host: "*.demo.test", hostMatch: "pattern" } satisfies ServiceRoute;
   const urls = startupScanUrls(plan, [
-    { name: "web", state: "running", connections: [host(wildcard), host("https://web.demo.test/files/*")] },
+    { name: "web", state: "running", connections: [], routes: [pattern, exact] },
   ]);
   expect(urls).toEqual([
-    { service: web.name, url: "https://web.demo.test/files/*/", endpoint: host(wildcard).endpoint },
+    { service: web.name, url: "https://web.demo.test/files/*/", endpoint: exact.endpoint, via: "route" },
   ]);
 });
 
@@ -69,8 +81,19 @@ test("preserves route prefixes when appending a configured scanner path", () => 
     {
       name: "web",
       state: "ready",
-      connections: [
-        { ...host("https://web.demo.test/api"), source: "route", protocol: "https", pathPrefix: "/api" },
+      connections: [],
+      routes: [
+        {
+          endpoint: host("https://web.demo.test/api").endpoint,
+          host: "web.demo.test",
+          binding: "assigned",
+          state: "active",
+          protocol: "https",
+          port: 443,
+          pathPrefix: "/api",
+          hostMatch: "exact",
+          url: "https://web.demo.test/api",
+        },
       ],
     },
   ]);
@@ -79,8 +102,76 @@ test("preserves route prefixes when appending a configured scanner path", () => 
       service: web.name,
       url: "https://web.demo.test/api/ready",
       endpoint: host("https://web.demo.test/api").endpoint,
+      via: "route",
     },
   ]);
+});
+
+test("keeps an unparseable route address as a target with a problem instead of throwing", () => {
+  const exact = {
+    endpoint: host("http://localhost:8080").endpoint,
+    host: "web.123",
+    binding: "assigned",
+    state: "active",
+    protocol: "http",
+    port: 8000,
+    pathPrefix: "",
+    hostMatch: "exact",
+    url: "http://web.123:8000",
+  } satisfies ServiceRoute;
+  const urls = startupScanUrls(plan, [{ name: "web", state: "running", connections: [], routes: [exact] }]);
+  expect(urls).toMatchObject([
+    {
+      service: web.name,
+      url: "http://web.123:8000/",
+      endpoint: exact.endpoint,
+      via: "route",
+    },
+  ]);
+  expect(urls[0]?.problem).toContain("http://web.123:8000/");
+});
+
+test.each([
+  ["http://h", "///evil.test/x", "http://h/evil.test/x"],
+  ["http://h", "/ready?full=1", "http://h/ready?full=1"],
+  ["http://h:8000", "/", "http://h:8000/"],
+  ["https://h/api", "/healthz", "https://h/api/healthz"],
+])("joins %s and %s as text into %s", (base, path, expected) => {
+  expect(prepareScanAddress({ url: base, host: "h" }, path)).toEqual({ url: expected });
+});
+
+test("marks an address a URL parser rewrites as a problem", () => {
+  const address = prepareScanAddress({ url: "http://127.1:8000", host: "127.1" }, "/");
+  expect(address.url).toBe("http://127.1:8000/");
+  expect(address.problem).toContain("http://127.1:8000/");
+});
+
+test.each([
+  ["http://[0:0:0:0:0:0:0:1]:8080", "0:0:0:0:0:0:0:1", "http://[0:0:0:0:0:0:0:1]:8080/"],
+  ["https://[::1]:8443", "::1", "https://[::1]:8443/"],
+  ["http://[::]:8000", "::", "http://[::]:8000/"],
+])("accepts IPv6 publication %s as requestable", (url, host, expected) => {
+  expect(prepareScanAddress({ url, host }, "/")).toEqual({ url: expected });
+});
+
+test("keeps an expanded IPv6 publication requestable", () => {
+  const assigned = {
+    ...host("http://[0:0:0:0:0:0:0:1]:8080"),
+    host: "0:0:0:0:0:0:0:1",
+    url: "http://[0:0:0:0:0:0:0:1]:8080",
+  } satisfies ServiceConnection;
+  const urls = startupScanUrls(plan, [
+    { name: "web", state: "running", connections: [assigned], routes: [] },
+  ]);
+  expect(urls).toEqual([
+    {
+      service: web.name,
+      url: "http://[0:0:0:0:0:0:0:1]:8080/",
+      endpoint: assigned.endpoint,
+      via: "publication",
+    },
+  ]);
+  expect(urls[0]?.problem).toBeUndefined();
 });
 
 test("never probes disabled or non-HTTP targets", async () => {
