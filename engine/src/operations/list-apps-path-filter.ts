@@ -11,7 +11,7 @@ export class AppsListPathResolver extends Context.Service<
   {
     readonly canonicalize: (path: string) => Effect.Effect<string | undefined>;
   }
->()("@lando/core/AppsListPathResolver") {
+>()("@lando/engine/AppsListPathResolver") {
   static readonly layer = Layer.succeed(this, {
     canonicalize: Effect.fn("AppsListPathResolver.canonicalize")((path: string) =>
       Effect.tryPromise(() => realpath(path)).pipe(Effect.catch(() => Effect.succeed(undefined))),
@@ -23,14 +23,15 @@ export const filterAppsByPath = Effect.fnUntraced(function* <A extends { readonl
   apps: ReadonlyArray<A>,
   filter: string,
   cwd: string,
+  env?: Readonly<Record<string, string | undefined>>,
 ) {
   if (!isPathLikeFilter(filter)) return apps.filter((app) => app.appRoot.includes(filter));
   const resolver = yield* AppsListPathResolver;
   const expanded =
     filter === "~"
-      ? resolveHostHome()
+      ? resolveHostHome({ ...(env === undefined ? {} : { env }) })
       : /^~[/\\]/u.test(filter)
-        ? resolve(resolveHostHome(), filter.slice(2))
+        ? resolve(resolveHostHome({ ...(env === undefined ? {} : { env }) }), filter.slice(2))
         : filter;
   const target = yield* resolver.canonicalize(resolve(cwd, expanded));
   if (target === undefined) return apps.filter((app) => app.appRoot.includes(filter));

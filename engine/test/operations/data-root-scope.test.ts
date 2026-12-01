@@ -53,7 +53,7 @@ const basePlan = (): AppPlan => ({
 
 const snapshot = (overrides: Partial<ProviderRuntimeSnapshot> = {}): ProviderRuntimeSnapshot => ({
   providerId,
-  runtimeObserved: true,
+  runtimeObservation: { state: "running" },
   appliedPlans: [],
   services: [],
   volumes: [],
