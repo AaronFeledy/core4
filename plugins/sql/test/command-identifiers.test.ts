@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import type { SqlCommandCreds } from "../src/families.ts";
-import { dumpCommand, loadCommand, resetCommand } from "../src/families.ts";
+import { countCommand, dumpCommand, loadCommand, resetCommand, versionCommand } from "../src/families.ts";
 
 // Names the credential schemas admit (any string) that a server reads differently when spliced
 // unquoted: quote characters of every family, statement separators, case, punctuation, and text
@@ -114,6 +114,34 @@ const mysqlPositionals = (argv: ReadonlyArray<string>): ReadonlyArray<string> =>
   return positionals;
 };
 
+// Names libpq would otherwise read as connection settings rather than as a database name.
+const CONNINFO_LOOKALIKES = [
+  "dbname=other",
+  "host=elsewhere dbname=other",
+  "postgresql://elsewhere/other",
+  "postgres://elsewhere/other",
+  "it's=\\odd",
+] as const;
+
+/**
+ * Oracle for how libpq reads the `-d` value of psql and pg_dump: a value holding `=` or starting
+ * with a URI prefix is a connection string, and every other value is a database name.
+ * Returns the settings the client would connect with.
+ */
+const libpqSettings = (value: string): Readonly<Record<string, string>> => {
+  if (/^postgres(?:ql)?:\/\//u.test(value)) return { uri: value };
+  if (!value.includes("=")) return { dbname: value };
+  const settings: Record<string, string> = {};
+  const pattern = /\s*([^\s=]+)\s*=\s*(?:'((?:[^'\\]|\\.)*)'|(\S*))/gsuy;
+  let match = pattern.exec(value);
+  while (match !== null) {
+    const [, key = "", quoted, plain = ""] = match;
+    settings[key] = quoted === undefined ? plain : quoted.replaceAll(/\\(.)/gsu, "$1");
+    match = pattern.exec(value);
+  }
+  return settings;
+};
+
 const credsFor = (overrides: Partial<SqlCommandCreds>): SqlCommandCreds => ({
   user: "app",
   database: "app",
@@ -157,6 +185,21 @@ describe("authored database names in client commands", () => {
         { shape: "CREATE SCHEMA public", identifiers: [], strings: [] },
         { shape: "GRANT ALL ON SCHEMA public TO ?", identifiers: [user], strings: [] },
       ]);
+    }
+  });
+
+  test("postgres clients connect to exactly the configured database", () => {
+    for (const database of [...AUTHORED_NAMES, ...CONNINFO_LOOKALIKES]) {
+      const creds = credsFor({ database });
+      for (const argv of [
+        dumpCommand("postgres", creds),
+        loadCommand("postgres", creds),
+        countCommand("postgres", creds),
+        versionCommand("postgres", creds),
+        resetCommand("postgres", creds),
+      ]) {
+        expect(libpqSettings(optionValue(argv, "-d"))).toEqual({ dbname: database });
+      }
     }
   });
 

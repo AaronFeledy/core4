@@ -94,6 +94,15 @@ const mysqlClient = (
   ...extra,
 ];
 
+/**
+ * psql and pg_dump read a `-d` value holding `=` or a URI prefix as a connection string, so such a
+ * name goes in as a quoted `dbname` setting, which libpq never expands a second time.
+ */
+const postgresDatabaseArgument = (database: string): string =>
+  database.includes("=") || /^postgres(?:ql)?:\/\//u.test(database)
+    ? `dbname='${database.replaceAll(/['\\]/gu, "\\$&")}'`
+    : database;
+
 const postgresClient = (creds: SqlCommandCreds, extra: ReadonlyArray<string>): ReadonlyArray<string> => [
   "psql",
   "-X",
@@ -104,7 +113,7 @@ const postgresClient = (creds: SqlCommandCreds, extra: ReadonlyArray<string>): R
   "-U",
   creds.user,
   "-d",
-  creds.database,
+  postgresDatabaseArgument(creds.database),
   ...extra,
 ];
 
@@ -161,7 +170,7 @@ export const dumpCommand = (
         "-U",
         creds.user,
         "-d",
-        creds.database,
+        postgresDatabaseArgument(creds.database),
       ];
     case "mongodb":
       return mongoTool("mongodump --archive", `--db=${quoteShell(creds.database)}`);
