@@ -519,6 +519,120 @@ tooling:
 
 `lando exec worker -- npm install` also works without any tooling.
 
+### Share package downloads across apps
+
+Stock Node services keep npm and pnpm downloads in one cache that every app on
+the same provider shares. A package one app already downloaded installs in the
+next app without downloading it again. It's on by default.
+
+Lando mounts the `lando-cache-node-packages` volume at
+`/var/lib/lando/node-cache` and points npm's cache, and the store of the pnpm
+release Lando installed, at a folder there for whichever user runs the command.
+Root, `node`, and a `lando exec --user` each get their own folder, so one user
+never hits files another user wrote. To see the folder npm uses in a service,
+run this from the app directory:
+
+```bash
+lando exec app -- npm config get cache
+```
+
+It prints a path under `/var/lib/lando/node-cache`.
+
+Lando loads the cache through the service's `NODE_OPTIONS`, ahead of any
+options you set in `environment:`, so your own Node options keep working. A
+`NODE_OPTIONS` you set for one tooling command or `lando exec` replaces the
+service's value, and that command uses npm's default cache. If you point
+`npm_config_cache` or the pnpm store variable somewhere else in `environment:`,
+Lando leaves it alone. An existing pnpm `node_modules` keeps the store it was
+installed from. Yarn keeps its own cache in the service home.
+
+The shared cache survives rebuilds and ordinary `lando destroy` runs. Run
+`lando destroy --purge-caches` from any app that uses the cache, even if
+another app created it. If another app is still running with the cache, Lando
+keeps it and lists it as skipped; stop that app and run the command again.
+After a purge, the next install in each app downloads packages again.
+
+Auth files such as `.npmrc` stay in the service home, not in the cache.
+Tarballs from a private registry that land in the shared cache are visible to
+other local apps on the same provider.
+
+To turn the cache off for a service, set `packageCache: false`:
+
+```yaml
+services:
+  app:
+    type: "node:22"
+    packageCache: false
+```
+
+A custom image or replacement Compose build never gets the shared cache, and
+Lando rejects `packageCache` on one. A mount you author at
+`/var/lib/lando/node-cache` replaces the shared volume.
+
+  <Scenario id="shared-package-cache" render={false} reason="Plan-time JSON proof of the shared Node package cache mount and opt-out">
+    <Step name="plan">
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-demo\nservices:\n  app:\n    type: node:22\n    primary: true\n"));
+lastRun = yield* context.runCli("lando info --format=json");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).toMatch(/lando-cache-node-packages/);
+expect(lastRun.stdout).toMatch(/\/var\/lib\/lando\/node-cache/);`} displayCode={`lando info --format=json`} />
+    </Step>
+    <Step name="opt-out">
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-demo\nservices:\n  app:\n    type: node:22\n    primary: true\n    packageCache: false\n"));
+lastRun = yield* context.runCli("lando info --format=json");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).not.toMatch(/lando-cache-node-packages/);`} displayCode={`lando info --format=json`} />
+    </Step>
+    <Step name="custom-image-rejects-package-cache">
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-demo\nservices:\n  app:\n    type: node:22\n    image: node:22-alpine\n    primary: true\n    packageCache: false\n"));
+lastRun = yield* context.runCli("lando info --format=json");
+expect(lastRun.exitCode).not.toBe(0);
+expect(lastRun.stdout + lastRun.stderr).toMatch(/owns its toolchain through a custom image or build, so packageCache is not allowed/);`} displayCode={`lando info --format=json`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="shared-package-cache-across-apps" layer="e2e" tags={["@smoke"]} render={false} reason="Two real apps share npm downloads, each user gets its own folder, and authored NODE_OPTIONS still applies">
+    <Step name="first-app-downloads">
+      <UseFixture name="node-cache-first" />
+      <Run command="lando start" />
+      <Verify command="lando exec app -- npm config get cache" expect={{ stdout: { regex: "^/var/lib/lando/node-cache/0-[0-9a-f]{12}/npm\\s*$" } }} />
+      <Run command="lando npm install is-number@7.0.0 --no-audit --no-fund" />
+    </Step>
+    <Hidden reason="Another user in the same service gets its own cache folder">
+      <Step name="other-user">
+        <Verify command="lando exec app --user node -- npm config get cache" expect={{ stdout: { regex: "^/var/lib/lando/node-cache/1000-[0-9a-f]{12}/npm\\s*$" } }} />
+      </Step>
+    </Hidden>
+    <Step name="second-app-installs-offline">
+      <UseFixture name="node-cache-second" />
+      <Run command="lando start" />
+      <Run command="lando npm install is-number@7.0.0 --offline --no-audit --no-fund" />
+    </Step>
+    <Hidden reason="An authored NODE_OPTIONS still applies after the cache loader">
+      <Step name="authored-node-options">
+        <Verify command="lando exec app -- node -p 'Math.round(v8.getHeapStatistics().heap_size_limit / 1048576)'" expect={{ stdout: { regex: "^15[0-9]{2}\\s*$" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="A NODE_OPTIONS set for one command replaces the service value and uses npm's default cache">
+      <Step name="command-node-options">
+        <Verify command="lando exec app -- env NODE_OPTIONS= npm config get cache" expect={{ stdout: { regex: "^/root/[.]npm\\s*$" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="A purge keeps the shared cache while another app still runs with it">
+      <Step name="purge-keeps-cache-in-use">
+        <UseFixture name="node-cache-first" />
+        <Verify command="lando destroy -y --volumes --purge-caches --format=json" expect={{ stdout: { regex: "\"resource\":\\s*\"lando-cache-node-packages\",\\s*\"reason\":\\s*\"in use\"" } }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup">
+      <UseFixture name="node-cache-second" />
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+      <UseFixture name="node-cache-first" />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
 ### Run a binary your project installed
 
 Tools such as `vite`, `next`, or `eslint` live in your project's

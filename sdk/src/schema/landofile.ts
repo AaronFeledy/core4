@@ -806,6 +806,10 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
       description:
         "App-root-relative source directory for project-file inputs: bare Node infers the Node version from .nvmrc and package.json engines, and catalog Node types select the package manager from package.json (packageManager or devEngines.packageManager). It does not move the app mount or the container working directory. A nested package root contributes a preset node_modules exclude, except under Yarn Plug'n'Play. A custom image or replacement Compose build owns its toolchain and rejects an authored packageRoot.",
     }),
+    packageCache: Schema.optionalKey(Schema.Boolean).annotate({
+      description:
+        "Whether a catalog-owned Node service shares npm and pnpm downloads with other apps through Lando's package cache. Defaults to true; set false to keep downloads in the service home. Not allowed with a custom image or replacement build, which owns its toolchain.",
+    }),
     webroot: Schema.optionalKey(PortablePath).annotate({
       description:
         "Root whose meaning and defaults are determined by the selected features: webservers use it as their document root; Ruby provides context only and does not start a server. An explicit value requires a final feature declaration of support. Relative paths resolve against the app mount. Built-in Ruby context is unavailable with appMount: false, while a webserver can still use an absolute container root without an app mount.",

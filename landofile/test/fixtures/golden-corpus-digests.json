@@ -1193,6 +1193,14 @@
       "digest": "2136f0844c69bfe70731e8e17465706eba8d327ca21409e3b3a49bd80b88046b"
     },
     {
+      "fixture": "docs/guides/node/fixtures/node-cache-first",
+      "digest": "2521f5ff3c8bfa5e89b2e0d0aefa213f856340128bd86aa924007a7438372011"
+    },
+    {
+      "fixture": "docs/guides/node/fixtures/node-cache-second",
+      "digest": "892ea89c381bcd5c8f1feff3fb1226c0b2729819fe4963b680a1804e53203354"
+    },
+    {
       "fixture": "docs/guides/node/fixtures/node-demo",
       "digest": "7e1d4e88e109f8fd0aa8cd8cd07882668fa0c517465190ec803983911bcd8fbf"
     },
