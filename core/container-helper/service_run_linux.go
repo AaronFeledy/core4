@@ -2,7 +2,6 @@ package main
 
 import (
 	"os"
-	"os/exec"
 	"os/signal"
 	"syscall"
 	"time"
@@ -95,7 +94,7 @@ func superviseServiceRun(options serviceRunOptions, streams helperIO, probes ser
 		run.useFallback()
 	}
 
-	path, lookErr := exec.LookPath(options.argv[0])
+	path, lookErr := execLookPath(options.argv[0])
 	if lookErr != nil {
 		return execLaunchFailure(streams, options.argv[0], lookErr)
 	}

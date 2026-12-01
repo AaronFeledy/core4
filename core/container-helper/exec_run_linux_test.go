@@ -313,6 +313,27 @@ func TestExecRunLaunchFailures(t *testing.T) {
 	}
 }
 
+func TestExecRunResolvesThroughARelativePathEntry(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "relative-payload"), []byte("#!/bin/sh\nexit 7\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	relative, err := filepath.Rel(cwd, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", relative+string(os.PathListSeparator)+os.Getenv("PATH"))
+	f := execRunStart(t, "relative-payload")
+	st := execRunWait(t, f, 5*time.Second)
+	if st.ExitCode() != 7 {
+		t.Fatalf("exit=%d stderr=%q", st.ExitCode(), f.stderr.String())
+	}
+}
+
 func TestExecRunDataBackpressureDoesNotBlockSignal(t *testing.T) {
 	// Child never reads stdin, so DATA writes block on the pipe. A later SIGNAL
 	// must still be observed and terminate the tree (see run-loop comment).

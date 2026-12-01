@@ -39,6 +39,28 @@ func TestServiceRunLaunchFailures(t *testing.T) {
 	}
 }
 
+func TestServiceRunResolvesThroughARelativePathEntry(t *testing.T) {
+	dir := t.TempDir()
+	serviceScript(t, dir, "relative-payload", "exit 7")
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	relative, err := filepath.Rel(cwd, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := serviceRunStart(
+		t,
+		[]string{"PATH=" + relative + string(os.PathListSeparator) + os.Getenv("PATH")},
+		"--stop-signal", "15", "--stop-timeout", "2", "--", "relative-payload",
+	)
+	state := serviceRunWait(t, fixture, 5*time.Second)
+	if state.ExitCode() != 7 {
+		t.Fatalf("exit=%d stderr=%q", state.ExitCode(), fixture.stderr.String())
+	}
+}
+
 func TestServiceRunArgumentContract(t *testing.T) {
 	// Pinned literal: running containers execute the engine link, so this argv
 	// shape may not change under them.
