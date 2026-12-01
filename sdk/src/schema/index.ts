@@ -208,6 +208,7 @@ export * from "./service-run-observation.ts";
 export * from "./service-shutdown.ts";
 export * from "./services/index.ts";
 export * from "./sqlite.ts";
+export * from "./storage-reset.ts";
 export * from "./subscriber.ts";
 export * from "./template.ts";
 export * from "./tool-manifest.ts";

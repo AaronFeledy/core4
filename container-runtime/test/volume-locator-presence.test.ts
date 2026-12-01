@@ -29,3 +29,22 @@ test.each([404, 200, 403, 500])(
     }
   },
 );
+
+test.each([
+  { status: 500, name: "target" },
+  { status: 200, name: "another" },
+])("metadata-only location leaves presence unknown for $status and $name", async ({ status, name }) => {
+  const result = await Effect.runPromise(
+    locateVolume(
+      {
+        providerId: "lando",
+        endpointNamespace: "isolated-test",
+        api: { request: () => Effect.succeed({ status, body: JSON.stringify({ Name: name }) }) },
+      },
+      { app: AppId.make("app"), store: "target" },
+      { metadataOnly: true },
+    ),
+  );
+  expect(result.presence).toBeUndefined();
+  expect(result.identity).toBeUndefined();
+});

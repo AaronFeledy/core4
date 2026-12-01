@@ -40,6 +40,10 @@ const concatBytes = (chunks: ReadonlyArray<Uint8Array>): Uint8Array => {
 export const createBufferedRendererIO = (options: BufferedRendererIOOptions = {}): BufferedRendererIO => {
   const stdoutChunks: Uint8Array[] = [];
   const stderrChunks: Uint8Array[] = [];
+  const writeStderr = (chunk: string | Uint8Array): boolean => {
+    stderrChunks.push(typeof chunk === "string" ? new TextEncoder().encode(chunk) : chunk);
+    return true;
+  };
   const listeners = new Set<(raw: string) => void>();
   return {
     stdinIsTTY: options.stdinIsTTY === true,
@@ -60,9 +64,10 @@ export const createBufferedRendererIO = (options: BufferedRendererIOOptions = {}
       stdoutChunks.push(typeof chunk === "string" ? new TextEncoder().encode(chunk) : chunk);
       return true;
     },
-    writeStderr: (chunk) => {
-      stderrChunks.push(typeof chunk === "string" ? new TextEncoder().encode(chunk) : chunk);
-      return true;
+    writeStderr,
+    writePrompt: (chunk) => {
+      writeStderr(chunk);
+      return Promise.resolve(true);
     },
     stdout: () => new TextDecoder().decode(concatBytes(stdoutChunks)),
     stderr: () => new TextDecoder().decode(concatBytes(stderrChunks)),

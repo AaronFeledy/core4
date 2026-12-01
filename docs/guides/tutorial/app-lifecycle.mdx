@@ -404,6 +404,12 @@ The human view labels each retained mount by its role, so a persisted home reads
 
 A runtime-only volume with `lifetime: unknown` is unverified, not proven anonymous. Lando does not infer lifetime from a volume name, so decide from the image: if the path is an image `VOLUME` you have not declared, declare it as above. The agent-forwarding and host-proxy mounts Lando adds for its own SSH, GPG, and `lando` integration are not user data and need no declaration.
 
+## Give one service fresh storage
+
+Run `lando storage:reset -s db` to replace `db`'s resettable volumes and start it on fresh storage.
+Lando deletes those volumes without a snapshot. Export any data you need first.
+See [Reset service storage](../cli/storage.mdx) to choose what to reset and check what Lando keeps.
+
 ## Tear down
 
 `destroy` removes the app's containers and networks. Named volumes stay unless you pass `--volumes` or `--purge`. The `-y` flag is required in non-interactive contexts:

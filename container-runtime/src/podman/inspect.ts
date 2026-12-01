@@ -47,6 +47,8 @@ const PublicationInspect = Schema.Struct({
   }),
 });
 
+export { mountObservationFromInspect } from "./inspect-mounts.ts";
+
 export const publicationObservationFromInspect = (inspect: unknown): PublicationObservation => {
   const decoded = Schema.decodeUnknownOption(PublicationInspect)(inspect);
   if (Option.isNone(decoded)) return { status: "unknown" };

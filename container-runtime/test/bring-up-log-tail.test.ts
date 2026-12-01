@@ -304,7 +304,7 @@ describe("bringUp start-failure log tail", () => {
       imageVersion: "10.11",
     });
     expect(error.remediation).toContain("lando db:export dump.sql.gz --service db");
-    expect(error.remediation).not.toContain("--reset-storage");
+    expect(error.remediation).not.toContain("lando storage:reset");
     expect(error.remediation).toContain("lando logs -s db");
     const request = requests.find((entry) => entry.includes("/logs?"));
     expect(logsQuery(request ?? "").get("since")).toBe("2026-10-09T00:00:00.000Z");

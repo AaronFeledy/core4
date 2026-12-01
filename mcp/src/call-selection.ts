@@ -11,7 +11,7 @@ import { RuntimeCwd } from "@lando/engine/runtime/cwd";
 import type { OperationDiscovery } from "@lando/landofile/operation-discovery";
 import { failureOutcomeFromCause, normalizeDefect } from "@lando/sdk/command-result";
 import { McpToolInputError, type McpToolNotAllowedError } from "@lando/sdk/errors";
-import { Cause, Context, Effect, Option, Scope, type Semaphore } from "effect";
+import { Cause, Context, Effect, Scope, type Semaphore } from "effect";
 
 import type { McpAppGenerationsShape } from "./apps";
 import {
@@ -38,7 +38,7 @@ export interface McpCallTarget {
   /** Contracts advertised when the call arrived. */
   readonly advertised: ReadonlySet<string>;
   readonly scope: Scope.Scope;
-  readonly prompt: Option.Option<Context.Service.Shape<typeof ConfirmationPrompt>>;
+  readonly prompt: Context.Service.Shape<typeof ConfirmationPrompt>;
   readonly output: ReturnType<typeof makeStreamFrameSink>;
   readonly published: (appPath: string, publication: McpToolPublication) => void;
 }
@@ -128,9 +128,7 @@ export const selectCallOwner = Effect.fnUntraced(function* (
     });
   const callContext = Context.add(generation.context, RuntimeCwd, call.cwd);
   const nested = makeNestedExecute(
-    Option.isSome(call.prompt)
-      ? Context.add(callContext, ConfirmationPrompt, call.prompt.value)
-      : callContext,
+    Context.add(callContext, ConfirmationPrompt, call.prompt),
     call.output,
     session.executor,
   );

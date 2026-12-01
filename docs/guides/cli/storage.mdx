@@ -1,0 +1,366 @@
+---
+id: storage
+provider: test
+tags: [docs, cli, storage]
+---
+
+# Reset service storage
+
+Use `lando storage:reset` to replace a service's data volumes and start it on fresh storage. Run it from your app directory. **Lando deletes the selected volumes without taking a snapshot.** For a database, [export the data you want to keep](../tooling/db-import-export.mdx#export-or-import-a-dump) first:
+
+```sh
+lando db:export before-reset.sql.gz --service db
+```
+
+## Reset a service's volumes
+
+Name at least one service with `-s`. Repeat `-s` to select more than one. For example, to reset the service named `db`, run:
+
+```sh
+lando storage:reset -s db
+```
+
+Before asking for confirmation, Lando lists the volumes it will delete, the services whose containers it may remove, and the services it will start. Removing a container also removes its anonymous volumes. Start includes the selected services' prerequisites and companions. It can replace a container whose configuration has changed, just as `lando start` can. Start hooks run; rebuild hooks do not.
+
+The prompt warns that there is no snapshot and shows the export command for each database volume. It goes to stderr even with `--format=json`. If Lando can't present the prompt, it refuses with `CommandConfirmationError` and deletes nothing. Use `-y` only when you intend to skip confirmation.
+
+With `--format=json`, read `envelope.result.storage` from the final `result` frame. A replaced volume has `previous: removed` and `fresh: created` under `reset`. `kept` lists protected or untargeted volumes of the named services; unrelated services' volumes aren't listed.
+
+To try the examples with disposable data, save this as `.lando.yml` in a new app directory, then run `lando start`.
+
+```yaml fixture="storage-reset/.lando.yml"
+name: app-lifecycle-reset
+services:
+  web:
+    type: "node:22"
+    primary: true
+  db:
+    type: mysql
+  cache:
+    type: redis
+```
+
+<Guide>
+  <Scenario id="reset-one-service-storage" render>
+    <Step name="start">
+      <UseFixture name="storage-reset" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"servicesStarted\":[\\s\\S]*\"name\":\\s*\"db\"[\\s\\S]*\"name\":\\s*\"cache\"" } }} />
+    </Step>
+    <Hidden reason="Incomplete, invalid, or unconfirmed resets must leave the running database alone">
+      <Step name="needs-a-service">
+        <Verify command="lando storage:reset -y --format=json" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\\s*\"CommandInputValidationError\"[\\s\\S]*\"field\":\\s*\"service\"" } }} />
+      </Step>
+      <Step name="path-not-mounted">
+        <Verify command="lando storage:reset -s db --path /var/lib/mysql --path /nope -y --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"ServiceStorageResetError\"[\\s\\S]*\"reason\":\\s*\"target-not-mounted\"" } }} />
+      </Step>
+      <Step name="path-not-a-volume">
+        <Verify command="lando storage:reset -s web --path /app -y --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"ServiceStorageResetError\"[\\s\\S]*\"reason\":\\s*\"target-not-resettable\"" } }} />
+      </Step>
+      <Step name="needs-confirmation">
+        <Verify command="lando storage:reset -s db --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"CommandConfirmationError\"", not: { regex: "\"storageDeleted\"|\"storageDeleteUnconfirmed\"|\"storageCreated\"" } } }} />
+        <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"db\"(?:(?!\"service\")[\\s\\S])*?\"status\":\\s*\"running\"" } }} />
+      </Step>
+    </Hidden>
+    <Step name="reset">
+      <Verify command="lando storage:reset -s db -y --format=json" expect={{ stdout: { regex: "\"storage\":\\s*\\{\\s*\"reset\":\\s*\\[\\s*\\{\\s*\"store\":\\s*\"[^\"]*db--mysql-data\"(?:(?!\"store\")[\\s\\S])*?\"service\":\\s*\"db\",\\s*\"target\":\\s*\"/var/lib/mysql\"(?:(?!\"store\")[\\s\\S])*?\"previous\":\\s*\"removed\",\\s*\"fresh\":\\s*\"created\"[\\s\\S]*\"disposition\":\\s*\"protected\",\\s*\"reason\":\\s*\"home\"", not: { regex: "\"storage\"(?:(?!\"warnings\")[\\s\\S])*cache" } } }} />
+    </Step>
+    <Hidden reason="A second identical reset replaces the fresh volume, and path scope selects only the requested mounts">
+      <Step name="reset-again">
+        <Verify command="lando storage:reset -s db -y --format=json" expect={{ stdout: { regex: "\"store\":\\s*\"[^\"]*db--mysql-data\"(?:(?!\"store\")[\\s\\S])*?\"previous\":\\s*\"removed\",\\s*\"fresh\":\\s*\"created\"" } }} />
+      </Step>
+      <Step name="reset-node-modules-path">
+        <Verify command="lando storage:reset -s web --path /app/node_modules -y --format=json" expect={{ stdout: { regex: "\"target\":\\s*\"/app/node_modules\"(?:(?!\"store\")[\\s\\S])*?\"previous\":\\s*\"(?:removed|absent)\",\\s*\"fresh\":\\s*\"created\"" } }} />
+      </Step>
+      <Step name="reset-one-path">
+        <Verify command="lando storage:reset -s db --path /var/lib/mysql -y --format=json" expect={{ stdout: { regex: "\"store\":\\s*\"[^\"]*db--mysql-data\"(?:(?!\"store\")[\\s\\S])*?\"previous\":\\s*\"removed\",\\s*\"fresh\":\\s*\"created\"[\\s\\S]*\"disposition\":\\s*\"not-targeted\"" } }} />
+      </Step>
+      <Step name="reset-two-paths">
+        <Verify command="lando storage:reset -s db --path /var/lib/mysql --path /root -y --format=json" expect={{ stdout: { regex: "\"target\":\\s*\"/root\"(?:(?!\"store\")[\\s\\S])*?\"previous\":\\s*\"removed\",\\s*\"fresh\":\\s*\"created\"", not: { regex: "\"disposition\":\\s*\"not-targeted\"" } } }} />
+      </Step>
+    </Hidden>
+  </Scenario>
+
+  <Scenario id="app-storage-reset-notice-before-delete" render={false} reason="Check the deletion boundary and recovery advice using a disposable provider">
+    <Step name="reset-through-app-handle">
+      <UseFixture name="storage-reset" />
+      <Run runtime="library" displayCode="" code={`const [{ volumeCreationLabels }, { VOLUME_INSTANCE_LABEL }, { CommandResultEnvelope, ProviderId, ServiceName, StreamFrame }, { ProviderUnavailableError }, { makeTestRuntimeProvider, TestRouterService }, { RouterService }, { runCli }, { Layer }] = yield* Effect.promise(() =>
+  Promise.all([
+    import("@lando/container-runtime/data-plane"),
+    import("@lando/container-runtime/labels"),
+    import("@lando/core/schema"),
+    import("@lando/sdk/errors"),
+    import("@lando/sdk/test"),
+    import("@lando/core/services"),
+    import("@lando/core/cli"),
+    import("effect"),
+  ]),
+);
+const boundary: Array<"notice" | "delete"> = [];
+const applied = new Map<string, import("@lando/core/schema").AppPlan>();
+const cwd = join(context.testDir, "storage-reset");
+let applyFault: "typed" | "defect" | undefined;
+// The planner canonicalizes the app root (on Windows it can differ from the temp path), so fault the root the app reports.
+let appRoot: string | undefined;
+const memory = makeTestRuntimeProvider({
+  volumeLabels: (plan, store, generation) => ({
+    ...volumeCreationLabels(plan, store),
+    [VOLUME_INSTANCE_LABEL]: generation,
+  }),
+});
+const provider = LandoCore.RuntimeProvider.of({
+  ...memory,
+  apply: (plan, options) => {
+    switch (plan.root === appRoot ? applyFault : undefined) {
+      case "typed":
+        return Effect.fail(new ProviderUnavailableError({
+          providerId: ProviderId.make("lando"),
+          operation: "apply",
+          message: "The fixture provider cannot apply this plan.",
+          remediation: "Fix the fixture provider.",
+        }));
+      case "defect":
+        return Effect.die(new Error("Fixture apply defect."));
+      case undefined:
+        return memory.apply(plan, options).pipe(
+          Effect.tap(() => Effect.sync(() => applied.set(plan.root, plan))),
+        );
+    }
+  },
+  removeVolume: (ref, options) => Effect.sync(() => {
+    boundary.push("delete");
+  }).pipe(Effect.andThen(memory.removeVolume(ref, options))),
+});
+const registry = LandoTesting.makeTestRuntimeProviderRegistry({
+  select: (target) => Effect.succeed(LandoCore.RuntimeProvider.of({
+    ...provider,
+    id: typeof target === "string" ? target : target?.provider ?? provider.id,
+  })),
+  appliedPlansFor: (root) => Effect.sync(() => [...applied.values()].filter((plan) => plan.root === root)),
+  resolveAppliedPlan: (root) => Effect.sync(() => applied.get(root)),
+  appliedStateInventory: () => Effect.sync(() => ({ plans: [...applied.values()], unreadable: [] })),
+});
+const runtime = yield* LandoCore.openLandoRuntime({
+  cwd: join(context.testDir, "storage-reset"),
+  config: {
+    userConfRoot: join(context.testDir, "conf"),
+    userDataRoot: join(context.testDir, "data"),
+    userCacheRoot: join(context.testDir, "cache"),
+  },
+  configSources: { user: false, env: false },
+  plugins: { policy: "bundled-only", layers: [
+    LandoTesting.withService(LandoCore.RuntimeProviderRegistry, registry),
+    LandoTesting.withService(RouterService, TestRouterService),
+  ] },
+});
+const app = yield* runtime.app();
+appRoot = app.root;
+const db = ServiceName.make("db");
+yield* app.start({ services: [db] });
+const result = yield* app.storage.reset({ services: [db], scope: { kind: "service" } }).pipe(
+  Effect.provideService(LandoTesting.LandoEventService.EventPublicationObserver, (event) => Effect.sync(() => {
+    if (event._tag === "message.info" && typeof event.body === "string" &&
+      event.body.startsWith("Deleting db storage at /var/lib/mysql")) {
+      boundary.push("notice");
+    }
+  })),
+);
+expect(boundary).toEqual(["notice", "delete"]);
+expect(result.storage.reset).toMatchObject([
+  { mounts: [{ service: "db", target: "/var/lib/mysql" }], previous: "removed", fresh: "created" },
+]);
+
+const run = (argv: readonly string[]) => Effect.promise(async () => {
+  const io = LandoTesting.createBufferedRendererIO({ stdin: "" });
+  let exitCode = 0;
+  await runCli({
+    argv,
+    rootUrl: "",
+    context: {
+      cwd,
+      env: {
+        LANDO_USER_CONF_ROOT: join(context.testDir, "conf"),
+        LANDO_USER_DATA_ROOT: join(context.testDir, "data"),
+        LANDO_USER_CACHE_ROOT: join(context.testDir, "cache"),
+      },
+      io,
+      providerRegistry: Layer.succeed(LandoCore.RuntimeProviderRegistry, registry),
+      serviceLayers: [Layer.succeed(RouterService, TestRouterService)],
+      setExitCode: (code) => { exitCode = code; },
+    },
+  });
+  return { exitCode, stdout: io.stdout(), stderr: io.stderr() };
+});
+const reset = ["storage:reset", "-s", "db", "--path", "/var/lib/mysql"];
+const decodeOutput = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Union([CommandResultEnvelope, StreamFrame])));
+const envelopeOf = (stdout: string) => {
+  const output = decodeOutput(stdout.trim().split(String.fromCharCode(10)).at(-1));
+  if (!("_tag" in output)) return output;
+  if (output._tag !== "result") throw new TypeError("Expected a terminal result frame.");
+  return output.envelope;
+};
+const unconfirmed = yield* run([...reset, "--format=json"]);
+expect(unconfirmed.exitCode).toBe(1);
+expect(envelopeOf(unconfirmed.stdout)).toMatchObject({
+  ok: false, error: { _tag: "CommandConfirmationError", reason: "non-interactive" },
+});
+expect(boundary).toEqual(["notice", "delete"]);
+
+for (const fault of ["typed", "defect"] as const) {
+  yield* app.start({ services: [db] });
+  applyFault = fault;
+  const failed = yield* run([...reset, "-y", "--format=json"]);
+  applyFault = undefined;
+  expect(failed.exitCode).toBe(1);
+  const envelope = envelopeOf(failed.stdout);
+  if (envelope.ok) throw new TypeError("Expected a failed reset result.");
+  expect(envelope.error?._tag).toBe(fault === "typed" ? "ProviderUnavailableError" : "LandoInternalError");
+  expect(envelope.error?.remediation).toContain("\`lando start\`");
+  expect(envelope.error?.remediation).not.toContain("lando storage:reset");
+  expect(envelope.error?.context).toMatchObject({ storageDeleted: [expect.any(String)] });
+}
+
+yield* Effect.promise(() => Bun.write(join(cwd, ".lando.yml"), "{ invalid YAML"));
+for (const selection of [[], ["--service="]]) {
+  const missing = yield* run(["storage:reset", ...selection, "--format=json"]);
+  expect(missing.exitCode).toBe(2);
+  expect(envelopeOf(missing.stdout)).toMatchObject({
+    command: "app:storage:reset", ok: false,
+    error: { _tag: "CommandInputValidationError", field: "service", message: expect.stringContaining("--service") },
+  });
+}
+for (const { flag, args } of [
+  { flag: ["--reset", "storage"].join("-"), args: [] },
+  { flag: ["--reset", "storage", "at"].join("-"), args: ["/path"] },
+]) {
+  const retired = yield* run(["rebuild", flag, ...args, "--format=json"]);
+  expect(retired.exitCode).toBe(2);
+  expect(envelopeOf(retired.stdout)).toMatchObject({
+    command: "app:rebuild", ok: false, error: { _tag: "UnknownCliFlagError", flag },
+  });
+}
+const invalid = yield* run(["storage:reset", "-s", "db", "--path", "/a b", "-y"]);
+expect(invalid.exitCode).toBe(1);
+// Rerun advice quotes the path for the host shell: POSIX single quotes, Windows double quotes.
+const quotedPath = process.platform === "win32" ? '"/a b"' : "'/a b'";
+expect(invalid.stderr).toContain("lando storage:reset -s db --path " + quotedPath);`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="reset-exact-paths" render={false} reason="Preserve repeated and space-containing paths in the typed result">
+    <Step name="create-disposable-app">
+      <Run runtime="library" displayCode="" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), [
+  "name: reset-paths",
+  "services:",
+  "  files:",
+  "    type: compose",
+  "    image: alpine",
+  "    volumes:",
+  "      - /a b",
+  "      - /second",
+  "      - /third",
+  "",
+].join(String.fromCharCode(10))));
+const [{ StreamFrame, StorageResetAppResult }] = yield* Effect.promise(() => Promise.all([import("@lando/core/schema")]));
+const decode = Schema.decodeUnknownSync(Schema.fromJsonString(StreamFrame));
+for (const { paths, reset, kept } of [
+  { paths: [], reset: ["/a b", "/second", "/third"], kept: [] },
+  { paths: ["--path", "/a b", "--path", "/second"], reset: ["/a b", "/second"], kept: ["/third"] },
+]) {
+  const run = yield* context.runCli(["storage:reset", "-s", "files", ...paths, "-y", "--format=json"]);
+  expect(run.exitCode, run.stdout + run.stderr).toBe(0);
+  const frame = decode(run.stdout.trim().split(String.fromCharCode(10)).at(-1));
+  if (frame._tag !== "result" || !frame.envelope.ok) throw new TypeError("Expected a successful reset frame.");
+  const result = Schema.decodeUnknownSync(StorageResetAppResult)(frame.envelope.result);
+  expect(result.storage.reset.flatMap(({ mounts }) => mounts.map(({ target }) => target)).sort()).toEqual(reset);
+  expect(result.storage.kept.flatMap(({ mounts }) => mounts.map(({ target }) => target))).toEqual(kept);
+}`} />
+    </Step>
+  </Scenario>
+
+## See which volumes a reset keeps
+
+Without `--path`, Lando keeps the following volumes for the named services. If more than one reason applies, the report shows the first match.
+
+| `reason` | Kept volume |
+| --- | --- |
+| `cache` | A cache volume, such as a package download cache. |
+| `global` | A volume declared with `scope: global`. |
+| `subpath` | A volume a named service mounts only a subdirectory of. |
+| `home` | A named service's persisted home directory. |
+| `shared` | A volume a service you didn't name also mounts. Generated companions and prepare jobs count with their owning service. |
+
+Bind mounts and files in your app directory aren't part of a reset. If none of the selected services' volumes can be reset, Lando refuses with `nothing-to-reset`.
+
+## Reset the volume at one path
+
+Add `--path` to reset only the volume mounted at that exact container path. Repeat the flag to reset more than one path.
+
+```sh
+lando storage:reset -s db --path /var/lib/mysql
+```
+
+You can target a persisted home directory or a shared volume by path. Lando removes the app containers that hold the selected volume so it can delete the volume and start those services again. Other volumes of the named services show as `not-targeted`.
+
+The path must be the mount point of a whole volume. A path with nothing mounted at it fails with `target-not-mounted`. A bind mount, tmpfs mount, volume subpath, cache, or `scope: global` volume fails with `target-not-resettable`.
+
+## Check what changed
+
+In the disposable app above, write a row to `db` and a key to `cache`, then reset `db`:
+
+```sh
+lando --format=json mysql -e "CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('reset me');"
+lando --format=json redis-cli set kept yes
+lando storage:reset -s db -y --format=json
+lando --format=json mysql -N -e 'SHOW TABLES'
+lando --format=json redis-cli get kept
+```
+
+The MySQL output no longer lists `notes`. The Redis output still contains `yes`.
+
+  <Scenario id="reset-keeps-other-services-data" layer="e2e" timeout={600000} render>
+    <Step name="start">
+      <UseFixture name="storage-reset" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"servicesStarted\":[\\s\\S]*\"name\":\\s*\"db\"[\\s\\S]*\"name\":\\s*\"cache\"" } }} />
+    </Step>
+    <Step name="write-markers">
+      <Run command={`lando --format=json mysql -e "CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('reset me');"`} />
+      <Verify command="lando --format=json mysql -N -e 'SHOW TABLES'" expect={{ stdout: { regex: "\"stdout\":\\s*\"notes\\\\n\"" } }} />
+      <Verify command="lando --format=json redis-cli set kept yes" expect={{ stdout: { regex: "\"stdout\":\\s*\"OK\\\\n\"" } }} />
+    </Step>
+    <Hidden reason="Export and snapshot use the same database before the reset removes its volume">
+      <Step name="export-before-reset">
+        <Run command="lando db:export before-reset.sql.gz --service db" />
+      </Step>
+      <Step name="snapshot-before-reset">
+        <Verify command="lando db:snapshot --label before-reset --service db --format=json" expect={{ stdout: { regex: "\"snapshotId\":\\s*\"[^\"]+\"" } }} />
+      </Step>
+    </Hidden>
+    <Step name="reset-db">
+      <Verify command="lando storage:reset -s db -y --format=json" expect={{ stdout: { regex: "\"store\":\\s*\"[^\"]*db--mysql-data\"(?:(?!\"store\")[\\s\\S])*?\"previous\":\\s*\"removed\",\\s*\"fresh\":\\s*\"created\"" } }} />
+    </Step>
+    <Step name="check-markers">
+      <Verify command="lando --format=json mysql -N -e 'SHOW TABLES'" expect={{ stdout: { regex: "\"stdout\":\\s*\"\"" } }} />
+      <Verify command="lando --format=json redis-cli get kept" expect={{ stdout: { regex: "\"stdout\":\\s*\"yes\\\\n\"" } }} />
+    </Step>
+    <Hidden reason="A compatible snapshot seeds the fresh volume and restores the original SQL row">
+      <Step name="seed-after-reset">
+        <Verify command="lando db:seed --snapshot before-reset --service db --format=json" expect={{ stdout: { regex: "\"seedStatus\":\\s*\"seeded\"" } }} />
+        <Verify command="lando --format=json mysql -N -e 'SELECT body FROM notes'" expect={{ stdout: { regex: "\"stdout\":\\s*\"reset me\\\\n\"" } }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --purge" />
+    </Step>
+  </Scenario>
+
+## Seed a fresh database from a snapshot
+
+Take the snapshot before resetting and seed before anything writes to the new database. Reset does not request rebuild refresh. Normal pull policy still applies; snapshot seed requires the exact observed server version and immutable image, and a fresh eligible store. If the image or server version changed, use a dump from `lando db:export` instead. See [Seed a fresh database](../tooling/db-import-export.mdx#seed-a-fresh-database).
+
+## Recover from a reset failure
+
+If the error names a container still holding the volume, stopping it isn't enough: a stopped container retains its mounts. If it's an app service, follow the error's advice to reconcile with `lando start` or include that service in the reset. If it's a container you created outside Lando, remove it with your runtime. For a Lando data helper, wait for the data operation to finish. If Lando still can't determine what holds the volume, run `lando doctor`.
+
+If the reset reports a confirmed or possible deletion or a new volume, fix the reported failure and run `lando start`. Repeating the reset could delete a fresh volume. In JSON, the final frame reports these cases in `envelope.error.context.storageDeleted`, `storageDeleteUnconfirmed`, and `storageCreated`, respectively.
+</Guide>

@@ -48,6 +48,18 @@ export const runProviderVolumeCreationContract = Effect.fnUntraced(function* (
     };
   };
   const plan = makePlan();
+  const store = plan.stores[0];
+  if (store === undefined) return yield* requireContract(false, "receipt contract has a volume");
+  const ref = { app: plan.id, store: store.name, scope: store.scope };
+  const metadataOnly = { metadataOnly: true } as const;
+  const beforeLookup = serviceStartCount();
+  const absent = yield* provider
+    .locateVolume(ref, metadataOnly)
+    .pipe(mapFailures(mapProviderFailure("inspect an absent native volume without a witness")));
+  yield* requireContract(
+    absent.presence === "absent" && serviceStartCount() === beforeLookup,
+    "metadata-only volume lookup proves absence without starting a container",
+  );
   const facts: VolumeCreationFact[] = [];
   const startsBefore = serviceStartCount();
   let early = true;
@@ -80,6 +92,17 @@ export const runProviderVolumeCreationContract = Effect.fnUntraced(function* (
       ) &&
       JSON.stringify(facts) === JSON.stringify(result.createdVolumes),
     "apply reports each verified creation exactly once through callback and result",
+  );
+  const beforePresentLookup = serviceStartCount();
+  const present = yield* provider
+    .locateVolume(ref, metadataOnly)
+    .pipe(mapFailures(mapProviderFailure("inspect a present native volume without a witness")));
+  yield* requireContract(
+    present.presence === "present" &&
+      present.identity?.generation === facts[0]?.generation &&
+      present.identity?.nativeName === store.name &&
+      serviceStartCount() === beforePresentLookup,
+    "metadata-only volume lookup proves creation identity without starting a container",
   );
   if (provider.observeBoundVolume !== undefined) {
     const target = { app: plan.id, service: TEST_SERVICE_NAME, plan };

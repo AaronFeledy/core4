@@ -80,6 +80,7 @@ The returned opaque, SDK-published `App` handle captures app identity and runtim
 |---|---|
 | `id`, `ref`, `root`, `plan` | Stable app identity, root, and planned state. |
 | `start`, `stop`, `restart`, `rebuild`, `destroy` | Typed lifecycle operations. `stop` takes `StopAppOptions.services`: omitted or an empty list (`services: []`) stops the whole app, as for `start`, `restart`, and `rebuild`; a nonempty list is a selected stop (§6.15), whose result carries `servicesKeptRunning`; an unknown or empty name fails with `ServiceNotFoundError` before mutation. |
+| `storage.reset` | Root-bound user-app operation. Takes `ResetStorageOptions`, a `StorageResetRequest` with a nonempty `services` tuple and optional abort signal. Returns a typed `Effect<StorageResetAppResult, StorageResetAppError>` with required `storage` on success. Its error channel includes start and resolution errors and `ServiceStorageResetError` for reset refusals (§6.5.2, §6.15). It uses the managed selected-start lifetime (§16.6). |
 | `info` | Typed app and service information. |
 | `exec`, `tooling`, `logs` | Scoped execution and streaming operations. |
 | `share`, `shareList`, `shareStop` | Scoped or detached tunnel operations (§10.2.2). |

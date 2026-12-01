@@ -2,22 +2,31 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { AbsolutePath, AppId, type AppPlan, ProviderId, type VolumeRef } from "@lando/sdk/schema";
+import { ProviderUnavailableError, StateStoreError, VolumeOperationError } from "@lando/sdk/errors";
+import { MessageWarnEvent } from "@lando/sdk/events";
+import { AbsolutePath, AppId, type AppPlan, ProviderId, type VolumeRef, planDataId } from "@lando/sdk/schema";
 import {
   EnvironmentValueResolver,
+  EventService,
   RuntimeProviderRegistry,
   StateStore,
   type StateStoreShape,
   physicalVolumeLockKey,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeTestRuntimeProvider,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import * as StateStoreLayer from "@lando/state-store/service";
-import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Result } from "effect";
+import { volumeInitialization } from "@lando/state-store/volume-initialization";
+import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Ref, Result, Schema, Stream } from "effect";
 import { applyActivation } from "../../src/lifecycle/activation-apply.ts";
 import { prepareServiceCertificates } from "../../src/lifecycle/service-certificates.ts";
 import {
+  coordinatedVolume,
   verifyActiveVolumeCoordination,
+  withHeldVolumesRemoved,
   withPlanVolumeCoordination,
 } from "../../src/lifecycle/volume-coordination.ts";
 import { prepareProvider } from "../../src/providers/prepared.ts";
@@ -1007,4 +1016,464 @@ describe("physical volume lifecycle coordination", () => {
       expect(modes).toEqual(["exclusive"]);
     },
   );
+});
+
+describe("held volume removal", () => {
+  const heldPlan = (names: ReadonlyArray<string>): AppPlan => ({
+    ...plan,
+    stores: plan.stores.filter((store) => names.includes(store.name)),
+  });
+  const refFor = (name: string): VolumeRef => ({ app: planDataId(plan), store: name, scope: "app" });
+
+  /** Applies a plan through the in-memory provider so every named store exists with a generation. */
+  const populated = async (names: ReadonlyArray<string>) => {
+    const provider = makeTestRuntimeProvider();
+    const tracked = heldPlan(names);
+    const applied = await Effect.runPromise(Effect.scoped(provider.apply(tracked, { reconcile: false })));
+    const generations = new Map(
+      (applied.createdVolumes ?? []).map((fact) => [fact.nativeName, fact.generation]),
+    );
+    return { provider, tracked, generations };
+  };
+  const generationOf = (generations: ReadonlyMap<string, string>, name: string): string => {
+    const generation = generations.get(name);
+    if (generation === undefined) throw new TypeError(`expected a created volume for ${name}`);
+    return generation;
+  };
+
+  test("deletes a proven volume and runs the body against its absence", async () => {
+    // Given a present app volume created with a known generation.
+    const { provider, tracked, generations } = await populated(["alpha"]);
+    const removed: string[] = [];
+    // When the held volume is removed inside lifecycle coordination.
+    const observed = await Effect.runPromise(
+      withPlanVolumeCoordination({
+        plan: tracked,
+        provider,
+        stateStore: await liveStore(),
+        body: () =>
+          withHeldVolumesRemoved({
+            provider,
+            volumes: [{ ref: refFor("alpha"), generation: generationOf(generations, "alpha") }],
+            beforeRemove: () => Effect.void,
+            recordRemoval: (ref) => Effect.sync(() => removed.push(ref.store)),
+            body: verifyActiveVolumeCoordination(provider).pipe(
+              Effect.andThen(coordinatedVolume(tracked, "alpha")),
+            ),
+          }),
+      }),
+    );
+    // Then the deletion is recorded, the rebinding reports absence, and verification still passes.
+    expect(removed).toEqual(["alpha"]);
+    expect(observed?.presence).toBe("absent");
+    expect((await Effect.runPromise(provider.locateVolume(refFor("alpha")))).presence).toBe("absent");
+  });
+
+  test("rebinds a held volume that is already gone so apply verification passes", async () => {
+    // Given a present app volume created with a known generation.
+    const { provider, tracked, generations } = await populated(["alpha"]);
+    // When the volume disappears on its own before removal is coordinated (no delete is issued).
+    const observed = await Effect.runPromise(
+      withPlanVolumeCoordination({
+        plan: tracked,
+        provider,
+        stateStore: await liveStore(),
+        body: () =>
+          Effect.gen(function* () {
+            yield* provider.removeVolume(refFor("alpha"), generationOf(generations, "alpha"));
+            return yield* withHeldVolumesRemoved({
+              provider,
+              volumes: [],
+              absent: [refFor("alpha")],
+              beforeRemove: () => Effect.void,
+              recordRemoval: () => Effect.void,
+              body: verifyActiveVolumeCoordination(provider).pipe(
+                Effect.andThen(coordinatedVolume(tracked, "alpha")),
+              ),
+            });
+          }),
+      }),
+    );
+    // Then the stale present binding is rebound to the absence and the body verifies.
+    expect(observed?.presence).toBe("absent");
+  });
+
+  test.each(["unreadable", "protected"] as const)(
+    "an %s receipt warns without preventing rebinding to absence",
+    async (scenario) => {
+      const { provider, tracked, generations } = await populated(["alpha"]);
+      const stateStore = await liveStore();
+      const receiptError = new StateStoreError({
+        reason: "io",
+        operation: "read",
+        path: "volume-initialization",
+        message: "Cannot read the old receipt.",
+        remediation: "Repair local state permissions.",
+      });
+      const removed: string[] = [];
+      const warnings: string[] = [];
+      const current = await Effect.runPromise(provider.locateVolume(refFor("alpha")));
+      if (current.identity === undefined) throw new Error("volume must exist before the reset");
+      const protectedReceipt = await Effect.runPromise(
+        volumeInitialization(stateStore, { ...current.identity, generation: "protected-generation" }),
+      );
+      if (scenario === "protected")
+        expect(await Effect.runPromise(protectedReceipt.recordCreation)).toBe(true);
+
+      const observed = await Effect.runPromise(
+        withPlanVolumeCoordination({
+          plan: tracked,
+          provider,
+          stateStore,
+          body: () =>
+            withHeldVolumesRemoved({
+              provider,
+              volumes: [{ ref: refFor("alpha"), generation: generationOf(generations, "alpha") }],
+              beforeRemove: () => Effect.void,
+              recordRemoval: (ref) => Effect.sync(() => removed.push(ref.store)),
+              body: verifyActiveVolumeCoordination(provider).pipe(
+                Effect.andThen(coordinatedVolume(tracked, "alpha")),
+              ),
+            }).pipe(
+              Effect.provideService(StateStore, {
+                ...stateStore,
+                open: (spec) =>
+                  scenario === "unreadable" && spec.namespace === "volume-initialization"
+                    ? Effect.fail(receiptError)
+                    : stateStore.open(spec),
+              }),
+            ),
+        }).pipe(
+          Effect.provideService(
+            EventService,
+            EventService.of({
+              publish: (event) =>
+                Effect.sync(() => {
+                  if (Schema.is(MessageWarnEvent)(event)) warnings.push(event.body);
+                }),
+              subscribe: () => Stream.never,
+              subscribeQueue: Effect.never,
+              subscribeWithHistory: () => Effect.never,
+              waitFor: () => Effect.never,
+              waitForAny: () => Effect.never,
+              query: () => Effect.succeed([]),
+            }),
+          ),
+        ),
+      );
+
+      expect(removed).toEqual(["alpha"]);
+      expect(observed?.presence).toBe("absent");
+      expect(warnings).toEqual([expect.stringContaining("alpha")]);
+      if (scenario === "protected")
+        expect((await Effect.runPromise(protectedReceipt.read))?.identity.generation).toBe(
+          "protected-generation",
+        );
+    },
+  );
+
+  test("rebinds a volume that disappears before delete dispatch without recording a deletion", async () => {
+    const { provider, tracked, generations } = await populated(["alpha"]);
+    const ref = refFor("alpha");
+    const generation = generationOf(generations, ref.store);
+    const attempts: string[] = [];
+    const observed = await Effect.runPromise(
+      withPlanVolumeCoordination({
+        plan: tracked,
+        provider,
+        stateStore: await liveStore(),
+        body: () =>
+          withHeldVolumesRemoved({
+            provider,
+            volumes: [{ ref, generation }],
+            beforeRemove: () => provider.removeVolume(ref, generation).pipe(Effect.orDie),
+            onAttempt: () =>
+              Effect.sync(() => {
+                attempts.push(ref.store);
+              }),
+            recordRemoval: () => Effect.die(new Error("The reset did not remove this volume.")),
+            body: verifyActiveVolumeCoordination(provider).pipe(
+              Effect.andThen(coordinatedVolume(tracked, ref.store)),
+            ),
+          }),
+      }),
+    );
+    expect(observed?.presence).toBe("absent");
+    expect(attempts).toEqual([]);
+  });
+
+  test("refuses a volume whose generation changed and deletes nothing", async () => {
+    // Given two present volumes, the first of which is replaced before removal begins.
+    const { provider, tracked, generations } = await populated(["alpha", "zeta"]);
+    const stale = generationOf(generations, "zeta");
+    const removed: string[] = [];
+    const result = await Effect.runPromise(
+      withPlanVolumeCoordination({
+        plan: tracked,
+        provider,
+        stateStore: await liveStore(),
+        body: () =>
+          Effect.gen(function* () {
+            yield* provider.removeVolume(refFor("zeta"), stale);
+            yield* Effect.scoped(provider.apply(tracked, { reconcile: false }));
+            return yield* withHeldVolumesRemoved({
+              provider,
+              volumes: [
+                { ref: refFor("alpha"), generation: generationOf(generations, "alpha") },
+                { ref: refFor("zeta"), generation: stale },
+              ],
+              beforeRemove: () => Effect.void,
+              recordRemoval: (ref) => Effect.sync(() => removed.push(ref.store)),
+              body: Effect.succeed("unreachable"),
+            });
+          }),
+      }).pipe(Effect.result),
+    );
+    // Then the whole removal refuses before deleting the first store.
+    if (result._tag !== "Failure") throw new TypeError("expected the removal to refuse");
+    expect(result.failure).toMatchObject({ _tag: "VolumeOperationError", store: "zeta" });
+    expect(result.failure.message).toContain("changed since it was proven");
+    expect(removed).toEqual([]);
+    expect((await Effect.runPromise(provider.locateVolume(refFor("alpha")))).presence).toBe("present");
+  });
+
+  test("a volume that moves after an earlier deletion advises inspection, not a retry", async () => {
+    // Given two proven volumes, the second of which moves once the first is deleted.
+    const { provider: memory, tracked, generations } = await populated(["alpha", "zeta"]);
+    let alphaRemoved = false;
+    const provider = {
+      ...memory,
+      removeVolume: (ref: VolumeRef, generation: string) =>
+        memory.removeVolume(ref, generation).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              alphaRemoved ||= ref.store === "alpha";
+            }),
+          ),
+        ),
+      locateVolume: (ref: VolumeRef) =>
+        memory
+          .locateVolume(ref)
+          .pipe(
+            Effect.map((located) =>
+              alphaRemoved && ref.store === "zeta"
+                ? { ...located, coordinationKey: coordinationKey("moved"), nativeName: "moved" }
+                : located,
+            ),
+          ),
+    };
+    const result = await Effect.runPromise(
+      withPlanVolumeCoordination({
+        plan: tracked,
+        provider,
+        stateStore: await liveStore(),
+        body: () =>
+          withHeldVolumesRemoved({
+            provider,
+            volumes: [
+              { ref: refFor("alpha"), generation: generationOf(generations, "alpha") },
+              { ref: refFor("zeta"), generation: generationOf(generations, "zeta") },
+            ],
+            beforeRemove: () => Effect.void,
+            recordRemoval: () => Effect.void,
+            body: Effect.succeed("unreachable"),
+          }),
+      }).pipe(Effect.result),
+    );
+    // Then the refusal names the moved store without inviting a repeat of the deletion.
+    if (result._tag !== "Failure") throw new TypeError("expected the moved volume to refuse");
+    expect(result.failure).toMatchObject({ _tag: "VolumeOperationError", store: "zeta" });
+    expect(result.failure.message).toContain("physical coordination key");
+    expect(result.failure.remediation).not.toMatch(/retry/iu);
+    expect(alphaRemoved).toBe(true);
+  });
+
+  test("requires an exclusive physical-volume hold", async () => {
+    // Given a present global cache coordinated with a shared hold for apply.
+    const store = await liveStore();
+    const nativeName = "lando-cache-composer";
+    const key = coordinationKey(nativeName);
+    const cache = { name: "composer", scope: "global" as const, kind: "cache" as const, key: "composer" };
+    const cachePlan = { ...plan, stores: [cache] };
+    const locator = {
+      coordinationKey: key,
+      nativeName,
+      presence: "present" as const,
+      identity: {
+        coordinationKey: key,
+        nativeName,
+        generation: "gen-1",
+        ownerRoot: AbsolutePath.make("/global"),
+        origin: "created" as const,
+      },
+    };
+    const removes: string[] = [];
+    const provider = {
+      id: "test",
+      capabilities: { serializesVolumeCopyUp: true },
+      locateVolume: () => Effect.succeed(locator),
+      removeVolume: (ref: VolumeRef, generation: string) =>
+        Effect.sync(() => {
+          removes.push(`${ref.store}@${generation}`);
+        }),
+    };
+    // When removal is requested under that shared hold.
+    const result = await Effect.runPromise(
+      withPlanVolumeCoordination({
+        plan: cachePlan,
+        cachePolicy: "apply",
+        provider,
+        stateStore: store,
+        body: () =>
+          withHeldVolumesRemoved({
+            provider,
+            volumes: [
+              { ref: { app: planDataId(plan), store: "composer", scope: "global" }, generation: "gen-1" },
+            ],
+            beforeRemove: () => Effect.void,
+            recordRemoval: () => Effect.void,
+            body: Effect.succeed("unreachable"),
+          }),
+      }).pipe(Effect.result),
+    );
+    // Then it refuses before calling the provider.
+    if (result._tag !== "Failure") throw new TypeError("expected the removal to refuse");
+    expect(result.failure.message).toContain("held exclusively");
+    expect(removes).toEqual([]);
+  });
+
+  test("records each delete before an interruption is delivered", async () => {
+    // Given a delete whose removal hook is still running when the caller interrupts.
+    const { provider, tracked, generations } = await populated(["alpha"]);
+    const started = await Effect.runPromise(Deferred.make<void>());
+    const release = await Effect.runPromise(Deferred.make<void>());
+    const bodyRan = await Effect.runPromise(Ref.make(false));
+    const finished = await Effect.runPromise(Ref.make(false));
+    const removed: string[] = [];
+    const fiber = Effect.runFork(
+      withPlanVolumeCoordination({
+        plan: tracked,
+        provider,
+        stateStore: await liveStore(),
+        body: () =>
+          withHeldVolumesRemoved({
+            provider,
+            volumes: [{ ref: refFor("alpha"), generation: generationOf(generations, "alpha") }],
+            beforeRemove: () => Effect.void,
+            recordRemoval: (ref) =>
+              Effect.gen(function* () {
+                removed.push(ref.store);
+                yield* Deferred.succeed(started, undefined);
+                yield* Deferred.await(release);
+                yield* Ref.set(finished, true);
+              }),
+            body: Ref.set(bodyRan, true),
+          }),
+      }),
+    );
+    // When the interrupt arrives after the provider call returned.
+    await Effect.runPromise(Deferred.await(started).pipe(Effect.timeout("2 seconds")));
+    const interrupting = Effect.runFork(Fiber.interrupt(fiber));
+    await Effect.runPromise(Deferred.succeed(release, undefined));
+    await Effect.runPromise(Fiber.join(interrupting).pipe(Effect.timeout("2 seconds")));
+    // Then the deletion and its hook completed and the still-unstarted body never ran.
+    expect(removed).toEqual(["alpha"]);
+    expect(await Effect.runPromise(Ref.get(finished))).toBe(true);
+    expect(await Effect.runPromise(Ref.get(bodyRan))).toBe(false);
+    expect((await Effect.runPromise(provider.locateVolume(refFor("alpha")))).presence).toBe("absent");
+  });
+
+  test("interrupts a blocked receipt-retirement warning after recording the deletion", async () => {
+    const { provider, tracked, generations } = await populated(["alpha"]);
+    const observing = await Effect.runPromise(Deferred.make<void>());
+    const recorded: string[] = [];
+    const fiber = Effect.runFork(
+      withPlanVolumeCoordination({
+        plan: tracked,
+        provider,
+        stateStore: await liveStore(),
+        body: () =>
+          withHeldVolumesRemoved({
+            provider,
+            volumes: [{ ref: refFor("alpha"), generation: generationOf(generations, "alpha") }],
+            beforeRemove: () => Effect.void,
+            recordRemoval: (ref) =>
+              Effect.sync(() => {
+                recorded.push(ref.store);
+              }),
+            body: Effect.die(new Error("observing the removal has not completed")),
+          }),
+      }).pipe(
+        Effect.provideService(EventService, {
+          publish: (event) =>
+            Schema.is(MessageWarnEvent)(event)
+              ? Deferred.succeed(observing, undefined).pipe(Effect.andThen(Effect.never))
+              : Effect.void,
+          subscribe: () => Stream.never,
+          subscribeQueue: Effect.never,
+          subscribeWithHistory: () => Effect.never,
+          waitFor: () => Effect.never,
+          waitForAny: () => Effect.never,
+          query: () => Effect.succeed([]),
+        }),
+      ),
+    );
+    await Effect.runPromise(Deferred.await(observing).pipe(Effect.timeout("2 seconds")));
+    const exit = await Effect.runPromise(
+      Fiber.interrupt(fiber).pipe(Effect.andThen(Fiber.await(fiber)), Effect.timeout("2 seconds")),
+    );
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+    expect(recorded).toEqual(["alpha"]);
+    expect((await Effect.runPromise(provider.locateVolume(refFor("alpha")))).presence).toBe("absent");
+  });
+
+  test("a later store's failure keeps earlier deletions recorded", async () => {
+    // Given two proven volumes whose second delete fails.
+    const { provider, tracked, generations } = await populated(["alpha", "zeta"]);
+    const removes: string[] = [];
+    const failing = {
+      ...provider,
+      removeVolume: (ref: VolumeRef, generation: string) =>
+        ref.store === "zeta"
+          ? Effect.fail(
+              new VolumeOperationError({
+                providerId: "test",
+                operation: "removeVolume",
+                store: "zeta",
+                message: "Synthetic delete failure.",
+                remediation: "Retry.",
+              }),
+            )
+          : provider
+              .removeVolume(ref, generation)
+              .pipe(Effect.tap(() => Effect.sync(() => removes.push(ref.store)))),
+    };
+    const removed: string[] = [];
+    // When the first store is deleted and the second refuses.
+    const result = await Effect.runPromise(
+      withPlanVolumeCoordination({
+        plan: tracked,
+        provider: failing,
+        stateStore: await liveStore(),
+        body: () =>
+          withHeldVolumesRemoved({
+            provider: failing,
+            volumes: [
+              { ref: refFor("alpha"), generation: generationOf(generations, "alpha") },
+              { ref: refFor("zeta"), generation: generationOf(generations, "zeta") },
+            ],
+            beforeRemove: () => Effect.void,
+            recordRemoval: (ref) => Effect.sync(() => removed.push(ref.store)),
+            body: Effect.succeed("unreachable"),
+          }),
+      }).pipe(Effect.result),
+    );
+    // Then the first deletion stands and the failure carries its own tag.
+    if (result._tag !== "Failure") throw new TypeError("expected the second delete to fail");
+    expect(result.failure).toMatchObject({ _tag: "VolumeOperationError", store: "zeta" });
+    expect(removes).toEqual(["alpha"]);
+    expect(removed).toEqual(["alpha"]);
+    expect((await Effect.runPromise(provider.locateVolume(refFor("alpha")))).presence).toBe("absent");
+    expect((await Effect.runPromise(provider.locateVolume(refFor("zeta")))).presence).toBe("present");
+  });
 });

@@ -1,13 +1,13 @@
 import { expect, test } from "bun:test";
 import { ServiceExecError } from "@lando/sdk/errors";
-import { AbsolutePath } from "@lando/sdk/schema";
+import { AbsolutePath, type AppPlan, ServiceName } from "@lando/sdk/schema";
 import { type CommandSpec, DataMover, type ExecTarget } from "@lando/sdk/services";
 import { Context, Effect } from "effect";
-import { withAppActivation } from "../../src/operations/app-activation.ts";
+import { withAppActivation, withStorageResetActivation } from "../../src/operations/app-activation.ts";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
 import { startApp } from "../../src/operations/start.ts";
-import { databaseRuntime, databaseVolume, versionedPlan } from "./data-version-support.ts";
+import { databaseRuntime, databaseVolume, versionedPlan, versionedService } from "./data-version-support.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 const target = (desired: typeof plan) => ({
@@ -124,7 +124,7 @@ test.each(["start", "selected restart", "rebuild"] as const)(
       dataVersion: { direction: "downgrade", evidence: "record", dataVersion: "11.4", imageVersion: "10.11" },
       message: expect.stringContaining("the previous container is still running unchanged"),
       remediation: expect.stringMatching(
-        /services\.web\.type.*mariadb:11\.4.*export taken before the upgrade.*Importing across versions is not guaranteed.*lando destroy -y --volumes/su,
+        /services\.web\.type.*mariadb:11\.4.*export taken before the upgrade.*Importing across versions is not guaranteed.*lando storage:reset -s web --path \/var\/lib\/mysql.*no snapshot.*lando db:import dump\.sql\.gz --service web --yes/su,
       ),
     });
     expect(fixture.observations).toEqual(["inspect", "read"]);
@@ -244,3 +244,63 @@ test("reports an in-place upgrade before applying", async () => {
     body: expect.stringMatching(/no restore point.*web/iu),
   });
 });
+
+const db = ServiceName.make("db");
+
+test.each([
+  [db, web.name],
+  [web.name, db],
+] as const)(
+  "a reset of %s still checks the retained data version for %s in the start closure",
+  async (discarded, retained) => {
+    const pair = (image: string): AppPlan => ({
+      ...plan,
+      services: Object.fromEntries(
+        [db, web.name].map((name) => [
+          name,
+          versionedService(
+            {
+              ...web,
+              name,
+              dependsOn:
+                name === discarded
+                  ? [{ service: retained, condition: "service_started", required: true }]
+                  : [],
+            },
+            { image, store: `${name}-data` },
+          ),
+        ]),
+      ),
+      stores: [
+        { name: "db-data", scope: "service", kind: "data" },
+        { name: "web-data", scope: "service", kind: "data" },
+      ],
+    });
+    const applied = pair("11.4");
+    const desired = pair("10.11");
+    const { layer } = makeHarness({
+      plannedApp: desired,
+      appliedPlans: [applied],
+      inspect: ({ service }) => Effect.succeed(databaseRuntime(applied, service)),
+      providerOverrides: {
+        observeBoundVolume: ({ service }) => Effect.succeed(databaseVolume(applied, `${service}-data`)),
+      },
+      exec: () => Effect.succeed({ exitCode: 0, stdout: "+11.4.13-MariaDB\n\0", stderr: "" }),
+    });
+    const error = await Effect.runPromise(
+      withStorageResetActivation(
+        {
+          operation: "start",
+          target: target(desired),
+          services: [discarded],
+          signal: undefined,
+          managed: undefined,
+          resetStorage: { scope: { kind: "service" } },
+        },
+        () => Effect.void,
+      ).pipe(Effect.provide(layer), Effect.flip),
+    );
+
+    expect(error).toMatchObject({ _tag: "ServiceDataVersionError", service: retained });
+  },
+);

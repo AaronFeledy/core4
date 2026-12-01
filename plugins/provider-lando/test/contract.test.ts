@@ -867,6 +867,7 @@ describe("provider-lando RuntimeProvider contract", () => {
             sanitizeAppliedPlan: stripHostProxyRunLando,
             platform: "linux",
             podmanApi: fake.api,
+            socketPath: "/tmp/lando-contract-podman.sock",
           }),
         ),
       ),

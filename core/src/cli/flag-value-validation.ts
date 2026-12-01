@@ -91,7 +91,7 @@ export const validateCliFlagValues = (
 
     const value = equalsIndex === -1 ? normalizedArgv[index + 1] : arg.slice(equalsIndex + 1);
     if (value === undefined) return malformedFlagValue(definition.name, "missing");
-    if (value === "" && !allowedEmptyFlags.includes(definition.name)) {
+    if (value === "" && !definition.allowEmpty && !allowedEmptyFlags.includes(definition.name)) {
       return malformedFlagValue(definition.name, "empty");
     }
     if (equalsIndex === -1 && byToken.has(flagToken(value))) {

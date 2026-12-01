@@ -174,7 +174,7 @@ export const runInteractivePrompt = async (
   }
   const def = promptDefaultRaw(prompt);
   while (true) {
-    io.write(renderPromptLine(prompt));
+    await io.write(renderPromptLine(prompt));
     const raw = await io.readLine(prompt.type === "secret" ? { secret: true } : undefined);
     if (raw === "" && canOmitAnswer(prompt)) return undefined;
     if (raw === "" && prompt.validate?.valueType !== undefined && prompt.default !== undefined) {

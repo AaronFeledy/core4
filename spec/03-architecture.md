@@ -300,6 +300,8 @@ A cold `app:start` follows this canonical order; optional global and build detai
 
 The global bracket MUST emit on every required-service check; `cached` distinguishes warm no-op from cold work. Build phases remain ordered while sibling steps run concurrently (§6.13). Stop, rebuild, and destroy use analogous pairs. Whole-app restart MUST order `pre-restart`, stop pair, start pair, `post-restart`; selected restart orders `pre-restart`, one service stop pair per selected service, the services' start events from apply, `post-restart`. `post-restart` MUST NOT report success after either body fails.
 
+`app:storage:reset` publishes CLI events under its own canonical id and follows the selected-start lifecycle, with per-service stop pairs for the approved holders it removes before apply (§6.15). It emits no rebuild hooks.
+
 ### 11.5 Hot-path events
 
 Tooling fast path emits `cli-<canonical-id>-init`, `pre-<tool>`, optional `tooling-step-*`, `post-<tool>`, then `cli-<canonical-id>-run` or `cli-<canonical-id>-error`. Plugins MUST tolerate omitted app/provider lifecycle events. Tooling dependency graphs MUST NOT promote to `app` solely to publish step events.

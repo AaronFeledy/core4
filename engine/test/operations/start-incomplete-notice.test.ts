@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { ProviderUnavailableError, ServiceNotFoundError } from "@lando/sdk/errors";
+import { annotateFailureContext } from "@lando/sdk/command-result";
+import {
+  ProviderUnavailableError,
+  RouteUrlBindingError,
+  ServiceNotFoundError,
+  ServiceStorageResetError,
+} from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
@@ -104,6 +110,12 @@ const makeRegistry = (observations: Readonly<Record<string, Observed>>, inspecte
 
 const failing = Effect.fail("start failed" as const);
 const mutated = markStartMutation(plan);
+/** A reset failure as its ledger reports it. */
+const failingAfterStorage = (context: {
+  readonly storageDeleted?: readonly string[];
+  readonly storageCreated?: readonly string[];
+  readonly storageDeleteUnconfirmed?: readonly string[];
+}) => Effect.failCause(annotateFailureContext(Cause.fail("start failed" as const), context));
 
 const run = <A, E>(
   effect: Effect.Effect<A, E>,
@@ -171,6 +183,58 @@ describe("incomplete start notice", () => {
     const { notices } = await run(refused, { command: { verb: "restart", services: ["web"] } });
     // Then it confirms nothing changed without telling the user to rerun the refused command.
     expect(notices).toEqual(["Restart did not complete. No app resources changed."]);
+  });
+
+  test("a storage reset refusal never recommends rerunning the refused command", async () => {
+    // Given a reset refused before it stopped or deleted anything, whose remedy names no other command.
+    const refused = Effect.fail(
+      new ServiceStorageResetError({
+        app: "notice",
+        reason: "target-not-mounted",
+        target: "/nope",
+        message: "No volume is mounted at /nope.",
+        remediation: "Choose the mount at /root.",
+      }),
+    );
+    // When the footer is written for the command that failed.
+    const { notices } = await run(refused, {
+      command: { verb: "storage:reset", services: ["db"], paths: ["/nope"] },
+    });
+    // Then it reports no change and leaves the fix to the error's own remedy.
+    expect(notices).toEqual(["Storage reset did not complete. No app resources changed."]);
+  });
+
+  test("a refused holder does not recommend repeating storage reset after launch preparation", async () => {
+    const refusal = new ServiceStorageResetError({
+      app: "notice",
+      reason: "unexpected-holder",
+      holders: ["old-worker"],
+      message: "An unapproved container still holds this volume.",
+      remediation: "Remove the unapproved holder before deciding what to reset.",
+    });
+    const { notices } = await run(mutated.pipe(Effect.andThen(Effect.fail(refusal))), {
+      command: { verb: "storage:reset", services: ["web"], paths: ["/app/my venv"] },
+      observations: { web: { status: "running", containerId: "web-id" } },
+    });
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toContain("web");
+    expect(notices[0]).not.toContain("lando storage:reset");
+  });
+
+  test("a retained route consumer's broader recovery supersedes the original reset", async () => {
+    const refusal = new RouteUrlBindingError({
+      reason: "retained-consumer",
+      service: "web",
+      consumers: ["worker"],
+      message: "The worker's public route binding would change.",
+      remediation: "Run `lando start` or include the worker in the selection.",
+    });
+    const { notices } = await run(mutated.pipe(Effect.andThen(Effect.fail(refusal))), {
+      command: { verb: "storage:reset", services: ["web"] },
+      observations: { web: { status: "running", containerId: "web-id" } },
+    });
+    expect(notices).toEqual([expect.stringContaining("Running: web")]);
+    expect(notices[0]).not.toContain("lando storage:reset");
   });
 
   test.each(["start", "restart"] as const)(
@@ -362,6 +426,68 @@ describe("incomplete start notice", () => {
       expect(result.exit).toEqual(await Effect.runPromiseExit(failing));
     },
   );
+
+  test("after a reset deleted storage the footer names it and advises lando start", async () => {
+    // Given a reset that deleted a volume and recorded the fresh one.
+    const reset = mutated.pipe(
+      Effect.andThen(failingAfterStorage({ storageDeleted: ["db-data"], storageCreated: ["db-data"] })),
+    );
+    // When the footer is written.
+    const { notices } = await run(reset, {
+      observations: { web: { status: "running", containerId: "web-id" } },
+      command: { verb: "storage:reset", services: ["db"] },
+    });
+    // Then one footer says what is gone and never sends the user to rerun the reset.
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toContain("Storage already deleted: db-data. New volumes exist for: db-data.");
+    expect(notices[0]).toContain("Run `lando start` to recreate the services");
+    expect(notices[0]).not.toContain("lando storage:reset");
+  });
+
+  test("after an unanswered delete the footer says the storage may already be deleted", async () => {
+    // Given a reset that sent a delete and never saw it return.
+    const reset = mutated.pipe(
+      Effect.andThen(failingAfterStorage({ storageDeleteUnconfirmed: ["db-data"] })),
+    );
+    // When the footer is written.
+    const { notices } = await run(reset, {
+      observations: { web: { status: "running", containerId: "web-id" } },
+      command: { verb: "storage:reset", services: ["db"] },
+    });
+    // Then it reports the uncertainty and sends the user to start instead of repeating the reset.
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toContain("Storage may already be deleted: db-data.");
+    expect(notices[0]).toContain("Run `lando start` to recreate the services");
+    expect(notices[0]).not.toContain("lando storage:reset");
+  });
+
+  test("the footer reports confirmed and uncertain deletes separately", async () => {
+    // Given a confirmed delete next to one still unanswered.
+    const reset = mutated.pipe(
+      Effect.andThen(
+        failingAfterStorage({ storageDeleted: ["db-data"], storageDeleteUnconfirmed: ["cache-data"] }),
+      ),
+    );
+    // When the footer is written.
+    const { notices } = await run(reset, { observations: {} });
+    // Then the confirmed store is reported deleted and only the other one as uncertain.
+    expect(notices[0]).toContain("Storage already deleted: db-data.");
+    expect(notices[0]).toContain("Storage may already be deleted: cache-data.");
+    expect(notices[0]).toContain("Run `lando start`");
+  });
+
+  test("permitted reset retry repeats all services and shell-quotes every path", async () => {
+    const { notices } = await run(failing, {
+      command: {
+        verb: "storage:reset",
+        services: ["web", "worker"],
+        paths: ["/app/my venv", "/app/another venv"],
+      },
+    });
+    expect(notices[0]).toContain(
+      "lando storage:reset -s web -s worker --path '/app/my venv' --path '/app/another venv'",
+    );
+  });
 
   test("reports a foreign-root inspect result as unverified, never running", async () => {
     // Given: provider inspect already refused ownership (no containerId, unknown state).
