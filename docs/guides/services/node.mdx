@@ -168,6 +168,34 @@ An authored `environment.PORT` must be a literal integer equal to the planned po
 
 Vite does not read `PORT`. For `port: 5173`, use `vite --host 0.0.0.0 --port 5173` in your npm script, or set the equivalent Vite configuration. Keep that port aligned when you change the Landofile.
 
+  <Scenario id="authored-port" render>
+    <Step name="scaffold">
+      <UseFixture name="node-port" />
+    </Step>
+    <Step name="inspect">
+      <Run command="lando app:config --format=json" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"port\":\\s*5173" } }} />
+    </Step>
+    <Step name="plan">
+      <Run command="lando app:cache:refresh --format=json" />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="rejects-mismatched-port" render={false} reason="Real planner rejects PORT that disagrees with the internal endpoint">
+    <Step name="configure-mismatch">
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-port-mismatch\nservices:\n  app:\n    type: node:22\n    port: 5173\n    environment:\n      PORT: 9000\n"));`} displayCode={`await Bun.write(".lando.yml", "name: node-port-mismatch\nservices:\n  app:\n    type: node:22\n    port: 5173\n    environment:\n      PORT: 9000\n");`} />
+    </Step>
+    <Step name="reject">
+      <Run runtime="library" code={`lastRun = yield* context.runCli("lando app:cache:refresh --format=json");
+expect(lastRun.exitCode).toBe(1);`} displayCode={`lando app:cache:refresh --format=json`} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "services\\.app\\.environment\\.PORT" }} />
+    </Step>
+  </Scenario>
+
 ## Run a Vite dev server
 
 Vite refuses a request whose `Host` header it doesn't know, and Lando's proxy sends your `lndo.site` hostname. A bundled Node service therefore gets Vite's `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS` variable set by Lando itself, so Nuxt, SvelteKit, TanStack Start, React Router, and a plain Vite app answer through the proxy with no `environment:` line.
@@ -274,34 +302,6 @@ services:
 ## Stop cleanly
 
 If your Node server needs to finish requests before it exits, [set up a shutdown handler](./stop-cleanly.mdx#handle-the-stop-signal). This works with commands that use npm, pnpm, or Yarn, too.
-
-  <Scenario id="authored-port" render>
-    <Step name="scaffold">
-      <UseFixture name="node-port" />
-    </Step>
-    <Step name="inspect">
-      <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"port\":\\s*5173" } }} />
-    </Step>
-    <Step name="plan">
-      <Run command="lando app:cache:refresh --format=json" />
-      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
-    </Step>
-    <Step name="cleanup">
-      <Cleanup />
-    </Step>
-  </Scenario>
-
-  <Scenario id="rejects-mismatched-port" render={false} reason="Real planner rejects PORT that disagrees with the internal endpoint">
-    <Step name="configure-mismatch">
-      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-port-mismatch\nservices:\n  app:\n    type: node:22\n    port: 5173\n    environment:\n      PORT: 9000\n"));`} displayCode={`await Bun.write(".lando.yml", "name: node-port-mismatch\nservices:\n  app:\n    type: node:22\n    port: 5173\n    environment:\n      PORT: 9000\n");`} />
-    </Step>
-    <Step name="reject">
-      <Run runtime="library" code={`lastRun = yield* context.runCli("lando app:cache:refresh --format=json");
-expect(lastRun.exitCode).toBe(1);`} displayCode={`lando app:cache:refresh --format=json`} />
-      <Verify errorTag="LandofileValidationError" expect={{ regex: "services\\.app\\.environment\\.PORT" }} />
-    </Step>
-  </Scenario>
 
 ## Use your project's package manager
 
