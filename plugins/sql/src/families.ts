@@ -145,6 +145,7 @@ export const dumpCommand = (
         "--quick",
         ...(family === "mysql" ? ["--set-gtid-purged=OFF"] : []),
         "--no-tablespaces",
+        "--",
         creds.database,
       ];
     case "postgres":
@@ -176,7 +177,7 @@ export const loadCommand = (
   switch (family) {
     case "mysql":
     case "mariadb":
-      return mysqlClient(family, creds, [creds.database]);
+      return mysqlClient(family, creds, ["--", creds.database]);
     case "postgres":
       return postgresClient(creds, []);
     case "mongodb":

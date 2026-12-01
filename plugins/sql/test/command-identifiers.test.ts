@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import type { SqlCommandCreds } from "../src/families.ts";
-import { resetCommand } from "../src/families.ts";
+import { dumpCommand, loadCommand, resetCommand } from "../src/families.ts";
 
 // Names the credential schemas admit (any string) that a server reads differently when spliced
 // unquoted: quote characters of every family, statement separators, case, punctuation, and text
@@ -88,6 +88,28 @@ const optionValue = (argv: ReadonlyArray<string>, option: string): string => {
   return value;
 };
 
+// The mysql clients' own short options that take the next argument as their value.
+const MYSQL_VALUE_OPTIONS = new Set(["-h", "-P", "-u", "-D", "-e"]);
+
+/**
+ * Oracle for the mysql clients' option parser (my_getopt): arguments starting with `-` are options
+ * until a bare `--`, and everything else is a positional argument.
+ */
+const mysqlPositionals = (argv: ReadonlyArray<string>): ReadonlyArray<string> => {
+  const positionals: string[] = [];
+  let index = 1;
+  while (index < argv.length) {
+    const arg = argv[index] ?? "";
+    if (arg === "--") return [...positionals, ...argv.slice(index + 1)];
+    if (arg.startsWith("-") && arg.length > 1) index += MYSQL_VALUE_OPTIONS.has(arg) ? 2 : 1;
+    else {
+      positionals.push(arg);
+      index += 1;
+    }
+  }
+  return positionals;
+};
+
 const credsFor = (overrides: Partial<SqlCommandCreds>): SqlCommandCreds => ({
   user: "app",
   database: "app",
@@ -105,6 +127,20 @@ describe("authored database names in client commands", () => {
           { shape: "DROP DATABASE IF EXISTS ?", identifiers: [database], strings: [] },
           { shape: "CREATE DATABASE ?", identifiers: [database], strings: [] },
         ]);
+      }
+    },
+  );
+
+  test.each(["mysql", "mariadb"] as const)(
+    "%s dump and load read the database name as an argument",
+    (family) => {
+      for (const database of AUTHORED_NAMES) {
+        for (const argv of [
+          dumpCommand(family, credsFor({ database })),
+          loadCommand(family, credsFor({ database })),
+        ]) {
+          expect(mysqlPositionals(argv)).toEqual([database]);
+        }
       }
     },
   );

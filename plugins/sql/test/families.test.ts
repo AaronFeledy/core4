@@ -118,6 +118,7 @@ describe("family command builders", () => {
       "--quick",
       "--set-gtid-purged=OFF",
       "--no-tablespaces",
+      "--",
       "appdb",
     ]);
   });
@@ -135,6 +136,7 @@ describe("family command builders", () => {
       "--single-transaction",
       "--quick",
       "--no-tablespaces",
+      "--",
       "appdb",
     ]);
   });
@@ -182,6 +184,7 @@ describe("family command builders", () => {
       "43210",
       "-u",
       "alice",
+      "--",
       "appdb",
     ]);
   });
