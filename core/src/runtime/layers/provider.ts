@@ -60,9 +60,7 @@ export const makeProviderBootstrapBaseLayer = <R>(inputs: MinimalBootstrapLayerI
     );
 
   const runtimeProviderLayer = Layer.succeed(RuntimeProvider, runtimeProviderService);
-  const urlScannerLayer = ProviderUrlScanner.layer.pipe(
-    Layer.provide(Layer.mergeAll(providerRegistryLayer, commandsRuntimeLayer)),
-  );
+  const urlScannerLayer = ProviderUrlScanner.layer.pipe(Layer.provide(commandsRuntimeLayer));
   const certificateAuthorityResolverLayer =
     CertificateAuthorityResolverLayer.CertificateAuthorityResolver.layer.pipe(
       Layer.provide(commandsRuntimeLayer),

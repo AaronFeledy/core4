@@ -1552,6 +1552,14 @@
       "digest": "851762db56b4e2562b7b4cf54f492885a85ed43fe392790552f389ef404447dc"
     },
     {
+      "fixture": "docs/guides/router-and-scanner/fixtures/check-script",
+      "digest": "40c42ca7deeee9a14f0a5d5622e5a8bc89a0cbb80e390b681dc2c7cbdc37ea01"
+    },
+    {
+      "fixture": "docs/guides/router-and-scanner/fixtures/recheck-listener",
+      "digest": "290becf7f8d4183b51122ebd37a9967770eaea7c2ea2dd8afb7921fc9ab3d3d9"
+    },
+    {
       "fixture": "docs/guides/router-and-scanner/fixtures/redirects-and-idle-listener",
       "digest": "2da783eeb2b1d3fa705e0fe6d208f6959afc637fb2cb5674724b08025fa6e5fc"
     },

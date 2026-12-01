@@ -96,7 +96,7 @@ test.each([{ selected: false }, { selected: true }])(
     );
     expect(trees.find((tree) => tree.parentId === scanTreeId)).toMatchObject({
       label: `Checking ${plan.name}`,
-      children: [expect.objectContaining({ id: `${scanTreeId}:web-1` })],
+      children: [expect.objectContaining({ id: `${scanTreeId}:http:web:http://localhost:3000/` })],
     });
     expect(
       byTag(harness.events, "task.tree.complete").find((tree) => tree.parentId === scanTreeId),

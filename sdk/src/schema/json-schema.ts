@@ -173,6 +173,7 @@ import {
 } from "./app-plan.ts";
 import {
   BuiltImageCleanup,
+  CheckAppResult,
   DestroyAppOutcome,
   DestroyAppResult,
   ExecAppResult,
@@ -1012,6 +1013,7 @@ const basePublicSchemaRegistry = schemaRegistry({
   InfoAppliedStateIssue,
   InfoAppHostProxy,
   InfoAppResult,
+  CheckAppResult,
   ExecAppResult,
   ToolingResult,
   AppRemoteEntry,
