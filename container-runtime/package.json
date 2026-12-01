@@ -46,6 +46,7 @@
     "./testing/missing-container": "./test/support/missing-container.ts",
     "./log-file-access": "./src/log-file-access.ts",
     "./log-source-binding": "./src/log-source-binding.ts",
+    "./log-tail": "./src/log-tail.ts",
     "./data-plane": "./src/data-plane.ts",
     "./volume-archive": "./src/volume-archive.ts",
     "./provider-images": "./src/generated/provider-images.ts",

@@ -184,6 +184,10 @@ A rejected Compose key keeps its full authored path, for example `["services", "
 
 The same checks apply independently to `readiness`, using [`readiness.bare-compose-marker`](../../reference/config-lint-rules.mdx#readiness-bare-compose-marker) and [`readiness.mixed-dialects`](../../reference/config-lint-rules.mdx#readiness-mixed-dialects). Native `healthcheck` cannot select a host target or an explicit probe user; move that command to `readiness` instead of changing monitoring through execution metadata. Use `lando app:cache:refresh --format=json` to validate the effective plan without starting services. See [Make start wait for your app](../services/wait-for-your-app.mdx) for defaults and disabling either policy.
 
+## Fix a system database name
+
+[`service.system-database`](../../reference/config-lint-rules.mdx#service-system-database) means a database service's `creds.database` names one of its server's own databases, such as `admin` on MongoDB or `sys` on MySQL. Lando refuses to apply credentials to it and to reset, import, or seed it, so pick another name. See [Keep database credentials in sync](../tooling/db-creds-apply.mdx).
+
 ## Fix a Landofile router bind
 
 [`router.bind-address-global-only`](../../reference/config-lint-rules.mdx#router-bind-address-global-only) means the Landofile set `router.bindAddress`. That key is installation-wide: set it in `config.yml` or `LANDO_ROUTER_BIND_ADDRESS`, then run `lando start`. The Landofile value is ignored so one app cannot widen the shared listener. The Landofile stays valid.

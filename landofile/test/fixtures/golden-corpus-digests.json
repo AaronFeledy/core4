@@ -1034,6 +1034,10 @@
       "digest": "c9c9136dde9088335ea92c3cd10df75dd116b5d96c2fb1fd946c6144a971937f"
     },
     {
+      "fixture": "docs/guides/mariadb/fixtures/mariadb-legacy-image",
+      "digest": "eae3380f341b8dd33c5d6498f9329636f3aff714fcb5545f1edee54aa1ee50c2"
+    },
+    {
       "fixture": "docs/guides/mariadb/fixtures/mariadb-pinned",
       "digest": "0ea743cad841a47ddd32a4279198092b045b25a185900d809d4fdbe4b11b585f"
     },
@@ -1657,6 +1661,10 @@
     {
       "fixture": "docs/guides/service-logs/fixtures/declared-source",
       "digest": "802eac09e8bb6b718e699734419905d47507fe5acc480fde50bb684fd6ba090a"
+    },
+    {
+      "fixture": "docs/guides/service-logs/fixtures/start-failure-tail",
+      "digest": "5426c779ea398ea1eeca6914a46ed9661da7500088e013a9c19f38fca51d7c53"
     },
     {
       "fixture": "docs/guides/share-target/fixtures/share-target-demo",

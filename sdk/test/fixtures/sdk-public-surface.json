@@ -642,7 +642,14 @@
       "LANDO_DB_ENV_KEYS",
       "classifyDatabaseClientResult",
       "databaseClientEnvironment",
-      "databaseLocalCheck"
+      "databaseLocalCheck",
+      "defaultDatabaseName",
+      "isSystemDatabase",
+      "mysqlFamilyToolArgv",
+      "mysqlFamilyToolNames",
+      "mysqlFamilyToolShellWord",
+      "systemDatabaseNames",
+      "systemDatabaseRefusal"
     ],
     "./digest": ["canonicalJson", "createSourceTreeDigest", "sha256Hex"],
     "./docs/components": [
