@@ -591,7 +591,7 @@ expect(lastRun.stdout + lastRun.stderr).toMatch(/owns its toolchain through a cu
     </Step>
   </Scenario>
 
-  <Scenario id="shared-package-cache-across-apps" layer="e2e" render={false} reason="Two real apps share npm downloads, each user gets its own folder, and authored NODE_OPTIONS still applies">
+  <Scenario id="shared-package-cache-across-apps" layer="e2e" tags={["@smoke"]} render={false} reason="Two real apps share npm downloads, each user gets its own folder, and authored NODE_OPTIONS still applies">
     <Step name="first-app-downloads">
       <UseFixture name="node-cache-first" />
       <Run command="lando start" />
