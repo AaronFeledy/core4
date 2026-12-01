@@ -3,9 +3,9 @@ import { Schema } from "effect";
 import { normalizeJsonSchema } from "../../../../scripts/schema-compatibility/normalize.ts";
 import { wireObject } from "../x-extension-wire-proof.ts";
 
-// Independently freeze the optional addition from c50f18c19; never import the live ServiceConfig.
+// Independently freeze the optional packageCache boolean; never import the live ServiceConfig.
 // Normalization strips field descriptions, so the independently modeled field is the constraint only.
-const packageCache = Schema.optionalKey(Schema.Literal(false));
+const packageCache = Schema.optionalKey(Schema.Boolean);
 const extraArgs = Schema.optionalKey(Schema.Array(Schema.String));
 const model = Schema.Struct({ packageCache, extraArgs });
 const authoringModel = Schema.Struct({ packageCache, extraArgs });

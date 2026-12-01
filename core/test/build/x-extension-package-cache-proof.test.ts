@@ -6,7 +6,7 @@ import { evolveHistoricalPackageCache } from "./x-extension-package-cache-proof.
 
 test("pins the independently modeled packageCache projections", () => {
   expect(createHash("sha256").update(JSON.stringify(packageCacheDeltas)).digest("hex")).toBe(
-    "6fb605256ee3db85d0d136334b65fcdba7cd694b699de3053ecaa22c7b10c549",
+    "678411aad3342b59d785685a8dbf456464aac9fc94dd45909b27daec899e7cfb",
   );
 });
 

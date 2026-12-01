@@ -3171,6 +3171,7 @@ describe("AppPlannerLayer.layer", () => {
       /cannot combine bare type: node inference with a Compose build/i,
     ],
     [{ type: "node:22", image: "node:22-alpine", packageRoot: "apps/web" }, /owns its toolchain/i],
+    [{ type: "node:22", image: "node:22-alpine", packageCache: false }, /owns its toolchain/i],
     [{ type: "php:8.3", packageRoot: "apps/web" }, /packageRoot only with a Node service type/i],
     [{ type: "php:8.3", packageCache: false }, /packageCache only with a Node service type/i],
     [{ type: "node", packageRoot: "missing" }, /directory does not exist/i],

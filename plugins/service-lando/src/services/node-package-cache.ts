@@ -1,9 +1,4 @@
-import {
-  type EnvironmentValue,
-  NODE_PACKAGE_CACHE_KEY,
-  PortablePath,
-  landoCacheStoreName,
-} from "@lando/sdk/schema";
+import { type EnvironmentValue, PortablePath, landoCacheStoreName } from "@lando/sdk/schema";
 import type { ServiceBuildStepIntent, ServiceFeatureDefinition } from "@lando/sdk/services";
 import { Schema } from "effect";
 import { serviceFeatureApply } from "./_feature-helpers.ts";
@@ -14,6 +9,8 @@ export const NODE_PACKAGE_CACHE_STEP_ID = `${NODE_PACKAGE_CACHE_FEATURE_ID}:prel
 export const NODE_PACKAGE_CACHE_TARGET = "/var/lib/lando/node-cache" as const;
 const PRELOAD_DIR = "/usr/local/lib/lando";
 export const NODE_PACKAGE_CACHE_PRELOAD = `${PRELOAD_DIR}/node-package-cache.cjs` as const;
+
+const NODE_PACKAGE_CACHE_KEY = "node-packages";
 
 export const NODE_PACKAGE_CACHE = {
   store: landoCacheStoreName(NODE_PACKAGE_CACHE_KEY),

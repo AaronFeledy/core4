@@ -19,10 +19,8 @@ import { posix } from "node:path";
 import { DataTreeOwnershipCapabilityError } from "@lando/sdk/errors";
 import {
   type MountPlan,
-  NODE_PACKAGE_CACHE_KEY,
   type ServiceProjectUser,
   formatValidationIssuePath,
-  landoCacheStoreName,
   parseContainerDestination,
   serviceAppMount,
 } from "@lando/sdk/schema";
@@ -168,10 +166,6 @@ export const projectUserVolumeTrees = (input: {
   const appMount = serviceAppMount(input);
   return mounts.flatMap((mount) => {
     if (mount.type !== "volume" || mount.readOnly || mount.store === homeStore) return [];
-    // Each Node package-cache writer creates its own directory under the
-    // shared root at runtime; giving the root to one project user would lock
-    // every other writer out.
-    if (mount.store === landoCacheStoreName(NODE_PACKAGE_CACHE_KEY)) return [];
     const enclosesApp =
       mount.origin === "authored" &&
       appMount !== undefined &&
