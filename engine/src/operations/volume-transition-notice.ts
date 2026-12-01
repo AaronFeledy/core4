@@ -84,6 +84,7 @@ const below = (target: string, parent: string): boolean =>
 export const publishVolumeTransitionNotices = Effect.fn("AppOperation.volumeTransitionNotices")(function* (
   applied: AppPlan | undefined,
   desired: AppPlan,
+  discardedStores?: ReadonlySet<string>,
 ) {
   if (applied === undefined) return;
   const notices = yield* VolumeTransitionNotices;
@@ -100,6 +101,7 @@ export const publishVolumeTransitionNotices = Effect.fn("AppOperation.volumeTran
     };
     const desiredVolumes = dataVolumes(service, desiredStores);
     for (const old of dataVolumes(previous, appliedStores).values()) {
+      if (discardedStores?.has(old.store)) continue;
       const managed = isDependencyEnvironmentStore(applied, previous, old);
       const next = desiredVolumes.get(old.target);
       const replacement =
@@ -172,6 +174,7 @@ export const publishVolumeTransitionNotices = Effect.fn("AppOperation.volumeTran
     const excludes = new Set(effectiveExcludes(newAppMount));
     for (const old of previous.mounts) {
       if (old.type !== "volume" || old.origin !== "derived") continue;
+      if (discardedStores?.has(old.store)) continue;
       if (previous.home?.state === "persisted" && previous.home.target === old.target) continue;
       if (!below(old.target, oldAppMount.target) || !below(old.target, newAppMount.target)) continue;
       if (excludes.has(posix.relative(newAppMount.target, old.target))) continue;
@@ -201,11 +204,12 @@ export const publishPlacementVolumeTransitionNotices = Effect.fn(
 )(function* (
   placement: { readonly plan: AppPlan | undefined; readonly superseded: readonly AppPlan[] },
   desired: AppPlan,
+  discardedStores?: ReadonlySet<string>,
 ) {
   for (const applied of [
     ...(placement.plan === undefined ? [] : [placement.plan]),
     ...placement.superseded,
   ]) {
-    yield* publishVolumeTransitionNotices(applied, desired);
+    yield* publishVolumeTransitionNotices(applied, desired, discardedStores);
   }
 });

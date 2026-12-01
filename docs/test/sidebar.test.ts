@@ -125,6 +125,7 @@ describe("docs sidebar", () => {
     expect(slugs).toContain("guides/tutorial/from-lando-3");
     expect(slugs).toContain("guides/node-postgres");
     expect(slugs).toContain("guides/cli/everyday-commands");
+    expect(slugs).toContain("guides/cli/storage");
     expect(slugs).toContain("guides/services/file-ownership");
     expect(slugs).toContain("guides/cli/cache-refresh");
     expect(slugs).toContain("guides/cli/verbosity-and-debug");

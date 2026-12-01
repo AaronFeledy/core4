@@ -75,6 +75,7 @@ import type {
   ServiceNotFoundError,
   ServiceNotReadyError,
   ServiceRestorePointError,
+  ServiceStorageResetError,
   ShellExecError,
   ShellScriptOutsideRootError,
   SshAgentTransportError,
@@ -115,6 +116,8 @@ import type {
   ShareStopAppResult,
   StartAppResult,
   StopAppResult,
+  StorageResetAppResult,
+  StorageResetRequest,
   SyncResult,
   ToolingResult,
   TunnelSession,
@@ -143,6 +146,10 @@ export type {
   StartAppResult,
   StartedService,
   StopAppResult,
+  StorageResetAppResult,
+  StorageResetApproval,
+  StorageResetRequest,
+  StorageResetScope,
   ToolingResult,
 } from "../schema/index.ts";
 
@@ -362,6 +369,20 @@ export interface RebuildAppOptions {
 }
 
 export type RebuildAppError = StartAppError | AppResolveError;
+
+export interface ResetStorageOptions extends StorageResetRequest {
+  readonly services: readonly [ServiceName, ...ServiceName[]];
+  readonly signal?: AbortSignal;
+}
+
+export type StorageResetAppError = StartAppError | AppResolveError | ServiceStorageResetError;
+
+export interface AppStorageApi {
+  /** Reset the selected stores without a snapshot, then start the affected services. */
+  readonly reset: (
+    options: ResetStorageOptions,
+  ) => Effect.Effect<StorageResetAppResult, StorageResetAppError>;
+}
 
 export interface DestroyAppOptions {
   readonly providerId?: ProviderId;
@@ -641,6 +662,7 @@ export interface App {
   readonly shareList: () => Effect.Effect<ReadonlyArray<TunnelSession>, ShareAppError>;
   readonly shareStop: (options: ShareStopAppOptions) => Effect.Effect<ShareStopAppResult, ShareAppError>;
   readonly remote: AppRemoteApi;
+  readonly storage: AppStorageApi;
   readonly config: AppConfigApi;
   readonly events: AppEventsApi;
 }

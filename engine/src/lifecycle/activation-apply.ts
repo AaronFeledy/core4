@@ -1,7 +1,8 @@
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlan, VolumeCreationFact } from "@lando/sdk/schema";
 import {
   EnvironmentValueResolver,
   type EnvironmentValueResolverSession,
+  type ProviderError,
   StateStore,
 } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
@@ -22,7 +23,7 @@ export const openDatabaseCredentialSession = Effect.fnUntraced(function* (plan: 
   return yield* (yield* EnvironmentValueResolver).openSession();
 });
 
-export interface ActivationApply<E, R> {
+export interface ActivationApply<E, R, JournalE = never> {
   readonly provider: PreparedRuntimeProvider;
   readonly plan: AppPlan;
   readonly certificates: PreparedCertificates;
@@ -34,6 +35,11 @@ export interface ActivationApply<E, R> {
   readonly completionPlan?: AppPlan;
   readonly signal?: AbortSignal;
   readonly beforeApply?: Effect.Effect<void, E, R>;
+  /** Journal only the provider apply, not its surrounding preparation or completion effects. */
+  readonly applyJournal?: {
+    readonly recordIntent: Effect.Effect<void, JournalE>;
+    readonly complete: Effect.Effect<void, JournalE>;
+  };
   readonly environment?: EnvironmentValueResolverSession;
   readonly previousPlan?: AppPlan | undefined;
   /**
@@ -43,10 +49,11 @@ export interface ActivationApply<E, R> {
   readonly volumeBaseline?: AppPlan | undefined;
   /** Full desired mount intent when completion uses an observation/recording view. */
   readonly credentialPlan?: AppPlan;
+  readonly onVolumeCreated?: (fact: VolumeCreationFact) => Effect.Effect<void, ProviderError>;
 }
 
 export const applyActivation = Effect.fn("Activation.apply")(
-  <E = never, R = never>(request: ActivationApply<E, R>) =>
+  <E = never, R = never, JournalE = never>(request: ActivationApply<E, R, JournalE>) =>
     Effect.scoped(
       Effect.gen(function* () {
         const stamped = yield* stampPreparedCertificates(request.plan, request.certificates);
@@ -72,7 +79,7 @@ export const applyActivation = Effect.fn("Activation.apply")(
           cachePolicy: "apply",
           body: Effect.fn("Activation.applyUnderVolumeLocks")(function* ({ verify }) {
             yield* verify;
-            const onVolumeCreated = yield* volumeCreationRecorder(request.provider, plan);
+            const recordVolumeCreation = yield* volumeCreationRecorder(request.provider, plan);
             const hostMountPoints = yield* Effect.serviceOption(HostMountPoints);
             yield* request.beforeApply ?? Effect.void;
             // Provider creation would make a missing directory as the container user, which under a
@@ -80,7 +87,7 @@ export const applyActivation = Effect.fn("Activation.apply")(
             // that injects the service (tests, embedding hosts) supplies its own implementation.
             if (Option.isSome(hostMountPoints)) yield* hostMountPoints.value.prepare(plan);
             else yield* prepareHostMountPoints(plan);
-            return yield* request.provider.apply(plan, {
+            const apply = request.provider.apply(plan, {
               reconcile: request.reconcile,
               ...(request.complete === undefined ? {} : { complete: request.complete }),
               ...(recordedPlan === undefined ? {} : { recordedPlan }),
@@ -90,8 +97,19 @@ export const applyActivation = Effect.fn("Activation.apply")(
               ...(credentials === undefined || request.provider.healthyDependencyContinuation !== true
                 ? {}
                 : { continueHealthyDependency: credentials.continueHealthyDependency }),
-              onVolumeCreated,
+              // The caller's tap runs first: a receipt that cannot be persisted must not hide a
+              // volume that was created, while the typed receipt failure still fails the apply.
+              onVolumeCreated: (fact) =>
+                (request.onVolumeCreated?.(fact) ?? Effect.void).pipe(
+                  Effect.andThen(recordVolumeCreation(fact)),
+                ),
             });
+            const journal = request.applyJournal;
+            if (journal === undefined) return yield* apply;
+            yield* journal.recordIntent;
+            return yield* Effect.uninterruptibleMask((restore) =>
+              restore(apply).pipe(Effect.tap(() => journal.complete)),
+            );
           }),
         });
         const baseline = request.volumeBaseline ?? request.previousPlan;

@@ -1580,8 +1580,10 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
       ),
     );
   return {
-    locateVolume: (ref: Parameters<RuntimeProviderShape["locateVolume"]>[0]) =>
-      locateVolume(observation, ref),
+    locateVolume: (
+      ref: Parameters<RuntimeProviderShape["locateVolume"]>[0],
+      lookup?: Parameters<RuntimeProviderShape["locateVolume"]>[1],
+    ) => locateVolume(observation, ref, lookup),
     volumeHolders: ((ref, lookup?) => {
       const read = readVolumeHolders(
         (input) => request(options, "volumeHolders", input),

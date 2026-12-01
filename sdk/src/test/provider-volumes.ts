@@ -164,6 +164,13 @@ export const makeTestProviderVolumes = (options: TestProviderVolumesOptions = {}
   return {
     attach,
     holders,
+    mountForeignVolume: (ref: VolumeRef, holder: VolumeHolder, destination: PortablePath) =>
+      Effect.sync(() => {
+        const { volume } = ensure({ ref });
+        const bindings = new Map(mounted.get(holder.id)?.bindings);
+        bindings.set(destination, { ref, generation: volume.info.identity.generation });
+        mounted.set(holder.id, { name: holder.name, bindings });
+      }),
     get,
     ensure,
     ensurePlanStore,
@@ -177,7 +184,7 @@ export const makeTestProviderVolumes = (options: TestProviderVolumesOptions = {}
             (filter.scope === undefined || ref.scope === filter.scope) &&
             Object.entries(filter.labels ?? {}).every(([key, value]) => labels?.[key] === value),
         ),
-    locate: (ref: VolumeRef) => {
+    locate: (ref: VolumeRef, _options?: Parameters<RuntimeProviderShape["locateVolume"]>[1]) => {
       const volume = get(ref);
       return volume === undefined
         ? { ...locator(ref), presence: "absent" as const }

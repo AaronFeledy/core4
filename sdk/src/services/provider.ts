@@ -715,7 +715,11 @@ export class RuntimeProvider extends Context.Service<
       spec: VolumeArchiveImportSpec<E, R>,
     ) => Effect.Effect<void, ProviderError | E, Scope.Scope | R>;
     readonly listVolumes: (filter: VolumeFilter) => Effect.Effect<ReadonlyArray<VolumeInfo>, ProviderError>;
-    readonly locateVolume: (ref: VolumeRef) => Effect.Effect<VolumeLocator, ProviderError>;
+    /** Metadata-only lookup never runs a witness. Omitted presence means the engine could not establish it. */
+    readonly locateVolume: (
+      ref: VolumeRef,
+      options?: { readonly metadataOnly?: boolean },
+    ) => Effect.Effect<VolumeLocator, ProviderError>;
     /**
      * Every holder, including unmanaged and stopped containers. Fails if unknown.
      * Read-only unless the caller holds the exclusive volume lock and opts into stale helper cleanup.

@@ -26,6 +26,7 @@ import { type DbCommandInput, executeDbCommand } from "./execute.ts";
 import { type SqlRuntimeObservation, recoveryUnavailable } from "./runtime-observation.ts";
 import { resolveSqlTarget } from "./target.ts";
 import { toSqlLandofile, toSqlPlan } from "./views.ts";
+import { failedSeedResetTarget } from "./volume-target.ts";
 
 export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCommandInput) {
   yield* validateExportCompression(input);
@@ -70,6 +71,12 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
   const mismatch = enginePlacementMismatch({ provider, kind: "user", records: [planned] });
   if (mismatch !== undefined) return yield* Effect.fail(mismatch);
   const planner = yield* Effect.serviceOption(AppPlanner);
+  const desiredPlan = Option.isNone(planner)
+    ? undefined
+    : () =>
+        registry.capabilities.pipe(
+          Effect.flatMap((capabilities) => planner.value.plan(landofile, capabilities)),
+        );
   return yield* executeDbCommand(
     {
       landofile: authored,
@@ -83,13 +90,19 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
       resolveSnapshot: (reference, scope) => mover.resolveSnapshot(reference, scope),
       pruneSnapshots: (policy) => mover.pruneSnapshots(policy),
       providerId: planned.provider,
-      ...(Option.isNone(planner)
+      ...(desiredPlan === undefined
         ? {}
         : {
             desiredDataVersion: (service: string) =>
-              registry.capabilities.pipe(
-                Effect.flatMap((capabilities) => planner.value.plan(landofile, capabilities)),
+              desiredPlan().pipe(
                 Effect.map((desired) => desired.services[ServiceName.make(service)]?.dataVersion),
+                Effect.catch(() => Effect.succeed(undefined)),
+              ),
+            failedSeedResetTarget: (service: string, store: string) =>
+              desiredPlan().pipe(
+                Effect.flatMap((desired) =>
+                  failedSeedResetTarget({ applied: planned, appliedSql: plan, desired, service, store }),
+                ),
                 Effect.catch(() => Effect.succeed(undefined)),
               ),
           }),

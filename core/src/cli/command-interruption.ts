@@ -1,4 +1,10 @@
-import { type FailureOutcome, failureOutcomeFromCause, normalizeDefect } from "@lando/sdk/command-result";
+import {
+  type FailureOutcome,
+  failureContextHasStorageWork,
+  failureOutcomeFromCause,
+  normalizeDefect,
+  storageResetStartRemediation,
+} from "@lando/sdk/command-result";
 import { Cause, Schema } from "effect";
 
 export class CommandInterruptedError extends Schema.TaggedError<CommandInterruptedError>()(
@@ -40,7 +46,10 @@ export const commandFailureOutcome = (cause: Cause.Cause<unknown>, signal?: Abor
     ...failure,
     error: new CommandInterruptedError({
       message: "Command interrupted.",
-      remediation: "Run the command again when ready.",
+      // Do not rerun `storage:reset` after it changed or may have changed storage.
+      remediation: failureContextHasStorageWork(failure.failureContext)
+        ? storageResetStartRemediation
+        : "Run the command again when ready.",
       ...(received === undefined ? {} : { signal: received }),
     }),
   };

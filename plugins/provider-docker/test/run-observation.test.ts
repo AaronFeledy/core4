@@ -45,24 +45,39 @@ const plan: AppPlan = {
   metadata,
 };
 
-const providerFor = (state: object | undefined, listState?: string, inspectStatus = 200) => {
+const providerFor = (
+  state: object | undefined,
+  listState?: string,
+  inspectStatus = 200,
+  inspectExtras: object = {},
+  container: { readonly id: string; readonly name: string } = { id: "c", name: "/c" },
+  paths?: string[],
+) => {
   const api: DockerApiClient = {
     info: Effect.succeed({}),
     request: (input) =>
-      Effect.succeed({
-        status: input.path.startsWith("/containers/json") ? 200 : inspectStatus,
-        body: input.path.startsWith("/containers/json")
-          ? JSON.stringify([
-              {
-                Id: "c",
-                Names: ["/c"],
-                Status: "Up 3 minutes",
-                ...(listState === undefined ? {} : { State: listState }),
-                Labels: { "dev.lando.app": plan.id, "dev.lando.service": name },
-              },
-            ])
-          : JSON.stringify({ Id: "c", ...(state === undefined ? {} : { State: state }) }),
-      }),
+      Effect.sync(() => paths?.push(input.path)).pipe(
+        Effect.andThen(
+          Effect.succeed({
+            status: input.path.startsWith("/containers/json") ? 200 : inspectStatus,
+            body: input.path.startsWith("/containers/json")
+              ? JSON.stringify([
+                  {
+                    Id: container.id,
+                    Names: [container.name],
+                    Status: "Up 3 minutes",
+                    ...(listState === undefined ? {} : { State: listState }),
+                    Labels: { "dev.lando.app": plan.id, "dev.lando.service": name },
+                  },
+                ])
+              : JSON.stringify({
+                  Id: container.id,
+                  ...inspectExtras,
+                  ...(state === undefined ? {} : { State: state }),
+                }),
+          }),
+        ),
+      ),
   };
   return makeRuntimeProvider({ platform: "linux", env: {}, dockerApi: api });
 };
@@ -123,4 +138,39 @@ test("Docker inspect reports a missing container as absent", async () => {
   const provider = await Effect.runPromise(providerFor(undefined, undefined, 404));
   const result = await Effect.runPromise(provider.inspect({ app: plan.id, service: name, plan }));
   expect(result).toMatchObject({ status: "absent", mounts: { status: "missing" } });
+});
+
+test("Docker list carries the mount table its inspection already read", async () => {
+  // Given a container whose inspection reports a named volume and a bind mount.
+  const provider = await Effect.runPromise(
+    providerFor({}, undefined, 200, {
+      Mounts: [
+        { Type: "volume", Name: "app-data", Destination: "/var/lib/app", RW: true },
+        { Type: "bind", Source: "/host/src", Destination: "/src", RW: false },
+      ],
+    }),
+  );
+  // When its row is listed.
+  const [row] = await Effect.runPromise(provider.list({ app: plan.id }));
+  // Then the row proves what the container still mounts, so holder evidence need not guess.
+  expect(row?.mounts).toEqual({
+    status: "present",
+    mounts: [
+      { type: "volume", target: "/var/lib/app", source: "app-data", readOnly: false },
+      { type: "bind", target: "/src", source: "/host/src", readOnly: true },
+    ],
+  });
+});
+
+test("Docker list inspects the listed container id, not its possibly reused name", async () => {
+  // Given a container whose list row carries a different id than a reused name would resolve.
+  const paths: string[] = [];
+  const provider = await Effect.runPromise(
+    providerFor({}, undefined, 200, {}, { id: "cid-1", name: "/reused-name" }, paths),
+  );
+  // When its row is listed.
+  const [row] = await Effect.runPromise(provider.list({ app: plan.id }));
+  // Then the mount/publication inspection addressed the id the row reports.
+  expect(row?.containerId).toBe("cid-1");
+  expect(paths.at(-1)).toBe("/containers/cid-1/json");
 });

@@ -1674,6 +1674,10 @@
       }
     },
     {
+      "fixture": "docs/guides/storage/fixtures/storage-reset",
+      "digest": "8a01fe16c38118595cd494dfcba6a5291c8ce6457655596df6994ced42dea67c"
+    },
+    {
       "fixture": "docs/guides/switching-databases/fixtures/after-postgres",
       "digest": "a7378edb19bc466fdad6f9af0ad011d3fe81c1f02ed99ede54601f883e3377ef"
     },

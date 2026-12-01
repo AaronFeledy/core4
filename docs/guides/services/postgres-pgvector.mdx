@@ -173,11 +173,13 @@ lando rebuild -y
 lando psql -c 'SELECT count(*) FROM items;'
 ```
 
-Delete the app's service-scoped volumes when you want a clean database. This deletes the database volume, persisted service homes, and the `/app/.venv` overlay, but not the source files:
+When you want a clean database, reset `db`'s storage. This deletes the database volume without a snapshot, so export first if you need the rows. The `/app/.venv` overlay, the persisted service homes, and your source files stay:
 
 ```sh
-lando destroy -y --volumes
+lando storage:reset -s db -y
 ```
+
+The new database has no `vector` extension or tables until you create them or import a dump. See [Give one service fresh storage](../tutorial/app-lifecycle.mdx#give-one-service-fresh-storage).
 
 ## Check the Landofile config
 

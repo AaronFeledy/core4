@@ -6,7 +6,7 @@ import {
 } from "@lando/sdk/renderer";
 import { hostDisablesColor, isDumbTerminal } from "./color.ts";
 import { guardedWrite, isOutputBlocked, isOutputBroken } from "./native-stdio.ts";
-import { outputStreams } from "./output-streams.ts";
+import { outputDrainWaiters, outputStreams } from "./output-streams.ts";
 
 export type { RendererNarrationIO } from "@lando/sdk/renderer";
 export {
@@ -20,6 +20,8 @@ export {
 export interface RendererIO extends RendererContractIO {
   readonly stdin?: ReadableStream<Uint8Array>;
   readonly stdinIsTTY?: boolean;
+  /** Resolves only after the complete prompt has reached the host's presentation sink. */
+  readonly writePrompt?: (chunk: string) => Promise<true>;
 }
 export { RendererHost } from "./host.ts";
 
@@ -44,6 +46,47 @@ export interface StdioRendererIOOptions {
 }
 
 const stdioFactories = new WeakMap<RendererNarrationIO, (terminalNewlines: boolean) => RendererIO>();
+
+/** Wait for the write callback, not the backpressure Boolean. */
+export const writePromptToStream = (stream: NodeJS.WritableStream, chunk: string): Promise<void> =>
+  new Promise((resolve, reject) => {
+    let active = true;
+    const cleanup = () => {
+      if (!active) return;
+      active = false;
+      stream.off("error", failed);
+      stream.off("close", closed);
+      outputDrainWaiters.set(stream, (outputDrainWaiters.get(stream) ?? 1) - 1);
+    };
+    const failed = (error: Error) => {
+      cleanup();
+      reject(error);
+    };
+    const closed = () => failed(new Error("Prompt output closed before the write completed."));
+    outputDrainWaiters.set(stream, (outputDrainWaiters.get(stream) ?? 0) + 1);
+    stream.once("error", failed);
+    stream.once("close", closed);
+    try {
+      stream.write(chunk, (error) => {
+        if (error) {
+          // A Writable emits the error after calling back.
+          reject(error);
+          return;
+        }
+        cleanup();
+        resolve();
+      });
+    } catch (error) {
+      cleanup();
+      throw error;
+    }
+  });
+
+export const writePromptToHost = async (io: RendererIO, chunk: string): Promise<void> => {
+  if ((await io.writePrompt?.(chunk)) !== true)
+    throw new Error("The host did not acknowledge prompt delivery.");
+};
+
 export const isStdioRendererIO = (io: RendererNarrationIO): boolean => stdioFactories.has(io);
 const narrationFactories = new WeakMap<
   RendererNarrationIO,
@@ -138,6 +181,7 @@ export const createStdioRendererIO = (
       guardedWrite("stdout", stdout, typeof chunk === "string" ? stdoutNewlines(chunk) : chunk),
     writeStderr: (chunk) =>
       guardedWrite("stderr", stderr, typeof chunk === "string" ? stderrNewlines(chunk) : chunk),
+    writePrompt: (chunk) => writePromptToStream(stderr, stderrNewlines(chunk)).then(() => true as const),
     ...(stdoutFeedsProcess(stdout) || isDumbTerminal(env) ? {} : { externalOutputStream: narrationTerminal }),
     noColor: hostDisablesColor(env),
     isTTY: stderr.isTTY === true,

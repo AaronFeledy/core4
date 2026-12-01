@@ -89,7 +89,13 @@ test.each(["accept-true", "accept-false", "decline", "cancel", "reverse-failure"
       expect(response).toMatchObject({
         result: {
           isError: true,
-          structuredContent: { ok: false, error: { _tag: "CommandConfirmationError", reason: "declined" } },
+          structuredContent: {
+            ok: false,
+            error: {
+              _tag: "CommandConfirmationError",
+              reason: answer === "reverse-failure" ? "non-interactive" : "declined",
+            },
+          },
         },
       });
       expect(host.executions()).toBe(0);
@@ -118,6 +124,37 @@ test("elicitation without an answer declines at 120 seconds", async () => {
       structuredContent: { error: { _tag: "CommandConfirmationError", reason: "declined" } },
     },
   });
+  expect(host.executions()).toBe(0);
+});
+
+test("escapes terminal controls in the app path without losing the confirmation", async () => {
+  const host = fixture();
+  const response = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const service = yield* McpService;
+        const client = yield* startStdioClient(service.serve({ transport: "stdio" }), { elicitation: {} });
+        const call = yield* client.sendRequest("tools/call", {
+          name: "app:rebuild",
+          arguments: { appPath: "app\u001b[2J\u009b\nother" },
+        });
+        let reverse = yield* client.next;
+        while (reverse.method !== "elicitation/create") reverse = yield* client.next;
+        expect(reverse.params).toMatchObject({
+          message: expect.stringContaining("app\\u001b[2J\\u009b\\u000aother"),
+        });
+        if (typeof reverse.id !== "string" && typeof reverse.id !== "number")
+          throw new TypeError("Missing request id");
+        yield* client.send({
+          jsonrpc: "2.0",
+          id: reverse.id,
+          result: { action: "decline" },
+        });
+        return yield* call.response;
+      }),
+    ).pipe(Effect.provide(host.layer)),
+  );
+  expect(response).toMatchObject({ result: { structuredContent: { error: { reason: "declined" } } } });
   expect(host.executions()).toBe(0);
 });
 

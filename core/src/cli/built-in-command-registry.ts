@@ -41,6 +41,7 @@ import { appShellSpec } from "./command-specs/app/shell";
 import { sshSpec } from "./command-specs/app/ssh";
 import { startSpec } from "./command-specs/app/start";
 import { stopSpec } from "./command-specs/app/stop";
+import { storageResetSpec } from "./command-specs/app/storage/reset";
 import { appsGcSpec } from "./command-specs/apps/gc";
 import { initSpec } from "./command-specs/apps/init";
 import { listSpec } from "./command-specs/apps/list";
@@ -187,6 +188,7 @@ export const builtInCommandCatalog: Readonly<Record<string, BuiltInCommandEntry>
       sshSpec,
       startSpec,
       stopSpec,
+      storageResetSpec,
       embeddingExempt(
         initSpec,
         "App initialization owns host filesystem creation and interactive recipe acquisition outside an existing runtime.",
