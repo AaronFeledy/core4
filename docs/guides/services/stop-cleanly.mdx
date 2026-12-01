@@ -194,6 +194,6 @@ Lando signals the process it started once, then signals any orphans it adopts. T
 
 ## Read the exit code after a stop
 
-After a stop request, the supervisor returns the last exit status it collected, which can be a wrapper's, or `137` if the supervisor sent SIGKILL. Without a stop request, it returns the status of the process it started. The runtime reports the container's exit status, not whether your handler finished. See [Read what stop reports](../tutorial/app-lifecycle.mdx#read-what-stop-reports).
+If the stop arrives while the process Lando started is still running, the supervisor returns the last exit status it collected, which can be a wrapper's, or `137` if the supervisor sent SIGKILL. Otherwise, it returns the status of the process it started. The runtime reports the container's exit status, not whether your handler finished. See [Read what stop reports](../tutorial/app-lifecycle.mdx#read-what-stop-reports).
 
 </Guide>
