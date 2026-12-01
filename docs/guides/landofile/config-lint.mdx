@@ -186,6 +186,8 @@ The same checks apply independently to `readiness`, using [`readiness.bare-compo
 
 ## Fix a Landofile router bind
 
+[`service.system-database`](../../reference/config-lint-rules.mdx#service-system-database) means a database service's `creds.database` names one of its server's own databases, such as `admin` on MongoDB or `sys` on MySQL. Lando refuses to apply credentials to it and to reset, import, or seed it, so pick another name. See [Keep database credentials in sync](../tooling/db-creds-apply.mdx).
+
 [`router.bind-address-global-only`](../../reference/config-lint-rules.mdx#router-bind-address-global-only) means the Landofile set `router.bindAddress`. That key is installation-wide: set it in `config.yml` or `LANDO_ROUTER_BIND_ADDRESS`, then run `lando start`. The Landofile value is ignored so one app cannot widen the shared listener. The Landofile stays valid.
 
 ## Read unknown event names

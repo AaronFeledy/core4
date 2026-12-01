@@ -50,6 +50,7 @@ import { lintBunShellScripts } from "./app-config-lint-scripts.ts";
 import { lintEnvFiles, snapshotLintFileSystem } from "./config-lint-env-files.ts";
 import { planHasPhpService, readPhpunitEnv, selectPhpunitEnvLintViolations } from "./phpunit-env-shadow.ts";
 import { projectUserLintFindings } from "./project-user-lint.ts";
+import { systemDatabaseLintFindings } from "./system-database-lint.ts";
 
 export type AppConfigLintOptions = LintLandofileOptions;
 
@@ -267,7 +268,10 @@ export const appConfigLint = Effect.fn("AppOperation.configLint")(function* (
     if (Result.isFailure(planned))
       planningFindings.push(...planningLintFindings(resolution, planned.failure));
     else {
-      planningFindings.push(...projectUserLintFindings(planned.success));
+      planningFindings.push(
+        ...projectUserLintFindings(planned.success),
+        ...systemDatabaseLintFindings(planned.success),
+      );
       if (fileSystem !== undefined && planHasPhpService(planned.success)) {
         const phpunit = yield* readPhpunitEnv(fileSystem, resolution.appRoot);
         if (phpunit !== undefined)

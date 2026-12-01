@@ -152,6 +152,13 @@ export const CONFIG_LINT_RULES = {
       "A PHP service sets a name in its container environment that the app's `phpunit.xml` or `phpunit.xml.dist` also sets for tests. A non-forced entry leaves the container's value winning; a forced entry leaves the container's value in `$_SERVER`, which Laravel reads before `getenv()`. An `<env>` without a `value` attribute declares nothing; an explicit `value=\"\"` warns unless the name is one of Drupal core's environment-supplied placeholders.",
     examplePaths: ["services.appserver.environment.DB_CONNECTION"],
   },
+  "service.system-database": {
+    stages: ["planning"],
+    severities: ["error"],
+    summary:
+      "A database service's `creds.database` names a system database of its family, such as `mysql` on MySQL or `admin` on MongoDB. Lando refuses to converge credentials on it and to reset, import, or seed it.",
+    examplePaths: ["services.db.creds.database"],
+  },
   "landofile.capability": {
     stages: ["resolve", "planning"],
     severities: ["error", "warning"],
