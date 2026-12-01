@@ -138,7 +138,14 @@ const reconcile = Effect.fn("DatabaseCredentialConvergence.reconcile")(function*
   });
   const ownerKey = routeOwnerFromPlan(target.plan).ownerKey;
   const store = yield* StateStore;
-  const verified = recordCredentialConvergence(store, ownerKey, target.service.name, "verified");
+  const verified = recordCredentialConvergence(
+    store,
+    ownerKey,
+    [{ service: target.service.name, outcome: "verified" }],
+    Object.values(target.plan.services).flatMap((service) =>
+      service.connection === undefined ? [] : [service.name],
+    ),
+  );
   if (prepared.preview.outcome === "already-matched") {
     yield* verified;
     return prepared.preview;

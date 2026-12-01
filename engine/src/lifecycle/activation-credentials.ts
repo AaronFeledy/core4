@@ -29,6 +29,8 @@ import {
 } from "./activation-credential-policy.ts";
 import { observeUnmanagedCredentials } from "./activation-credential-warnings.ts";
 import {
+  type CredentialConvergenceOutcome,
+  failedBefore,
   readCredentialConvergenceFailures,
   recordCredentialConvergence,
 } from "./credential-convergence-failures.ts";
@@ -99,16 +101,18 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
   }
   if (Option.isNone(paths) || Option.isNone(redaction)) return undefined;
   const ownerKey = routeOwnerFromPlan(plan).ownerKey;
-  const failedBefore = yield* readCredentialConvergenceFailures(store, ownerKey);
-  const remember = (service: ServiceName, result: CredentialAttempt | undefined) => {
-    switch (result?.kind) {
-      case "failed":
-      case "verified":
-        return recordCredentialConvergence(store, ownerKey, service, result.kind);
-      case "unproven-build":
-      case undefined:
-        return Effect.void;
-    }
+  const remembered = yield* readCredentialConvergenceFailures(store, ownerKey);
+  const candidates = [...targets.values()]
+    .filter((target) => target.isCatalogCandidate())
+    .map(({ service }) => service.name);
+  // One write per activation; an untrustworthy record is rewritten even when nothing was attempted.
+  const remember = (results: ReadonlyArray<readonly [ServiceName, CredentialAttempt | undefined]>) => {
+    const outcomes = results.flatMap(([service, result]): CredentialConvergenceOutcome[] =>
+      result?.kind === "failed" || result?.kind === "verified" ? [{ service, outcome: result.kind }] : [],
+    );
+    return outcomes.length === 0 && remembered.kind === "known"
+      ? Effect.void
+      : recordCredentialConvergence(store, ownerKey, outcomes, candidates);
   };
   const adminSeedRoot = paths.value.roots.userDataRoot;
   const redactor = redaction.value;
@@ -241,7 +245,7 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
           action: applied.services?.[service.name]?.action,
           previous: previousPlan?.services[service.name],
           attempted: done,
-          failedBefore: failedBefore.has(service.name),
+          failedBefore: failedBefore(remembered, service.name),
         });
         const result =
           work === "skip"
@@ -249,7 +253,6 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
             : yield* attempt(target, applied.createdVolumes, {
                 kind: work === "observe" ? "observe-only" : "residual",
               });
-        yield* remember(service.name, result);
         if (result?.kind === "failed") {
           const { reason, mutation, completed } = result.failure;
           yield* publishCommandWarnings([
@@ -269,15 +272,18 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
             },
           ]);
         }
-        return result?.kind === "verified" ? result.change : undefined;
+        return [service.name, result] as const;
       }),
       { concurrency: "unbounded" },
     );
-    return results.filter((change) => change !== undefined);
+    yield* remember(results);
+    return results.flatMap(([, result]) =>
+      result?.kind === "verified" && result.change !== undefined ? [result.change] : [],
+    );
   });
   // A refused gate fails the apply before `finish`, so its outcomes are recorded on their own.
   const rememberGateOutcomes = Effect.flatMap(Ref.get(early), (attempted) =>
-    Effect.forEach(attempted, ([service, { result }]) => remember(service, result), { discard: true }),
+    remember([...attempted].map(([service, { result }]) => [service, result] as const)),
   );
   return { continueHealthyDependency, finish, rememberGateOutcomes };
 });

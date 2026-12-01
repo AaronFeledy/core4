@@ -4,9 +4,12 @@
  * start retry the convergence its warning promised. A verified convergence clears the entry,
  * whatever proved it (activation or `db:creds:apply`); teardown forgets the whole record.
  *
- * The record is advisory: without it Lando only loses the automatic retry. A corrupt file reads
- * as empty and the next write replaces it; any other read or write failure warns and continues,
- * so it never fails the command that touched it.
+ * The record is advisory and fails toward retry. A record that cannot be decoded or read is
+ * `unknown`, so activation treats every kept catalog database as pending and converges it once.
+ * The next write replaces a corrupt file with the true state, assuming every candidate the writer
+ * knows of is still pending unless its outcome says otherwise; teardown removes it outright. A
+ * read or write failure other than corruption warns and continues, so the record never fails
+ * the command that touched it.
  */
 
 import type { StateStoreError } from "@lando/sdk/errors";
@@ -28,7 +31,24 @@ export const credentialConvergenceFailureTransitions = defineTransitions<"absent
   forget: { from: ["present"], to: "absent", settledIn: ["absent"] },
 });
 
-type CredentialConvergenceOutcome = "failed" | "verified";
+/** What the record says: the remembered services, or nothing trustworthy at all. */
+export type RememberedFailures =
+  | { readonly kind: "known"; readonly services: ReadonlySet<ServiceName> }
+  | { readonly kind: "unknown" };
+
+export const failedBefore = (remembered: RememberedFailures, service: ServiceName): boolean => {
+  switch (remembered.kind) {
+    case "known":
+      return remembered.services.has(service);
+    case "unknown":
+      return true;
+  }
+};
+
+export interface CredentialConvergenceOutcome {
+  readonly service: ServiceName;
+  readonly outcome: "failed" | "verified";
+}
 
 type CredentialConvergenceWrite =
   | { readonly operation: "record-failure" | "record-verified"; readonly service: ServiceName }
@@ -43,8 +63,10 @@ const bucket = (store: StateStoreShape, ownerKey: string) =>
     version: CREDENTIAL_CONVERGENCE_FAILURES_VERSION,
     codec: "json",
     lock: "advisory",
-    onCorrupt: "discard",
+    onCorrupt: "fail",
   });
+
+const corrupt = (error: StateStoreError) => error.reason === "decode";
 
 const unavailable =
   (operation: "read" | "write") =>
@@ -59,11 +81,11 @@ const unavailable =
       },
     ]);
 
-/** A service write reads that service's entry; `forget` reads the whole record's presence. */
-const planCredentialConvergenceWrite = (
+/** One write applied to the record: a service write reads that service's entry, `forget` the record's presence. */
+const applyWrite = (
   current: CredentialConvergenceFailures | null,
   write: CredentialConvergenceWrite,
-): Effect.Effect<StateWrite<CredentialConvergenceFailures, void>> => {
+): CredentialConvergenceFailures | null => {
   const services = current?.services ?? [];
   const subject = write.operation === "forget" ? undefined : write.service;
   const others = services.filter((name) => name !== subject);
@@ -82,51 +104,91 @@ const planCredentialConvergenceWrite = (
   });
   switch (plan._tag) {
     case "Keep":
-      return Effect.succeed({ _tag: "Keep", result: undefined });
+      return current;
     case "Write":
-      return Effect.succeed(
-        plan.value === null
-          ? { _tag: "Remove", result: undefined }
-          : { _tag: "Set", value: plan.value, result: undefined },
-      );
+      return plan.value;
     case "Illegal":
       // Every state is a `from` or `settledIn` of every edge, so the table cannot refuse.
-      return Effect.die(
+      throw new Error(
         illegalTransitionMessage("The credential convergence record", write.operation, plan.verdict),
       );
   }
 };
 
-const write = (store: StateStoreShape, ownerKey: string, change: CredentialConvergenceWrite) =>
-  Effect.flatMap(bucket(store, ownerKey), (records) =>
-    records.mutate((current) => planCredentialConvergenceWrite(current, change)),
-  ).pipe(Effect.catchTag("StateStoreError", unavailable("write")));
+/** Writes in order from `start`; the store writes only when the result differs from `stored`. */
+const planWrites = (
+  stored: CredentialConvergenceFailures | null,
+  start: CredentialConvergenceFailures | null,
+  writes: readonly CredentialConvergenceWrite[],
+): StateWrite<CredentialConvergenceFailures, void> => {
+  const next = writes.reduce(applyWrite, start);
+  if (next === stored) return { _tag: "Keep", result: undefined };
+  return next === null
+    ? { _tag: "Remove", result: undefined }
+    : { _tag: "Set", value: next, result: undefined };
+};
 
+/**
+ * Apply `writes` under the record's lock. A corrupt file is removed and the writes are applied
+ * to `assumed`, the services the writer must still treat as pending without a trustworthy record.
+ */
+const write = (
+  store: StateStoreShape,
+  ownerKey: string,
+  writes: readonly CredentialConvergenceWrite[],
+  assumed: readonly ServiceName[],
+) =>
+  Effect.flatMap(bucket(store, ownerKey), (records) => {
+    const apply = (base: CredentialConvergenceFailures | null) =>
+      records.mutate((current) => Effect.sync(() => planWrites(current, current ?? base, writes)));
+    return apply(null).pipe(
+      Effect.catchIf(corrupt, () =>
+        records.remove.pipe(
+          Effect.andThen(apply(assumed.length === 0 ? null : { services: [...assumed].sort() })),
+        ),
+      ),
+    );
+  }).pipe(Effect.catchTag("StateStoreError", unavailable("write")));
+
+/** An unreadable record warns; a corrupt one is repaired by the next write without a warning. */
 export const readCredentialConvergenceFailures = Effect.fn("CredentialConvergenceFailures.read")(function* (
   store: StateStoreShape,
   ownerKey: string,
 ) {
-  const record = yield* Effect.flatMap(bucket(store, ownerKey), (records) => records.get).pipe(
-    Effect.catchTag("StateStoreError", (error) => Effect.as(unavailable("read")(error), null)),
+  return yield* Effect.flatMap(bucket(store, ownerKey), (records) => records.get).pipe(
+    Effect.map(
+      (record): RememberedFailures => ({ kind: "known", services: new Set(record?.services ?? []) }),
+    ),
+    Effect.catchTag("StateStoreError", (error) =>
+      Effect.as(corrupt(error) ? Effect.void : unavailable("read")(error), { kind: "unknown" } as const),
+    ),
   );
-  return new Set<ServiceName>(record?.services ?? []);
 });
 
+/**
+ * Record convergence outcomes. `candidates` names every catalog database the caller knows of:
+ * if the file is corrupt, those without an outcome here stay pending.
+ */
 export const recordCredentialConvergence = Effect.fn("CredentialConvergenceFailures.record")(function* (
   store: StateStoreShape,
   ownerKey: string,
-  service: ServiceName,
-  outcome: CredentialConvergenceOutcome,
+  outcomes: readonly CredentialConvergenceOutcome[],
+  candidates: readonly ServiceName[],
 ) {
-  yield* write(store, ownerKey, {
-    operation: outcome === "failed" ? "record-failure" : "record-verified",
-    service,
-  });
+  yield* write(
+    store,
+    ownerKey,
+    outcomes.map(({ service, outcome }) => ({
+      operation: outcome === "failed" ? "record-failure" : "record-verified",
+      service,
+    })),
+    candidates,
+  );
 });
 
 /** Teardown removed the containers, so the next start converges every catalog database anyway. */
 export const forgetCredentialConvergenceFailures = Effect.fn("CredentialConvergenceFailures.forget")(
   function* (ownerKey: string) {
-    yield* write(yield* StateStore, ownerKey, { operation: "forget" });
+    yield* write(yield* StateStore, ownerKey, [{ operation: "forget" }], []);
   },
 );

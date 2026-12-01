@@ -28,7 +28,12 @@ import { Cause, Context, Deferred, Effect, Exit, Fiber, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { applyActivation } from "../../src/lifecycle/activation-apply.ts";
 import { makeActivationCredentialWorker } from "../../src/lifecycle/activation-credentials.ts";
+import {
+  readCredentialConvergenceFailures,
+  recordCredentialConvergence,
+} from "../../src/lifecycle/credential-convergence-failures.ts";
 import { HostMountPoints } from "../../src/lifecycle/host-mount-points.ts";
+import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
 import { prepareServiceCertificates } from "../../src/lifecycle/service-certificates.ts";
 import { withPlanVolumeCoordination } from "../../src/lifecycle/volume-coordination.ts";
 import { prepareProvider } from "../../src/providers/prepared.ts";
@@ -941,29 +946,71 @@ const retryRecordWarnings = async (warnings: ReturnType<typeof makeCommandWarnin
     ({ code }) => code === "LANDO_DATABASE_CREDENTIAL_RETRY_NOT_RECORDED",
   );
 
-test("treats a corrupt retry record as empty and replaces it on the next write", async () => {
-  const { run, calls, nextInvocation, testStore } = activation("mssql");
-  await run("created", insufficientPrivilege);
-  const [record] = [...testStore.snapshot().keys()].filter((file) =>
-    file.includes("credential-convergence-failures"),
-  );
-  if (record === undefined) throw new TypeError("Expected the retry record");
-  await Effect.runPromise(testStore.writeRaw(AbsolutePath.make(record), "{not json"));
+const retryRecord = (fixture: ReturnType<typeof activation>) => {
+  const ownerKey = routeOwnerFromPlan(fixture.target).ownerKey;
+  const file = () =>
+    [...fixture.testStore.snapshot().keys()].find((path) =>
+      path.includes(`credential-convergence-failures/${ownerKey}`),
+    );
+  return {
+    file,
+    read: () => Effect.runPromise(readCredentialConvergenceFailures(fixture.testStore.service, ownerKey)),
+    corrupt: async () => {
+      await Effect.runPromise(
+        recordCredentialConvergence(
+          fixture.testStore.service,
+          ownerKey,
+          [{ service: fixture.db.name, outcome: "failed" }],
+          [],
+        ),
+      );
+      const path = file();
+      if (path === undefined) throw new TypeError("Expected the retry record");
+      await Effect.runPromise(fixture.testStore.writeRaw(AbsolutePath.make(path), "garbage\n"));
+    },
+  };
+};
 
-  // The unreadable record means nothing is remembered: the kept start does no credential work.
-  let warnings = nextInvocation();
-  const before = { ...calls };
-  expect(await run("kept", insufficientPrivilege)).toEqual([]);
-  expect(calls).toEqual(before);
+test("converges a kept database once when the retry record is corrupt, then removes the record", async () => {
+  const fixture = activation("postgres");
+  const record = retryRecord(fixture);
+  await record.corrupt();
+  const warnings = fixture.nextInvocation();
+
+  // An unreadable record fails toward retry: the kept, unchanged database is checked once.
+  expect(await fixture.run("kept")).toEqual([]);
+  expect(fixture.calls).toEqual({ inspect: 1, volume: 1, exec: 1 });
   expect(await Effect.runPromise(warnings.list)).toEqual([]);
+  // Nothing failed, so the repaired record is absent.
+  expect(record.file()).toBeUndefined();
+  expect(await record.read()).toEqual({ kind: "known", services: new Set() });
 
-  // The next failure rewrites the record, so the following unchanged start retries again.
-  await run("created", insufficientPrivilege);
-  warnings = nextInvocation();
-  const rewritten = { ...calls };
-  await run("kept", insufficientPrivilege);
-  expect(calls.inspect).toBeGreaterThan(rewritten.inspect);
-  expect(await convergenceFailed(warnings)).toBe(true);
+  expect(await fixture.run("kept")).toEqual([]);
+  expect(fixture.calls).toEqual({ inspect: 1, volume: 1, exec: 1 });
+});
+
+test("removes a corrupt retry record even when no database is Lando-managed", async () => {
+  const fixture = activation("postgres", { authorOwned: true });
+  const record = retryRecord(fixture);
+  await record.corrupt();
+
+  expect(await fixture.run("kept")).toEqual([]);
+
+  expect(record.file()).toBeUndefined();
+});
+
+test("rewrites a corrupt retry record with a system database refused on the kept start", async () => {
+  const fixture = activation("mssql", { database: "master" });
+  const record = retryRecord(fixture);
+  await record.corrupt();
+  const warnings = fixture.nextInvocation();
+
+  expect(await fixture.run("kept", mssqlExec({ databaseExists: false }))).toEqual([]);
+
+  expect(await Effect.runPromise(warnings.list)).toMatchObject([
+    { code: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED", context: { reason: "unsafe-name" } },
+  ]);
+  expect(await record.read()).toEqual({ kind: "known", services: new Set([fixture.db.name]) });
 });
 
 const unavailableRecord = new StateStoreError({
@@ -973,10 +1020,13 @@ const unavailableRecord = new StateStoreError({
   remediation: "Retry after the other Lando process finishes.",
 });
 
-test.each(["read", "write"] as const)(
-  "warns and still finishes the start when a retry record %s fails",
-  async (operation) => {
-    const { run, nextInvocation } = activation("mssql", {
+test.each([
+  ["read", "kept"],
+  ["write", "created"],
+] as const)(
+  "warns and still converges and finishes the start when a retry record %s fails",
+  async (operation, action) => {
+    const { run, nextInvocation, calls } = activation("mssql", {
       stateStore: (store) => ({
         ...store,
         open: (spec) =>
@@ -991,8 +1041,10 @@ test.each(["read", "write"] as const)(
     });
     const warnings = nextInvocation();
 
-    expect(await run("created", insufficientPrivilege)).toEqual([]);
+    expect(await run(action, insufficientPrivilege)).toEqual([]);
 
+    // An unreadable record fails toward retry, so the kept database is still checked.
+    expect(calls.inspect).toBeGreaterThan(0);
     expect(await convergenceFailed(warnings)).toBe(true);
     expect(await retryRecordWarnings(warnings)).toMatchObject([{ context: { operation } }]);
   },

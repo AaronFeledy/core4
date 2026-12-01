@@ -1,7 +1,14 @@
 import { expect, test } from "bun:test";
 import { rm } from "node:fs/promises";
 import { makeLandoPaths } from "@lando/paths";
-import { type AppPlan, PortNumber, PortablePath, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  type AppPlan,
+  PortNumber,
+  PortablePath,
+  ServiceName,
+  type ServicePlan,
+} from "@lando/sdk/schema";
 import {
   DatabaseCredentialConvergence,
   PathsService,
@@ -59,18 +66,38 @@ const databasePlan = (family: keyof typeof catalog): AppPlan => {
 const service = ServiceName.make(web.name);
 const ownerKey = (plan: AppPlan) => routeOwnerFromPlan(plan).ownerKey;
 
-const failedBefore = (harness: ReturnType<typeof makeHarness>, plan: AppPlan) =>
-  Effect.runPromise(readCredentialConvergenceFailures(harness.stateStore.service, ownerKey(plan)));
+const remembered = async (harness: ReturnType<typeof makeHarness>, plan: AppPlan) => {
+  const record = await Effect.runPromise(
+    readCredentialConvergenceFailures(harness.stateStore.service, ownerKey(plan)),
+  );
+  return record.kind === "known" ? [...record.services] : record.kind;
+};
 
+const recordFile = (harness: ReturnType<typeof makeHarness>, plan: AppPlan) =>
+  [...harness.stateStore.snapshot().keys()].find((path) =>
+    path.includes(`credential-convergence-failures/${ownerKey(plan)}`),
+  );
+
+/** Remembers a failed convergence for the database, or leaves an undecodable record in its place. */
 const withFailedDatabase = async (
   plan: AppPlan,
   body: (harness: ReturnType<typeof makeHarness>) => Promise<void>,
+  record: "failed" | "corrupt" = "failed",
 ) => {
   const harness = makeHarness({ plannedApp: plan, appliedPlans: [plan] });
   try {
     await Effect.runPromise(
-      recordCredentialConvergence(harness.stateStore.service, ownerKey(plan), service, "failed"),
+      recordCredentialConvergence(
+        harness.stateStore.service,
+        ownerKey(plan),
+        [{ service, outcome: "failed" }],
+        [],
+      ),
     );
+    const file = recordFile(harness, plan);
+    if (file === undefined) throw new Error("Expected the retry record");
+    if (record === "corrupt")
+      await Effect.runPromise(harness.stateStore.writeRaw(AbsolutePath.make(file), "garbage\n"));
     await body(harness);
   } finally {
     await rm(harness.userDataRoot, { recursive: true, force: true });
@@ -130,40 +157,55 @@ const reconcile = (
 };
 
 test.each([
-  ["unscoped", false, []],
-  ["provider-scoped", true, [service]],
-] as const)("%s destroy and a remembered convergence failure", async (_label, scoped, remembered) => {
+  ["unscoped", false, "failed", []],
+  ["provider-scoped", true, "failed", [service]],
+  ["unscoped", false, "corrupt", []],
+] as const)("%s destroy and a %s retry record", async (_label, scoped, record, after) => {
   const plan = databasePlan("postgres");
-  await withFailedDatabase(plan, async (harness) => {
-    // When: teardown removes the database container
-    const result = await Effect.runPromise(
-      destroyApp(scoped ? { providerId: plan.provider } : {}, identityTarget(plan)).pipe(
-        Effect.provideService(PathsService, makeLandoPaths({ userDataRoot: harness.userDataRoot })),
-        Effect.provide(harness.layer),
-      ),
-    );
-    // Then: only an unscoped destroy forgets it; another provider may still run the database
-    expect(result.outcome).toBe("destroyed");
-    expect([...(await failedBefore(harness, plan))]).toEqual([...remembered]);
-  });
-});
-
-test("db:creds:apply clears a remembered convergence failure once the database matches", async () => {
-  const plan = databasePlan("postgres");
-  await withFailedDatabase(plan, async (harness) => {
-    const preview = await reconcile(harness, plan, {
-      apply: false,
-      execStream: () =>
-        Stream.make(
-          { kind: "stdout" as const, chunk: new TextEncoder().encode("lando-matched\n") },
-          { exitCode: 0 },
+  await withFailedDatabase(
+    plan,
+    async (harness) => {
+      // When: teardown removes the database container
+      const result = await Effect.runPromise(
+        destroyApp(scoped ? { providerId: plan.provider } : {}, identityTarget(plan)).pipe(
+          Effect.provideService(PathsService, makeLandoPaths({ userDataRoot: harness.userDataRoot })),
+          Effect.provide(harness.layer),
         ),
-    });
-
-    expect(preview).toMatchObject({ service, outcome: "already-matched" });
-    expect([...(await failedBefore(harness, plan))]).toEqual([]);
-  });
+      );
+      // Then: only an unscoped destroy forgets it, even when it cannot be decoded; another
+      // provider may still run the database
+      expect(result.outcome).toBe("destroyed");
+      expect(await remembered(harness, plan)).toEqual([...after]);
+      expect(recordFile(harness, plan) === undefined).toBe(after.length === 0);
+    },
+    record,
+  );
 });
+
+test.each(["failed", "corrupt"] as const)(
+  "db:creds:apply clears a %s retry record once the database matches",
+  async (record) => {
+    const plan = databasePlan("postgres");
+    await withFailedDatabase(
+      plan,
+      async (harness) => {
+        const preview = await reconcile(harness, plan, {
+          apply: false,
+          execStream: () =>
+            Stream.make(
+              { kind: "stdout" as const, chunk: new TextEncoder().encode("lando-matched\n") },
+              { exitCode: 0 },
+            ),
+        });
+
+        expect(preview).toMatchObject({ service, outcome: "already-matched" });
+        expect(await remembered(harness, plan)).toEqual([]);
+        expect(recordFile(harness, plan)).toBeUndefined();
+      },
+      record,
+    );
+  },
+);
 
 test("db:creds:apply --yes clears a remembered convergence failure after applying the changes", async () => {
   const plan = databasePlan("mssql");
@@ -176,13 +218,13 @@ test("db:creds:apply --yes clears a remembered convergence failure after applyin
       outcome: "planned",
       changedMembers: ["database"],
     });
-    expect([...(await failedBefore(harness, plan))]).toEqual([service]);
+    expect(await remembered(harness, plan)).toEqual([service]);
 
     expect(await reconcile(harness, plan, { apply: true, execStream })).toMatchObject({
       outcome: "applied",
       changedMembers: ["database"],
     });
     expect(state.databaseExists).toBe(true);
-    expect([...(await failedBefore(harness, plan))]).toEqual([]);
+    expect(await remembered(harness, plan)).toEqual([]);
   });
 });
