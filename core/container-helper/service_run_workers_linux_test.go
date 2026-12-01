@@ -52,14 +52,16 @@ const descentSample = 4700 * time.Millisecond
 func sparedWorkerFixture(t *testing.T, faultExe bool) (*serviceRunFixture, string, string, string, time.Time) {
 	t.Helper()
 	dir := t.TempDir()
-	ready, done, records, pidFile := filepath.Join(dir, "ready"), filepath.Join(dir, "done"),
-		filepath.Join(dir, "records"), filepath.Join(dir, "pid")
+	ready, done, records, pidFile, stopped := filepath.Join(dir, "ready"), filepath.Join(dir, "done"),
+		filepath.Join(dir, "records"), filepath.Join(dir, "pid"), filepath.Join(dir, "stopped")
+	// The worker's five seconds of work start at the stop, not at its launch, so a
+	// slow start cannot make it finish before the descent.
 	manager := serviceScript(t, dir, "manager.sh", fmt.Sprintf(`
-sh -c 'echo $$ > %[4]s; trap "echo child TERM >> %[3]s" TERM; sleep 5.2; echo done > %[2]s' &
+sh -c 'echo $$ > %[4]s; trap "echo child TERM >> %[3]s" TERM; while [ ! -e %[5]s ]; do sleep 0.01; done; sleep 5; echo done > %[2]s' &
 while [ ! -s %[4]s ]; do sleep 0.01; done
 trap 'wait; exit 0' TERM
 echo ready > %[1]s
-while :; do sleep 0.02; done`, ready, done, records, pidFile))
+while :; do sleep 0.02; done`, ready, done, records, pidFile, stopped))
 	env := []string{}
 	if faultExe {
 		env = append(env, "LANDO_TEST_SERVICE_EXE_FAULT_PID_FILE="+pidFile)
@@ -67,6 +69,9 @@ while :; do sleep 0.02; done`, ready, done, records, pidFile))
 	fixture := serviceRunStart(t, env, "--stop-signal", "15", "--stop-timeout", "6", "--", manager)
 	execTestWaitFile(t, ready)
 	at := serviceRunStop(t, fixture, syscall.SIGTERM)
+	if err := os.WriteFile(stopped, []byte("stopped"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	return fixture, done, records, pidFile, at
 }
 
