@@ -181,6 +181,8 @@ interface PreloadRun {
   readonly uidMap?: string;
   readonly cwd?: string;
   readonly files?: Record<string, string>;
+  /** Directories that already exist under the cache root, by owning uid. */
+  readonly owners?: Record<string, number>;
   readonly links?: Record<string, string>;
   /** Paths whose realpath lookup fails. */
   readonly missing?: ReadonlyArray<string>;
@@ -191,7 +193,9 @@ interface PreloadRun {
 const errno = (code: string): Error => Object.assign(new Error(code), { code });
 
 const runPreload = (run: PreloadRun) => {
+  const uid = run.uid ?? 0;
   const env: Record<string, string> = { ...run.env };
+  const owners: Record<string, number> = { ...run.owners };
   const created: string[] = [];
   const denied = (path: string) => (run.readOnly ?? []).some((prefix) => path.startsWith(prefix));
   const files: Record<string, string> = { "/proc/self/uid_map": run.uidMap ?? DEFAULT_NS, ...run.files };
@@ -199,11 +203,18 @@ const runPreload = (run: PreloadRun) => {
     constants: { W_OK: 2 },
     realpathSync: (path: string) => {
       if (run.missing?.includes(path)) throw errno("ENOENT");
-      return run.links?.[path] ?? path;
+      return run.links?.[path] ?? posix.resolve(path);
     },
     mkdirSync: (path: string) => {
+      if (owners[path] !== undefined) return;
       if (denied(path)) throw errno("EACCES");
+      for (let at = path; at !== ROOT && owners[at] === undefined; at = posix.dirname(at)) owners[at] = uid;
       created.push(path);
+    },
+    statSync: (path: string) => {
+      const owner = owners[path];
+      if (owner === undefined) throw errno("ENOENT");
+      return { isDirectory: () => true, uid: owner };
     },
     accessSync: (path: string) => {
       if (denied(path)) throw errno("EACCES");
@@ -223,7 +234,7 @@ const runPreload = (run: PreloadRun) => {
     argv: ["/usr/local/bin/node", run.script ?? NPM_CLI, ...(run.args ?? [])],
     env,
     cwd: () => run.cwd ?? "/app",
-    geteuid: () => run.uid ?? 0,
+    geteuid: () => uid,
   };
   runInNewContext(NODE_PACKAGE_CACHE_PRELOAD_SOURCE, { process, require: (id: string) => modules[id] });
   return { env, created };
@@ -270,11 +281,21 @@ describe("node package cache preload", () => {
     expect(created).toEqual([]);
   });
 
-  test("never changes a cache the author pointed elsewhere", () => {
-    const { env, created } = runPreload({ env: { npm_config_cache: "/tmp/npm" } });
+  test("never changes a cache the author pointed elsewhere, in any letter case", () => {
+    for (const name of ["npm_config_cache", "NPM_CONFIG_CACHE"]) {
+      const { env, created } = runPreload({ env: { [name]: "/tmp/npm" } });
 
-    expect(env.npm_config_cache).toBe("/tmp/npm");
-    expect(created).toEqual([]);
+      expect(env).toEqual({ [name]: "/tmp/npm" });
+      expect(created).toEqual([]);
+    }
+  });
+
+  test("refuses a writer directory that another uid planted or that is a symlink", () => {
+    const own = npmCache({ uid: 0 }) ?? "";
+    const writer = posix.dirname(own);
+
+    expect(npmCache({ uid: 0, owners: { [writer]: 1000 } })).toBeUndefined();
+    expect(npmCache({ uid: 0, links: { [own]: "/tmp/elsewhere" } })).toBeUndefined();
   });
 
   test("re-points a cache inherited from a different writer", () => {
@@ -309,8 +330,11 @@ describe("node package cache preload", () => {
     expect(env.npm_config_cache).toBeUndefined();
   });
 
+  const PINNED = `${ROOT}/0-0123456789ab/pnpm`;
+  const pinnedOwners = (uid: number) => ({ [posix.dirname(PINNED)]: uid, [PINNED]: uid });
+
   test("keeps the store an existing node_modules was installed from", () => {
-    const pinned = `${ROOT}/0-0123456789ab/pnpm`;
+    const pinned = PINNED;
     const yaml = `layoutVersion: 5\nstoreDir: ${pinned}/v10\nvirtualStoreDir: .pnpm\n`;
     const json = JSON.stringify({ layoutVersion: 5, storeDir: `${pinned}/v10` }, null, 2);
 
@@ -318,6 +342,7 @@ describe("node package cache preload", () => {
       const { env } = runPreload({
         script: pnpmCli("10.15.0"),
         cwd: "/app/packages/web",
+        owners: pinnedOwners(0),
         files: { "/app/node_modules/.modules.yaml": text },
       });
       expect(env.npm_config_store_dir).toBe(pinned);
@@ -325,10 +350,11 @@ describe("node package cache preload", () => {
   });
 
   test("reads the store pin from the directory pnpm is told to run in", () => {
-    const pinned = `${ROOT}/0-0123456789ab/pnpm`;
+    const pinned = PINNED;
     const { env } = runPreload({
       script: pnpmCli("11.29.0"),
       args: ["-C", "/srv/site", "install"],
+      owners: pinnedOwners(0),
       files: { "/srv/site/node_modules/.modules.yaml": `storeDir: ${pinned}/v11\n` },
     });
 
@@ -346,12 +372,21 @@ describe("node package cache preload", () => {
     expect(created).toEqual([]);
   });
 
-  test("never creates another writer's pinned store", () => {
-    const pinned = `${ROOT}/1000-0123456789ab/pnpm`;
+  test("never creates or borrows another writer's pinned store", () => {
+    const files = { "/app/node_modules/.modules.yaml": `storeDir: ${PINNED}/v10\n` };
+    const absent = runPreload({ script: pnpmCli("10.15.0"), uid: 1000, files });
+    const foreign = runPreload({ script: pnpmCli("10.15.0"), uid: 1000, owners: pinnedOwners(0), files });
+
+    expect(absent.env.npm_config_store_dir).toBeUndefined();
+    expect(absent.created).toEqual([]);
+    expect(foreign.env.npm_config_store_dir).toBeUndefined();
+  });
+
+  test("never follows a pinned store out of the cache root", () => {
+    const writer = posix.dirname(npmCache({ uid: 0 }) ?? "");
     const { env, created } = runPreload({
       script: pnpmCli("10.15.0"),
-      readOnly: [pinned],
-      files: { "/app/node_modules/.modules.yaml": `storeDir: ${pinned}/v10\n` },
+      files: { "/app/node_modules/.modules.yaml": `storeDir: ${writer}/../../../../../tmp/evil/v10\n` },
     });
 
     expect(env.npm_config_store_dir).toBeUndefined();

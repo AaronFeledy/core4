@@ -46,10 +46,20 @@ export const NODE_PACKAGE_CACHE_PRELOAD_SOURCE = [
     const pnpm = entry.startsWith(PNPM) ? /^(\d+)\./.exec(entry.slice(PNPM.length)) : null;
     if (!npm && pnpm === null) return;
     const env = process.env;
+    const uid = process.geteuid();
     const managed = (value) => typeof value === "string" && value.startsWith(ROOT + "/");
-    const writable = (dir, create) => {
+    // The root is world-writable, so a path is usable only when every directory
+    // below the root is a real directory this uid owns: nobody else can then
+    // swap or plant cache entries in it.
+    const usable = (dir, create) => {
       try {
+        if (!managed(dir) || path.resolve(dir) !== dir) return false;
         if (create) fs.mkdirSync(dir, { recursive: true });
+        if (fs.realpathSync(dir) !== dir) return false;
+        for (let at = dir; at.startsWith(ROOT + "/"); at = path.dirname(at)) {
+          const stat = fs.statSync(at);
+          if (!stat.isDirectory() || stat.uid !== uid) return false;
+        }
         fs.accessSync(dir, fs.constants.W_OK);
         return true;
       } catch {
@@ -61,14 +71,15 @@ export const NODE_PACKAGE_CACHE_PRELOAD_SOURCE = [
       map = fs.readFileSync("/proc/self/uid_map", "utf8").trim().split(/\s+/).join(" ");
     } catch {}
     const digest = require("node:crypto").createHash("sha256").update(map).digest("hex").slice(0, 12);
-    const writer = ROOT + "/" + process.geteuid() + "-" + digest;
-    // Never touch an author's value; re-point or drop one Lando set for another writer.
+    const writer = ROOT + "/" + uid + "-" + digest;
+    // Managers read these variables case-insensitively. Never touch an author's
+    // value; re-point or drop one Lando set for another writer.
     const point = (name, dir) => {
-      const current = env[name];
-      if (current !== undefined && !managed(current)) return;
+      const keys = Object.keys(env).filter((key) => key.toLowerCase() === name);
+      if (keys.some((key) => !managed(env[key]))) return;
+      for (const key of keys) delete env[key];
       // Create only this writer's own directory, never another writer's.
-      if (dir !== undefined && writable(dir, dir.startsWith(writer + "/"))) env[name] = dir;
-      else delete env[name];
+      if (dir !== undefined && usable(dir, dir.startsWith(writer + "/"))) env[name] = dir;
     };
     if (npm) {
       point("npm_config_cache", writer + "/npm");
