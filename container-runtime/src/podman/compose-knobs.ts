@@ -1,5 +1,6 @@
 import { ComposeServiceKnobKey, ServiceConfig, type ServicePlan } from "@lando/sdk/schema";
 import { Result, Schema, SchemaIssue, Struct } from "effect";
+import { ContainerPlanError } from "../container-plan-error.ts";
 import type { EngineDialect } from "../dialect.ts";
 import { extraHostEntries, realizeHostAliases } from "../host-aliases.ts";
 
@@ -251,8 +252,6 @@ const decodeComposeStopKnobs = Schema.decodeUnknownResult(
   Schema.Struct(Struct.pick(ServiceConfig.fields, ["stop_signal", "stop_grace_period"])),
 );
 
-class StopKnobInvalid extends Error {}
-
 /**
  * The helper's stop contract, read with the create path's decoder and truncation. Only the
  * stop knobs are decoded, so an invalid unrelated knob cannot hide an authored stop setting.
@@ -269,18 +268,14 @@ export const readComposeStopKnobs = (service: Pick<ServicePlan, "extensions">): 
     return { invalid: { knob, message: `Compose runtime knob \`${knob}\` could not be realized.` } };
   }
   const { stop_signal: signal, stop_grace_period: grace } = decoded.success;
-  try {
-    const timeoutSeconds = wholeSeconds("stop_grace_period", grace, (message) => {
-      throw new StopKnobInvalid(message);
-    });
-    return {
-      ...(signal === undefined ? {} : { signal }),
-      ...(timeoutSeconds === undefined ? {} : { timeoutSeconds }),
-    };
-  } catch (cause) {
-    if (!(cause instanceof StopKnobInvalid)) throw cause;
-    return { invalid: { knob: "stop_grace_period", message: cause.message } };
-  }
+  // The decoded period is finite, non-negative, and safe, so truncation cannot fail.
+  const timeoutSeconds = wholeSeconds("stop_grace_period", grace, (message, details) => {
+    throw new ContainerPlanError(message, details);
+  });
+  return {
+    ...(signal === undefined ? {} : { signal }),
+    ...(timeoutSeconds === undefined ? {} : { timeoutSeconds }),
+  };
 };
 
 export const realizePodmanComposeKnobs = (
