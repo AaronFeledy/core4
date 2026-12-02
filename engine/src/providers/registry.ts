@@ -31,6 +31,7 @@ import {
   ManagedFileService,
   PathsService,
   PluginRegistry,
+  type PruneAppliedPlanTarget,
   RuntimeProviderRegistry,
   StateStore,
 } from "@lando/sdk/services";
@@ -196,16 +197,32 @@ export const makeRuntimeProviderRegistry = (
         }
         if (contribution === undefined || module === undefined) {
           const manifestModule = module ?? modules.find((candidate) => candidate.name === manifest.name);
-          return yield* Effect.die(
-            new PluginDescriptorMismatchError({
-              pluginName: manifest.name,
-              kind: "providers",
-              declared: [providerIdText],
-              provided: [...(manifestModule?.runtimeProviders?.keys() ?? [])].map(String),
-              message: `Plugin ${manifest.name} manifest and descriptor disagree for providers.`,
-              remediation: `Align ${manifest.name}'s manifest providers ids with its descriptor providers ids.`,
-            }),
-          );
+          const mismatch = new PluginDescriptorMismatchError({
+            pluginName: manifest.name,
+            kind: "providers",
+            declared: [providerIdText],
+            provided: [...(manifestModule?.runtimeProviders?.keys() ?? [])].map(String),
+            message: `Plugin ${manifest.name} manifest and descriptor disagree for providers.`,
+            remediation: `Align ${manifest.name}'s manifest providers ids with its descriptor providers ids.`,
+          });
+          if (
+            graphPlugin?.source === "user" ||
+            graphPlugin?.source === "system" ||
+            graphPlugin?.source === "app"
+          ) {
+            return yield* Effect.fail(
+              redactFailure(
+                new ProviderUnavailableError({
+                  providerId: providerIdText,
+                  operation: "load-contribution",
+                  message: `Plugin ${manifest.name} declares runtime provider ${providerIdText} in its manifest but does not export a matching runtimeProviders contribution.`,
+                  remediation: `Align ${manifest.name}'s manifest providers ids with its exported runtimeProviders map, or disable/reinstall ${manifest.name}.`,
+                  cause: mismatch,
+                }),
+              ),
+            );
+          }
+          return yield* Effect.die(mismatch);
         }
 
         if (
@@ -253,6 +270,7 @@ export const makeRuntimeProviderRegistry = (
           ...(publishRender === undefined ? {} : { publishRender }),
         });
         const resourceOwnership = contribution.resourceOwnership;
+        const pruneAppliedPlan = contribution.pruneAppliedPlan;
         return {
           contribution: {
             ...contribution,
@@ -264,6 +282,20 @@ export const makeRuntimeProviderRegistry = (
               contribution
                 .readAppliedPlanStrict(ctx, appId)
                 .pipe(mapFailures((error) => redactProviderError(error, errorRedactor))),
+            ...(pruneAppliedPlan === undefined
+              ? {}
+              : {
+                  pruneAppliedPlan: (ctx, target) =>
+                    pruneAppliedPlan
+                      .call(contribution, ctx, target)
+                      .pipe(
+                        mapFailures((error) =>
+                          error._tag === "StateStoreError"
+                            ? error
+                            : redactProviderError(error, errorRedactor),
+                        ),
+                      ),
+                }),
             ...(resourceOwnership === undefined
               ? {}
               : {
@@ -367,6 +399,14 @@ export const makeRuntimeProviderRegistry = (
           return yield* contribution
             .readAppliedPlanStrict(context, id)
             .pipe(Effect.provideService(PathsService, paths));
+        }),
+        pruneAppliedPlan: Effect.fn("RuntimeProviderRegistry.pruneAppliedPlan")(function* (
+          providerId: ProviderId,
+          target: PruneAppliedPlanTarget,
+        ) {
+          const { contribution, context } = yield* contributionFor(providerId);
+          if (contribution.pruneAppliedPlan === undefined) return { status: "kept" as const };
+          return yield* contribution.pruneAppliedPlan(context, target);
         }),
         list: providerIds,
         hasRecordedOwnership: Effect.fn("RuntimeProviderRegistry.hasRecordedOwnership")((id: ProviderId) =>

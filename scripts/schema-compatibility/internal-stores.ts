@@ -326,12 +326,7 @@ export const UNREGISTERED_DURABLE_BUCKETS: ReadonlyArray<BucketSite & { readonly
     reason: "Record of AppliedAppPlan values; guarded as the published applied-state store.",
   },
   {
-    file: "core/src/cli/commands/list-prune-state.ts",
-    schema: "AppliedPlanIdentity",
-    reason: "Prune-only identity read of per-app applied-state records owned by container-runtime.",
-  },
-  {
-    file: "core/src/cli/commands/list-prune-state.ts",
+    file: "engine/src/operations/list-apps-legacy-prune.ts",
     schema: "LegacyAppliedPlan",
     reason: "Frozen legacy inventory format that is only read so it can be deleted.",
   },

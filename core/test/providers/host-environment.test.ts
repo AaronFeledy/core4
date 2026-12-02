@@ -6,6 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as ContainerHelperAssetsLayer from "@lando/container-runtime/container-helper/assets";
 import { makeRuntimeProviderRegistry } from "@lando/engine/providers/registry";
+import { cliRuntimeOptions } from "@lando/engine/runtime/cli-options";
+import { RuntimeLayerFactory } from "@lando/engine/runtime/runtime-layer-factory";
+import { GlobalConfigSnapshot } from "@lando/engine/services/config";
 import { makeLandoPaths } from "@lando/paths";
 import { plugin as dockerPlugin } from "@lando/provider-docker";
 import { plugin as podmanPlugin } from "@lando/provider-podman";
@@ -26,6 +29,7 @@ import {
   ConfigService,
   ContainerHelperAssets,
   Downloader,
+  EventService,
   HostEnvironment,
   ManagedFileService,
   PathsService,
@@ -387,5 +391,75 @@ describe("HostEnvironment provider invocation isolation (#2841)", () => {
         expect(execResult.stdout).toBe("from-select-env");
       },
     );
+  });
+
+  test("makeProviderInventory reuses MinimalRuntimeContext when snapshot is supplied and rebuilds when omitted", async () => {
+    const root = tempDir("lando-inventory-minimal-");
+    const overrideRoot = tempDir("lando-inventory-override-");
+    const env = { ...process.env, HOME: root };
+    const runtimeLayer = makeLandoRuntime({
+      bootstrap: "minimal",
+      configSources: { user: false, env: false },
+      config: {
+        telemetry: { enabled: false },
+        userDataRoot: root,
+        userCacheRoot: root,
+        userConfRoot: join(root, "conf"),
+        systemPluginRoot: join(root, "sys"),
+      },
+    });
+
+    const outcome = await Effect.runPromise(
+      Effect.gen(function* () {
+        const factory = yield* RuntimeLayerFactory;
+        const snapshot = yield* GlobalConfigSnapshot;
+        const outerEventService = yield* EventService;
+        const outerPaths = yield* PathsService;
+        if (factory.makeProviderInventory === undefined) {
+          throw new Error("expected RuntimeLayerFactory.makeProviderInventory");
+        }
+
+        const reusedLayer = factory.makeProviderInventory(
+          cliRuntimeOptions({ bootstrap: "plugins", plugins: { policy: "discovery" } }, env),
+          snapshot,
+        );
+        const reused = yield* Effect.all({ eventService: EventService, paths: PathsService }).pipe(
+          Effect.provide(reusedLayer),
+        );
+
+        const rebuiltLayer = factory.makeProviderInventory(
+          cliRuntimeOptions(
+            {
+              bootstrap: "plugins",
+              plugins: { policy: "discovery" },
+              config: {
+                telemetry: { enabled: false },
+                userDataRoot: overrideRoot,
+                userCacheRoot: overrideRoot,
+                userConfRoot: join(overrideRoot, "conf"),
+                systemPluginRoot: join(overrideRoot, "sys"),
+              },
+            },
+            env,
+          ),
+          undefined,
+        );
+        const rebuilt = yield* Effect.all({ eventService: EventService, paths: PathsService }).pipe(
+          Effect.provide(rebuiltLayer),
+        );
+
+        return {
+          sameEventService: reused.eventService === outerEventService,
+          samePathsService: reused.paths === outerPaths,
+          rebuiltEventDiffers: rebuilt.eventService !== outerEventService,
+          rebuiltRoot: rebuilt.paths.roots.userDataRoot,
+        };
+      }).pipe(Effect.provide(runtimeLayer)),
+    );
+
+    expect(outcome.sameEventService).toBe(true);
+    expect(outcome.samePathsService).toBe(true);
+    expect(outcome.rebuiltEventDiffers).toBe(true);
+    expect(outcome.rebuiltRoot).toBe(overrideRoot);
   });
 });
