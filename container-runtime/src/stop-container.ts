@@ -41,30 +41,6 @@ interface ServiceStopFailureFacts {
   readonly shutdownObservations: ReadonlyArray<ServiceShutdownObservation>;
 }
 
-export const nameServiceStopFailure = (
-  error: ProviderInternalError | ProviderUnavailableError,
-  service: ServiceName,
-): ProviderInternalError | ProviderUnavailableError => {
-  const fields = {
-    providerId: error.providerId,
-    operation: error.operation,
-    message: `Service "${service}": ${error.message}`,
-    remediation: error.remediation,
-    ...(error.details === undefined ? {} : { details: error.details }),
-    ...(error.cause === undefined ? {} : { cause: error.cause }),
-  };
-  switch (error._tag) {
-    case "ProviderInternalError":
-      return new ProviderInternalError(fields);
-    case "ProviderUnavailableError":
-      return new ProviderUnavailableError(fields);
-    default: {
-      const unreachable: never = error;
-      return unreachable;
-    }
-  }
-};
-
 // Callers classify a single failure reason, so peers belong in details, not the cause.
 export const withServiceStopFailures = (
   error: ProviderInternalError | ProviderUnavailableError,
@@ -93,7 +69,7 @@ export const withServiceStopFailures = (
     providerId: error.providerId,
     operation: error.operation,
     // Counts name every failure, not the bounded slice: the primary plus the untruncated peers.
-    message: `${redactor.redactString(error.message)} (${facts.failedServices.length + 1} failed, ${facts.notAttemptedServices.length} not attempted)`,
+    message: `${redactor.redactString(`Service "${facts.service}": ${error.message}`)} (${facts.failedServices.length + 1} failed, ${facts.notAttemptedServices.length} not attempted)`,
     remediation: error.remediation,
     cause: error,
     details: redactDetails(details, redactor),

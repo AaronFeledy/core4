@@ -294,7 +294,7 @@ A stopped container runs nothing, so `lando exec`, `lando ssh`, tooling commands
 
 `lando stop --format=json` and `lando destroy -y --format=json` carry the same facts under `result.shutdownObservations`. Each entry names the `appId`, `providerId`, and `service`, the exact `containerId` when it was known, and a `status`: `exited` with an optional integer `exitCode`, or `unknown` with a `reason` of `container-absent`, `state-unavailable`, `not-exited`, or `inspect-failed`. A missing `exitCode` means the runtime did not report one; it is never read as `0`. `oomKilled` appears only when the runtime reported it. The field is omitted entirely when the provider supplied no observations.
 
-Lando can stop independent services at the same time. If `web` uses `db` during shutdown, list `db` under `web`'s `depends_on` so Lando stops `web` first. The order of services in the Landofile does not set their shutdown order. `lando restart`, `lando rebuild`, and `lando destroy` use the same dependency order.
+Lando can stop independent services at the same time. If `web` uses `db` during shutdown, list `db` under `web`'s `depends_on` so Lando stops `web` first. For services that Lando has already applied, shutdown follows those recorded dependencies, not unapplied Landofile edits or the order in which you list services. Whole-app `lando restart`, `lando rebuild`, and `lando destroy` use the same dependency order for shutdown.
 
 If Lando can't stop a service, it leaves that service's dependencies alone and continues stopping unrelated services. The error names the failed service. Use `--format=json` to see skipped services in `error.details.notAttemptedServices`. `lando stop -s` stops only the services you name, one at a time.
 

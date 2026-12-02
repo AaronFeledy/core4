@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { FailureRoleAnnotation, annotateFailureRole } from "@lando/sdk/command-result";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -11,7 +12,7 @@ import {
 } from "@lando/sdk/schema";
 import type { ProviderError } from "@lando/sdk/services";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { Cause, DateTime, Effect, Exit, Schema } from "effect";
+import { Cause, Context, DateTime, Effect, Exit, Schema } from "effect";
 import type { EngineHttpApi, EngineHttpRequest } from "../src/engine-api.ts";
 import { VOLUME_INSTANCE_LABEL } from "../src/labels.ts";
 import { networkOwnershipLabels } from "../src/native-ownership.ts";
@@ -336,6 +337,32 @@ describe("bring-down failure contract", () => {
 
     if (!Exit.isFailure(exit)) throw new Error("expected the bring-down to fail");
     expect(exit.cause.reasons.some(Cause.isDieReason)).toBe(true);
+  });
+
+  test("bring-down preserves a role-annotated transport failure intact", async () => {
+    const plan = planOf([service("web")]);
+    const fake = makeFake(plan);
+    const error = new ProviderUnavailableError({
+      providerId: ctx.providerId,
+      operation: "transport.close",
+      message: "Stop transport cleanup failed.",
+      remediation: ctx.remediation,
+    });
+    const cause = annotateFailureRole(Cause.fail(error), "cleanup");
+    const request = fake.api.request;
+    if (request === undefined) throw new Error("expected a fake transport");
+    const api: EngineHttpApi = {
+      request: (input) => (input.method === "POST" ? Effect.failCause(cause) : request(input)),
+    };
+
+    const exit = await Effect.runPromise(Effect.exit(stopAppContainers(plan, { api, ctx })));
+
+    if (!Exit.isFailure(exit)) throw new Error("expected the bring-down to fail");
+    expect(exit.cause.reasons).toHaveLength(1);
+    const [reason] = exit.cause.reasons;
+    if (reason === undefined || !Cause.isFailReason(reason)) throw new Error("expected a failure reason");
+    expect(reason.error).toBe(error);
+    expect(Context.getOrUndefined(Cause.reasonAnnotations(reason), FailureRoleAnnotation)).toBe("cleanup");
   });
 
   test("a cyclic plan walks serially in reverse plan order and lists the rest as not attempted", async () => {

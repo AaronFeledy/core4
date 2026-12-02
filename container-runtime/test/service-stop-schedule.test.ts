@@ -202,6 +202,27 @@ describe("recorded dependency evidence", () => {
 
     expect(graph.edges).toEqual([]);
   });
+
+  test("a record with the same app id at a different root cannot block an unrelated stop", async () => {
+    const plan = planOf([service("db"), service("web")]);
+    const recorded = {
+      ...planOf([service("db"), service("web", [dependency("db")])]),
+      root: AbsolutePath.make("/different-root"),
+    };
+
+    const outcomes = await Effect.runPromise(
+      runServiceStopSchedule(plan, {
+        concurrency: 2,
+        recorded,
+        stop: (service) => (service.name === "web" ? Effect.fail(serviceFailure("web")) : Effect.void),
+      }),
+    );
+
+    expect(outcomes.map(({ service, _tag }) => [service.name, _tag])).toEqual([
+      ["web", "Failed"],
+      ["db", "Stopped"],
+    ]);
+  });
 });
 
 describe("runServiceStopSchedule", () => {

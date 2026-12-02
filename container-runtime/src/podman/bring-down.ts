@@ -27,7 +27,7 @@ import {
   planServiceStops,
   runServiceStopSchedule,
 } from "../service-stop-schedule.ts";
-import { nameServiceStopFailure, retainShutdownObservations } from "../stop-container.ts";
+import { retainShutdownObservations } from "../stop-container.ts";
 import { type SkippedVolume, deleteVolumeSnapshot } from "../teardown-volumes.ts";
 import { type ContainersResult, foldServiceStopOutcomes } from "./bring-down-report.ts";
 import { planVolumeDeletions } from "./plan-volume-deletions.ts";
@@ -161,10 +161,7 @@ const bringDownServiceContainers = Effect.fnUntraced(function* (
   const outcomes = yield* runServiceStopSchedule(plan, {
     concurrency: SERVICE_STOP_CONCURRENCY,
     stops,
-    stop: (service) =>
-      stopService(plan, service, { ...options, containers: disposition, api, ctx }).pipe(
-        mapFailures((error) => nameServiceStopFailure(error, service.name)),
-      ),
+    stop: (service) => stopService(plan, service, { ...options, containers: disposition, api, ctx }),
   });
   return yield* foldServiceStopOutcomes(stale, outcomes, ctx);
 });

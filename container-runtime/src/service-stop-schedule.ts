@@ -56,7 +56,7 @@ export const buildServiceStopGraph = (plan: AppPlan, recorded?: AppPlan): Schedu
 };
 
 const withRecordedDependencies = (plan: AppPlan, recorded: AppPlan | undefined): AppPlan => {
-  if (recorded === undefined || recorded.id !== plan.id) return plan;
+  if (recorded === undefined || recorded.id !== plan.id || recorded.root !== plan.root) return plan;
   const services: AppPlan["services"] = Object.fromEntries(
     Object.entries(plan.services).map(([name, service]) => {
       const recordedService = recorded.services[ServiceName.make(name)];
