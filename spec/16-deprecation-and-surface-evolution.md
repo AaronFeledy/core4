@@ -26,6 +26,8 @@ Newer-format state protection (§5.5.2, §12.7.1) changes unreleased contracts i
 
 The optional `LandofileEventStepFailedError.cause` is an additive unreleased diagnostic field. It carries a redacted tagged cause subject to the refusal disclosure limits (§8.7). It does not change event control flow or the applied-state format.
 
+Offline GitHub Actions inspection replaces the unreleased `yaml-alias` diagnostic with `yaml-alias-key`, `yaml-alias-unresolved`, `yaml-alias-cycle`, and `yaml-expansion-limit`, without a compatibility alias or deprecation cycle.
+
 `ListenerAuthority`, `ServicePlan.listenerAuthority`, and `ServiceFeatureContext.setListenerAuthority` replace the unreleased `startupFailureHint` and `setStartupFailureHint` contracts. The replacement requires updated public-surface fixtures, regenerated schema artifacts, and app-plan cache invalidation, not a deprecation cycle or compatibility adapter. Historical applied plans remain readable for observation and teardown without reconstructing authority.
 
 The unreleased `ToolingVarDefault` and `ToolingVarPrompt` schemas are removed without aliases or a deprecation cycle: a literal var replaces `{ default }`, and a declared flag or arg, or a `vars.<name>.sh` command, replaces `{ prompt }` (§8.5.3). The removal updates the public-surface fixture and schema artifacts.
