@@ -1387,6 +1387,11 @@ jobs:
           LANDO_TEST_COMPILED_CLI: ./dist/lando
         run: bun run test:selection compiled-renderer-output
 
+      - name: Verify compiled Landofile templates
+        env:
+          LANDO_TEST_COMPILED_CLI: ./dist/lando
+        run: bun run test:selection compiled-template-rendering
+
       - name: Verify compiled two-process native lock
         run: bun run test:selection compiled-native-lock
 
@@ -1472,6 +1477,11 @@ jobs:
         env:
           LANDO_TEST_COMPILED_CLI: ./dist/lando
         run: bun run test:selection compiled-renderer-output
+
+      - name: Verify compiled Landofile templates
+        env:
+          LANDO_TEST_COMPILED_CLI: ./dist/lando
+        run: bun run test:selection compiled-template-rendering
 
       - name: Verify compiled two-process native lock
         run: bun run test:selection compiled-native-lock
@@ -1559,6 +1569,11 @@ jobs:
           LANDO_TEST_COMPILED_CLI: ./dist/lando
         run: bun run test:selection compiled-renderer-output
 
+      - name: Verify compiled Landofile templates
+        env:
+          LANDO_TEST_COMPILED_CLI: ./dist/lando
+        run: bun run test:selection compiled-template-rendering
+
       - name: Verify compiled two-process native lock
         run: bun run test:selection compiled-native-lock
 
@@ -1644,6 +1659,11 @@ jobs:
         env:
           LANDO_TEST_COMPILED_CLI: ./dist/lando
         run: bun run test:selection compiled-renderer-output
+
+      - name: Verify compiled Landofile templates
+        env:
+          LANDO_TEST_COMPILED_CLI: ./dist/lando
+        run: bun run test:selection compiled-template-rendering
 
       - name: Verify compiled two-process native lock
         run: bun run test:selection compiled-native-lock
@@ -1733,6 +1753,11 @@ jobs:
           LANDO_TEST_COMPILED_CLI: ./dist/lando-windows-x64.exe
         run: bun run test:selection compiled-renderer-output
 
+      - name: Verify compiled Landofile templates
+        env:
+          LANDO_TEST_COMPILED_CLI: ./dist/lando-windows-x64.exe
+        run: bun run test:selection compiled-template-rendering
+
       - name: Verify compiled two-process native lock
         run: bun run test:selection compiled-native-lock
 
@@ -1815,6 +1840,11 @@ jobs:
         env:
           LANDO_TEST_COMPILED_CLI: ./dist/lando-windows-arm64.exe
         run: bun run test:selection compiled-renderer-output
+
+      - name: Verify compiled Landofile templates
+        env:
+          LANDO_TEST_COMPILED_CLI: ./dist/lando-windows-arm64.exe
+        run: bun run test:selection compiled-template-rendering
 
       - name: Verify compiled two-process native lock
         run: bun run test:selection compiled-native-lock

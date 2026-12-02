@@ -6,28 +6,32 @@ import { Effect, Layer, Ref, Schema } from "effect";
 
 import {
   type GlobalRouterStartupPlan,
+  appliedGlobalRouterStartupPlan,
   recordGlobalRouterStartupPlan,
   revalidateAppliedGlobalRouterStartup,
   withGlobalRouterStartupPlanObserver,
 } from "../../src/global-app/router-admission.ts";
 
+const routerServicePlan = (name: string): ServicePlan =>
+  Schema.decodeUnknownSync(ServicePlan)({
+    name,
+    type: "lando",
+    provider: "lando",
+    primary: false,
+    artifact: { kind: "ref", ref: "router-admission:test" },
+    environment: {},
+    mounts: [],
+    endpoints: [],
+    routes: [],
+    dependsOn: [],
+    hostAliases: [],
+    metadata: { resolvedAt: "2026-10-31T00:00:00Z", source: "test", runtime: 4 },
+    extensions: {},
+  });
+
 const routerPlan = (name: string): GlobalRouterStartupPlan => ({
   services: {
-    [ServiceName.make(name)]: Schema.decodeUnknownSync(ServicePlan)({
-      name,
-      type: "lando",
-      provider: "lando",
-      primary: false,
-      artifact: { kind: "ref", ref: "router-admission:test" },
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata: { resolvedAt: "2026-10-31T00:00:00Z", source: "test", runtime: 4 },
-      extensions: {},
-    }),
+    [ServiceName.make(name)]: routerServicePlan(name),
   },
 });
 
@@ -72,4 +76,35 @@ test("the applied router is observed once even if later readiness fails", async 
     }).pipe(Effect.provide(Layer.succeed(RouterService, router))),
   );
   expect(calls).toEqual(["revalidate"]);
+});
+
+test("appliedGlobalRouterStartupPlan keeps router and requires for renamed backing services", async () => {
+  const calls: string[] = [];
+  const router = {
+    ...makeTestRouterService(),
+    id: "custom",
+    status: Effect.sync(() => {
+      calls.push("status");
+      return { state: "stopped" as const, authorities: [], configuredApps: [] };
+    }),
+    revalidateStartup: Effect.sync(() => {
+      calls.push("revalidate");
+    }),
+  };
+  const gateway = routerServicePlan("gateway");
+  const renamed = appliedGlobalRouterStartupPlan(
+    { router: { enabled: true, id: "custom" }, requires: { globalServices: ["gateway"] } },
+    [gateway],
+  );
+  const serviceless = appliedGlobalRouterStartupPlan(
+    { router: { enabled: true, id: "custom" }, requires: { globalServices: [] } },
+    [routerServicePlan("custom")],
+  );
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* revalidateAppliedGlobalRouterStartup(renamed);
+      yield* revalidateAppliedGlobalRouterStartup(serviceless);
+    }).pipe(Effect.provide(Layer.succeed(RouterService, router))),
+  );
+  expect(calls).toEqual(["revalidate", "status"]);
 });

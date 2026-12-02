@@ -103,7 +103,7 @@ The Landofile self scope admits the route facts `service.url`, `service.hostname
 
 Own and peer route facts follow §7.3.1.1. Except for an admitted route-fact read, a service reading any other own `services.<name>` fact MUST fail with a located `ConfigExpressionError`. Suggest `{{ service.port }}` only for an exact own-port read at an admitted process or map-form environment site whose configuration has a planned port. Mixed sites still contribute their non-route-fact peer dependencies. Multi-service cycles name their actual members, not services that only depend on them.
 
-Whole-file blocks use keyword tags in the same delimiters: `{{ if <expr> }}`, `{{ else if <expr> }}`, `{{ else }}`, `{{ for <item>[, <key>] in <expr> }}`, and `{{ end }}`. `if`, `else`, `for`, `in`, and `end` are reserved only at the start of a tag. Trim markers and `{{# #}}` comments work with block tags. Blocks are valid only in whole-file rendering; a block tag at a Landofile value site is a parse error. In a whole-file render of a file that is not a Landofile, only `{{ }}` is active: `${...}` and `$NAME` are literal text, and `{{{{` still escapes a literal opener.
+Whole-file blocks use keyword tags in the same delimiters: `{{ if <expr> }}`, `{{ else if <expr> }}`, `{{ else }}`, `{{ for <item>[, <key>] in <expr> }}`, and `{{ end }}`. `if`, `else`, `for`, `in`, and `end` are reserved only at the start of a tag. Trim markers and `{{# #}}` comments work with block tags. Blocks are valid only in whole-file rendering; a block tag at a Landofile value site is a parse error. In a whole-file render of a file that is not a Landofile, only `{{ }}` is active: `${...}` and `$NAME` are literal text, and `{{{{` still escapes a literal opener. For `template: lando`, literal openers and delimiters produced by the renderer remain data at sites handled by the ordinary Landofile value expression pass. Entirely source-authored shell and secret-reference syntax still uses the ordinary Landofile value rules. Values that need planner-owned scopes may be authored in an included YAML fragment without whole-file rendering.
 
 Built-in helpers are:
 
@@ -208,14 +208,13 @@ A route-hostname environment default declared by a service feature (§6.11.0) is
 | Engine id | Contract |
 |---|---|
 | `lando` | Built into core, mandatory default, supports whole-file control flow and Landofile string interpolation. Whole-file sites use the `.tmpl` extension and the §7.3.1 block tags, and a missing variable is an error. |
-| `handlebars` | Bundled whole-file engine with strict missing-key behavior, no HTML escaping, helpers, and site-supplied partials. |
 | `mustache` | Bundled logic-less whole-file engine; helpers are not callable. |
 
 Selection order is explicit site `engine`, extension match, Landofile `defaultTemplateEngine`, global `defaultTemplateEngine`, sole installed implementation, then `TemplateEngineUnresolvedError`. Only `lando` MAY render Landofile string interpolation and cannot be disabled; other engines apply only to whole-file sites.
 
 Every engine receives schema-defined `TemplateRenderContext`, limited to scopes available at the site's bootstrap level. `vars` precedence is per-render `vars`, Landofile `templateVars`, then engine defaults. Compile and render results are content-addressed in the `template-compile` and `template-render` caches (§12.1).
 
-`TemplateRenderContext` carries `vars`. A bundled engine MUST interpret templates and MUST NOT compile them to JavaScript at run time, because the compiled binary refuses code generation from strings (§17).
+`TemplateRenderContext` carries `vars`. A bundled engine MUST interpret templates and MUST NOT compile them to JavaScript at run time, because the compiled binary refuses code generation from strings (§17). Handlebars is not bundled: its runtime compiler requires code generation. Bundled block templates use the `lando` engine instead.
 
 ### 7.4 Top-level Landofile keys
 
@@ -363,7 +362,7 @@ The two documents share the `serviceDefaults` namespace, not its member set. Glo
 
 #### 7.5.1 Root and path resolution primitive
 
-`@lando/core/paths` is the pure Effect-free module exposing `resolveLandoRoots`, `makeLandoPaths`, and `normalizeHostPlatform`. `PathsService` is the level-`minimal` Effect tag wrapping the same primitive (§3.4). `RootOverrides` supports roots, platform, environment, and home for host/test isolation. The primitive returns `LandoPaths` builders for every §9.3 and §12 path. It is host- and test-overridable but MUST NOT be a plugin contribution surface (§4.2).
+`@lando/core/paths` is the pure Effect-free module exposing `resolveLandoRoots`, `makeLandoPaths`, and `normalizeHostPlatform`. `PathsService` is the level-`minimal` Effect tag wrapping the same primitive (§3.4). `RootOverrides` supports roots, platform, environment, and home for host/test isolation. `normalizeHostPlatform({ platform?, env? })` resolves `"wsl"` when `platform` is `"wsl"` or when `platform` is `"linux"` and the inspected environment defines `WSL_DISTRO_NAME` or `WSL_INTEROP`; passing an explicit `platform` without `env` MUST NOT consult ambient `process.env` for WSL detection. The primitive returns `LandoPaths` builders for every §9.3 and §12 path. It is host- and test-overridable but MUST NOT be a plugin contribution surface (§4.2).
 
 ### 7.6 Environment overrides
 

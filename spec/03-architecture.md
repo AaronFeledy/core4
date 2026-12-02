@@ -107,6 +107,7 @@ All services are consumed through their tags inside Effect. Core-provided does n
 | `EmbeddedAssetService` | Unified compiled-binary and library asset access; host/test-overridable, never plugin-contributed |
 | `ContainerHelperAssets` | Resolves the static in-container helper executable for a Linux target (§17.3), extracting it under `PathsService` roots; host/test-overridable, never plugin-contributed |
 | `PathsService` | Authoritative Lando roots and derived paths (§7.5.1) |
+| `HostEnvironment` | Invocation-scoped process environment map (`@lando/sdk/services`, defaulting when unset); governs runtime provider construction, `ContainerHelperAssets`, and the built-in `env` `SecretStore` (§5.3, §16.5) |
 | `Logger` | Structured Effect logging |
 | `Renderer` | User-facing output strategy (§8.9) |
 | `InteractionService` | Typed prompt and answer-source resolution (§8.10) |

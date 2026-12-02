@@ -16,18 +16,23 @@ import type { RootOverrides } from "@lando/sdk/services";
 
 /**
  * Resolve the {@link HostPlatform} that selects the platform-default
- * column. WSL is detected as `linux` + (`WSL_DISTRO_NAME` | `WSL_INTEROP`); any
- * unknown platform falls back to the Linux column.
+ * column. WSL is detected as `linux` + (`WSL_DISTRO_NAME` | `WSL_INTEROP`); an
+ * explicit `platform` without an explicit `env` does not consult ambient `process.env`.
+ * Any unknown platform falls back to the Linux column.
  */
 export const normalizeHostPlatform = (
   input: { platform?: string | undefined; env?: Record<string, string | undefined> | undefined } = {},
 ): HostPlatform => {
   const platform = input.platform ?? process.platform;
-  const env = input.env ?? process.env;
+  const env = input.env ?? (input.platform === undefined ? process.env : undefined);
   if (platform === "wsl") return "wsl";
   if (platform === "win32") return "win32";
   if (platform === "darwin") return "darwin";
-  if (platform === "linux" && (env.WSL_DISTRO_NAME !== undefined || env.WSL_INTEROP !== undefined))
+  if (
+    platform === "linux" &&
+    env !== undefined &&
+    (env.WSL_DISTRO_NAME !== undefined || env.WSL_INTEROP !== undefined)
+  )
     return "wsl";
   return "linux";
 };

@@ -274,6 +274,11 @@ ${renderSmokeCommands(platform)}
           LANDO_TEST_COMPILED_CLI: ./dist/${platform.binaryName}
         run: ${testSelectionCommand("compiled-renderer-output")}
 
+      - name: Verify compiled Landofile templates
+        env:
+          LANDO_TEST_COMPILED_CLI: ./dist/${platform.binaryName}
+        run: ${testSelectionCommand("compiled-template-rendering")}
+
       - name: Verify compiled two-process native lock
         run: ${testSelectionCommand("compiled-native-lock")}
 

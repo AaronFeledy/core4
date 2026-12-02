@@ -30,7 +30,7 @@ import {
   writeWorkerRecord as writeWorkerRecordWithPrivateFileAccess,
 } from "@lando/engine/subsystems/host-proxy/worker-state";
 import { readWorkerRecordStateAt } from "@lando/engine/subsystems/host-proxy/worker-state-file";
-import { makeLandoPaths, sanitizeAppName } from "@lando/paths";
+import { makeLandoPaths, normalizeHostPlatform, sanitizeAppName } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { encodeCommandResult } from "@lando/sdk/command-result";
 import {
@@ -1261,12 +1261,13 @@ console.log(JSON.stringify({
         },
       ],
     };
+    const hostPlatform = normalizeHostPlatform();
     const paths = {
       ...makeLandoPaths({ userDataRoot: root }).roots,
       userConfRoot: join(root, "conf"),
       userCacheRoot: join(root, "cache"),
       systemPluginRoot: join(root, "plugins"),
-      platform: "linux",
+      platform: hostPlatform,
     };
     const options = {
       app: localApp,
@@ -1334,7 +1335,7 @@ console.log(JSON.stringify({
             userDataRoot: paths.userDataRoot,
             systemPluginRoot: paths.systemPluginRoot,
           },
-          platform: "linux",
+          platform: hostPlatform,
         })),
       );
       await writeFile(join(paths.userConfRoot, "config.yml"), "router:\n  httpPort: invalid\n");

@@ -6,6 +6,7 @@ import type {
   ProviderUnavailableError,
   ProxyError,
   SshError,
+  StateStoreError,
 } from "../errors/index.ts";
 import type { SecretStoreUnavailableError } from "../errors/secret.ts";
 import type { RendererContribution } from "../renderer/index.ts";
@@ -44,6 +45,9 @@ import type {
   GlobalAppService,
   PathsService,
   ProcessRunner,
+  ProviderError,
+  PruneAppliedPlanOutcome,
+  PruneAppliedPlanTarget,
   RouterService,
   RuntimeProviderRegistry,
   RuntimeProviderShape,
@@ -143,6 +147,11 @@ export interface RuntimeProviderContribution {
     ctx: LandoPluginContext,
     appId: AppId,
   ) => Effect.Effect<AppPlan | undefined, ProviderUnavailableError | AppliedStateVersionError, PathsService>;
+  /** Prune one stale applied-plan record when its stored id and app root both match `target`. */
+  readonly pruneAppliedPlan?: (
+    ctx: LandoPluginContext,
+    target: PruneAppliedPlanTarget,
+  ) => Effect.Effect<PruneAppliedPlanOutcome, ProviderError | StateStoreError>;
   readonly id: ProviderId;
   readonly declaredCapabilities?: (platform: HostPlatform, arch?: string) => ProviderCapabilities;
   readonly resourceOwnership?: (
