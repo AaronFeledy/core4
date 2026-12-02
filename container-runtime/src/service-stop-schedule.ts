@@ -59,7 +59,9 @@ const withRecordedDependencies = (plan: AppPlan, recorded: AppPlan | undefined):
   if (recorded === undefined || recorded.id !== plan.id || recorded.root !== plan.root) return plan;
   const services: AppPlan["services"] = Object.fromEntries(
     Object.entries(plan.services).map(([name, service]) => {
-      const recordedService = recorded.services[ServiceName.make(name)];
+      const recordedService = Object.hasOwn(recorded.services, name)
+        ? recorded.services[ServiceName.make(name)]
+        : undefined;
       return [
         name,
         recordedService === undefined ? service : { ...service, dependsOn: recordedService.dependsOn },

@@ -162,13 +162,13 @@ describe("recorded dependency evidence", () => {
     expect(edgePairs(graph.edges)).toEqual(["svc:web -> svc:db"]);
   });
 
-  test("a service only the passed plan names keeps its own dependencies", () => {
-    const plan = planOf([service("db"), service("cache", [dependency("db")]), service("web")]);
+  test("a service only the passed plan names keeps its dependencies even if the name is inherited", () => {
+    const plan = planOf([service("db"), service("constructor", [dependency("db")]), service("web")]);
     const recorded = planOf([service("db"), service("web")]);
 
     const graph = buildServiceStopGraph(plan, recorded);
 
-    expect(edgePairs(graph.edges)).toEqual(["svc:cache -> svc:db"]);
+    expect(edgePairs(graph.edges)).toEqual(["svc:constructor -> svc:db"]);
   });
 
   test("an edge to a service outside the plan is dropped", () => {
@@ -218,7 +218,7 @@ describe("recorded dependency evidence", () => {
       }),
     );
 
-    expect(outcomes.map(({ service, _tag }) => [service.name, _tag])).toEqual([
+    expect(outcomes.map(({ service, _tag }) => [String(service.name), _tag])).toEqual([
       ["web", "Failed"],
       ["db", "Stopped"],
     ]);
