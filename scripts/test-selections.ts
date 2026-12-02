@@ -32,6 +32,7 @@ const providers = CI_PLATFORMS.map(({ id }) => ({
   job: `provider-integration-${id}${id === "linux-x64" ? "-runner" : ""}`,
 }));
 const live = [{ workflow: "ci.yml", job: "provider-integration-linux-x64-runner" }] as const;
+const servicePackageInstalls = ["plugins/service-lando/test/package-installs.integration.test.ts"] as const;
 const mssqlActivation = "core/test/live/mssql-activation-live.integration.test.ts";
 const setupElevationTerminal = [
   "core/test/live/setup-elevation-pty-live.integration.test.ts",
@@ -207,6 +208,13 @@ export const TEST_SELECTIONS = [
   {
     id: "services-lando",
     paths: ["plugins/service-lando/test/*.integration.test.ts"],
+    ignore: servicePackageInstalls,
+    jobs: live,
+    needs: "LANDO_TEST_PODMAN_SOCKET; architecture and opt-in prerequisites",
+  },
+  {
+    id: "services-lando-package-installs",
+    paths: servicePackageInstalls,
     jobs: live,
     needs: "LANDO_TEST_PODMAN_SOCKET; architecture and opt-in prerequisites",
   },

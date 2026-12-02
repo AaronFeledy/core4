@@ -545,6 +545,8 @@ const engineLaneRuns = laneRuns([
   ["providers-sqlite-borrowed-mounts", "sqlite-borrowed-mounts"],
   ["providers-schedule", "schedule"],
   ["setup-elevation-terminal", "setup-elevation-terminal"],
+  // Package installs took 11–15 minutes on Ubuntu. Use the engine lane's spare time (#2839).
+  ["services-lando-package-installs", "service-lando-package-installs"],
 ]);
 
 const landoRuntimeLiveTestSteps = `      - name: Run provider integration tests

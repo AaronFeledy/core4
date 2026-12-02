@@ -583,6 +583,7 @@ export LANDO_TEST_PODMAN_SOCKET="$LANDO_USER_DATA_ROOT/runtime/run/podman.sock"
 bun run test:selection providers-core-live
 bun run test:selection providers-lando
 bun run test:selection services-lando
+bun run test:selection services-lando-package-installs
 ```
 
 Setup needs `/run/user/$(id -u)` (owned by you, mode 0700) or an `XDG_RUNTIME_DIR` with the same properties as the base for the runtime's private directory; it does not use that base directly.
