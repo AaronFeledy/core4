@@ -55,6 +55,7 @@ const reserved = new Set([
   "cause",
   "remediation",
   "reason",
+  "duplicateKey",
   "issues",
   "steps",
   "redactionTokens",
@@ -96,7 +97,7 @@ const projectTaggedError = (error: unknown, ancestors: readonly unknown[]): type
     if (key === "service" && text(value) === undefined) continue;
     extra[key] = value;
   }
-  for (const key of ["reason", "steps"] as const) {
+  for (const key of ["reason", "steps", "duplicateKey"] as const) {
     const value = ownValue(record, key);
     if (!isJsonSafe(value)) continue;
     const decoded = Schema.decodeUnknownResult(TaggedErrorJson.schema.fields[key])(value);

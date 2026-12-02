@@ -130,7 +130,7 @@ tooling:
 lando start
 ```
 
-This starts the new services and brings the worker back up after installing Laravel. `queue:listen` reloads code for each job. Stock PHP includes the `pcntl` extension it needs.
+This starts the new services and brings the worker back up after installing Laravel. `queue:listen` reloads code for each job. Stock PHP includes the `pcntl` extension it needs. Both commands receive [the stop signal](../services/stop-cleanly.mdx#how-lando-delivers-the-signal).
 
 `port: 8080` routes to Reverb, not Apache. The [port expression](../landofile/expressions.mdx#your-services-own-port) passes that port to Reverb. The scanner probes `/up` because Reverb returns 404 at `/`. All three PHP services read the same `vendor` through the app mount. Node serves nothing, so it has no endpoints.
 

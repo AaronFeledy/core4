@@ -62,7 +62,7 @@ export const source = {
           worker: {
             type: "python:3.12",
             framework: "django",
-            command: "exec celery -A config worker --loglevel=info",
+            command: "celery -A config worker --loglevel=info",
             endpoints: [],
             restart: "unless-stopped",
             environment,
