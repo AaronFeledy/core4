@@ -824,8 +824,7 @@ ${renderLinuxX64MatrixGate(
 // shards that each start their own provider instead of sharing the generated-scenario job's clock.
 const GUIDE_E2E_SHARD_COUNT = 2;
 
-const guideScenarioRunCommand =
-  "bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/**";
+const guideScenarioRunner = "bun run scripts/test-reporters/run-guide-scenarios.ts";
 const guideScenarioLiveOutputEnv = `          LANDO_GUIDE_SCENARIO_LIVE_OUTPUT: "1"`;
 
 const renderLinuxGuideE2eProviderSetupSteps = (
@@ -887,6 +886,7 @@ ${landoManagedPodmanTeardownCommands}
 
 const renderGuideScenariosJob = (platform: CiPlatform): string => {
   const isLinuxX64 = platform.id === "linux-x64";
+  const guideSelection = platform.id === "darwin-x64" ? "--non-live" : "test/scenarios/generated/guides/**";
   const runnerJobId = isLinuxX64 ? `guide-scenarios-${platform.id}-runner` : `guide-scenarios-${platform.id}`;
   const matrixBlock = isLinuxX64
     ? `    strategy:
@@ -940,7 +940,7 @@ ${codegenStep}
       - name: Run generated guide scenarios
         env:
 ${guideScenarioLiveOutputEnv}
-        run: ${guideScenarioRunCommand}
+        run: ${guideScenarioRunner} ${guideSelection}
 
 ${timingNoticeStep(timingLabel, 30)}
 `;

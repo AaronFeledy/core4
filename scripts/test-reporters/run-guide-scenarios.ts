@@ -15,6 +15,7 @@ export const liveOutputEnabled = (env: Readonly<Record<string, string | undefine
   env[LIVE_OUTPUT_ENV] === "1";
 
 export const SMOKE_E2E_FLAG = "--smoke-e2e";
+const NON_LIVE_FLAG = "--non-live";
 const SMOKE_E2E_TEST_NAME_PATTERN = "--test-name-pattern=@smoke.*\\[e2e\\]";
 const GENERATED_GUIDES = "test/scenarios/generated/guides";
 
@@ -22,23 +23,49 @@ const GENERATED_GUIDES = "test/scenarios/generated/guides";
 export const isSmokeE2eScenario = (header: string): boolean =>
   /^\/\/ @layer: e2e$/m.test(header) && /^\/\/ @tags: (?:.*,)?@smoke(?:,.*)?$/m.test(header);
 
-// `--smoke-e2e` names the generated @smoke [e2e] files explicitly, so `bun test --shard=<i>/<n>`
-// splits exactly those files instead of every generated guide file.
-export const expandSmokeE2e = async (
+const hasExplicitE2eLayer = (prefix: string): boolean => {
+  const normalized = prefix.replaceAll("\r\n", "\n");
+  const headerEnd = normalized.indexOf("\n\n");
+  if (!normalized.startsWith("// @generated\n") || headerEnd === -1) return false;
+  const layers = normalized
+    .slice(0, headerEnd)
+    .split("\n")
+    .filter((line) => /^\s*\/\/\s*@layer\b/u.test(line));
+  return layers.length === 1 && layers[0] === "// @layer: e2e";
+};
+
+export const expandGuideSelection = async (
   args: ReadonlyArray<string>,
   root: string,
+  env: Readonly<Record<string, string | undefined>> = process.env,
 ): Promise<ReadonlyArray<string>> => {
-  if (!args.includes(SMOKE_E2E_FLAG)) return args;
+  const nonLive = args.includes(NON_LIVE_FLAG);
+  if (!nonLive && !args.includes(SMOKE_E2E_FLAG)) return args;
+  if (nonLive && (args.length !== 1 || env.LANDO_GUIDE_E2E === "1")) {
+    throw new Error(
+      `${NON_LIVE_FLAG} selects the complete non-live suite and must be used alone without LANDO_GUIDE_E2E=1.`,
+    );
+  }
   const files: string[] = [];
   for await (const path of new Bun.Glob(`${GENERATED_GUIDES}/**/*.test.ts`).scan({ cwd: root })) {
-    if (isSmokeE2eScenario(await Bun.file(join(root, path)).slice(0, 2048).text())) files.push(`./${path}`);
+    const prefix = await Bun.file(join(root, path)).slice(0, 2048).text();
+    const selected = nonLive ? !hasExplicitE2eLayer(prefix) : isSmokeE2eScenario(prefix);
+    if (selected) files.push(`./${path}`);
+  }
+  if (nonLive) {
+    if (files.length === 0) {
+      throw new Error(
+        `${NON_LIVE_FLAG} found no non-live scenarios under ${GENERATED_GUIDES}; run bun run codegen first.`,
+      );
+    }
+    return files.sort();
   }
   if (files.length === 0) {
     throw new Error(
       `${SMOKE_E2E_FLAG} found no @smoke [e2e] scenarios under ${GENERATED_GUIDES}; run \`bun run codegen\` first`,
     );
   }
-  // Bun passes a shard that receives no files, so a shard count above the file count would hide a skipped leg.
+  // Passing exact smoke files makes Bun shard only those files. An empty shard would pass.
   const shardCount = Number(
     /^--shard=\d+\/(\d+)$/.exec(args.find((arg) => arg.startsWith("--shard=")) ?? "")?.[1] ?? 1,
   );
@@ -145,7 +172,7 @@ const runTests = async (
 
 const main = async (): Promise<never> => {
   const cwd = process.cwd();
-  const args = await expandSmokeE2e(Bun.argv.slice(2), cwd);
+  const args = await expandGuideSelection(Bun.argv.slice(2), cwd);
   const live = process.env.LANDO_GUIDE_E2E === "1";
   let exitCode = 1;
   try {

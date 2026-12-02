@@ -787,7 +787,7 @@ jobs:
       - name: Run generated guide scenarios
         env:
           LANDO_GUIDE_SCENARIO_LIVE_OUTPUT: "1"
-        run: bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/**
+        run: bun run scripts/test-reporters/run-guide-scenarios.ts --non-live
 
       - name: Report job timing
         if: always()

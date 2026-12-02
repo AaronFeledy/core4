@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import {
   LIVE_OUTPUT_ENV,
   drainStream,
-  expandSmokeE2e,
+  expandGuideSelection,
   guideScenarioTestArgs,
   isSmokeE2eScenario,
   liveOutputEnabled,
@@ -107,19 +107,64 @@ test("--smoke-e2e expands to the sorted smoke e2e files and keeps the caller's o
       await writeFile(join(root, path), source);
     }
 
-    expect(await expandSmokeE2e(["--smoke-e2e", "--shard=2/2"], root)).toEqual([
+    expect(await expandGuideSelection(["--smoke-e2e", "--shard=2/2"], root)).toEqual([
       "./test/scenarios/generated/guides/adminer/browse.test.ts",
       "./test/scenarios/generated/guides/node/dev-engines.test.ts",
       "--test-name-pattern=@smoke.*\\[e2e\\]",
       "--shard=2/2",
     ]);
-    expect(await expandSmokeE2e(["generated.test.ts"], root)).toEqual(["generated.test.ts"]);
-    await expect(expandSmokeE2e(["--smoke-e2e", "--shard=1/3"], root)).rejects.toThrow(
+    expect(await expandGuideSelection(["generated.test.ts"], root)).toEqual(["generated.test.ts"]);
+    await expect(expandGuideSelection(["--smoke-e2e", "--shard=1/3"], root)).rejects.toThrow(
       "found 2 @smoke [e2e] scenarios for 3 shards",
     );
     await rm(join(root, "test/scenarios/generated/guides/adminer/browse.test.ts"));
     await rm(join(root, "test/scenarios/generated/guides/node/dev-engines.test.ts"));
-    await expect(expandSmokeE2e(["--smoke-e2e"], root)).rejects.toThrow("found no @smoke [e2e] scenarios");
+    await expect(expandGuideSelection(["--smoke-e2e"], root)).rejects.toThrow(
+      "found no @smoke [e2e] scenarios",
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("--non-live keeps the full generated inventory except files with an explicit E2E header", async () => {
+  const root = await mkdtemp(join(tmpdir(), "guide-non-live-"));
+  try {
+    const directory = "test/scenarios/generated/guides/example";
+    await mkdir(join(root, directory), { recursive: true });
+    const retained = {
+      missing: header("docs", ""),
+      unknown: header("docs", "// @layer: future\n"),
+      malformed: header("docs", "// @layer:e2e\n"),
+      ambiguous: header("docs", "// @layer: e2e\n// @layer: future\n"),
+      truncated: header("docs", `// @layer: e2e\n// @note: ${"a".repeat(2048)}\n`),
+      bodyOnly: `${header("docs", "")}// @layer: e2e\n`,
+      linuxOnly: header("docs", "// @platforms: linux\n"),
+    };
+    const excluded = {
+      e2e: header("docs", "// @layer: e2e\n"),
+      smoke: header("docs,@smoke", "// @layer: e2e\n").replaceAll("\n", "\r\n"),
+    };
+    const pathFor = (name: string) => `./${directory}/${name}.test.ts`;
+    for (const [name, source] of Object.entries({ ...retained, ...excluded })) {
+      await writeFile(join(root, pathFor(name)), source);
+    }
+
+    const before = Array.from(new Bun.Glob(`${directory}/**/*.test.ts`).scanSync({ cwd: root }))
+      .map((path) => `./${path}`)
+      .sort();
+    const after = await expandGuideSelection(["--non-live"], root, {});
+    expect(after).toEqual(Object.keys(retained).map(pathFor).sort());
+    expect([...after, ...Object.keys(excluded).map(pathFor)].sort()).toEqual(before);
+    await expect(expandGuideSelection(["--non-live", "--smoke-e2e"], root, {})).rejects.toThrow("used alone");
+    await expect(expandGuideSelection(["--non-live"], root, { LANDO_GUIDE_E2E: "1" })).rejects.toThrow(
+      "without LANDO_GUIDE_E2E=1",
+    );
+    for (const file of after) await rm(join(root, file));
+    await expect(expandGuideSelection(["--non-live"], root, {})).rejects.toThrow(
+      "found no non-live scenarios",
+    );
+    await expect(expandGuideSelection(["--non-live"], join(root, "absent"), {})).rejects.toThrow();
   } finally {
     await rm(root, { recursive: true, force: true });
   }
