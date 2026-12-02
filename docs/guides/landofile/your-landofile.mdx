@@ -576,6 +576,7 @@ for (const { heading, duplicateKey } of cases) {
     </Step>
     <Step name="identify-the-declaring-layer-for-overlays-and-nested-includes">
       <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
+const { realpathSync } = yield* Effect.promise(() => import("node:fs"));
 const file = join(context.testDir, ".lando.yml");
 const overlay = join(context.testDir, ".lando.local.yml");
 const duplicate = "services:\n  web:\n    type: nginx\nservices:\n  db:\n    type: mariadb:11.4\n";
@@ -598,12 +599,18 @@ for (const { source, includes } of sources) {
   const lint = yield* context.runCli("lando app:config:lint --format=json");
   expect(config.exitCode, config.stdout).toBe(1);
   expect(lint.exitCode, lint.stdout).toBe(1);
-  expect(JSON.parse(config.stdout).error).toMatchObject({
-    _tag: "LandofileParseError", filePath: source, layer: "local", duplicateKey, ...duplicateKey.repeated,
+  const error = JSON.parse(config.stdout).error;
+  const findings = JSON.parse(lint.stdout).result.violations;
+  expect(error).toMatchObject({
+    _tag: "LandofileParseError", layer: "local", duplicateKey, ...duplicateKey.repeated,
   });
-  expect(JSON.parse(lint.stdout).result.violations).toMatchObject([{
-    reason: "LandofileParseError", source: { file: source, layer: "local" }, duplicateKey, ...duplicateKey.repeated,
+  expect(findings).toMatchObject([{
+    reason: "LandofileParseError", source: { layer: "local" }, duplicateKey, ...duplicateKey.repeated,
   }]);
+  const expectedFile = realpathSync.native(source);
+  for (const reportedFile of [error.filePath, findings[0].source.file]) {
+    expect(realpathSync.native(reportedFile)).toBe(expectedFile);
+  }
 }
 }`} />
     </Step>
