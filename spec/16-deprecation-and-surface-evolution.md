@@ -28,6 +28,8 @@ The optional `LandofileEventStepFailedError.cause` is an additive unreleased dia
 
 `encodeExpressionLiteral` (§7.3.1) is an additive pre-release surface.
 
+Recognizing `${{ … }}` as literal text in value templates (§7.3.1) is an additive pre-release authoring change. Existing valid escapes and whole-file interpolation retain their behavior without a migration or deprecation.
+
 Offline GitHub Actions inspection replaces the unreleased `yaml-alias` diagnostic with `yaml-alias-key`, `yaml-alias-unresolved`, `yaml-alias-cycle`, and `yaml-expansion-limit`, without a compatibility alias or deprecation cycle.
 
 `ListenerAuthority`, `ServicePlan.listenerAuthority`, and `ServiceFeatureContext.setListenerAuthority` replace the unreleased `startupFailureHint` and `setStartupFailureHint` contracts. The replacement requires updated public-surface fixtures, regenerated schema artifacts, and app-plan cache invalidation, not a deprecation cycle or compatibility adapter. Historical applied plans remain readable for observation and teardown without reconstructing authority.

@@ -415,6 +415,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "expressions",
+    guide: "docs/guides/landofile/expressions.mdx",
+    sources: ["sdk/src/expressions/parser.ts", "sdk/src/expressions/tag-scanner.ts"],
+  },
+  {
     feature: "recipe-compiled-serialization",
     guide: "docs/guides/recipes/remote-sources.mdx",
     sources: [

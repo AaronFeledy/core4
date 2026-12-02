@@ -5,6 +5,7 @@ import {
   type ExpressionTemplate,
   type ShellParamSegment,
   encodeExpressionLiteral,
+  evaluateTemplateEither,
   parseExpressionEither,
 } from "@lando/sdk/expressions";
 import { Result } from "effect";
@@ -33,6 +34,53 @@ test("round-trips literal text across overlapping expression openers", () => {
     strings = strings.flatMap((text) => ["$", "{", "}", "x"].map((character) => text + character));
   }
   check("echo ${{ github.sha }} / ${HOME} / {{ app.name }} / $NAME");
+  check("$$${{ fromJSON('a''}}b') }} / ${{");
+});
+
+test.each([
+  "${{ x }}",
+  "${{x}}",
+  "${{{ x }}",
+  "${{ x }}}",
+  "${{ format('{0}', x) }}",
+  "${{ fromJSON('{{') }}",
+  "${{ x {{ app.name }} }}",
+])("treats %s as literal text", (source) => {
+  expect(parseTemplate(source)).toEqual({
+    whole: false,
+    segments: [{ kind: "LiteralSegment", text: source }],
+  });
+});
+
+test("protects quoted closers and inner openers but not adjacent expressions", () => {
+  const foreign = "${{ fromJSON('a''}}b') }}${{ $NAME ${secret:NAME} {{ env.HOME }}";
+  const literal = `${foreign}=$NAME`;
+  const source = `${foreign}={{ app.name }}$NAME`;
+  const separators: number[] = [];
+  const template = parseTemplate(source, {
+    bareShellParameters: "preserve",
+    literalSeparator: { characters: ":=", onMatch: (offset) => separators.push(offset) },
+  });
+  expect(separators).toEqual([foreign.length]);
+  expect(Result.getOrThrow(evaluateTemplateEither(template, { app: { name: "demo" } }))).toBe(
+    `${foreign}=demo$NAME`,
+  );
+  expect(parseTemplate(literal).segments).toEqual([
+    { kind: "LiteralSegment", text: `${foreign}=` },
+    { kind: "ShellParamSegment", name: "NAME", operator: "plain" },
+  ]);
+});
+
+test("locates incomplete foreign spans and leaves explicitly escaped openers alone", () => {
+  const source = "one\r\n  ${{";
+  expect(Result.getOrThrow(Result.flip(parseExpressionEither(source, { filePath })))).toMatchObject({
+    _tag: "LandofileExpressionParseError",
+    line: 2,
+    column: 3,
+    message: "Unterminated literal expression.",
+  });
+  expect(parseTemplate("$${{ x }}").segments).toEqual([{ kind: "LiteralSegment", text: "${{ x }}" }]);
+  expect(parseTemplate("$${{").segments).toEqual([{ kind: "LiteralSegment", text: "${{" }]);
 });
 
 const interpolationExpression = (source: string): ExpressionNode => {
