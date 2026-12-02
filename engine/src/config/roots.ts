@@ -6,7 +6,7 @@ import { makeLandoPaths, resolveLandoRoots } from "@lando/paths";
 // so the cold-start fast path and existing call sites keep resolving through one
 // resolver. Do not re-inline a `$HOME`/XDG fallback here — keep one resolver
 // for all roots.
-export const resolveUserDataRoot = (): string => resolveLandoRoots().userDataRoot;
+export const resolveUserDataRoot = (): string => resolveLandoRoots({}, ["userDataRoot"]).userDataRoot;
 
 export const resolveUserConfRoot = (): string => resolveLandoRoots().userConfRoot;
 
