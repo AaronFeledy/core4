@@ -27,12 +27,12 @@ export const resolveAppliedGlobalPlan = Effect.fn("GlobalApp.resolveExactApplied
   return plan;
 });
 
-export const resolveAppliedGlobalService = Effect.fn("GlobalApp.resolveExactAppliedService")(function* (
+/** Observe a service of the plan matched by resolveAppliedGlobalPlan. */
+export const observeAppliedGlobalService = Effect.fn("GlobalApp.observeAppliedService")(function* (
   registry: RuntimeProviderRegistry["Service"],
-  roots: { readonly appRoot: AbsolutePath; readonly dataRoot: string },
+  plan: AppPlan | undefined,
   service: ServiceName,
 ) {
-  const plan = yield* resolveAppliedGlobalPlan(registry, roots);
   if (plan === undefined || !Object.hasOwn(plan.services, service)) return undefined;
   const provider = yield* registry.select(plan);
   if (provider.id !== plan.provider || !(yield* provider.isAvailable)) {

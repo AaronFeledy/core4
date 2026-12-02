@@ -354,6 +354,12 @@ describe("setup router pin", () => {
       expect(failureTag(exit)).toBe("RouterPortPinMismatch");
       expect(squashedFields(exit).runningHttp).toBe(8080);
       expect(squashedFields(exit).runningHttps).toBe(8443);
+      if (state === "running") {
+        expect(squashedFields(exit)).toMatchObject({
+          message: "Landofile router pin does not match the persisted host-router pair.",
+          remediation: expect.stringContaining("Align router.httpPort/httpsPort with the running pair"),
+        });
+      }
     },
   );
 
@@ -384,7 +390,11 @@ describe("setup router pin", () => {
       );
 
       if (state === "unknown") {
-        expect(failureTag(exit)).toBe("RouterPortPinMismatch");
+        expect(squashedFields(exit)).toMatchObject({
+          _tag: "RouterPortPinMismatch",
+          message: expect.stringContaining("could not confirm that Traefik is stopped"),
+          remediation: expect.stringContaining("lando global:stop --service=traefik"),
+        });
         expect(readJson(store.files)).toMatchObject({ httpPort: 8080, httpsPort: 8443 });
       } else {
         expect(exit._tag).toBe("Success");

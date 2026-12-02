@@ -1,4 +1,7 @@
-import { resolveAppliedGlobalService } from "@lando/container-runtime/applied-global-service";
+import {
+  observeAppliedGlobalService,
+  resolveAppliedGlobalPlan,
+} from "@lando/container-runtime/applied-global-service";
 import { redactString, standaloneSecretsRedactor } from "@lando/container-runtime/redact";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
@@ -175,7 +178,6 @@ const finalizeRouterStartup = Effect.fn("TraefikRouter.finalizeRouterStartup")(f
 ) {
   if (context === "revalidation") {
     const state = yield* observeTraefikState(dependencies);
-    if (state === "unknown") return;
     if (state === "stopped") {
       return yield* dependencies.fileSystem
         .remove(routingStateFile(dependencies.paths))
@@ -183,6 +185,7 @@ const finalizeRouterStartup = Effect.fn("TraefikRouter.finalizeRouterStartup")(f
           Effect.catch((cause) => (cause instanceof FileNotFoundError ? Effect.void : Effect.fail(cause))),
         );
     }
+    if (state !== "running") return;
   }
   const ready = yield* assertAdvertisedForward(dependencies, advertised, context);
   yield* observeWatcherStartup(dependencies);
@@ -548,48 +551,52 @@ export const layer = (stateStore: PluginStateStore) =>
               ...(events._tag === "Some" ? { events: events.value } : {}),
               ...Option.match(registry, {
                 onNone: () => ({}),
-                onSome: (registry) => ({
-                  readTraefikState: Effect.fn("TraefikRouter.readTraefikState")(function* () {
-                    const appRoot = (yield* globalApp.paths).root;
-                    const owned = yield* resolveAppliedGlobalService(
-                      registry,
-                      { appRoot, dataRoot: paths.roots.userDataRoot },
-                      ServiceName.make("traefik"),
-                    );
-                    return owned === undefined
-                      ? ("stopped" as const)
-                      : traefikStateFromRun(owned.observed.status);
-                  }),
-                  readTraefikPublications: Effect.fn("TraefikRouter.readTraefikPublications")(function* () {
-                    const appRoot = (yield* globalApp.paths).root;
-                    const owned = yield* resolveAppliedGlobalService(
-                      registry,
-                      { appRoot, dataRoot: paths.roots.userDataRoot },
-                      ServiceName.make("traefik"),
-                    );
-                    return owned?.observed.status === "running"
-                      ? owned.observed.publications
-                      : { status: "unknown" as const };
-                  }),
-                  readTraefikLogs: Effect.fn("TraefikRouter.readTraefikLogs")(function* () {
-                    const provider = yield* registry.select(yield* globalApp.providerId);
-                    if (provider.capabilities.serviceLogs !== true) {
-                      return yield* Effect.fail(
-                        proxyError("log observation", "Service logs are unavailable."),
+                onSome: (registry) => {
+                  const applied = Effect.flatMap(globalApp.paths, ({ root: appRoot }) =>
+                    resolveAppliedGlobalPlan(registry, { appRoot, dataRoot: paths.roots.userDataRoot }),
+                  );
+                  const traefik = ServiceName.make("traefik");
+                  return {
+                    readTraefikState: Effect.fn("TraefikRouter.readTraefikState")(function* () {
+                      const plan = yield* applied;
+                      if (plan === undefined) return "stopped" as const;
+                      const state = yield* observeAppliedGlobalService(registry, plan, traefik).pipe(
+                        Effect.match({
+                          onFailure: () => "unknown" as const,
+                          onSuccess: (owned) =>
+                            owned === undefined
+                              ? ("stopped" as const)
+                              : traefikStateFromRun(owned.observed.status),
+                        }),
                       );
-                    }
-                    const chunks = yield* provider
-                      .logs(
-                        { app: AppId.make("global"), service: ServiceName.make("traefik") },
-                        { follow: false, tail: 200 },
-                      )
-                      .pipe(Stream.runCollect);
-                    return {
-                      providerId: provider.id,
-                      text: Array.from(chunks, (chunk) => chunk.line).join("\n"),
-                    };
-                  }),
-                }),
+                      return state === "unknown" ? ({ state, providerId: plan.provider } as const) : state;
+                    }),
+                    readTraefikPublications: Effect.fn("TraefikRouter.readTraefikPublications")(function* () {
+                      const owned = yield* observeAppliedGlobalService(registry, yield* applied, traefik);
+                      return owned?.observed.status === "running"
+                        ? owned.observed.publications
+                        : { status: "unknown" as const };
+                    }),
+                    readTraefikLogs: Effect.fn("TraefikRouter.readTraefikLogs")(function* () {
+                      const provider = yield* registry.select(yield* globalApp.providerId);
+                      if (provider.capabilities.serviceLogs !== true) {
+                        return yield* Effect.fail(
+                          proxyError("log observation", "Service logs are unavailable."),
+                        );
+                      }
+                      const chunks = yield* provider
+                        .logs(
+                          { app: AppId.make("global"), service: ServiceName.make("traefik") },
+                          { follow: false, tail: 200 },
+                        )
+                        .pipe(Stream.runCollect);
+                      return {
+                        providerId: provider.id,
+                        text: Array.from(chunks, (chunk) => chunk.line).join("\n"),
+                      };
+                    }),
+                  };
+                },
               }),
             }),
           ),

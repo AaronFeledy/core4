@@ -117,13 +117,9 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
           helperInstalled: previous.helperInstalled === true,
           socketsActive: previous.mode === "socket-helper",
         };
-  if (
-    pin !== undefined &&
-    previousPair !== undefined &&
-    pinDiffers(previousPair, pin) &&
-    (yield* observeTraefikState(dependencies)) !== "stopped"
-  ) {
-    return yield* Effect.fail(pinMismatch(previousPair, pin));
+  if (pin !== undefined && previousPair !== undefined && pinDiffers(previousPair, pin)) {
+    const observation = yield* observeTraefikState(dependencies);
+    if (observation !== "stopped") return yield* Effect.fail(pinMismatch(previousPair, pin, observation));
   }
   const persist = (state: AcquisitionState) =>
     invalidateStaleRoutingMarker(dependencies, state).pipe(
