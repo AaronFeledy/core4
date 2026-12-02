@@ -1041,7 +1041,9 @@ ${codegenStep}
 
       - name: Check schema compatibility
         env:
-          LANDO_SCHEMA_COMPATIBILITY_BASE_REF: \${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || 'origin/main' }}
+          # A pull request checks out its merge commit, whose first parent is the main it merges into.
+          # pull_request.base.sha stays at the main the PR was opened on.
+          LANDO_SCHEMA_COMPATIBILITY_BASE_REF: \${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha || 'origin/main' }}
         run: bun run check:schema-compatibility
 
       - name: Regenerate command reference
