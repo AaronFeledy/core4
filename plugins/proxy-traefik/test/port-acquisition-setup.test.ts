@@ -300,7 +300,10 @@ describe("setup router pin", () => {
       routingStateFile(paths),
       `http://127.0.0.1:${TRAEFIK_HTTP_PORT}\nhttps://127.0.0.1:${TRAEFIK_HTTPS_PORT}`,
     );
-    const service = makeTraefikRouterService(makeDeps(store, own8080Override()));
+    const service = makeTraefikRouterService({
+      ...makeDeps(store, own8080Override()),
+      readTraefikState: () => Effect.succeed("running"),
+    });
 
     // When: setup is given routerPin, not deps.routerPin.
     const exit = await Effect.runPromiseExit(

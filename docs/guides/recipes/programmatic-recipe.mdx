@@ -10,7 +10,7 @@ tags: [docs, recipes, typescript, programmatic]
 
 Ship `recipe.ts` instead of `recipe.yml`. Default-export the same recipe shape you'd write in YAML, wrapped in `defineRecipe` for type checking: metadata, an ordinary Landofile-shaped `config`, and optional `options`, `variants`, and `files`. Lando compiles it and derives every digest and producer identity itself; there is no snapshot, expression tree, or hash to author.
 
-Lando evaluates `recipe.ts` from a local directory only: `lando init --recipe=./<dir>`, `lando meta recipes validate ./<dir>`, `lando meta recipes describe ./<dir>`, and a local recipe that extends it. Remote sources (git, tarball, npm, registry) read `recipe.yml` only, so publish YAML for anything you install remotely. A directory ships one file or the other, never both, and its basename must match `id`.
+Lando evaluates `recipe.ts` from a local directory only: `lando init --recipe=./<dir>`, `lando meta:recipes:validate ./<dir>`, `lando meta:recipes:describe ./<dir>`, and a local recipe that extends it. Remote sources (git, tarball, npm, registry) read `recipe.yml` only, so publish YAML for anything you install remotely. A directory ships one file or the other, never both, and its basename must match `id`.
 
 Review the TypeScript and its imports before loading a recipe. Even `validate` and `describe` evaluate local recipe code on your host. Lando asks before evaluation in a terminal; for an unattended command, pass `--trust` after reviewing the source. `--yes` lets Lando choose recipe defaults, but does not grant that permission. Import checks are not a security sandbox. Use YAML when you only need declarative configuration.
 
@@ -52,10 +52,10 @@ Run `lando start`, then `lando exec tools -- busybox --help`.
 
 ## Validate before you init
 
-From the parent directory:
+In your host terminal, run this from the parent directory of `tool-runner-ts`.
 
 ```sh
-lando meta recipes validate ./tool-runner-ts --trust --format=json
+lando meta:recipes:validate ./tool-runner-ts --trust --format=json
 ```
 
 `readiness` is `ready` and `preview.landofile` shows the `.lando.yml` prepared with default option answers, an app name derived from the current directory, and the current directory as the destination. Inspection and init share the same preparation, but init with a different name, answers, or destination produces a different preview.
@@ -76,9 +76,9 @@ Init creates `demo-app/` in the current directory with `.lando.yml` and `README.
   <Scenario id="init-from-recipe-ts" render>
     <Step name="validate-before-init">
       <UseFixture name="ts-recipe" />
-      <Run command="lando meta recipes validate ./tool-runner-ts --trust --format=json" />
-      <Verify command="lando meta recipes validate ./tool-runner-ts --trust --format=json" expect={{ stdout: { regex: "\"readiness\":\\s*\"ready\"" } }} />
-      <Verify command="lando meta recipes validate ./tool-runner-ts --trust --format=json" expect={{ stdout: { regex: "\"historyEligible\":\\s*false" } }} />
+      <Run command="lando meta:recipes:validate ./tool-runner-ts --trust --format=json" />
+      <Verify command="lando meta:recipes:validate ./tool-runner-ts --trust --format=json" expect={{ stdout: { regex: "\"readiness\":\\s*\"ready\"" } }} />
+      <Verify command="lando meta:recipes:validate ./tool-runner-ts --trust --format=json" expect={{ stdout: { regex: "\"historyEligible\":\\s*false" } }} />
     </Step>
     <Step name="init-from-directory">
       <Run command="lando init --recipe=./tool-runner-ts --name=demo-app --yes --trust" />
@@ -105,7 +105,7 @@ Init creates `demo-app/` in the current directory with `.lando.yml` and `README.
   <Scenario id="requires-local-recipe-trust" render={false} reason="Noninteractive inspection and init never assume local TypeScript trust">
     <Step name="validation-without-trust">
       <UseFixture name="ts-recipe" />
-      <Run command="lando meta recipes validate ./tool-runner-ts --format=json" expectExit={1} />
+      <Run command="lando meta:recipes:validate ./tool-runner-ts --format=json" expectExit={1} />
       <Verify errorTag="InteractionRequiredError" />
     </Step>
     <Step name="init-yes-is-not-trust">

@@ -44,6 +44,7 @@ import {
 } from "./socket-proxy-install.ts";
 import { SOCKET_HELPER_CHANGE } from "./socket-proxy-plan.ts";
 import { resolveNeedsHelper } from "./socket-proxy-setup.ts";
+import { observeTraefikState } from "./status.ts";
 
 export { AcquisitionState, readAcquisitionState, writeAcquisitionState } from "./port-acquisition-record.ts";
 
@@ -108,7 +109,6 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
   const previous = yield* readAcquisitionState(dependencies.fileSystem, dependencies.paths);
   const applied =
     previous?.appliedFingerprint === undefined ? {} : { appliedFingerprint: previous.appliedFingerprint };
-  const routingExists = yield* dependencies.fileSystem.exists(routingStateFile(dependencies.paths));
   const pin = dependencies.routerPin;
   const previousPair =
     previous === undefined
@@ -118,7 +118,13 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
           helperInstalled: previous.helperInstalled === true,
           socketsActive: previous.mode === "socket-helper",
         };
-  if (routingExists && pin !== undefined && previousPair !== undefined && pinDiffers(previousPair, pin)) {
+  if (
+    pin !== undefined &&
+    previousPair !== undefined &&
+    pinDiffers(previousPair, pin) &&
+    (yield* dependencies.fileSystem.exists(routingStateFile(dependencies.paths))) &&
+    (yield* observeTraefikState(dependencies)) !== "stopped"
+  ) {
     return yield* Effect.fail(pinMismatch(previousPair, pin));
   }
   let helperInstalled =

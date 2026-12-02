@@ -318,9 +318,6 @@
     "lando npm install pg",
     "lando psql -c 'SELECT 1'"
   ],
-  "docs/guides/recipes/programmatic-recipe.mdx": [
-    "lando meta recipes validate ./tool-runner-ts --format=json"
-  ],
   "docs/guides/recipes/rails-workflow.mdx": [
     "lando bundle --version",
     "lando db:export backup.sql.gz",

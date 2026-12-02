@@ -1,3 +1,4 @@
+import { type ServiceRunStatus, isIdleRunStatus } from "@lando/sdk/schema";
 import { Effect } from "effect";
 
 import {
@@ -13,6 +14,10 @@ import { DEFAULT_AUTHORITY_PORTS, authorityPortsFrom, persistedAuthorities } fro
 
 const isConcurrentRemoval = (cause: unknown): boolean =>
   typeof cause === "object" && cause !== null && "_tag" in cause && cause._tag === "FileNotFoundError";
+
+/** Only a container that provably holds no runtime resources is `stopped`; a restarting or paused one may still own its ports. */
+export const traefikStateFromRun = (status: ServiceRunStatus): "running" | "stopped" | "unknown" =>
+  status === "running" ? "running" : isIdleRunStatus(status) ? "stopped" : "unknown";
 
 export const observeTraefikState = Effect.fn("TraefikRouter.observeState")(function* (
   dependencies: Pick<TraefikProxyDependencies, "readTraefikState">,
@@ -42,10 +47,6 @@ export const persistedStatus = Effect.fnUntraced(function* (dependencies: Traefi
           )
       : undefined;
   const running = markerText !== undefined;
-  if (marker && runtime !== "running")
-    yield* dependencies.fileSystem
-      .remove(statePath)
-      .pipe(Effect.catch((cause) => (isConcurrentRemoval(cause) ? Effect.void : Effect.fail(cause))));
   const ports =
     markerText !== undefined ? authorityPortsFrom(markerText.split("\n")) : DEFAULT_AUTHORITY_PORTS;
   const routeFiles = (yield* dependencies.fileSystem.readDir(directory)).filter(
