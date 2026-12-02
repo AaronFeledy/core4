@@ -251,6 +251,9 @@ export const DestroyAppResult = Schema.Struct({
   servicesDestroyed: Schema.Array(Schema.String).annotate({
     description: "Names of the services destroyed by the operation.",
   }),
+  containers: Schema.optionalKey(Schema.Array(ContainerBringDownReceipt)).annotate({
+    description: "What destroy did to each container it addressed, when the provider reported receipts.",
+  }),
   dataVolumesRemoved: Schema.Boolean.annotate({
     description:
       "Whether the operation actually removed at least one of the app's named data volumes; not proof that every data volume is gone.",

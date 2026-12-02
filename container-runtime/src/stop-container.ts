@@ -2,12 +2,13 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   type ContainerBringDownAction,
+  type ContainerBringDownReceipt,
   type ContainerDisposition,
   type ServiceName,
   ServiceShutdownObservation,
 } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
-import { Effect, Option, Schema } from "effect";
+import { Duration, Effect, Option, Schema } from "effect";
 import { removeRuntimeContainer } from "./container-removal.ts";
 import type { EngineHttpApi, ProviderErrorContext } from "./engine-api.ts";
 import { missingApi } from "./engine-errors.ts";
@@ -113,7 +114,7 @@ export const retainShutdownObservations = (
 };
 
 /** What one container bring-down did, with the shutdown facts observed before any removal. */
-export interface ContainerBringDown {
+export interface ContainerBringDown extends Pick<ContainerBringDownReceipt, "stopRequest"> {
   readonly changed: boolean;
   readonly action: ContainerBringDownAction;
   readonly shutdownObservations: readonly ServiceShutdownObservation[];
@@ -136,22 +137,22 @@ export const stopContainer = Effect.fn("ContainerShutdown.stop")(function* (
   if (identity.containerId === undefined) return absent(identity);
   const request = options.api.request;
   if (request === undefined) return yield* Effect.fail(missingApi(options.ctx, "bringDown.stop"));
-  const response = yield* request({
+  const [elapsed, response] = yield* request({
     method: "POST",
     path: `/containers/${encodeURIComponent(identity.containerId)}/stop`,
-  });
+  }).pipe(Effect.timed);
   if (response.status === 404) return absent(identity);
   const stopped = response.status === 204 || response.status === 304;
   const inspected = observeShutdown({ ...identity, containerId: identity.containerId }, options);
   // A failed stop that still left the container exited has done its job: Podman records a container
   // whose monitor died as exited when its stop fails, so otherwise only a retry would succeed.
-  const observation = stopped
+  const inspection = stopped
     ? yield* inspected
     : yield* inspected.pipe(
-        Effect.map((observed) => (observed.status === "exited" ? observed : undefined)),
+        Effect.map((observed) => (observed.observation.status === "exited" ? observed : undefined)),
         Effect.catch(() => Effect.succeed(undefined)),
       );
-  if (observation === undefined)
+  if (inspection === undefined)
     return yield* Effect.fail(
       new ProviderUnavailableError({
         providerId: options.ctx.providerId,
@@ -165,10 +166,14 @@ export const stopContainer = Effect.fn("ContainerShutdown.stop")(function* (
       }),
     );
   const alreadyStopped = response.status === 304;
+  const { observation, ...grace } = inspection;
   return {
     changed: !alreadyStopped,
     action: alreadyStopped ? "already-stopped" : "stopped",
     shutdownObservations: [observation],
+    ...(response.status === 204
+      ? { stopRequest: { elapsedMs: Math.floor(Duration.toMillis(elapsed)), ...grace } }
+      : {}),
   };
 });
 
@@ -185,9 +190,9 @@ export const stopAndRemoveContainer = Effect.fn("ContainerShutdown.stopAndRemove
     operation: "bringDown.remove",
   }).pipe(mapFailures((error) => retainShutdownObservations(error, shutdownObservations)));
   return {
+    ...stopped,
     changed: stopped.changed || removed,
     action: removed ? "removed" : "absent",
-    shutdownObservations,
   };
 });
 

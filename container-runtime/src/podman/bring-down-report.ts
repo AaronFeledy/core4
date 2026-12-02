@@ -50,7 +50,8 @@ export const foldServiceStopOutcomes = (
           continue;
         }
         seen.add(result.containerId);
-        receipts.push({ service: service.name, containerId: result.containerId, action: result.action });
+        const { changed: _, shutdownObservations: __, ...receipt } = result;
+        receipts.push({ service: service.name, ...receipt });
         continue;
       }
       case "Failed":

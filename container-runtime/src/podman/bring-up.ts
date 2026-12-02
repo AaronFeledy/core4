@@ -980,7 +980,7 @@ const stopCompletionJob = Effect.fnUntraced(function* (
   const { status } = stopped.value;
   if (status !== 204 && status !== 304 && status !== 404)
     return yield* failure(`the stop request returned HTTP ${status}.`);
-  const observed = yield* Effect.interruptible(
+  const { observation: observed } = yield* Effect.interruptible(
     observeShutdown(identity, { api: deps.api, ctx: deps.options.ctx }),
   );
   if (observed.status === "exited" || observed.reason === "container-absent") return;

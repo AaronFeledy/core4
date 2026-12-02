@@ -1,14 +1,17 @@
 /**
  * Compact, factual shutdown details for the stop/destroy summaries.
  *
- * Everything here repeats what the daemon reported: an exit code, a reason the
- * exit state is unknown, or an explicit OOMKilled bit. Nothing infers a graceful
- * or forced shutdown from a code: 137 may be the OOM killer, an external signal,
- * or the application's own choice, and 0 is not proof of cleanup.
+ * These details report daemon exit facts and the measured stop request time.
+ * Neither implies a graceful or forced shutdown: 137 may be the OOM killer,
+ * an external signal, or the application's own choice, and 0 is not proof of cleanup.
  */
 
 import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
-import type { LandoCommandWarning, ServiceShutdownObservation } from "@lando/sdk/schema";
+import type {
+  ContainerBringDownReceipt,
+  LandoCommandWarning,
+  ServiceShutdownObservation,
+} from "@lando/sdk/schema";
 import { Effect } from "effect";
 
 import { escapeDiagnosticText } from "../diagnostic-text";
@@ -57,32 +60,57 @@ const spansApps = (observations: ShutdownObservations): boolean =>
 
 /**
  * Service rows for {@link teardownLine}: the stopped names in their original
- * order, each followed by its observed detail. A name observed under several
- * app identities is listed once with every fact attributed, so a repeated name
- * is never paired with the wrong app. Names without an observation stay bare
- * and observations without a stopped name stay out of the line.
+ * order, with exit facts and stop timings joined only by exact container id.
+ * Timings without an observation remain separate facts, with no inferred app.
  */
 export const shutdownServiceRows = (
   names: ReadonlyArray<string>,
-  observations: ShutdownObservations | undefined,
+  observations: ShutdownObservations = [],
+  containers: readonly ContainerBringDownReceipt[] = [],
 ): ReadonlyArray<string> => {
-  if (observations === undefined || observations.length === 0) return names;
+  if (observations.length === 0 && containers.length === 0) return names;
   const attribute = spansApps(observations);
   const rendered = new Set<string>();
   const rows: string[] = [];
   for (const name of names) {
+    if (rendered.has(name)) continue;
     const matches = observations.filter((observation) => observation.service === name);
-    if (matches.length === 0) {
+    const receipts = containers.filter((container) => container.service === name);
+    const timings = new Set(
+      receipts.flatMap(({ containerId, stopRequest }) => {
+        if (stopRequest === undefined) return [];
+        const seconds = (stopRequest.elapsedMs / 1000).toFixed(1);
+        const grace = stopRequest.gracePeriodSeconds;
+        return [
+          {
+            containerId,
+            text: `${seconds} s${grace === undefined ? "" : ` of ${grace} s grace`}`,
+          },
+        ];
+      }),
+    );
+    if (matches.length === 0 && timings.size === 0) {
       rows.push(name);
       continue;
     }
-    if (rendered.has(name)) continue;
     rendered.add(name);
-    const details = matches.map((observation) =>
-      attribute
-        ? `${observation.appId}: ${shutdownDetailText(observation)}`
-        : shutdownDetailText(observation),
-    );
+    const details = matches.map((observation) => {
+      const timing =
+        observation.containerId === undefined
+          ? undefined
+          : timings.values().find(({ containerId }) => containerId === observation.containerId);
+      if (timing !== undefined) timings.delete(timing);
+      const app = attribute ? `${observation.appId}: ` : "";
+      return `${app}${shutdownDetailText(observation)}${timing === undefined ? "" : `, ${timing.text}`}`;
+    });
+    const attributeUnmatched = matches.length > 0 || receipts.length > 1;
+    for (const { containerId, text } of timings) {
+      details.push(
+        attributeUnmatched && containerId !== undefined
+          ? `${escapeDiagnosticText(containerId)}: ${text}`
+          : text,
+      );
+    }
     rows.push(`${name} (${details.join("; ")})`);
   }
   return rows;
