@@ -29,6 +29,17 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  */
 export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
+    feature: "global-config-file",
+    guide: "docs/guides/config/global-config.mdx",
+    sources: [
+      "paths/src/yaml-min.ts",
+      "paths/src/yaml-keys.ts",
+      "paths/src/config-sources.ts",
+      "engine/src/config/global-config.ts",
+      "engine/src/operations/config.ts",
+    ],
+  },
+  {
     feature: "data-helper-reclaim",
     guide: "docs/guides/tutorial/app-lifecycle.mdx",
     sources: [
@@ -36,6 +47,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "container-runtime/src/helper-owner.ts",
       "container-runtime/src/stale-data-helpers.ts",
     ],
+  },
+  {
+    feature: "service-stop-order",
+    guide: "docs/guides/tutorial/app-lifecycle.mdx",
+    sources: ["container-runtime/src/service-stop-schedule.ts"],
   },
   {
     feature: "storage-reset",

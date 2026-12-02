@@ -209,7 +209,7 @@ export const countCommand = (family: SqlFamily, creds: SqlCommandCreds): Readonl
     case "postgres":
       return postgresClient(creds, [
         "-tAc",
-        "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='public'",
+        "SELECT COUNT(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S') AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_' AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d WHERE d.classid = 'pg_catalog.pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')",
       ]);
     case "mongodb":
       return mongoShell("db.getCollectionNames().length");
