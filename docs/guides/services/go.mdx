@@ -63,6 +63,8 @@ lando exec web -- go build -o /tmp/app .
 lando exec web -- go run .
 ```
 
+If you start your Go server with `command:`, [handle the stop signal](./stop-cleanly.mdx#handle-the-stop-signal) to finish in-flight requests.
+
 ## Pass `port:` to your Go server
 
 See the [Go listener reference](../../reference/service-listeners.mdx#go) for the default port and projected variable.

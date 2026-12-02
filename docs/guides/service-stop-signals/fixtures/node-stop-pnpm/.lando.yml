@@ -1,0 +1,9 @@
+name: node-stop-pnpm
+services:
+  app:
+    type: node:22
+    primary: true
+    command: pnpm run start
+    environment:
+      STOP_NAME: pnpm
+    readiness: test -f /app/ready-pnpm.txt
