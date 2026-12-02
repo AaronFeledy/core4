@@ -792,7 +792,12 @@ const makeRuntimeProviderWithContext = (
         const previous = yield* appliedPlans.resolveMutationPlan(target.app);
         const plan = target.plan ?? previous;
         if (plan === undefined) return BRING_DOWN_NO_OP;
-        return yield* providerBringDown.app({ app: target.app, plan, options: bringDownOptions });
+        return yield* providerBringDown.app({
+          app: target.app,
+          plan,
+          options: bringDownOptions,
+          ...(previous === undefined ? {} : { recordedPlan: previous }),
+        });
       }),
       bringDownObserved: providerBringDown.observed,
       logs: (target, logOptions) =>

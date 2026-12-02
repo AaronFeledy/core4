@@ -1946,7 +1946,10 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
                 purgeCaches: false,
               }).pipe(
                 Effect.tap(() => reapPlanExecConmons(runtimeBinDir, physicalPlan)),
-                Effect.map(({ shutdownObservations }) => ({ shutdownObservations })),
+                Effect.map(({ receipts, shutdownObservations }) => ({
+                  containers: receipts,
+                  shutdownObservations,
+                })),
               );
             }),
           ),

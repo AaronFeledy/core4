@@ -168,14 +168,21 @@ const makeProviderBringDown =
   ) =>
   (runtime: ProviderBringDownRuntime) => ({
     app: Effect.fn("RuntimeProvider.bringDownApp")(function* (
-      request: { readonly app: AppId; readonly plan: AppPlan; readonly options: BringDownOptions },
+      request: {
+        readonly app: AppId;
+        readonly plan: AppPlan;
+        readonly options: BringDownOptions;
+        /** The same app's recorded plan; it supplies dependency edges only, never extra services. */
+        readonly recordedPlan?: AppPlan;
+      },
       /** Runs after the containers were brought down, before applied state is forgotten. */
       afterContainers: Effect.Effect<unknown> = Effect.void,
     ): Effect.fn.Return<BringDownOutcome, ProviderError> {
-      const { plan, options: bringDownOptions } = request;
+      const { plan, options: bringDownOptions, recordedPlan } = request;
       const containerRuntime = {
         adoptionReceipts: yield* ownership.receiptsFor(plan),
         ctx: options.ctx,
+        ...(recordedPlan === undefined ? {} : { recordedPlan }),
         ...(runtime.api === undefined ? {} : { api: runtime.api }),
         ...(runtime.dialect === undefined ? {} : { dialect: runtime.dialect }),
       };
