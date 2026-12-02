@@ -474,6 +474,16 @@ lando info
       <Run command={`lando app:config unset 'services.web.environment[0]' --format=json`} expectExit={1} />
       <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "`services\\.web\\.environment` is a map" }} />
     </Step>
+    <Step name="refuse-key-on-scalar">
+      <Run command="lando app:config set services.web.build ./app --format=json" />
+      <Run command="lando app:config set services.web.build.context ./other --format=json" expectExit={1} />
+      <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "`services\\.web\\.build` is a string" }} />
+      <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "`services\\.web\\.build` itself to replace the string with a map" }} />
+      <Verify file="selector-index-on-map/.lando.yml" expect={{ regex: "^name: selector-index-on-map\\nservices:\\n  web:\\n    image: nginx\\n    environment:\\n      DB_HOST: database\\n      DB_NAME: app\\n    build: \\./app\\n$" }} />
+      <Run command="lando app:config unset services.web.build.context --format=json" expectExit={1} />
+      <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "`services\\.web\\.build` is a string" }} />
+      <Verify file="selector-index-on-map/.lando.yml" expect={{ regex: "^name: selector-index-on-map\\nservices:\\n  web:\\n    image: nginx\\n    environment:\\n      DB_HOST: database\\n      DB_NAME: app\\n    build: \\./app\\n$" }} />
+    </Step>
     <Step name="set-by-key-keeps-siblings">
       <Run command="lando app:config set services.web.environment.APP_ENV dev --format=json" />
       <Verify command="lando app:config get services.web.environment --format=json" expect={{ stdout: { regex: "\"DB_HOST\":\\s*\"database\",\\s*\"DB_NAME\":\\s*\"app\",\\s*\"APP_ENV\":\\s*\"dev\"" } }} />
