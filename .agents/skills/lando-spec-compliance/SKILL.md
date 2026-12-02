@@ -1,13 +1,9 @@
 ---
 name: lando-spec-compliance
 description: >
-  Review a Lando change (branch, commit, or working tree) against the
-  specification tree: the code against the spec, the spec and roadmap edits
-  the change makes or owes, and any guides it touches. Reports each deviation,
-  with spec and code evidence, to the agent that asked for the review. Use when
-  asked to check spec compliance or to review a change against the spec before
-  handoff. Read-only: do not use it to write or amend the specification, or as
-  a general code review.
+  Use when asked to check a Lando change (branch, commit, or working tree)
+  against the spec, typically as a read-only subagent reporting to the agent
+  that asked. Not for writing or editing the spec, or for general code review.
 ---
 
 # Check a change against the spec
