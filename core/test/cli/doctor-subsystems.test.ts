@@ -31,18 +31,49 @@ const runDefault = (): Promise<DoctorSectionResult> =>
     subsystemDoctor().pipe(Effect.provide(dnsLayer([])), Effect.provide(DefaultSubsystemDoctorLayer)),
   );
 
-const writeAcquisitionState = (
-  mode: string,
-): { readonly layer: Layer.Layer<PathsService>; readonly cleanup: () => void } => {
+const inspectRouter = async ({
+  state,
+  running = true,
+  fix = false,
+  afterSetup,
+}: {
+  readonly state: object;
+  readonly running?: boolean;
+  readonly fix?: boolean;
+  readonly afterSetup?: object;
+}) => {
   const root = mkdtempSync(join(tmpdir(), "lando-doctor-acquisition-"));
   const paths = makeLandoPaths({ userDataRoot: root });
   const stateFile = join(paths.globalAppRoot, "proxy-traefik", "dynamic", ".lando-port-acquisition.json");
+  const writeState = (state: object) =>
+    writeFileSync(stateFile, `${JSON.stringify({ httpPort: 8080, httpsPort: 8443, ...state })}\n`);
   mkdirSync(join(stateFile, ".."), { recursive: true });
-  writeFileSync(stateFile, `${JSON.stringify({ mode, httpPort: 8080, httpsPort: 8443, notices: [] })}\n`);
-  return {
-    layer: Layer.succeed(PathsService, paths),
-    cleanup: () => rmSync(root, { recursive: true, force: true }),
-  };
+  const router = makeTestRouterService();
+  try {
+    writeState(state);
+    if (running) await Effect.runPromise(Effect.scoped(router.setup({ defaultDomain: "lndo.site" })));
+    const layer = Layer.mergeAll(
+      Layer.succeed(PathsService, paths),
+      BunFileSystem.layer,
+      Layer.succeed(
+        RouterService,
+        RouterService.of({
+          ...router,
+          id: "traefik",
+          setup: (config, options) =>
+            router
+              .setup(config, options)
+              .pipe(Effect.tap(() => Effect.sync(() => writeState(afterSetup ?? state)))),
+        }),
+      ),
+    );
+    const result = await Effect.runPromise(subsystemDoctor({ fix }).pipe(Effect.provide(layer)));
+    const deferred = result.fixes?.find(({ check }) => check === "router");
+    const checks = deferred === undefined ? result.checks : await Effect.runPromise(deferred.run);
+    return checks.find(({ name }) => name === "router");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 };
 
 describe("meta:doctor subsystem checks", () => {
@@ -280,131 +311,92 @@ describe("meta:doctor subsystem checks", () => {
   );
 
   test("surfaces needs-helper remediation from persisted acquisition state", async () => {
-    // Given
-    const acquisition = writeAcquisitionState("needs-helper");
-    const proxyService = RouterService.of({ ...makeTestRouterService(), id: "traefik" });
-    await Effect.runPromise(Effect.scoped(proxyService.setup({ defaultDomain: "lndo.site" })));
-    const layer = Layer.mergeAll(
-      DefaultSubsystemDoctorLayer,
-      Layer.succeed(RouterService, proxyService),
-      acquisition.layer,
-      BunFileSystem.layer,
-    );
-
-    try {
-      // When
-      const result = await Effect.runPromise(subsystemDoctor().pipe(Effect.provide(layer)));
-      const proxy = result.checks.find((check) => check.name === "router");
-
-      // Then
-      expect(proxy?.context.acquisitionMode).toBe("needs-helper");
-      expect(proxy?.status).toBe("warn");
-      expect(proxy?.solutions[0]?.command).toBe("lando doctor --fix");
-      expect(proxy?.solutions[0]?.description).toContain(":8080/:8443");
-      expect(proxy?.solutions[0]?.description).not.toContain(":38080");
-    } finally {
-      acquisition.cleanup();
-    }
+    const proxy = await inspectRouter({ state: { mode: "needs-helper" } });
+    expect(proxy?.context.acquisitionMode).toBe("needs-helper");
+    expect(proxy?.status).toBe("warn");
+    expect(proxy?.solutions[0]?.command).toBe("lando doctor --fix");
+    expect(proxy?.solutions[0]?.description).toContain(":8080/:8443");
+    expect(proxy?.solutions[0]?.description).not.toContain(":38080");
   });
 
-  test("does not report proxy --fix recovered while acquisition stays needs-helper", async () => {
-    // Given
-    const acquisition = writeAcquisitionState("needs-helper");
-    const proxyService = RouterService.of({ ...makeTestRouterService(), id: "traefik" });
-    await Effect.runPromise(Effect.scoped(proxyService.setup({ defaultDomain: "lndo.site" })));
-    const layer = Layer.mergeAll(
-      DefaultSubsystemDoctorLayer,
-      Layer.succeed(RouterService, proxyService),
-      acquisition.layer,
-      BunFileSystem.layer,
-    );
-
-    try {
-      // When
-      const result = await Effect.runPromise(subsystemDoctor({ fix: true }).pipe(Effect.provide(layer)));
-      const proxy = result.checks.find((check) => check.name === "router");
-
-      // Then
-      expect(proxy?.status).toBe("warn");
-      expect(proxy?.context.fixOutcome).not.toBe("recovered");
-      expect(proxy?.context.acquisitionMode).toBe("needs-helper");
-    } finally {
-      acquisition.cleanup();
-    }
+  test.each([
+    { http: "occupied", https: undefined, running: true, fix: false },
+    { http: "occupied", https: undefined, running: false, fix: false },
+    { http: undefined, https: "unknown", running: true, fix: false },
+    { http: "retained", https: undefined, running: true, fix: false },
+    { http: "occupied", https: "unknown", running: true, fix: true },
+    { http: "permission-denied", https: "retained", running: true, fix: false },
+  ])("warns for fallback ($http/$https, running=$running, fix=$fix)", async (fixture) => {
+    const { http, https, running, fix } = fixture;
+    const state = { mode: "fallback", fallbackReasons: { http, https } };
+    const proxy = await inspectRouter({ state, running, fix });
+    expect(proxy).toMatchObject({
+      status: "warn",
+      recovery: "manual",
+      context: { acquisitionMode: "fallback", ready: String(running), httpPort: "8080", httpsPort: "8443" },
+      solutions: [{ kind: "manual", command: "lando setup" }],
+    });
+    expect(proxy?.context.httpFallbackReason).toBe(http);
+    expect(proxy?.context.httpsFallbackReason).toBe(https);
+    expect(proxy?.context.fixOutcome).toBe(fix ? "skipped-manual" : undefined);
+    expect(proxy?.solutions[0]?.description).toContain("lando info");
   });
 
-  test("does not report proxy --fix recovered while acquisition stays occupied-hop", async () => {
-    const acquisition = writeAcquisitionState("occupied-hop");
-    const proxyService = RouterService.of({ ...makeTestRouterService(), id: "traefik" });
-    await Effect.runPromise(Effect.scoped(proxyService.setup({ defaultDomain: "lndo.site" })));
-    const layer = Layer.mergeAll(
-      DefaultSubsystemDoctorLayer,
-      Layer.succeed(RouterService, proxyService),
-      acquisition.layer,
-      BunFileSystem.layer,
-    );
-    try {
-      const result = await Effect.runPromise(subsystemDoctor({ fix: true }).pipe(Effect.provide(layer)));
-      const proxy = result.checks.find((check) => check.name === "router");
-      expect(proxy?.status).toBe("warn");
-      expect(proxy?.context.fixOutcome).not.toBe("recovered");
-    } finally {
-      acquisition.cleanup();
-    }
+  test("passes permission-only fallback without remediation even with --fix", async () => {
+    const proxy = await inspectRouter({
+      state: { mode: "fallback", httpsPort: 443, fallbackReasons: { http: "permission-denied" } },
+      fix: true,
+    });
+    expect(proxy).toMatchObject({
+      status: "pass",
+      context: {
+        acquisitionMode: "fallback",
+        httpPort: "8080",
+        httpsPort: "443",
+        httpFallbackReason: "permission-denied",
+      },
+      solutions: [],
+    });
+    expect(proxy?.context).not.toHaveProperty("httpsFallbackReason");
+    expect(proxy?.context.urlHint).toContain("lando info");
   });
 
-  test("surfaces occupied-hop remediation from persisted acquisition state", async () => {
-    // Given
-    const acquisition = writeAcquisitionState("occupied-hop");
-    const proxyService = RouterService.of({ ...makeTestRouterService(), id: "traefik" });
-    await Effect.runPromise(Effect.scoped(proxyService.setup({ defaultDomain: "lndo.site" })));
-    const layer = Layer.mergeAll(
-      DefaultSubsystemDoctorLayer,
-      Layer.succeed(RouterService, proxyService),
-      acquisition.layer,
-      BunFileSystem.layer,
-    );
-
-    try {
-      // When
-      const result = await Effect.runPromise(subsystemDoctor().pipe(Effect.provide(layer)));
-      const proxy = result.checks.find((check) => check.name === "router");
-
-      // Then
-      expect(proxy?.context.acquisitionMode).toBe("occupied-hop");
-      expect(proxy?.status).toBe("warn");
-      expect(proxy?.context.httpPort).toBe("8080");
-      expect(proxy?.context.httpsPort).toBe("8443");
-      expect(proxy?.solutions[0]?.description).toContain("8080");
-      expect(proxy?.solutions[0]?.description).toContain("8443");
-      expect(proxy?.solutions[0]?.description).toContain("lando info");
-      expect(proxy?.solutions[0]?.command).toBe("lando setup");
-      expect(proxy?.solutions[0]?.description).not.toContain("38080");
-    } finally {
-      acquisition.cleanup();
-    }
+  test("does not report a fallback acquisition without a reason", async () => {
+    const proxy = await inspectRouter({ state: { mode: "fallback", fallbackReasons: {} } });
+    expect(proxy?.context).not.toHaveProperty("acquisitionMode");
   });
 
-  test("uses setup advice when occupied-hop router is stopped", async () => {
-    const acquisition = writeAcquisitionState("occupied-hop");
-    const proxyService = RouterService.of({ ...makeTestRouterService(), id: "traefik" });
-    const layer = Layer.mergeAll(
-      DefaultSubsystemDoctorLayer,
-      Layer.succeed(RouterService, proxyService),
-      acquisition.layer,
-      BunFileSystem.layer,
-    );
-    try {
-      const result = await Effect.runPromise(subsystemDoctor().pipe(Effect.provide(layer)));
-      const proxy = result.checks.find((check) => check.name === "router");
-      expect(proxy?.status).toBe("warn");
-      expect(proxy?.context.ready).toBe("false");
-      expect(proxy?.solutions[0]?.command).toBe("lando setup");
-      expect(proxy?.solutions[0]?.description).toContain("any occupied preferred ports");
-      expect(proxy?.solutions[0]?.description).toContain("Lando last selected HTTP");
-    } finally {
-      acquisition.cleanup();
+  test.each([
+    ["needs-helper", undefined, "warn", "failed"],
+    ["fallback", "occupied", "warn", "failed"],
+    ["fallback", "permission-denied", "warn", "failed"],
+    ["direct", undefined, "pass", "recovered"],
+  ] as const)("settles needs-helper repair after %s (%s)", async (mode, reason, status, outcome) => {
+    const afterSetup =
+      reason === undefined
+        ? { mode, ...(mode === "direct" ? { httpPort: 80, httpsPort: 443 } : {}) }
+        : { mode, httpPort: 8880, httpsPort: 8843, fallbackReasons: { http: reason } };
+    const proxy = await inspectRouter({ state: { mode: "needs-helper" }, fix: true, afterSetup });
+    expect(proxy).toMatchObject({ status, context: { acquisitionMode: mode, fixOutcome: outcome } });
+    expect(proxy?.context.httpFallbackReason).toBe(reason);
+    if (reason === "occupied") {
+      expect(proxy).toMatchObject({
+        recovery: "automatic",
+        context: {
+          httpPort: "8880",
+          httpsPort: "8843",
+          ready: "true",
+          state: "running",
+          fixExitCode: "1",
+          fixCommand: "router.setup",
+          fixError: expect.any(String),
+        },
+        solutions: [
+          { kind: "manual", command: "lando setup", description: expect.stringContaining("lando info") },
+        ],
+      });
     }
+    if (status === "pass" || reason === "permission-denied") expect(proxy?.solutions).toEqual([]);
   });
 
   test.each([false, true])(

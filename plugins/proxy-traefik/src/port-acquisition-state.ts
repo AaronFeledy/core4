@@ -1,11 +1,11 @@
 import { Effect } from "effect";
-import { occupiedHopNotices } from "./occupied-port-warning.ts";
 import {
   type AcquisitionDecision,
   DESIRED_HTTPS_PORT,
   DESIRED_HTTP_PORT,
   type SchemeProbe,
   chooseHelperBindPorts,
+  describePortSelection,
   isOurSocketHelperHolder,
 } from "./port-acquisition.ts";
 import {
@@ -229,6 +229,25 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
       helperFallbackNotices = resolved.decision.notices;
     }
   }
+  const preferredHttp = lists.httpTryList[0] ?? DESIRED_HTTP_PORT;
+  const preferredHttps = lists.httpsTryList[0] ?? DESIRED_HTTPS_PORT;
+  const selectionProbes = (observed: ProbedAcquisition) => {
+    const http = { ...observed.http, bind: observed.httpBinds[preferredHttp] ?? observed.http.bind };
+    const https = { ...observed.https, bind: observed.httpsBinds[preferredHttps] ?? observed.https.bind };
+    const hasHelperNotice = helperFallbackNotices.length > 0;
+    return {
+      http: {
+        ...http,
+        socketProxyMarked: helperMarked,
+        skipPermissionDetail: hasHelperNotice && helperBlocksPreferred("http", preferredHttp, http),
+      },
+      https: {
+        ...https,
+        socketProxyMarked: helperMarked,
+        skipPermissionDetail: hasHelperNotice && helperBlocksPreferred("https", preferredHttps, https),
+      },
+    };
+  };
   if (
     options.rescan !== true &&
     previous !== undefined &&
@@ -237,35 +256,21 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
     compatibleOwnedPair(previous, lists) &&
     (yield* stillOwnPersisted(dependencies, previousPair, probed, lists.bindAddress))
   ) {
+    const pair = { httpPort: previous.httpPort, httpsPort: previous.httpsPort };
+    const selection: AcquisitionDecision =
+      previous.mode === "fallback"
+        ? describePortSelection(pair, lists.fingerprint, selectionProbes(probed))
+        : { ...pair, mode: previous.mode, fingerprint: lists.fingerprint, notices: [] };
     const notices = [
       ...(helperForcesFallback(probed, lists, previous) ? helperFallbackNotices : []),
-      ...(previous.mode === "occupied-hop"
-        ? occupiedHopNotices({
-            preferredHttp: lists.httpTryList[0] ?? previous.httpPort,
-            preferredHttps: lists.httpsTryList[0] ?? previous.httpsPort,
-            httpPort: previous.httpPort,
-            httpsPort: previous.httpsPort,
-            http: {
-              ...probed.http,
-              occupied:
-                (probed.httpBinds[lists.httpTryList[0] ?? previous.httpPort] ?? probed.http.bind).kind ===
-                "EADDRINUSE",
-              socketProxyMarked: helperMarked,
-            },
-            https: {
-              ...probed.https,
-              occupied:
-                (probed.httpsBinds[lists.httpsTryList[0] ?? previous.httpsPort] ?? probed.https.bind).kind ===
-                "EADDRINUSE",
-              socketProxyMarked: helperMarked,
-            },
-          })
-        : []),
+      ...selection.notices,
     ];
     const persistedNotices = noticesForPersistence(notices);
     if (
       !fingerprintsEqual(previous.fingerprint, lists.fingerprint) ||
       previous.helperInstalled !== helperInstalled ||
+      selection.fallbackReasons?.http !== previous.fallbackReasons?.http ||
+      selection.fallbackReasons?.https !== previous.fallbackReasons?.https ||
       JSON.stringify(previous.notices) !== JSON.stringify(persistedNotices)
     ) {
       const refreshed = {
@@ -275,27 +280,22 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
       yield* persist(
         previous.mode === "socket-helper"
           ? { ...previous, ...refreshed }
-          : { ...previous, ...refreshed, helperInstalled },
+          : selection.mode === "fallback"
+            ? { ...previous, ...selection, ...refreshed, helperInstalled }
+            : { ...previous, ...refreshed, helperInstalled },
       );
     } else yield* invalidateStaleRoutingMarker(dependencies, previous);
-    return {
-      mode: previous.mode,
-      httpPort: previous.httpPort,
-      httpsPort: previous.httpsPort,
-      notices,
-      fingerprint: lists.fingerprint,
-    };
+    return { ...selection, notices };
   }
   const available = yield* reclaimRouterPorts(dependencies, probed, {
-    http: lists.httpTryList[0] ?? DESIRED_HTTP_PORT,
-    https: lists.httpsTryList[0] ?? DESIRED_HTTPS_PORT,
+    http: preferredHttp,
+    https: preferredHttps,
   });
   const classified = yield* classifyOrFail({
     platform: dependencies.paths.platform,
     helperInstalled,
     socketsActive: false,
-    http: { ...available.http, socketProxyMarked: helperMarked },
-    https: { ...available.https, socketProxyMarked: helperMarked },
+    ...selectionProbes(available),
     httpBinds: available.httpBinds,
     httpsBinds: available.httpsBinds,
     httpTryList: lists.httpTryList,

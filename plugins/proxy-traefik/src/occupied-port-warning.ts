@@ -1,4 +1,5 @@
 import type { AcquisitionNotice } from "./port-acquisition-notices.ts";
+import type { FallbackReason } from "./port-acquisition-record.ts";
 import {
   type OccupancyHolderIdentity,
   type OccupancyHolderKind,
@@ -123,34 +124,69 @@ const portWarningInput = (
 export const warningFromHolder = (preferred: number, chosen: number, probe: OccupiedPortProbe): string =>
   formatOccupiedPortWarning(portWarningInput(preferred, chosen, probe));
 
-export const occupiedHopNotices = (input: {
-  readonly preferredHttp: number;
-  readonly preferredHttps: number;
-  readonly httpPort: number;
-  readonly httpsPort: number;
-  readonly http: OccupiedPortProbe & { readonly occupied: boolean };
-  readonly https: OccupiedPortProbe & { readonly occupied: boolean };
+type SchemePortSelection = {
+  readonly preferred: number;
+  readonly chosen: number;
+  readonly reason: FallbackReason | undefined;
+  readonly holder: OccupiedPortProbe;
+  readonly skipPermissionDetail?: boolean;
+};
+
+export const fallbackPortNotices = ({
+  bindAddress,
+  http,
+  https,
+}: {
+  readonly bindAddress: string;
+  readonly http: SchemePortSelection;
+  readonly https: SchemePortSelection;
 }): readonly AcquisitionNotice[] => {
-  const hops: string[] = [];
-  const httpOccupied = input.httpPort !== input.preferredHttp && input.http.occupied;
-  const httpsOccupied = input.httpsPort !== input.preferredHttps && input.https.occupied;
-  if (httpOccupied) {
-    hops.push(formatOccupiedPortHop(portWarningInput(input.preferredHttp, input.httpPort, input.http)));
+  if (http.chosen === http.preferred && https.chosen === https.preferred) return [];
+
+  const occupied: string[] = [];
+  const selections: string[] = [];
+  let permissionExplained = false;
+  for (const [scheme, { preferred, chosen, reason, holder, skipPermissionDetail }] of [
+    ["HTTP", http],
+    ["HTTPS", https],
+  ] as const) {
+    if (chosen === preferred) {
+      selections.push(`${scheme} stays on port ${chosen}.`);
+      continue;
+    }
+    const selectedPort = `Using ${scheme} port ${chosen}.`;
+    switch (reason) {
+      case "occupied":
+        occupied.push(formatOccupiedPortHop(portWarningInput(preferred, chosen, holder)));
+        break;
+      case "permission-denied":
+        if (skipPermissionDetail) {
+          selections.push(selectedPort);
+        } else {
+          selections.push(
+            `The host refused to let Lando bind ${scheme} port ${preferred} on ${bindAddress}; using ${chosen}.`,
+          );
+          permissionExplained = true;
+        }
+        break;
+      case "unknown":
+      case "retained":
+      case undefined:
+        selections.push(selectedPort);
+        break;
+      default: {
+        const unexpected: never = reason;
+        throw new TypeError(`Unexpected fallback reason: ${unexpected}`);
+      }
+    }
   }
-  if (httpsOccupied) {
-    hops.push(formatOccupiedPortHop(portWarningInput(input.preferredHttps, input.httpsPort, input.https)));
+  if (occupied.length > 0) {
+    return [
+      { kind: "occupied", message: [...occupied, ...selections].join("\n"), remediation: ALTERNATE_URL_HELP },
+    ];
   }
-  /** A scheme with no "in use" line still names its port, never calling a kept port occupied. */
-  const portLine = (scheme: "HTTP" | "HTTPS", chosen: number, preferred: number): string =>
-    chosen === preferred ? `${scheme} stays on port ${chosen}.` : `Using ${scheme} port ${chosen}.`;
-  if (hops.length > 0) {
-    // Occupancy is only one reason to hop, so each scheme names its chosen port.
-    if (!httpOccupied) hops.push(portLine("HTTP", input.httpPort, input.preferredHttp));
-    if (!httpsOccupied) hops.push(portLine("HTTPS", input.httpsPort, input.preferredHttps));
-    return [{ kind: "occupied", message: hops.join("\n"), remediation: ALTERNATE_URL_HELP }];
-  }
-  if (input.httpPort === input.preferredHttp && input.httpsPort === input.preferredHttps) return [];
-  return [
-    { kind: "info", message: `Using ports ${input.httpPort} and ${input.httpsPort}. ${ALTERNATE_URL_HELP}` },
-  ];
+  const message = permissionExplained
+    ? selections.join("\n")
+    : `Using ports ${http.chosen} and ${https.chosen}.`;
+  return [{ kind: "info", message: `${message} ${ALTERNATE_URL_HELP}` }];
 };
