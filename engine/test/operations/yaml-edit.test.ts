@@ -179,20 +179,20 @@ for (const mode of ["landofile", "config"] as const) {
   });
 }
 
-test.each([
-  ['# keep\na: 1\n"a": 2\n', "a"],
+test.each<[source: string, key: string, suppliedTree?: Record<string, unknown>]>([
+  ['# keep\na: 1\n"a": 2\n', "a", { a: 2 }],
   ["# keep\na: !reset\n", "a"],
   ["# keep\na: &base\n  b: 1\n", "a.b"],
   ["# keep\na:\n  b: &base value\n", "a"],
   ["# keep\na:\n  - key: value\n", "a[0]"],
   ["# keep\na: |\n  words\n", "a.b"],
-])("refuses unsupported Landofile syntax %s", async (source, key) => {
+])("refuses unsupported Landofile syntax %s", async (source, key, suppliedTree) => {
   // Given
   const parse = (content: string) =>
     parseLandofile({ content, file: "/fixture.yml", cwd: "/" }).pipe(
       Effect.map((tree) => (Predicate.isObject(tree) ? tree : {})),
     );
-  const tree = await Effect.runPromise(parse(source));
+  const tree = suppliedTree ?? (await Effect.runPromise(parse(source)));
   // When
   const result = await Effect.runPromise(
     Effect.result(

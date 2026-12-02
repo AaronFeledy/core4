@@ -649,6 +649,10 @@
       "mysqlFamilyToolArgv",
       "mysqlFamilyToolNames",
       "mysqlFamilyToolShellWord",
+      "quoteMssqlIdentifier",
+      "quoteMssqlString",
+      "quoteMysqlIdentifier",
+      "quotePostgresIdentifier",
       "systemDatabaseNames",
       "systemDatabaseRefusal"
     ],
@@ -2430,7 +2434,12 @@
       "startChildTaskId",
       "withCurrentTaskDetail"
     ],
-    "./template": ["TemplateCompileError", "TemplateEngineUnresolvedError", "TemplateRenderError"],
+    "./template": [
+      "TemplateCompileError",
+      "TemplateEngineUnresolvedError",
+      "TemplateRenderError",
+      "landoTemplateEngine"
+    ],
     "./test": [
       "ContractFailure",
       "DoctorCheckError",

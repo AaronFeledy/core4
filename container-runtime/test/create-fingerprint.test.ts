@@ -690,6 +690,37 @@ describe("desired immutable create config", () => {
     expect(fingerprint(rotated)).toBe(fingerprint(service));
   });
 
+  test("fingerprints a supervised stop tuple once, whatever the authored spelling", () => {
+    const helperBind = {
+      type: "bind" as const,
+      origin: "integration" as const,
+      source: "/helper",
+      target: PortablePath.make("/run/lando/helper"),
+      readOnly: true,
+      realization: "passthrough" as const,
+    };
+    const supervised = (compose: Record<string, unknown>): ServicePlan => ({
+      ...service,
+      command: ["npm", "run", "start"],
+      mounts: [helperBind],
+      extensions: { "@lando/core/command-supervision": "service-run", compose },
+    });
+    // Equivalent spellings of one signal are one create identity.
+    expect(fingerprint(supervised({ stop_signal: "TERM" }))).toBe(
+      fingerprint(supervised({ stop_signal: "SIGTERM" })),
+    );
+    // The deadline is the supervision tuple, so a changed one still drifts.
+    expect(fingerprint(supervised({ stop_grace_period: 30 }))).not.toBe(
+      fingerprint(supervised({ stop_grace_period: 31 })),
+    );
+    // An unsupervised service keeps the preserved-knob identity it always had.
+    const unsupervised = (stop_signal: string): ServicePlan => ({
+      ...service,
+      extensions: { compose: { stop_signal } },
+    });
+    expect(fingerprint(unsupervised("TERM"))).not.toBe(fingerprint(unsupervised("SIGTERM")));
+  });
+
   test("overrides a user-supplied fingerprint and excludes the agent session label", () => {
     // Given spoofed self-label input and per-apply agent-session metadata.
     const spoofed = { ...service, extensions: { compose: { labels: { [CREATE_CONFIG_LABEL]: "spoofed" } } } };

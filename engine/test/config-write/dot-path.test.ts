@@ -51,3 +51,41 @@ test.each([
   expect(Result.isFailure(resolved) && resolved.failure.message).toContain(message);
   expect(Result.isSuccess(resolveConfigPath(tree, "tooling.test.cmds[1]", "/app/.lando.yml"))).toBe(true);
 });
+
+test.each([
+  [
+    "services.web.environment[0]",
+    "`services.web.environment` is a map",
+    ["services", "web", "environment", 0],
+  ],
+  [
+    "services.web.environment[0].x",
+    "`services.web.environment` is a map",
+    ["services", "web", "environment", 0],
+  ],
+  ["services.web.image[0]", "`services.web.image` is a string", ["services", "web", "image", 0]],
+  ["[0]", "The config root is a map", [0]],
+] as const)("refuses %s instead of replacing what it meets with a list", (selector, message, issuePath) => {
+  const tree = {
+    services: { web: { image: "nginx", environment: { DB_HOST: "database", DB_PASSWORD: "x" } } },
+  };
+  const resolved = resolveConfigPath(tree, selector, "/app/.lando.yml");
+  expect(Result.isFailure(resolved) && resolved.failure.message).toContain(message);
+  expect(Result.isFailure(resolved) && resolved.failure.issues.map((issue) => issue.path)).toEqual([
+    [...issuePath],
+  ]);
+});
+
+test.each([
+  "services.web.environment.APP_ENV",
+  "services.web.environment.0",
+  "services.web.ports[0]",
+  "services.web.command[0]",
+  "tooling.test.cmds[2]",
+])("resolves %s where the index meets a list, nothing, or null", (selector) => {
+  const tree = {
+    services: { web: { environment: { DB_HOST: "database" }, command: null } },
+    tooling: { test: { cmds: ["first"] } },
+  };
+  expect(Result.isSuccess(resolveConfigPath(tree, selector, "/app/.lando.yml"))).toBe(true);
+});
