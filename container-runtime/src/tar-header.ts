@@ -27,14 +27,14 @@ export const fieldText = (header: Uint8Array, start: number, length: number): st
   return decoder.decode(end === -1 ? bytes : bytes.subarray(0, end));
 };
 
-/** Unsigned header checksum with the checksum field itself read as spaces. */
-export const headerChecksum = (header: Uint8Array): number => {
+/** Compare the recorded checksum against the unsigned sum with the checksum field read as spaces. */
+export const hasValidHeaderChecksum = (header: Uint8Array): boolean => {
   let actual = 0;
   for (let index = 0; index < header.byteLength; index += 1) {
     actual +=
       index >= checksumOffset && index < checksumOffset + checksumLength ? 0x20 : (header[index] ?? 0);
   }
-  return actual;
+  return actual === parseNumeric(header.subarray(checksumOffset, checksumOffset + checksumLength));
 };
 
 /** POSIX `ustar\0` and GNU `ustar  \0` both start with `ustar`. */
