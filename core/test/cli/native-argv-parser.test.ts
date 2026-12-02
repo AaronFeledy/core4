@@ -24,6 +24,7 @@ import {
   scratchListFormatFromInput,
   scratchStartOptionsFromInput,
 } from "../../src/cli/commands/scratch.ts";
+import { invocationParityError } from "../../src/cli/compiled-invocation-parity.ts";
 import type { ResultFormat } from "../../src/cli/format-flags.ts";
 import { compiledCommandInputFromArgv, normalizeCompiledCommandArgv } from "../../src/cli/run.ts";
 
@@ -198,7 +199,8 @@ describe("native argv parser seam", () => {
       "--name",
       "try-lamp",
       "--interactive",
-      "--mount-cwd",
+      "--isolate=cwd",
+      "--mount-cwd=/srv/site",
       "--share-global-storage",
     ]);
 
@@ -211,9 +213,34 @@ describe("native argv parser seam", () => {
       answersFile: "answers.json",
       yes: false,
       nonInteractive: false,
-      mountCwd: {},
+      isolate: "cwd",
+      cwdMountTarget: "/srv/site",
       shareGlobalStorage: true,
     });
+  });
+
+  test.each([
+    [["--mount-cwd"], "mount-cwd", "missing", "--mount-cwd=<path>"],
+    [["--mount-cwd="], "mount-cwd", "empty", "--mount-cwd=<path>"],
+    [["--mount-cwd", "--format=json", "/srv/site"], "mount-cwd", "missing", "--mount-cwd=<path>"],
+    [["--isolate=none"], "isolate", "invalid_option", "full, baked, cwd"],
+  ] as const)("apps:scratch:start rejects %j before producing native input", (argv, flag, issue, hint) => {
+    try {
+      compiledInput("apps:scratch:start", ["--fork", ...argv]);
+    } catch (error) {
+      if (!(error instanceof MalformedCliFlagValueError)) throw error;
+      expect(error).toMatchObject({ flag, issue });
+      expect(error.remediation).toContain(hint);
+      return;
+    }
+    throw new Error("Expected malformed flag value");
+  });
+
+  test("scratch invocation parity distinguishes an attached mount from a positional path", () => {
+    expect(invocationParityError("apps:scratch:start", ["--fork", "--mount-cwd=/srv/site"])).toBeUndefined();
+    expect(invocationParityError("apps:scratch:start", ["--fork", "--mount-cwd", "/srv/site"])).toContain(
+      "--mount-cwd=<path>",
+    );
   });
 
   test("apps:scratch id, format, destroy, and gc helpers consume compiled argv input", () => {

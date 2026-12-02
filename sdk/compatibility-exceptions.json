@@ -4603,14 +4603,14 @@
     "justification": "The stopped and removed outcomes add only an optional stopRequest to their existing container receipts. Existing receipts and all outcome discriminants remain valid, and the no-op outcome is unchanged."
   },
   {
-    "fingerprint": "sha256:724fea86f208fe7bc9d465d49d165e6c0175413d48f5aaf2eda0f4ef85f0f774",
+    "fingerprint": "sha256:f07845b5644389bd904df7397f7dad6b02802072452c62b62f19054c7affb816",
     "changeKind": "unsupported-construct",
     "locations": [
       {
-        "surface": "schema:CommandWarningCode",
+        "surface": "command:cli:help",
         "path": "$.anyOf"
       }
     ],
-    "justification": "Unreleased. The warning-code catalog gains LANDO_SCRATCH_CWD_OVERRIDES_FULL, so the CommandWarningCode literal union gains one arm. Every previously published warning code remains valid; only a fork started with a bare --mount-cwd and no --isolate emits the new one."
+    "justification": "Help adds optional built-in examples and optional attachedValue metadata so callers can distinguish same-token value syntax from a mandatory flag. Existing help results still validate; no existing property or variant is removed."
   }
 ]

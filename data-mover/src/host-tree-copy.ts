@@ -1,33 +1,24 @@
-import type { Stats } from "node:fs";
-import {
-  chmod,
-  constants,
-  cp,
-  link,
-  lstat,
-  mkdir,
-  readdir,
-  readlink,
-  realpath,
-  stat,
-  symlink,
-  unlink,
-  utimes,
-} from "node:fs/promises";
-import { isAbsolute, join, relative, sep } from "node:path";
-import { isPathWithin } from "@lando/paths";
+import { type BigIntStats, type Stats, lstatSync, readlinkSync, unlinkSync } from "node:fs";
+import { readdir, stat, symlink } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
 import { tryPromiseSettled } from "@lando/sdk/abortable-promise";
-import { DataTransferError, errnoCode } from "@lando/sdk/errors";
+import { type DataTransferError, errnoCode } from "@lando/sdk/errors";
 import type { DataTransferResult } from "@lando/sdk/schema";
 import { Effect } from "effect";
+import { makeFileCopier, restoreMetadata } from "./host-tree-copy-files.ts";
 import type { HostTreeCopyEntry } from "./host-tree-copy-guard.ts";
 import {
-  type HostTreeFilter,
-  type NativeCopyControl,
-  copyCleanLinuxSubtrees,
-  runLinuxArchiveCopy,
-  withArchiveCopyDebug,
-} from "./host-tree-copy-native.ts";
+  type CopyDirectory,
+  type CopyPaths,
+  admitCopyRoots,
+  copyPathError,
+  createDirectory,
+  locateCopyError,
+  physicalLinkTarget,
+  readSource,
+  verifyDirectory,
+  verifySourceDirectory,
+} from "./host-tree-copy-paths.ts";
 import { hostReadError } from "./transfer-errors.ts";
 
 export const hostSourceIsDirectory = (path: string): Effect.Effect<boolean, DataTransferError> =>
@@ -36,223 +27,179 @@ export const hostSourceIsDirectory = (path: string): Effect.Effect<boolean, Data
     catch: (cause) => hostReadError(path, cause, "stat-host"),
   }).pipe(Effect.map((info) => info.isDirectory()));
 
-const directorySizeBytes = async (root: string, signal: AbortSignal): Promise<number> => {
-  let total = 0;
-  const walk = async (dir: string): Promise<void> => {
-    signal.throwIfAborted();
-    const entries = await readdir(dir, { withFileTypes: true });
-    for (const entry of entries) {
-      signal.throwIfAborted();
-      const entryPath = join(dir, entry.name);
-      if (entry.isDirectory()) {
-        await walk(entryPath);
-      } else if (entry.isFile()) {
-        total += (await stat(entryPath)).size;
-      }
-    }
-  };
-  await walk(root);
-  return total;
+type HostTreeCopy = CopyPaths & {
+  readonly overwrite: boolean;
+  readonly filter?: ((entry: HostTreeCopyEntry) => boolean) | undefined;
+  readonly excludeByName?: ((path: string) => boolean) | undefined;
 };
 
-type HostTreeCopy = HostTreeFilter & {
-  readonly source: string;
-  readonly destination: string;
+type Subdirectory = CopyPaths & {
+  readonly relativePath: string;
+  readonly info: BigIntStats;
+  readonly name: string;
 };
 
-const FILTERED_COPY_CONCURRENCY = 16;
-const FILE_COPY_OPTIONS = { verbatimSymlinks: true, force: true, preserveTimestamps: true } as const;
+const COPY_BATCH = 32;
 
-const unlinkIfPresent = (path: string) =>
-  unlink(path).catch((cause: unknown) => {
-    if (errnoCode(cause) !== "ENOENT") throw cause;
-  });
-
-const kindOf = (entry: Stats, directoryLink: boolean): HostTreeCopyEntry["kind"] => {
-  if (entry.isDirectory()) return "directory";
-  if (entry.isFile()) return "file";
-  if (entry.isSymbolicLink()) return directoryLink ? "directory-link" : "link";
+const entryKind = (info: Stats, directoryLink: boolean): HostTreeCopyEntry["kind"] => {
+  if (info.isFile()) return "file";
+  if (info.isDirectory()) return "directory";
+  if (info.isSymbolicLink()) return directoryLink ? "directory-link" : "link";
   return "special";
 };
 
-const copyFilteredTree = async (
-  { source, destination, filter, excludeByName }: HostTreeCopy,
-  control: NativeCopyControl,
-): Promise<DataTransferResult> => {
-  const { signal } = control;
-  const root = await lstat(source);
-  if (!root.isDirectory()) throw hostReadError(source, undefined, "copy-host-tree");
-  const canonicalRoot = await realpath(source);
-  signal.throwIfAborted();
-  await mkdir(destination, { recursive: true });
-  if (!(await lstat(destination)).isDirectory() || isPathWithin(canonicalRoot, await realpath(destination))) {
-    throw hostReadError(destination, undefined, "copy-host-tree");
+const copyLink = async (paths: CopyPaths, type: "dir" | "file", check: () => void) => {
+  const text = readSource(paths, () => readlinkSync(paths.source));
+  try {
+    await symlink(text, paths.destination, type);
+  } catch (cause) {
+    // Windows junctions preserve absolute directory targets without symlink privilege.
+    if (process.platform !== "win32" || type !== "dir" || !isAbsolute(text) || errnoCode(cause) !== "EPERM") {
+      throw cause;
+    }
+    check();
+    await symlink(text, paths.destination, "junction");
   }
-  const native = await copyCleanLinuxSubtrees(
-    { source, destination },
-    { filter, excludeByName },
-    root,
-    control,
-  );
-  if (native !== undefined) return native;
-  const hardlinks = new Map<string, Promise<string>>();
-  const unclonableDevices = new Set<string>();
-  let cloned = false;
-  let copied = false;
-  const visit = async (relativePath: string, directoryInfo: Stats): Promise<number> => {
-    const sourceDir = join(source, relativePath);
-    const destinationDir = join(destination, relativePath);
-    signal.throwIfAborted();
-    await mkdir(destinationDir, { recursive: true });
-    const destinationInfo = await lstat(destinationDir);
-    if (!destinationInfo.isDirectory()) {
-      throw hostReadError(destinationDir, undefined, "copy-host-tree");
-    }
-    signal.throwIfAborted();
-    let sizeBytes = 0;
-    const subdirectories: { path: string; info: Stats }[] = [];
-    const names = await readdir(sourceDir);
-    const copyFile = async (from: string, to: string, sourceDevice: number): Promise<string> => {
-      const devices = `${sourceDevice}:${destinationInfo.dev}`;
-      signal.throwIfAborted();
-      if (!unclonableDevices.has(devices)) {
-        try {
-          await cp(from, to, { ...FILE_COPY_OPTIONS, mode: constants.COPYFILE_FICLONE_FORCE });
-          cloned = true;
-          return to;
-        } catch (cause) {
-          const code = errnoCode(cause);
-          if (code !== "ENOTSUP" && code !== "EOPNOTSUPP" && code !== "EXDEV" && code !== "ENOSYS")
-            throw cause;
-          unclonableDevices.add(devices);
-        }
-      }
-      signal.throwIfAborted();
-      await cp(from, to, FILE_COPY_OPTIONS);
-      copied = true;
-      return to;
-    };
-    const copyEntry = async (name: string): Promise<number> => {
-      signal.throwIfAborted();
-      const child = relativePath === "" ? name : `${relativePath}/${name}`;
-      if (excludeByName?.(child) === true) return 0;
-      const from = join(sourceDir, name);
-      const to = join(destinationDir, name);
-      const info = await lstat(from);
-      const target = info.isSymbolicLink()
-        ? await realpath(from)
-            .then(async (path) => ({ path, directory: (await stat(path)).isDirectory() }))
-            .catch((cause: unknown) => {
-              const code = errnoCode(cause);
-              if (code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP") return undefined;
-              throw cause;
-            })
-        : undefined;
-      const physicalRelativePath =
-        target !== undefined && isPathWithin(canonicalRoot, target.path)
-          ? relative(canonicalRoot, target.path).split(sep).join("/")
-          : undefined;
-      const kind = kindOf(info, target?.directory === true);
-      if (filter?.({ relativePath: child, physicalRelativePath, kind }) === false) return 0;
-      switch (kind) {
-        case "link":
-        case "directory-link": {
-          const linkText = await readlink(from);
-          signal.throwIfAborted();
-          await unlinkIfPresent(to);
-          signal.throwIfAborted();
-          const linkType = kind === "directory-link" ? "dir" : "file";
-          await symlink(linkText, to, linkType).catch((cause: unknown) => {
-            // A junction can preserve an absolute directory target without symlink privilege.
-            if (
-              process.platform === "win32" &&
-              linkType === "dir" &&
-              isAbsolute(linkText) &&
-              errnoCode(cause) === "EPERM"
-            ) {
-              signal.throwIfAborted();
-              return symlink(linkText, to, "junction");
-            }
-            throw cause;
-          });
-          return 0;
-        }
-        case "directory":
-          subdirectories.push({ path: child, info });
-          return 0;
-        case "special":
-          return 0;
-        case "file": {
-          const inode = info.nlink > 1 ? await lstat(from, { bigint: true }) : undefined;
-          const key = inode === undefined ? undefined : `${inode.dev}:${inode.ino}`;
-          const prior = key === undefined ? undefined : hardlinks.get(key);
-          if (prior !== undefined) {
-            const path = await prior;
-            signal.throwIfAborted();
-            await unlinkIfPresent(to);
-            signal.throwIfAborted();
-            await link(path, to);
-            return info.size;
-          }
-          const copy = copyFile(from, to, info.dev);
-          if (key !== undefined) hardlinks.set(key, copy);
-          await copy;
-          return info.size;
-        }
-      }
-    };
-    for (let offset = 0; offset < names.length; offset += FILTERED_COPY_CONCURRENCY) {
-      const results = await Promise.allSettled(
-        names.slice(offset, offset + FILTERED_COPY_CONCURRENCY).map(copyEntry),
-      );
-      for (const result of results) {
-        if (result.status === "rejected") throw result.reason;
-        sizeBytes += result.value;
-      }
-    }
-    for (const { path, info } of subdirectories) sizeBytes += await visit(path, info);
-    // Restrictive source modes must not prevent copying a directory's children.
-    signal.throwIfAborted();
-    await utimes(destinationDir, directoryInfo.atimeMs / 1000, directoryInfo.mtimeMs / 1000);
-    await chmod(destinationDir, directoryInfo.mode & 0o7777);
-    return sizeBytes;
-  };
-  const sizeBytes = await visit("", root);
-  return { accelerated: cloned && !copied, sizeBytes };
 };
 
-export const copyHostTree = (
-  input: HostTreeCopy,
-  redactText: (text: string) => string,
-): Effect.Effect<DataTransferResult, DataTransferError> =>
-  withArchiveCopyDebug(redactText, (onFailure) => {
-    const { source, destination, filter, excludeByName } = input;
-    // An interrupted caller can remove the destination once pending filesystem writes have settled.
-    return tryPromiseSettled({
-      try: async (signal) => {
-        if (filter !== undefined || excludeByName !== undefined) {
-          return copyFilteredTree(input, { signal, onFailure });
-        }
-        await mkdir(destination, { recursive: true });
+const matchingEntry = (paths: CopyPaths, names: ReadonlySet<string>, name: string) => {
+  if (names.has(name)) return lstatSync(paths.destination, { bigint: true });
+  if (names.size !== 0 && lstatSync(paths.destination, { throwIfNoEntry: false }) !== undefined) {
+    throw copyPathError(paths, "The destination name collides with another spelling or a new entry.");
+  }
+  return undefined;
+};
+
+const copyTree = async (input: HostTreeCopy, signal: AbortSignal): Promise<DataTransferResult> => {
+  signal.throwIfAborted();
+  const root = admitCopyRoots(input, input.overwrite, signal);
+  const files = makeFileCopier();
+
+  const visit = async (directory: CopyDirectory, relativePath: string, merge: boolean): Promise<number> => {
+    // The walk is non-atomic. Check observed identity/entry-set changes, not arbitrary concurrent edits.
+    const check = () => {
+      signal.throwIfAborted();
+      try {
+        verifyDirectory(directory);
+      } catch (cause) {
+        throw locateCopyError(directory, cause);
+      }
+    };
+    try {
+      check();
+      const names = await readdir(directory.source).catch((cause: unknown) => {
+        throw locateCopyError(directory, cause, "read");
+      });
+      check();
+      const existing = new Set(merge ? await readdir(directory.destination) : []);
+      const subdirectories: Subdirectory[] = [];
+      const copyEntry = async (name: string): Promise<number> => {
         signal.throwIfAborted();
-        const failure =
-          process.platform === "linux" ? await runLinuxArchiveCopy([`${source}/.`], destination) : undefined;
-        if (failure !== undefined) onFailure(failure);
-        const accelerated = process.platform === "linux" && failure === undefined;
-        if (!accelerated) {
-          signal.throwIfAborted();
-          await cp(source, destination, { recursive: true, verbatimSymlinks: true, force: true });
+        const child = relativePath === "" ? name : `${relativePath}/${name}`;
+        const paths = {
+          source: join(directory.source, name),
+          destination: join(directory.destination, name),
+        };
+        try {
+          if (input.excludeByName?.(child) === true) return 0;
+          const info = readSource(paths, () => lstatSync(paths.source));
+          const target = info.isSymbolicLink()
+            ? readSource(paths, () => physicalLinkTarget(paths.source, root.source))
+            : undefined;
+          const physicalRelativePath = target?.physicalRelativePath;
+          const kind = entryKind(info, target?.directory === true);
+          if (physicalRelativePath !== undefined && input.excludeByName?.(physicalRelativePath) === true) {
+            return 0;
+          }
+          const sourceDirectory =
+            kind === "directory" ? lstatSync(paths.source, { bigint: true }) : undefined;
+          if (input.filter?.({ relativePath: child, physicalRelativePath, kind }) === false) return 0;
+
+          const prepare = () => {
+            check();
+            const previous = matchingEntry(paths, existing, name);
+            if (previous === undefined) return;
+            const compatible = kind === "file" ? previous.isFile() : previous.isSymbolicLink();
+            if (!compatible) throw copyPathError(paths, "The destination entry has a conflicting type.");
+            // Exclusive creation after unlinking cannot write through a pre-existing inode.
+            unlinkSync(paths.destination);
+          };
+          switch (kind) {
+            case "directory":
+              if (sourceDirectory !== undefined)
+                subdirectories.push({ ...paths, relativePath: child, name, info: sourceDirectory });
+              return 0;
+            case "special":
+              return 0;
+            case "file":
+              return await files.copy({
+                ...paths,
+                sourceInfo: info,
+                destinationDevice: directory.destinationInfo.dev,
+                check,
+                prepare,
+              });
+            case "link":
+            case "directory-link":
+              prepare();
+              await copyLink(paths, kind === "directory-link" ? "dir" : "file", check);
+              return 0;
+            default:
+              return kind satisfies never;
+          }
+        } catch (cause) {
+          throw locateCopyError(paths, cause);
         }
-        return { accelerated, sizeBytes: await directorySizeBytes(destination, signal) };
-      },
-      catch: (cause) =>
-        new DataTransferError({
-          message: "Failed to copy host directory tree.",
-          fromEndpoint: `hostPath:${source}`,
-          toEndpoint: `hostPath:${destination}`,
-          operation: "copy-host-tree",
-          cause,
-          remediation: "Verify the source path is readable and the destination is writable, then retry.",
-        }),
-    });
+      };
+
+      let sizeBytes = 0;
+      for (let offset = 0; offset < names.length; offset += COPY_BATCH) {
+        check();
+        const results = await Promise.allSettled(names.slice(offset, offset + COPY_BATCH).map(copyEntry));
+        for (const result of results) {
+          if (result.status === "rejected") throw result.reason;
+          sizeBytes += result.value;
+        }
+        if (offset + COPY_BATCH < names.length) {
+          // A batch with only excluded entries or directories has no asynchronous I/O.
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        }
+      }
+      for (const child of subdirectories) {
+        check();
+        try {
+          verifySourceDirectory(child, child.info);
+          const old = matchingEntry(child, existing, child.name);
+          if (old !== undefined && !old.isDirectory()) {
+            throw copyPathError(child, "The destination entry has a conflicting type.");
+          }
+          sizeBytes += await visit(
+            {
+              ...child,
+              sourceInfo: child.info,
+              destinationInfo: old ?? createDirectory(child.destination),
+            },
+            child.relativePath,
+            old !== undefined,
+          );
+        } catch (cause) {
+          throw locateCopyError(child, cause);
+        }
+      }
+      check();
+      restoreMetadata(directory.destination, directory.sourceInfo, directory.destinationInfo.mode);
+      return sizeBytes;
+    } catch (cause) {
+      throw locateCopyError(directory, cause);
+    }
+  };
+
+  const sizeBytes = await visit(root, "", root.merge);
+  return { accelerated: files.accelerated, sizeBytes };
+};
+
+export const copyHostTree = (input: HostTreeCopy): Effect.Effect<DataTransferResult, DataTransferError> =>
+  tryPromiseSettled({
+    try: (signal) => copyTree(input, signal),
+    catch: (cause) => locateCopyError(input, cause),
   });

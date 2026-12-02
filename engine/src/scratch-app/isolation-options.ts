@@ -1,45 +1,64 @@
-import { ScratchAppError, ScratchIsolationConflictError } from "@lando/sdk/errors";
+import { ScratchAppError } from "@lando/sdk/errors";
 import {
-  type IsolateMode,
+  IsolateMode,
   type PortablePath,
   containerDestinationRefusalMessage,
   parseContainerDestination,
 } from "@lando/sdk/schema";
 import type { ScratchAcquireInput } from "@lando/sdk/services";
-import { Result } from "effect";
+import { Result, Schema } from "effect";
 
 export interface ScratchIsolation {
   readonly mode: IsolateMode;
   readonly cwdTarget: PortablePath | undefined;
-  readonly overridesForkDefault: boolean;
 }
+
+const isIsolationMode = Schema.is(IsolateMode);
 
 export const resolveScratchIsolation = (
   source: ScratchAcquireInput["source"],
-  options: Pick<ScratchAcquireInput, "isolate" | "mountCwd">,
-): Result.Result<ScratchIsolation, ScratchIsolationConflictError | ScratchAppError> => {
-  const explicit = options.isolate === "none" ? "cwd" : options.isolate;
-  const requestedTarget = options.mountCwd?.target;
-  const bare = options.mountCwd !== undefined && requestedTarget === undefined;
-  if (bare && (explicit === "full" || explicit === "baked")) {
+  options: Pick<ScratchAcquireInput, "isolate" | "cwdMountTarget">,
+): Result.Result<ScratchIsolation, ScratchAppError> => {
+  if ("mountCwd" in options) {
     return Result.fail(
-      new ScratchIsolationConflictError({
-        message: `Bare --mount-cwd and --isolate=${explicit} cannot be combined.`,
-        flags: ["--mount-cwd", `--isolate=${explicit}`],
+      new ScratchAppError({
+        operation: "acquire",
+        message: "Scratch input contains the obsolete mountCwd field.",
         remediation:
-          "Use --isolate=cwd to rebind app-relative mounts, or --mount-cwd=<path> to add one bind without changing isolation.",
+          'Use isolate: "cwd" to share app-relative mounts, or cwdMountTarget to add a single bind.',
       }),
     );
   }
+  const explicit = options.isolate;
+  if (explicit !== undefined && !isIsolationMode(explicit)) {
+    return Result.fail(
+      new ScratchAppError({
+        operation: "acquire",
+        message: "Invalid scratch isolation mode.",
+        remediation: 'Set isolate to "full", "baked", or "cwd", or omit it to use the source default.',
+      }),
+    );
+  }
+  const requestedTarget = options.cwdMountTarget;
   let cwdTarget: PortablePath | undefined;
   if (requestedTarget !== undefined) {
+    if (typeof requestedTarget !== "string") {
+      return Result.fail(
+        new ScratchAppError({
+          operation: "acquire",
+          message: "The scratch cwd mount target must be a string.",
+          remediation: 'Set cwdMountTarget to an absolute container path, for example "/app".',
+        }),
+      );
+    }
     const destination = parseContainerDestination(requestedTarget);
     if (!destination.ok) {
       return Result.fail(
         new ScratchAppError({
           operation: "acquire",
-          message: `Invalid --mount-cwd destination. ${containerDestinationRefusalMessage(destination.reason, requestedTarget)}`,
-          remediation: "Pass an absolute container path other than /, for example --mount-cwd=/app.",
+          message: `Invalid scratch cwd mount target. ${containerDestinationRefusalMessage(destination.reason, requestedTarget)}`,
+          remediation:
+            'Use an absolute container path other than /, such as cwdMountTarget: "/app" or --mount-cwd=/app.',
         }),
       );
     }
@@ -47,8 +66,7 @@ export const resolveScratchIsolation = (
   }
   const defaultMode = source.kind === "fork" ? "full" : "baked";
   return Result.succeed({
-    mode: explicit ?? (bare ? "cwd" : defaultMode),
+    mode: explicit ?? defaultMode,
     cwdTarget,
-    overridesForkDefault: defaultMode === "full" && bare && explicit === undefined,
   });
 };

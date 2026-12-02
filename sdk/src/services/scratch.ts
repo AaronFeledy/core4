@@ -7,7 +7,6 @@ import type {
   RouteUrlBindingError,
   ScratchAppError,
   ScratchAppNotFoundError,
-  ScratchIsolationConflictError,
   ScratchSourceUnresolvedError,
 } from "../errors/index.ts";
 import { type AbsolutePath, type AppRef, type IsolateMode, ServiceName } from "../schema/index.ts";
@@ -30,16 +29,6 @@ export type ScratchAcquireSource =
     }
   | Extract<ScratchSource, { readonly kind: "recipe" }>;
 
-/**
- * An empty object selects cwd isolation. A target instead adds one bind of
- * the runtime's working directory to the primary service without changing isolation.
- */
-export interface ScratchMountCwd {
-  readonly target?: string;
-}
-
-type ScratchAcquireIsolationMode = IsolateMode | "none";
-
 export interface ScratchAcquireInput {
   readonly source: ScratchAcquireSource;
   readonly detached: boolean;
@@ -47,10 +36,10 @@ export interface ScratchAcquireInput {
   readonly answers?: Record<string, string>;
   readonly yes?: boolean;
   readonly nonInteractive?: boolean;
-  /** Isolation mode; legacy `none` is accepted as an input alias for `cwd`. */
-  readonly isolate?: ScratchAcquireIsolationMode;
-  /** Select cwd isolation or add one targeted cwd bind (`--mount-cwd`). */
-  readonly mountCwd?: ScratchMountCwd;
+  /** Isolation mode. Defaults to full for forks and baked for recipes. */
+  readonly isolate?: IsolateMode;
+  /** Add one writable cwd bind at an absolute container path in the primary service. */
+  readonly cwdMountTarget?: string;
   /**
    * Join the shared cross-app network and expose the global app's storage
    * scope (`--share-global-storage`). Explicit opt-in; never inferred.
@@ -182,7 +171,6 @@ export class ScratchAppService extends Context.Service<
     ) => Effect.Effect<
       ScratchHandle,
       | ScratchSourceUnresolvedError
-      | ScratchIsolationConflictError
       | ScratchAppError
       | RouteUrlBindingError
       | AppPlacementError

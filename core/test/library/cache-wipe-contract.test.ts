@@ -193,7 +193,7 @@ describe("cache wipe library contract", () => {
   test("detached scratch stays discoverable and destroyable after cache deletion and runtime reopen", async () => {
     const f = await fixture();
     const handle = await f.run((runtime) =>
-      Effect.scoped(runtime.scratch({ source: { kind: "fork" }, detached: true, isolate: "none" })),
+      Effect.scoped(runtime.scratch({ source: { kind: "fork" }, detached: true, isolate: "cwd" })),
     );
     const instanceRoot = join(f.paths.scratchDir, handle.id);
     cleanups.push(() => rm(join(f.ambient.scratchDir, handle.id), { recursive: true, force: true }));

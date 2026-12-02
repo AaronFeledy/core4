@@ -59,6 +59,7 @@ export const copyScratchFork = (
   const excludeByName = (path: string) =>
     !protectedFiles.has(path) && (omitted.has(path) || excludes(path, false));
   const filter = ({ relativePath, physicalRelativePath, kind }: HostTreeCopyEntry): boolean => {
+    if (physicalRelativePath !== undefined && omitted.has(physicalRelativePath)) return false;
     if (protectedFiles.has(relativePath)) return true;
     const directory = kind === "directory" || kind === "directory-link";
     return (

@@ -1060,15 +1060,13 @@ export const makeDataMoverService = (
           hostToHost && (guard !== undefined || (yield* hostSourceIsDirectory(spec.from.path)));
         if (treeCopy && spec.from._tag === "hostPath" && spec.to._tag === "hostPath") {
           if (guard !== undefined) yield* guard.verify;
-          const treeResult = yield* copyHostTree(
-            {
-              source: spec.from.path,
-              destination: spec.to.path,
-              excludeByName: guard?.excludeByName,
-              filter: guard?.filter,
-            },
-            events.redactText,
-          );
+          const treeResult = yield* copyHostTree({
+            source: spec.from.path,
+            destination: spec.to.path,
+            overwrite: spec.overwrite === true,
+            excludeByName: guard?.excludeByName,
+            filter: guard?.filter,
+          });
           yield* events.publish(
             DataTransferProgressEvent.make({
               eventName: "data-transfer-progress",

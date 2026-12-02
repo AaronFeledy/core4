@@ -14,7 +14,6 @@ import {
   type RouteUrlBindingError,
   ScratchAppError,
   type ScratchAppNotFoundError,
-  type ScratchIsolationConflictError,
   ScratchSourceUnresolvedError,
 } from "@lando/sdk/errors";
 import {
@@ -72,7 +71,6 @@ import { ensureAppPlacementState, requireOwningEngine } from "../providers/app-p
 import { prepareProvider } from "../providers/prepared.ts";
 import { RuntimeCwd } from "../runtime/cwd.ts";
 import { withBuildProvider } from "../services/build-orchestrator.ts";
-import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { scopedLandofileRuntimeInputs } from "../services/landofile-live.ts";
 import { prepareDebuggerOverlay } from "../subsystems/start-overlay-registry.ts";
 import { withScratchAcquisition } from "./acquisition.ts";
@@ -677,21 +675,6 @@ const makeScratchAppService = Effect.fnUntraced(function* (
       Effect.provideService(FileSystem, fileSystem),
       Effect.provideService(PathsService, configuredPaths),
     );
-    if (input.isolation.overridesForkDefault)
-      yield* publishCommandWarnings([
-        {
-          code: "LANDO_SCRATCH_CWD_OVERRIDES_FULL",
-          message:
-            "Bare --mount-cwd switches this fork from a full copy to writable mounts from your working directory.",
-          remediation:
-            "Use --isolate=full for a copy, or --mount-cwd=<path> to add one bind without changing isolation.",
-        },
-      ]).pipe(
-        Effect.provideService(EventService, events),
-        mapFailures((cause) =>
-          scratchAppError("acquire", "Unable to report the scratch isolation change.", cause),
-        ),
-      );
     const atSource = <A, E>(effect: Effect.Effect<A, E>) =>
       admitted === undefined
         ? effect
@@ -1027,7 +1010,6 @@ export const acquireScratchAppWithPlan = Effect.fn("ScratchAppService.acquireScr
   { readonly handle: ScratchHandle; readonly plan: AppPlan },
   | ScratchSourceUnresolvedError
   | RouteUrlBindingError
-  | ScratchIsolationConflictError
   | ScratchAppError
   | AppPlacementError
   | DebuggerHostUnavailableError

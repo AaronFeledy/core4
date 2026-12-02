@@ -2,72 +2,11 @@ import { expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
-import { withAppDiscovery } from "@lando/landofile/operation-discovery";
-import { makeLandoPaths } from "@lando/paths";
-import { RedactionService } from "@lando/redaction/service";
-import { DataTransferError } from "@lando/sdk/errors";
+import { DataTransferError, errnoCode } from "@lando/sdk/errors";
 import { DataTransferProgressEvent, PostDataTransferEvent } from "@lando/sdk/events";
-import { AbsolutePath, type DataTransferSpec } from "@lando/sdk/schema";
-import {
-  DataMover,
-  EventService,
-  type LandoEvent,
-  PathsService,
-  RuntimeProviderRegistry,
-  StateStore,
-} from "@lando/sdk/services";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { makeTestStateStore } from "@lando/state-store/testing";
-import { Effect, Layer, Result, Schema, type Scope, Stream } from "effect";
+import { Effect, Result, Schema } from "effect";
 import { type HostTreeCopyEntry, HostTreeCopyGuard } from "../src/host-tree-copy-guard.ts";
-import { layer } from "../src/service.ts";
-
-const runLocal = <A, E>(
-  dir: string,
-  effect: Effect.Effect<A, E, DataMover | Scope.Scope>,
-  onEvent?: (event: LandoEvent) => void,
-) => {
-  const registry = makeTestRuntimeProviderRegistry({
-    list: Effect.die("Local copy must not enumerate providers"),
-    capabilities: Effect.die("Local copy must not inspect provider capabilities"),
-    appliedPlansFor: () => Effect.die("Local copy must not inspect applied plans"),
-    resolveAppliedPlan: () => Effect.die("Local copy must not resolve a provider"),
-    resolveTeardownEvidence: () => Effect.die("Local copy must not resolve teardown"),
-    select: () => Effect.die("Local copy must not select a provider"),
-  });
-  const dependencies = Layer.mergeAll(
-    Layer.succeed(StateStore, makeTestStateStore().service),
-    Layer.succeed(PathsService, makeLandoPaths({ userDataRoot: dir })),
-    Layer.succeed(RuntimeProviderRegistry, registry),
-    RedactionService.layer,
-    Layer.succeed(
-      EventService,
-      EventService.of({
-        publish: (event) => Effect.sync(() => onEvent?.(event)),
-        subscribe: () => Stream.empty,
-        subscribeQueue: Effect.never,
-        waitFor: () => Effect.never,
-        subscribeWithHistory: () => Effect.never,
-        waitForAny: () => Effect.never,
-        query: () => Effect.succeed([]),
-      }),
-    ),
-  );
-  return Effect.runPromise(
-    Effect.scoped(withAppDiscovery(dir, effect)).pipe(
-      Effect.provide(layer.pipe(Layer.provide(dependencies))),
-    ),
-  );
-};
-
-const hostTransfer = (from: string, to: string): DataTransferSpec => ({
-  from: { _tag: "hostPath", path: AbsolutePath.make(from) },
-  to: { _tag: "hostPath", path: AbsolutePath.make(to) },
-  overwrite: true,
-});
-
-const moveLocal = (transfer: DataTransferSpec) =>
-  Effect.flatMap(DataMover, (mover) => mover.transfer(transfer));
+import { hostTransfer, moveLocal, runLocal } from "./local-provider-free-fixture.ts";
 
 const withLocalDir = async (body: (dir: string, source: string, target: string) => Promise<void>) => {
   // Unix-domain sockets need a short path regardless of the checkout path or TMPDIR.
@@ -111,16 +50,32 @@ test("filters the tree before descending, classifies links, and reports only ret
       await fs.chmod(resolve(source, "kept", "run"), 0o751);
       await fs.chmod(resolve(source, "kept"), 0o750);
     }
-    await fs.symlink("excluded", resolve(source, "alias"), "dir");
     const retainedLinkText = process.platform === "win32" ? ".\\kept\\run" : "./kept/run";
-    await fs.symlink(retainedLinkText, resolve(source, "retained-link"), "file");
+    const canSymlink = await fs.symlink(retainedLinkText, resolve(source, "retained-link"), "file").then(
+      () => true,
+      (cause) => {
+        if (process.platform === "win32" && (errnoCode(cause) === "EPERM" || errnoCode(cause) === "EACCES"))
+          return false;
+        throw cause;
+      },
+    );
+    if (canSymlink) {
+      const alternate = await fs.lstat(resolve(source, "EXCLUDED")).then(
+        () => true,
+        (cause) => {
+          if (errnoCode(cause) === "ENOENT") return false;
+          throw cause;
+        },
+      );
+      await fs.symlink(alternate ? "EXCLUDED" : "excluded", resolve(source, "alias"), "dir");
+      await fs.symlink("missing", resolve(source, "broken-link"), "file");
+    }
     const outsideLink = resolve(source, "outside-link");
     if (process.platform === "win32") {
       await fs.symlink(resolve(dir, "outside"), outsideLink, "junction");
     } else {
       await fs.symlink("../outside", outsideLink, "dir");
     }
-    await fs.symlink("missing", resolve(source, "broken-link"), "file");
     const metadataPaths = ["", "kept", "kept/run"];
     const mtime = 1_600_000_000;
     for (const path of metadataPaths) await fs.utimes(resolve(source, path), mtime, mtime);
@@ -134,26 +89,30 @@ test("filters the tree before descending, classifies links, and reports only ret
     );
 
     const children = await fs.readdir(target);
-    expect(children.sort()).toEqual(["broken-link", "kept", "outside-link", "retained-link"]);
+    const required = ["kept", "outside-link"];
+    if (canSymlink) required.push("broken-link", "retained-link");
+    expect(children.sort()).toEqual(required.sort());
     if (process.platform !== "win32") {
       expect(entries.get("excluded-pipe")).toEqual(["special", undefined]);
       entries.delete("excluded-pipe");
     }
-    expect(entries).toEqual(
-      new Map([
-        ["excluded", ["directory", undefined]],
-        ["kept", ["directory", undefined]],
-        ["kept/run", ["file", undefined]],
-        ["alias", ["directory-link", "excluded"]],
-        ["retained-link", ["link", "kept/run"]],
-        ["outside-link", ["directory-link", undefined]],
-        ["broken-link", ["link", undefined]],
-      ]),
-    );
+    const classified = new Map<string, readonly [HostTreeCopyEntry["kind"], string | undefined]>([
+      ["excluded", ["directory", undefined]],
+      ["kept", ["directory", undefined]],
+      ["kept/run", ["file", undefined]],
+      ["outside-link", ["directory-link", undefined]],
+    ]);
+    if (canSymlink) {
+      classified.set("alias", ["directory-link", "excluded"]);
+      classified.set("retained-link", ["link", "kept/run"]);
+      classified.set("broken-link", ["link", undefined]);
+      expect(await fs.readlink(resolve(target, "retained-link"))).toBe(retainedLinkText);
+      expect(await fs.readlink(resolve(target, "broken-link"))).toBe("missing");
+    }
+    expect(entries).toEqual(classified);
     expect(await fs.readFile(resolve(target, "kept", "run"), "utf8")).toBe("retained");
-    expect(await fs.readlink(resolve(target, "retained-link"))).toBe(retainedLinkText);
-    expect(await fs.readlink(resolve(target, "broken-link"))).toBe("missing");
     expect(await fs.readlink(resolve(target, "outside-link"))).toBe(await fs.readlink(outsideLink));
+    expect(await fs.realpath(resolve(target, "outside-link"))).toBe(await fs.realpath(outsideLink));
     if (process.platform !== "win32") {
       expect((await fs.stat(resolve(target, "kept", "run"))).mode & 0o777).toBe(0o751);
       expect((await fs.stat(resolve(target, "kept"))).mode & 0o777).toBe(0o750);

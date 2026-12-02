@@ -58,7 +58,7 @@ test.each([
     };
     // When an explicit target replaces the primary app bind.
     const { cwdTarget } = Result.getOrThrow(
-      resolveScratchIsolation({ kind: "fork" }, { mountCwd: { target: requested } }),
+      resolveScratchIsolation({ kind: "fork" }, { cwdMountTarget: requested }),
     );
     if (cwdTarget === undefined) throw new Error("Expected an explicit mount destination.");
     const result = addScratchCwdMount(input, cwdTarget, "/cwd");

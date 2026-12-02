@@ -628,9 +628,7 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
       const acquire = () =>
         Effect.runPromise(
           Effect.flatMap(ScratchAppService, (service) =>
-            Effect.scoped(
-              service.acquire({ source: { kind: "fork" }, detached: true, isolate: "cwd", mountCwd: {} }),
-            ),
+            Effect.scoped(service.acquire({ source: { kind: "fork" }, detached: true, isolate: "cwd" })),
           ).pipe(Effect.provide(layer)),
         );
       const first = await acquire();
@@ -697,7 +695,6 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
                   source: { kind: "fork" },
                   detached: true,
                   isolate,
-                  ...(isolate === "cwd" ? { mountCwd: {} } : {}),
                 }),
               ),
             ).pipe(Effect.provide(makeScratchForkLayer(cwd, appliedPlans))),
@@ -1619,7 +1616,7 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
     },
   );
 
-  test("isolate=none (default) binds the source tree while owning a managed root", async () => {
+  test("isolate=cwd binds the source tree while owning a managed root", async () => {
     await withTempProject(forkLandofile, async (dir) => {
       const appliedPlans: AppPlan[] = [];
       const destroyCalls: DestroyCall[] = [];
@@ -1627,12 +1624,12 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
         Effect.gen(function* () {
           const service = yield* ScratchAppService;
           const handle = yield* Effect.scoped(
-            service.acquire({ source: { kind: "fork" }, detached: true, isolate: "none" }),
+            service.acquire({ source: { kind: "fork" }, detached: true, isolate: "cwd" }),
           );
           const resolved = yield* service.resolveById(handle.id);
           const stopped = yield* service.stop(handle.id);
           const keepHandle = yield* Effect.scoped(
-            service.acquire({ source: { kind: "fork" }, detached: true, isolate: "none" }),
+            service.acquire({ source: { kind: "fork" }, detached: true, isolate: "cwd" }),
           );
           const destroyed = yield* service.destroy(keepHandle.id, { keepVolumes: true });
           return { destroyed, handle, keepHandle, resolved, stopped };

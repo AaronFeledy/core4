@@ -68,7 +68,8 @@ A full fork evaluates the Landofile in the copy, so packages it imports that exi
 
 Pass `--no-local-overrides` to ignore the local and user Landofile layers in
 any fork mode. Lando skips both `.yml` and `.ts` forms without changing the
-source files. In full isolation it also leaves those files out of the copy.
+source files. In full isolation it also leaves those files out of the copy,
+along with any symlink that points at them.
 
 To skip the copy, share the directory you run the command from:
 
@@ -79,18 +80,18 @@ lando scratch --fork --detach --isolate=cwd
 With `--isolate=cwd`, edits affect your host files. `--source` selects the
 app to fork, not the directory to mount.
 
-A bare `--mount-cwd` does the same thing, but warns that you're skipping the
-default copy.
-
-To keep the copy and still reach your working directory, give the flag a path:
+To keep the copy and still reach your working directory, add one bind with
+`--mount-cwd=<path>`:
 
 ```sh
 lando scratch --fork --detach --mount-cwd=/caller
 ```
 
 The fork keeps its copy and mounts your working directory at `/caller` in the
-primary service. See [Isolation](./mount-and-share-flags.mdx#isolation) for
-which options you can combine.
+primary service. `--mount-cwd` never changes the isolation mode, and
+`--isolate` never adds a bind, so you can combine any mode with a bind. See
+[Mount `$PWD` at a path](./mount-and-share-flags.mdx#mount-pwd-at-a-path) for
+the path rules.
 
 ## What stays separate
 
@@ -136,6 +137,42 @@ To materialize a recipe instead of forking the app, use [Start a scratch app fro
       <Cleanup />
       <Run command="lando scratch:destroy {{capture:fullId}}" />
       <Run command="lando scratch:destroy {{capture:cwdId}}" />
+    </Step>
+  </Scenario>
+  <Scenario id="fork-omits-override-symlinks" platforms={["linux", "darwin"]} render={false} reason="A full copy without local overrides also leaves out symlinks that point at the omitted layers and keeps other links">
+    <Step name="copy-without-override-aliases">
+      <UseFixture name="fork-project-layers" />
+      <Run runtime="library" displayCode={'lando scratch --fork --detach --no-local-overrides --format=json'} code={`
+const { lstat, symlink } = yield* Effect.promise(() => import("node:fs/promises"));
+const { join } = yield* Effect.promise(() => import("node:path"));
+const app = join(context.testDir, "fork-project-layers");
+const lexists = (path: string) => lstat(path).then(() => true, () => false);
+const overrides = [".lando.local.yml", ".lando.user.ts", "local-alias.yml", "user-alias.ts"];
+yield* Effect.promise(async () => {
+  await symlink(".lando.local.yml", join(app, "local-alias.yml"));
+  await symlink(".lando.user.ts", join(app, "user-alias.ts"));
+  await symlink(join("config", "web.yml"), join(app, "web-alias.yml"));
+});
+const started = yield* context.runCli(["lando", "scratch", "--fork", "--detach", "--no-local-overrides", "--format=json"]);
+expect(started.exitCode).toBe(0);
+const id: unknown = JSON.parse(started.stdout).result?.handle?.id;
+if (typeof id !== "string") throw new Error("The fork did not return a scratch ID.");
+yield* Effect.gen(function* () {
+  const info = yield* context.runCli(["lando", "scratch:info", id, "--format=json"]);
+  const copiedRoot: unknown = JSON.parse(info.stdout).result?.app?.root;
+  if (typeof copiedRoot !== "string") throw new Error("The fork did not report a copied root.");
+  expect(copiedRoot).not.toBe(app);
+  for (const name of overrides) {
+    expect(yield* Effect.promise(() => lexists(join(copiedRoot, name)))).toBe(false);
+    expect(yield* Effect.promise(() => lexists(join(app, name)))).toBe(true);
+  }
+  expect((yield* Effect.promise(() => lstat(join(copiedRoot, "web-alias.yml")))).isSymbolicLink()).toBe(true);
+  expect(yield* Effect.promise(() => lexists(join(copiedRoot, "config", "web.yml")))).toBe(true);
+}).pipe(Effect.ensuring(Effect.gen(function* () {
+  const cleanup = yield* context.runCli(["lando", "scratch:destroy", id, "--yes"]).pipe(Effect.orDie);
+  expect(cleanup.exitCode).toBe(0);
+})));
+`} />
     </Step>
   </Scenario>
   <Scenario id="fork-rejects-missing-copied-include" render={false} reason="Check that a required include cannot be loaded from the source after exclusion">
@@ -216,7 +253,7 @@ To materialize a recipe instead of forking the app, use [Start a scratch app fro
       <Run command="lando scratch:destroy {{capture:fullId}} --yes" />
     </Step>
   </Scenario>
-  <Scenario id="fork-selects-source-plugins" layer="scenario" render={false} reason="Select exactly the source app plugin when both apps register the same plugin name">
+  <Scenario id="fork-selects-source-plugins" layer="scenario" render={false} reason="Select exactly the source app plugin when both apps register the same plugin name, and import none for a refused start">
     <Step name="fork-with-competing-local-plugins">
       <Run runtime="library" displayCode={'lando scratch --fork --source "source app/nested" --isolate=cwd --mount-cwd=/caller --detach'} code={`
 const target = join(context.testDir, "source app");
@@ -280,16 +317,16 @@ yield* Effect.promise(async () => {
 const fork = (source: string, extra: readonly string[] = []) =>
   context.runCli(["lando", "scratch", "--fork", "--source", source, "--detach", "--format=json", ...extra]);
 const failures = [
-  ["source app", ["--from", "lamp"], { _tag: "ScratchSourceUnresolvedError" }],
-  ["source app", ["--from= "], { _tag: "ScratchSourceUnresolvedError" }],
-  ["source app", ["--mount-cwd", "--isolate=full"], { _tag: "ScratchIsolationConflictError" }],
-  ["source app", ["--mount-cwd", "--isolate=baked"], { _tag: "ScratchIsolationConflictError" }],
-  ["source app/missing", [], { _tag: "ScratchAppError", operation: "acquire" }],
-  ["refused", [], { _tag: "ScratchAppError", operation: "acquire", cause: { _tag: "LandofileNotFoundError" } }],
+  ["source app", ["--from", "lamp"], 1, { _tag: "ScratchSourceUnresolvedError" }],
+  ["source app", ["--from= "], 1, { _tag: "ScratchSourceUnresolvedError" }],
+  ["source app", ["--mount-cwd"], 2, { _tag: "MalformedCliFlagValueError", flag: "mount-cwd", issue: "missing" }],
+  ["source app", ["--isolate=none"], 2, { _tag: "MalformedCliFlagValueError", flag: "isolate", issue: "invalid_option" }],
+  ["source app/missing", [], 1, { _tag: "ScratchAppError", operation: "acquire" }],
+  ["refused", [], 1, { _tag: "ScratchAppError", operation: "acquire", cause: { _tag: "LandofileNotFoundError" } }],
 ] as const;
-for (const [source, flags, error] of failures) {
+for (const [source, flags, exitCode, error] of failures) {
   const result = yield* fork(source, flags);
-  expect(result.exitCode).toBe(1);
+  expect(result.exitCode).toBe(exitCode);
   expect(JSON.parse(result.stdout)).toMatchObject({ ok: false, error });
 }
 expect(yield* Effect.promise(() => Bun.file(marker).exists())).toBe(false);

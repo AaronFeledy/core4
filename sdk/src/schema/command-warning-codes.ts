@@ -455,14 +455,6 @@ export const COMMAND_WARNING_CODES = {
     context: { scratch: "Scratch app identifier." },
     owner: "@lando/engine",
   },
-  LANDO_SCRATCH_CWD_OVERRIDES_FULL: {
-    summary:
-      "Bare --mount-cwd switches a fork from a full copy to writable mounts from your working directory.",
-    remediation:
-      "Use --isolate=full for a copy, or --mount-cwd=<path> to add one bind without changing isolation.",
-    context: {},
-    owner: "@lando/engine",
-  },
   LANDO_SCRATCH_MOUNT_DROPPED: {
     summary: "Scratch isolation dropped a mount whose source escapes the scratch root.",
     remediation: "Use a mount source inside the scratch root if the service needs this mount.",

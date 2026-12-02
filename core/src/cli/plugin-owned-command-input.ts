@@ -21,7 +21,6 @@ export const pluginOwnedCliFlagError = (
   tokens: CommandTokens,
 ) =>
   validateCommandCliFlags({
-    commandId: spec.id,
     argv: pluginLead(tokens),
     definitions: pluginFlagDefinitions(spec),
     allowUnknownFlags: spec.strict === false,

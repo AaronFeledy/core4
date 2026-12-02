@@ -7,13 +7,13 @@ test.each([
   { source: { kind: "fork" }, mode: "full" },
   { source: { kind: "recipe", ref: "lamp" }, mode: "baked" },
 ] as const)("$source.kind keeps its isolation default when a cwd target is added", ({ source, mode }) => {
-  expect(resolveScratchIsolation(source, { mountCwd: { target: "/caller" } })).toEqual(
-    Result.succeed({ mode, cwdTarget: PortablePath.make("/caller"), overridesForkDefault: false }),
+  expect(resolveScratchIsolation(source, { cwdMountTarget: "/caller" })).toEqual(
+    Result.succeed({ mode, cwdTarget: PortablePath.make("/caller") }),
   );
 });
 
-test("the SDK none alias counts as an explicit cwd choice when setting a bare mount", () => {
-  expect(resolveScratchIsolation({ kind: "fork" }, { isolate: "none", mountCwd: {} })).toEqual(
-    Result.succeed({ mode: "cwd", cwdTarget: undefined, overridesForkDefault: false }),
+test("explicit SDK cwd isolation does not add a named mount", () => {
+  expect(resolveScratchIsolation({ kind: "fork" }, { isolate: "cwd" })).toEqual(
+    Result.succeed({ mode: "cwd", cwdTarget: undefined }),
   );
 });

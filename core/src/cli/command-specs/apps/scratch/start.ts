@@ -1,3 +1,4 @@
+import { IsolateMode } from "@lando/sdk/schema";
 import {
   type ScratchStartResult,
   ScratchStartResultSchema,
@@ -17,6 +18,7 @@ export const appsScratchStartSpec: LandoCommandSpec<ScratchStartResult> = {
   topLevelAlias: ["scratch:start", "scratch"],
   aliases: ["scratch:start", "scratch"],
   bootstrap: "scratch",
+  examples: ["lando scratch --fork --isolate=cwd", "lando scratch --fork --mount-cwd=/workspace"],
   flags: {
     fork: Flags.boolean({ description: "Fork an existing app.", default: false }),
     from: Flags.string({ description: "Recipe reference to materialize as a scratch app." }),
@@ -44,13 +46,17 @@ export const appsScratchStartSpec: LandoCommandSpec<ScratchStartResult> = {
       default: false,
     }),
     isolate: Flags.string({
-      options: ["none", "full", "baked", "cwd"],
-      description: "Scratch isolation mode; 'none' is a legacy alias for 'cwd'.",
+      options: IsolateMode.literals,
+      description:
+        "Scratch isolation mode. Defaults to full for forks and baked for recipes. Use cwd to share app-relative mounts from your working directory; writes can change host files.",
     }),
     "mount-cwd": Flags.string({
       helpValue: "container-path",
+      attachedValue: {
+        remediation: "Use --isolate=cwd to share app-relative mounts, or --mount-cwd=<path> to add one bind.",
+      },
       description:
-        "Select cwd isolation when bare, or bind the current directory at one primary-service path.",
+        "Add one writable bind of your working directory at a path in the primary service, without changing isolation.",
     }),
     "share-global-storage": Flags.boolean({
       default: false,
