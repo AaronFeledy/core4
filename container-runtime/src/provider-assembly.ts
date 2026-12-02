@@ -13,6 +13,7 @@ import {
   type ApplyOptions,
   ContainerHelperAssets,
   EventService,
+  HostEnvironment,
   PathsService,
   type ProviderError,
   type RuntimeProviderShape,
@@ -54,13 +55,19 @@ import { type ResolvedProviderOpsInput, makeResolvedProviderOps } from "./runtim
  */
 export const providerHostInputs = Effect.gen(function* () {
   const paths = yield* PathsService;
+  const hostEnv = yield* HostEnvironment;
   const assets = yield* ContainerHelperAssets;
   const appPlanSanitizer = yield* AppPlanSanitizer;
   const eventService = yield* Effect.serviceOption(EventService);
   return {
     paths,
     platform: paths.platform,
-    resolveContainerHelper: assets.resolve,
+    env: hostEnv ?? process.env,
+    resolveContainerHelper:
+      hostEnv === undefined
+        ? assets.resolve
+        : (target: Parameters<typeof assets.resolve>[0]) =>
+            assets.resolve(target).pipe(Effect.provideService(HostEnvironment, hostEnv)),
     sanitizeAppliedPlan: appPlanSanitizer.sanitizeForPersistence,
     ...Option.match(eventService, { onNone: () => ({}), onSome: (eventService) => ({ eventService }) }),
   };

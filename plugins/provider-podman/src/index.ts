@@ -139,8 +139,10 @@ const podmanContextForEnv = (env: ProviderErrorContext["env"]): ProviderErrorCon
 
 const hostSecretsRedactor = () => standaloneSecretsRedactor({ ...process.env });
 
-export const getContainerDiedEvents = (api: PodmanApiClient) =>
-  getRuntimeContainerDiedEvents(api, { ctx: podmanContextForEnv({ ...process.env }) });
+export const getContainerDiedEvents = (
+  api: PodmanApiClient,
+  ctx: ProviderErrorContext = podmanContextForEnv({ ...process.env }),
+) => getRuntimeContainerDiedEvents(api, { ctx });
 
 type RuntimeProviderWithContainerEvents = RuntimeProviderShape & {
   readonly getContainerDiedEvents: ReturnType<typeof getContainerDiedEvents>;
@@ -444,7 +446,7 @@ export class ProviderLandoStateError extends ProviderUnavailableError {
 }
 
 export class UnsupportedPodmanSocketError extends ProviderUnavailableError {
-  constructor(socketPath: string) {
+  constructor(socketPath: string, redactor = hostSecretsRedactor()) {
     super({
       providerId: PROVIDER_ID,
       operation: "select",
@@ -452,7 +454,7 @@ export class UnsupportedPodmanSocketError extends ProviderUnavailableError {
         "provider-podman currently supports local Unix sockets and Windows Podman Desktop named pipes only.",
       remediation:
         "Set DOCKER_HOST to a unix:// Podman socket, unset it to use the platform default, or on Windows use the Podman Desktop npipe://./pipe/<machine> socket.",
-      details: { socketPath: redactString(socketPath, hostSecretsRedactor()) },
+      details: { socketPath: redactString(socketPath, redactor) },
     });
   }
 }
@@ -538,6 +540,7 @@ const noConflict = (): Effect.Effect<void, ProviderLandoConflictError | Provider
 const unsupportedSocket = (
   platform: HostPlatform,
   socketPath: string,
+  redactor: ReturnType<typeof redactorFor>,
 ): UnsupportedPodmanSocketError | undefined => {
   const family = hostPlatformFamily(platform);
   if (
@@ -545,7 +548,7 @@ const unsupportedSocket = (
     !socketPath.startsWith("unix://") &&
     !(family === "win32" && socketPath.startsWith("npipe:"))
   ) {
-    return new UnsupportedPodmanSocketError(socketPath);
+    return new UnsupportedPodmanSocketError(socketPath, redactor);
   }
   return undefined;
 };
@@ -557,6 +560,8 @@ export interface ProviderLayerOptions {
   readonly agentBridgeHost?: MachineSshBridgeHost;
   /** Lando user-data root; file-mode bind copies live beneath it. */
   readonly userDataRoot?: string;
+  /** File-mode bind staging root without enabling data-root ownership scoping (used by SDK contract harnesses). */
+  readonly fileModeStagingRoot?: string;
   readonly podmanApi?: PodmanApiClient;
   readonly podmanApiFactory?: (socketPath: string) => PodmanApiClient;
   readonly socketPath?: string;
@@ -588,15 +593,22 @@ const makeNoPlanError = noPlanErrorFactory({
   remediation: "Run `lando start` (or `lando app:start`) to start the app, then retry.",
 });
 
-const podmanUnavailable = (operation: string, socketPath: string, cause?: unknown) =>
-  new ProviderUnavailableError({
+const podmanUnavailable = (
+  operation: string,
+  socketPath: string,
+  cause: unknown,
+  ctx: ProviderErrorContext,
+) => {
+  const redactor = redactorFor(ctx);
+  return new ProviderUnavailableError({
     providerId: PROVIDER_ID,
     operation,
-    message: redactString(`The Podman socket "${socketPath}" is not reachable.`, hostSecretsRedactor()),
+    message: redactString(`The Podman socket "${socketPath}" is not reachable.`, redactor),
     remediation:
       "Ensure your user-installed Podman is running (e.g. `systemctl --user start podman.socket` on Linux). Verify the socket path or `DOCKER_HOST` env. Run `lando doctor` for a full diagnostic.",
     ...(cause === undefined ? {} : { cause }),
   });
+};
 
 /**
  * Tagged subclass of `ProviderUnavailableError` raised when the user-installed
@@ -605,13 +617,13 @@ const podmanUnavailable = (operation: string, socketPath: string, cause?: unknow
  * provider availability; no `podman` CLI command is executed.
  */
 export class PodmanServerVersionUnsupportedError extends ProviderUnavailableError {
-  constructor(observedVersion: string) {
+  constructor(observedVersion: string, redactor = hostSecretsRedactor()) {
     super({
       providerId: PROVIDER_ID,
       operation: "select",
       message: redactString(
         `Podman server version "${observedVersion}" (reported by the Podman API /libpod/info) does not satisfy the required minimum ${MINIMUM_PODMAN_VERSION}.`,
-        hostSecretsRedactor(),
+        redactor,
       ),
       details: redactDetails(
         {
@@ -619,7 +631,7 @@ export class PodmanServerVersionUnsupportedError extends ProviderUnavailableErro
           source: "libpod-info",
           minimumVersion: MINIMUM_PODMAN_VERSION,
         },
-        hostSecretsRedactor(),
+        redactor,
       ),
       remediation: `Upgrade Podman Desktop or your system Podman to >= ${MINIMUM_PODMAN_VERSION}, then retry.`,
     });
@@ -636,14 +648,15 @@ const infoServerVersion = (info: unknown): string | undefined => {
 
 const enforceServerVersionFloor = (
   info: unknown,
+  redactor: ReturnType<typeof redactorFor>,
 ): Effect.Effect<string, PodmanServerVersionUnsupportedError> => {
   const observed = infoServerVersion(info);
   if (observed === undefined) {
-    return Effect.fail(new PodmanServerVersionUnsupportedError("unknown"));
+    return Effect.fail(new PodmanServerVersionUnsupportedError("unknown", redactor));
   }
   return podmanVersionMeetsFloor(observed, MINIMUM_PODMAN_VERSION)
     ? Effect.succeed(observed)
-    : Effect.fail(new PodmanServerVersionUnsupportedError(observed));
+    : Effect.fail(new PodmanServerVersionUnsupportedError(observed, redactor));
 };
 
 /**
@@ -680,7 +693,9 @@ const assembleRuntimeProvider = (
     throw cause;
   }
   const unsupportedSocketError =
-    options.podmanApi === undefined ? unsupportedSocket(platform, socketPath) : undefined;
+    options.podmanApi === undefined
+      ? unsupportedSocket(platform, socketPath, redactorFor(PODMAN_CTX))
+      : undefined;
   if (unsupportedSocketError !== undefined) return Effect.fail(unsupportedSocketError);
   const podmanApi =
     options.podmanApi ??
@@ -711,7 +726,7 @@ const assembleRuntimeProvider = (
   const endpoint = socketPath.startsWith("/") ? `unix://${socketPath}` : socketPath;
   const gatedRuntime = podmanApi.info.pipe(
     Effect.flatMap((info) =>
-      enforceServerVersionFloor(info).pipe(
+      enforceServerVersionFloor(info, redactorFor(PODMAN_CTX)).pipe(
         Effect.map((serverVersion) => {
           const containerArch = engineInfoArchitecture(info);
           const capabilities = podmanCapabilitiesForPlatform(
@@ -752,10 +767,10 @@ const assembleRuntimeProvider = (
             cause,
           });
         }
-        return podmanUnavailable("capabilities", socketPath, cause);
+        return podmanUnavailable("capabilities", socketPath, cause, PODMAN_CTX);
       }
       if (cause instanceof ProviderInternalError) {
-        return podmanUnavailable("capabilities", socketPath, cause);
+        return podmanUnavailable("capabilities", socketPath, cause, PODMAN_CTX);
       }
       return cause;
     }),
@@ -872,7 +887,7 @@ const assembleRuntimeProvider = (
         ),
       ),
       getVersions: Effect.succeed({ provider: "0.0.0", runtime: serverVersion }),
-      getContainerDiedEvents: getContainerDiedEvents(podmanApi),
+      getContainerDiedEvents: getContainerDiedEvents(podmanApi, PODMAN_CTX),
       buildArtifact: Effect.fn("RuntimeProvider.buildArtifact")((spec) =>
         buildContainerArtifact(spec, { providerId: PROVIDER_ID, api: podmanApi, sourceEnv: PODMAN_CTX.env }),
       ),
@@ -915,7 +930,7 @@ const assembleRuntimeProvider = (
           platform,
           daemonUrl: socketPath,
           userDataRoot:
-            options.userDataRoot ?? options.env?.LANDO_USER_DATA_ROOT ?? process.env.LANDO_USER_DATA_ROOT,
+            options.userDataRoot ?? options.fileModeStagingRoot ?? effectiveEnv.LANDO_USER_DATA_ROOT,
           ...(applyOptions.signal === undefined ? {} : { signal: applyOptions.signal }),
           ...(applyOptions.resolveServiceEnvironment === undefined
             ? {}
@@ -1088,8 +1103,8 @@ export const plugin = definePlugin({
         id: runtimeProviderId,
         purge: Effect.fn("Podman.preflightPurge")(function* (input) {
           const endpoint = resolvePodmanSocket(input);
-          const unsupported = unsupportedSocket(input.platform, endpoint);
           const ctx = podmanContextForEnv(input.env);
+          const unsupported = unsupportedSocket(input.platform, endpoint, redactorFor(ctx));
           const scope = { ...input, pluginId: PLUGIN_NAME };
           if (unsupported)
             return yield* preflightRecordedPurge(
@@ -1120,10 +1135,11 @@ export const plugin = definePlugin({
         appliedStateInventory: (ctx) => listAppliedPlans(ctx.stateStore),
         readAppliedPlanStrict: (ctx, appId) => loadAppliedPlanStrict(ctx.stateStore, appId),
         make: Effect.fn("RuntimeProvider.make")(function* (ctx) {
-          const { paths, platform, resolveContainerHelper, sanitizeAppliedPlan, eventService } =
+          const { paths, platform, env, resolveContainerHelper, sanitizeAppliedPlan, eventService } =
             yield* providerHostInputs;
           return yield* makeRuntimeProvider({
             platform,
+            env,
             stateDir: `${paths.roots.userDataRoot}/providers`,
             appliedPlanState: ctx.stateStore,
             resolveContainerHelper,

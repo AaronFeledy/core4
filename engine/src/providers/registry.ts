@@ -35,15 +35,17 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Context, Effect, Layer, Result, Schema } from "effect";
+import { Context, Effect, Layer, Option, Result, Schema } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import { bundledPluginModules } from "../composition.ts";
 import { makePublishRender } from "../lifecycle/publish-render.ts";
 import { pendingStartAtRoot } from "../operations/accelerated-start-record.ts";
 import { canonicalMissingAppRoot } from "../operations/app-mutation-lock.ts";
 import { makeLandoPluginContext } from "../plugins/context.ts";
+import { PluginContributionGraph } from "../plugins/contribution-graph.ts";
 import { makePluginCapabilityIndex } from "../plugins/module-set.ts";
 import { GlobalConfigSources } from "../services/config.ts";
+import { resolveScopedHostEnv } from "../services/host-execution-context.ts";
 import { captureHostProbeRunners } from "../subsystems/healthcheck/attempt.ts";
 import { TeardownProvider } from "./app-placement.ts";
 import {
@@ -55,6 +57,24 @@ import { EngineRecords, makeEngineRecords } from "./engine-records.ts";
 import { hostProviderId } from "./host-provider.ts";
 import { makeProviderFactory } from "./make-provider.ts";
 import { makeAppliedStateProvider } from "./registry-evidence.ts";
+
+const isPluginModule = (candidate: unknown): candidate is LandoPluginModule =>
+  typeof candidate === "object" &&
+  candidate !== null &&
+  "name" in candidate &&
+  typeof candidate.name === "string" &&
+  "manifest" in candidate &&
+  typeof candidate.manifest === "object" &&
+  candidate.manifest !== null &&
+  (!("runtimeProviders" in candidate) || candidate.runtimeProviders instanceof Map);
+
+const extractPluginModule = (raw: unknown): LandoPluginModule | undefined => {
+  if (isPluginModule(raw)) return raw;
+  if (typeof raw !== "object" || raw === null) return undefined;
+  if ("default" in raw && isPluginModule(raw.default)) return raw.default;
+  if ("plugin" in raw && isPluginModule(raw.plugin)) return raw.plugin;
+  return undefined;
+};
 
 const manifestProviderIds = (manifest: PluginManifest): ReadonlyArray<ProviderId> =>
   (manifest.contributes?.providers ?? []).map((entry) =>
@@ -81,14 +101,18 @@ export const makeRuntimeProviderRegistry = (
     Effect.gen(function* () {
       const configService = yield* ConfigService;
       const captured = yield* Effect.serviceOption(GlobalConfigSources);
+      const graph = yield* Effect.serviceOption(PluginContributionGraph);
       const pluginRegistry = yield* PluginRegistry;
       const eventService = yield* Effect.serviceOption(EventService);
       const downloader = yield* Downloader;
       const containerHelperAssets = yield* ContainerHelperAssets;
       const managedFileService = yield* ManagedFileService;
       const paths = yield* PathsService;
+      const capturedEnv = yield* resolveScopedHostEnv(
+        captured._tag === "Some" ? captured.value.env : undefined,
+      );
       const redaction = yield* Effect.serviceOption(RedactionService);
-      const redactorOptions = { sourceEnv: { ...process.env } };
+      const redactorOptions = { sourceEnv: { ...(capturedEnv ?? process.env) } };
       const errorRedactor =
         redaction._tag === "Some"
           ? yield* redaction.value.forProfile("secrets", redactorOptions)
@@ -142,13 +166,36 @@ export const makeRuntimeProviderRegistry = (
           );
         }
 
-        if (Result.isFailure(capabilityIndex)) return yield* Effect.die(capabilityIndex.failure);
-        const contribution = capabilityIndex.success.runtimeProviders.get(providerId);
-        const module = modules.find(
-          (candidate) => candidate.runtimeProviders?.get(providerId) === contribution,
-        );
+        let module: LandoPluginModule | undefined;
+        let contribution: ReturnType<NonNullable<LandoPluginModule["runtimeProviders"]>["get"]>;
+        const graphPlugin = Option.isSome(graph)
+          ? graph.value.plugins.find((entry) => entry.manifest.name === manifest.name)
+          : undefined;
+        if (graphPlugin !== undefined) {
+          if (graphPlugin.loadFailure !== undefined) {
+            return yield* Effect.fail(
+              redactFailure(
+                new ProviderUnavailableError({
+                  providerId,
+                  operation: "load-contribution",
+                  message: graphPlugin.loadFailure.message,
+                  remediation: graphPlugin.loadFailure.remediation,
+                  cause: graphPlugin.loadFailure,
+                }),
+              ),
+            );
+          }
+          module =
+            graphPlugin.entry ??
+            ("module" in graphPlugin ? extractPluginModule(graphPlugin.module) : undefined);
+          contribution = module?.runtimeProviders?.get(providerId);
+        } else {
+          if (Result.isFailure(capabilityIndex)) return yield* Effect.die(capabilityIndex.failure);
+          contribution = capabilityIndex.success.runtimeProviders.get(providerId);
+          module = modules.find((candidate) => candidate.runtimeProviders?.get(providerId) === contribution);
+        }
         if (contribution === undefined || module === undefined) {
-          const manifestModule = modules.find((candidate) => candidate.name === manifest.name);
+          const manifestModule = module ?? modules.find((candidate) => candidate.name === manifest.name);
           return yield* Effect.die(
             new PluginDescriptorMismatchError({
               pluginName: manifest.name,
@@ -239,6 +286,7 @@ export const makeRuntimeProviderRegistry = (
         redaction,
         privateFileAccess,
         errorRedactor,
+        ...(capturedEnv === undefined ? {} : { hostEnv: capturedEnv }),
       });
 
       const providerFor = (providerId: ProviderId, desired?: AppPlan) =>
