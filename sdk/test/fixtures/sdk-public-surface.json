@@ -649,6 +649,10 @@
       "mysqlFamilyToolArgv",
       "mysqlFamilyToolNames",
       "mysqlFamilyToolShellWord",
+      "quoteMssqlIdentifier",
+      "quoteMssqlString",
+      "quoteMysqlIdentifier",
+      "quotePostgresIdentifier",
       "systemDatabaseNames",
       "systemDatabaseRefusal"
     ],

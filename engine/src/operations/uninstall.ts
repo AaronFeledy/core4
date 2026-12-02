@@ -2,7 +2,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync, writeFileSync } from 
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { makeLandoPaths, normalizeHostPlatform } from "@lando/paths";
+import { isPathWithin, makeLandoPaths, normalizeHostPlatform } from "@lando/paths";
 import { createStandaloneRedactor } from "@lando/redaction";
 
 import { type HostChangeFailedError, type PrivilegeError, causeMessage } from "@lando/sdk/errors";
@@ -79,7 +79,7 @@ import {
   formatUninstallRuntimeDirStepError,
   leftoverUninstallRuntimeDirError,
 } from "./uninstall-runtime-error";
-import { inspectShellenvBlocks } from "./uninstall-shell-entries";
+import { canonicalRoot, inspectShellenvBlocks } from "./uninstall-shell-entries";
 
 export { contributedStepId } from "./uninstall-contributions";
 export {
@@ -944,6 +944,14 @@ const executeUninstall = async (
   const recordFile = makeLandoPaths({ userDataRoot }).installRecordFile;
   const executed: UninstallStepResult[] = [];
   let blockUserDataRoot = false;
+  // Roots may be one directory (macOS keeps config and data together) or nest
+  // through overrides. A step whose target holds the data root must not bypass
+  // the data root's guards, so it waits at its place for that root's fate.
+  const dataRoot = canonicalRoot(userDataRoot);
+  const heldByDataRoot: {
+    readonly index: number;
+    readonly step: Extract<UninstallPlanStep, { readonly status: "owned" }>;
+  }[] = [];
 
   for (const step of steps) {
     const contribution = contributionBindings.get(step.id);
@@ -1065,6 +1073,11 @@ const executeUninstall = async (
       executed.push(skippedStepResult(step));
       continue;
     }
+    if (step.id !== "user-data-root" && isPathWithin(canonicalRoot(step.target), dataRoot)) {
+      heldByDataRoot.push({ index: executed.length, step });
+      executed.push({ ...step, outcome: "manual" });
+      continue;
+    }
     try {
       if (step.id === "installed-binary") {
         const current = installedBinaryStep(recordFile, step.target);
@@ -1183,6 +1196,23 @@ const executeUninstall = async (
             : String(cause);
       executed.push({ ...step, outcome: "failed", error });
       if (step.id === "managed-provider-machines" || step.id === "runtime-service") break;
+    }
+  }
+
+  for (const { index, step } of heldByDataRoot) {
+    if (existsSync(userDataRoot)) {
+      executed[index] = {
+        ...step,
+        outcome: "manual",
+        detail: `Preserve the ${step.label} because it holds the user data root, which this uninstall kept.`,
+      };
+      continue;
+    }
+    try {
+      await remove(step.target);
+      executed[index] = { ...step, outcome: "completed" };
+    } catch (cause) {
+      executed[index] = { ...step, outcome: "failed", error: causeMessage(cause) };
     }
   }
 
