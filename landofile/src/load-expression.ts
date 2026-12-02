@@ -137,9 +137,13 @@ export const resolveLandofileLoadExpressions = (
           ],
         });
       };
-      const visit = (value: unknown, path: ReadonlyArray<string | number>): unknown => {
+      const visit = (
+        value: unknown,
+        path: ReadonlyArray<string | number>,
+        authoredKey = path.at(-1),
+      ): unknown => {
         try {
-          return visitValue(value, path);
+          return visitValue(value, path, authoredKey);
         } catch (cause) {
           if (options.recorder === undefined) throw cause;
           const source = { file: options.source.sourcePath, layer: options.source.layer, path };
@@ -149,9 +153,12 @@ export const resolveLandofileLoadExpressions = (
           return value;
         }
       };
-      const visitValue = (value: unknown, path: ReadonlyArray<string | number>): unknown => {
+      const visitValue = (
+        value: unknown,
+        path: ReadonlyArray<string | number>,
+        key: string | number | undefined,
+      ): unknown => {
         if (includeEntryPath(path) && Predicate.isObject(value) && Object.hasOwn(value, "when")) return value;
-        const key = path.at(-1);
         if (typeof key === "string" && (key.includes("{{") || key.includes("${"))) {
           const parsed = parseExpressionEither(key, {
             filePath: options.source.sourcePath,
@@ -353,6 +360,41 @@ export const resolveLandofileLoadExpressions = (
         if (isLandofileOverride(value)) {
           const resolved = visit(value.value, path);
           return resolved === value.value ? value : override(resolved);
+        }
+        if (options.wholeFileLando && !Array.isArray(value)) {
+          const keys = Object.keys(value);
+          if (keys.some((key) => key.includes("{{{{") || key.includes("$${"))) {
+            const decodedKeys = new Map<string, string>();
+            for (const key of keys) {
+              const decoded = key.replaceAll("{{{{", "{{").replaceAll("$${", "${");
+              if (decodedKeys.has(decoded)) {
+                const source = options.source;
+                const keyPath = [...path, decoded];
+                const message = "Two mapping keys become the same key after template rendering.";
+                const remediation = "Give those entries distinct names after rendering.";
+                throw new LandofileValidationError({
+                  file: source.sourcePath,
+                  message,
+                  remediation,
+                  issues: [
+                    {
+                      path: keyPath,
+                      message,
+                      suggestion: remediation,
+                      source: { file: source.sourcePath, layer: source.layer, path: keyPath },
+                    },
+                  ],
+                });
+              }
+              decodedKeys.set(decoded, key);
+            }
+            return Object.fromEntries(
+              [...decodedKeys].map(([decoded, key]) => [
+                decoded,
+                visit(Reflect.get(value, key), [...path, decoded], key),
+              ]),
+            );
+          }
         }
         let resolved: object | undefined;
         for (const key of Object.keys(value)) {

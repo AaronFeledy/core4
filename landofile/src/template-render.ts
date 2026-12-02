@@ -2,7 +2,7 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { LandofileParseError } from "@lando/sdk/errors";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
 import type { TemplateRenderContext } from "@lando/sdk/schema";
-import type { TemplateEngine } from "@lando/sdk/template";
+import { type TemplateEngine, landoTemplateEngine } from "@lando/sdk/template";
 /**
  * Pre-parse Landofile template rendering.
  *
@@ -10,11 +10,11 @@ import type { TemplateEngine } from "@lando/sdk/template";
  * template engine on its first content line:
  *
  * ```yaml
- * template: handlebars
+ * template: lando
  * name: {{ env.APP_NAME }}
  * ```
  *
- * Rendering runs BEFORE YAML parse because a Handlebars/Mustache body is not
+ * Rendering runs BEFORE YAML parse because a whole-file template body is not
  * valid YAML. The directive line is blanked (not deleted) before rendering so
  * the engine sees the same line count — template syntax/render errors surface
  * with the user's TEMPLATE-SOURCE line numbers — and so the synthetic
@@ -81,11 +81,11 @@ const blankLine = (content: string, lineIndex: number): string => {
   return lines.join("\n");
 };
 
-/** Registry from descriptor modules (first id wins). */
+/** Registry from descriptor modules. The built-in engine cannot be overridden. */
 export const buildTemplateEngineRegistry = (
   modules: ReadonlyArray<LandoPluginModule>,
 ): TemplateEngineRegistry => {
-  const registry = new Map<string, TemplateEngine>();
+  const registry = new Map<string, TemplateEngine>([[landoTemplateEngine.id, landoTemplateEngine]]);
   for (const plugin of modules) {
     if (plugin.templateEngines === undefined) continue;
     for (const [id, engine] of plugin.templateEngines) {
@@ -95,7 +95,7 @@ export const buildTemplateEngineRegistry = (
   return registry;
 };
 
-const EMPTY_TEMPLATE_ENGINE_REGISTRY: TemplateEngineRegistry = new Map();
+const DEFAULT_TEMPLATE_ENGINE_REGISTRY = buildTemplateEngineRegistry([]);
 
 const parseError = (
   filePath: string,
@@ -152,24 +152,21 @@ export const renderLandofileTemplate = (
   const blanked = blankLine(content, directive.lineIndex);
   if (directive.engineId === NONE_ENGINE) return Effect.succeed(blanked);
 
-  const registry = options.registry ?? EMPTY_TEMPLATE_ENGINE_REGISTRY;
-  const engine = registry.get(directive.engineId);
+  const registry = options.registry ?? DEFAULT_TEMPLATE_ENGINE_REGISTRY;
+  const engine =
+    directive.engineId === landoTemplateEngine.id ? landoTemplateEngine : registry.get(directive.engineId);
   const directiveLine = directive.lineIndex + 1;
   if (engine === undefined) {
-    const available = [...registry.keys()].sort();
-    const remediation =
-      available.length === 0
-        ? "No template engines are installed."
-        : `Install the matching plugin or use one of: ${available.join(", ")}.`;
+    const available = [...new Set([landoTemplateEngine.id, ...registry.keys()])].sort();
+    const retiredHandlebars = directive.engineId === "handlebars";
+    const message = retiredHandlebars
+      ? "The Handlebars engine is no longer bundled with Lando."
+      : `Unknown template engine "${directive.engineId}".`;
+    const remediation = retiredHandlebars
+      ? "Use template: lando for control flow or template: mustache for a Mustache template. See the Lando template engines guide."
+      : `Install the matching plugin or use one of: ${available.join(", ")}.`;
     return Effect.fail(
-      parseError(
-        filePath,
-        `Unknown template engine "${directive.engineId}". ${remediation}`,
-        directiveLine,
-        1,
-        undefined,
-        remediation,
-      ),
+      parseError(filePath, `${message} ${remediation}`, directiveLine, 1, undefined, remediation),
     );
   }
 

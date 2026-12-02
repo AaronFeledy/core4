@@ -27,6 +27,8 @@ export const keyValueEntryHasExpression = (
 
 export interface ResolveLandofileLoadExpressionsOptions {
   readonly defaultServiceType?: string;
+  /** Decode the built-in whole-file renderer's literal key escapes during the value pass. */
+  readonly wholeFileLando?: boolean;
   readonly pathPrefix?: readonly (string | number)[];
   readonly recorder?: LoadFailureRecorder | undefined;
   /** Records static env members for every parsed expression site (deferred included). */
