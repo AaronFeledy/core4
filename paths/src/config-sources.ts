@@ -55,7 +55,11 @@ const readLayer = (file: string, layer: "config-file" | "config-drop-in"): Confi
 export const readGlobalConfigSources = (inputs: ConfigSourceInputs): readonly ConfigLayer[] => {
   const overrides = inputs.rootOverrides ?? {};
   const defaults = platformDefaults(
-    inputs.platform ?? normalizeHostPlatform({ platform: overrides.platform, env: inputs.env }),
+    inputs.platform ??
+      normalizeHostPlatform({
+        platform: overrides.platform,
+        env: overrides.platform === undefined ? inputs.env : overrides.env,
+      }),
     {
       ...overrides,
       env: inputs.env,

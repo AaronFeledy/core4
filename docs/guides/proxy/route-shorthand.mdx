@@ -54,7 +54,7 @@ lando app:config:lint
 
 | Piece | Rule | Example |
 | --- | --- | --- |
-| `hostname` | Dot-separated labels. Letters, digits, hyphens, and `*`. No leading or trailing hyphen on a label. Each label at most 63 characters; whole hostname at most 253 | `app.lndo.site` |
+| `hostname` | Dot-separated labels. Letters, digits, hyphens, and `*`. No leading or trailing hyphen on a label. Each label at most 63 characters; whole hostname at most 253. The last label cannot be a number, except a full IPv4 address such as `127.0.0.1` or a last label that contains `*` | `app.lndo.site` |
 | `:port` | Numeric, 1 through 65535. Becomes the route's `endpoint` | `app.lndo.site:8080` |
 | `/path` | Starts with `/`. Becomes the route's `pathPrefix` | `app.lndo.site/admin` |
 
@@ -70,6 +70,10 @@ Routing accepts a `*` anywhere inside a label. HTTPS (the default scheme) is str
 Partial leftmost wildcards such as `*-app.lndo.site` and `api*.app.lndo.site` are certificate-coverable. The issued SAN is always `*.` plus the rest of the hostname after the leftmost label (`*.lndo.site` and `*.app.lndo.site` in those examples). That certificate identity is broader than the route match: any single label under that rest satisfies the cert, even names the route does not select. Prefer an exact hostname or a full leftmost `*.rest` when you want the SAN to match the route tightly. See [Trust local HTTPS certificates](../subsystems/certificates-mkcert.mdx).
 
 Quote any string that contains `*` so YAML does not read it as an alias.
+
+### The last label cannot be a number
+
+Browsers read a hostname ending in a number as an IPv4 address. They reject `web.123` and rewrite `127.1` to `127.0.0.1`. Use a name like `web-123.test` or a full IPv4 address such as `127.0.0.1`. A last label containing `*` (`web.*`, `web.1*`) is exempt because the pattern isn't itself a URL, but it is a deep wildcard, so write it as an object route with `scheme: http`. `proxy.defaultDomain` must end in a non-numeric label, with no IPv4 exemption, so `lndo.123` isn't allowed.
 
 Three things a shorthand cannot say:
 
@@ -448,6 +452,8 @@ A route like `api..lndo.site:99999` fails lint with `valid: false`, a `path` of 
 
 An object route with `hostname: app.lndo.site:8080/api` fails lint with a `path` of `["services", "app", "routes", 0, "hostname"]` and a suggestion to move the port to `endpoint` and the path to `pathPrefix`.
 
+An object route whose hostname ends in a numeric label, such as `hostname: web.123`, fails lint at the same path with a suggestion to use a last label that is not a number.
+
 Skip lint and `lando start` reports the same entries, at the same paths, in one `LandofileValidationError`. `RouteInputError` is reserved for a conflict between two routes that planning can only see once endpoints resolve.
 
 <Guide>
@@ -554,6 +560,25 @@ Skip lint and `lando start` reports the same entries, at the same paths, in one 
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"suggestion\":\\s*\"[^\"]*endpoint[^\"]*pathPrefix" } }} />
     </Step>
     <Step name="cleanup-invalid-object">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="numeric-last-label-rejected" render>
+    <Step name="scaffold-numeric-last-label">
+      <UseFixture name="route-numeric-last-label" />
+    </Step>
+    <Step name="lint-numeric-last-label">
+      <Run command="lando app:config:lint --format=json" expectExit={1} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"valid\":\\s*false" } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\\s*\"services\",\\s*\"app\",\\s*\"routes\",\\s*0,\\s*\"hostname\"\\s*\\]" } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "IPv4" } }} />
+    </Step>
+    <Step name="refresh-numeric-last-label">
+      <Run command="lando app:cache:refresh --format=json" expectExit={1} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "web\\.123" }} />
+    </Step>
+    <Step name="cleanup-numeric-last-label">
       <Cleanup />
     </Step>
   </Scenario>

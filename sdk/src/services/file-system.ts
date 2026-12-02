@@ -18,6 +18,10 @@ export interface FileStat {
   readonly mode?: number;
   /** Hard-link count where the host reports one (POSIX `st_nlink`). */
   readonly nlink?: number;
+  /** Device id where the host reports one (POSIX `st_dev`). */
+  readonly dev?: number;
+  /** Inode number where the host reports one (POSIX `st_ino`; Windows reports 0). */
+  readonly ino?: number;
 }
 
 export class FileSystem extends Context.Service<

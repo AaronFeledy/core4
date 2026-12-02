@@ -3,7 +3,7 @@ import { AbsolutePath, type AppPlan, ProviderId, type ScanPlan, ServiceName } fr
 import { DateTime } from "effect";
 
 import * as liveModule from "../../../src/subsystems/scanner/live.ts";
-import { appId, drive, endpointsOf, httpStatus, publishedEndpoint, requestSequence } from "./support.ts";
+import { appId, drive, httpStatus, publishedEndpoint, requestSequence, urlsOf } from "./support.ts";
 
 const { makeUrlScanner } = liveModule;
 
@@ -41,14 +41,10 @@ const planWithScanner = (scanner: ScanPlan): AppPlan => ({
 });
 
 describe("makeUrlScanner", () => {
-  test("plan path and okCodes override defaults for that service only", async () => {
+  test("plan okCodes override scanner defaults for that service only", async () => {
     // Given two HTTP services, only one with resolved scan settings.
     const http = requestSequence([httpStatus(418)]);
-    const source = endpointsOf([publishedEndpoint(web, "http", 8080), publishedEndpoint(db, "http", 8081)]);
-    const scanner = makeUrlScanner(
-      { http: http.http, listEndpoints: source.listEndpoints },
-      { retry: 1, path: "/default", okCodes: [404] },
-    );
+    const scanner = makeUrlScanner({ http: http.http }, { retry: 1, okCodes: [404] });
     const plan = planWithScanner({
       enabled: true,
       path: "/ready",
@@ -56,12 +52,17 @@ describe("makeUrlScanner", () => {
       retries: 0,
       timeoutMs: 1000,
     });
-    // When scanning the plan.
-    const result = await drive(scanner.scan(appId, { plan }));
-    // Then overrides do not leak to the service absent from the plan.
+    // When scanning both services' URLs under the plan.
+    const result = await drive(
+      scanner.scan(appId, {
+        plan,
+        urls: urlsOf([publishedEndpoint(web, "http", 8080), publishedEndpoint(db, "http", 8081)]),
+      }),
+    );
+    // Then the override does not leak to the service absent from the plan.
     expect(result.endpoints.map(({ url, outcome }) => ({ url, outcome }))).toEqual([
-      { url: "http://localhost:8080/ready", outcome: "green" },
-      { url: "http://localhost:8081/default", outcome: "yellow" },
+      { url: "http://localhost:8080/", outcome: "green" },
+      { url: "http://localhost:8081/", outcome: "yellow" },
     ]);
     expect(http.requests.map(({ url }) => url)).toEqual(result.endpoints.map(({ url }) => url));
   });
@@ -69,8 +70,7 @@ describe("makeUrlScanner", () => {
   test("plan-disabled service is skipped entirely", async () => {
     // Given a disabled service alongside an unconfigured service.
     const http = requestSequence([httpStatus(200)]);
-    const source = endpointsOf([publishedEndpoint(web, "http", 8080), publishedEndpoint(db, "http", 8081)]);
-    const scanner = makeUrlScanner({ http: http.http, listEndpoints: source.listEndpoints });
+    const scanner = makeUrlScanner({ http: http.http });
     const plan = planWithScanner({
       enabled: false,
       path: "/ready",
@@ -78,38 +78,25 @@ describe("makeUrlScanner", () => {
       retries: 0,
       timeoutMs: 1000,
     });
-    // When scanning the plan.
-    const result = await drive(scanner.scan(appId, { plan }));
+    // When scanning both services' URLs under the plan.
+    const result = await drive(
+      scanner.scan(appId, {
+        plan,
+        urls: urlsOf([publishedEndpoint(web, "http", 8080), publishedEndpoint(db, "http", 8081)]),
+      }),
+    );
     // Then the disabled service produces neither requests nor results.
     expect(http.requests.map(({ url }) => url)).toEqual(["http://localhost:8081/"]);
     expect(result.endpoints.map(({ service }) => service)).toEqual([db]);
   });
 
-  test("scan without options keeps app-wide settings", async () => {
-    // Given app-wide non-default settings and two services.
-    const http = requestSequence([httpStatus(418)]);
-    const source = endpointsOf([publishedEndpoint(web, "http", 8080), publishedEndpoint(db, "http", 8081)]);
-    const scanner = makeUrlScanner(
-      { http: http.http, listEndpoints: source.listEndpoints },
-      { retry: 1, path: "/global", okCodes: [418] },
-    );
-    // When no plan is supplied.
-    const result = await drive(scanner.scan(appId));
-    // Then both services use the same settings.
-    expect(result.endpoints.map(({ url, outcome }) => ({ url, outcome }))).toEqual([
-      { url: "http://localhost:8080/global", outcome: "green" },
-      { url: "http://localhost:8081/global", outcome: "green" },
-    ]);
-  });
-
   test("scans http endpoints through the HttpClient chokepoint and resolves green", async () => {
     const http = requestSequence([httpStatus(200)]);
-    const source = endpointsOf([publishedEndpoint(web, "http", 8080)]);
-    const scanner = makeUrlScanner({ http: http.http, listEndpoints: source.listEndpoints });
+    const scanner = makeUrlScanner({ http: http.http });
 
     expect(scanner.id).toBe("http-probe");
 
-    const result = await drive(scanner.scan(appId));
+    const result = await drive(scanner.scan(appId, { urls: urlsOf([publishedEndpoint(web, "http", 8080)]) }));
 
     expect(result).toEqual({
       appId,
@@ -130,39 +117,36 @@ describe("makeUrlScanner", () => {
     expect(http.requests[0]?.callerId).toBe("url-scanner");
   });
 
-  test("maxRedirects and path map onto the outbound request", async () => {
-    const http = requestSequence([httpStatus(204)]);
-    const source = endpointsOf([publishedEndpoint(web, "https", 8443)]);
-    const scanner = makeUrlScanner(
-      { http: http.http, listEndpoints: source.listEndpoints },
-      { maxRedirects: 3, path: "/healthz", timeoutSeconds: 2 },
-    );
+  test("probes nothing when no URL is supplied", async () => {
+    // Given a scanner whose HTTP client would answer.
+    const http = requestSequence([httpStatus(200)]);
+    const scanner = makeUrlScanner({ http: http.http });
+    // When the caller supplies no URLs.
+    const result = await drive(scanner.scan(appId, { urls: [] }));
+    // Then nothing is requested and no endpoint is reported.
+    expect(result).toEqual({ appId, endpoints: [] });
+    expect(http.requests).toEqual([]);
+  });
 
-    const result = await drive(scanner.scan(appId));
+  test("maxRedirects maps onto the outbound request and the supplied URL is requested as given", async () => {
+    const http = requestSequence([httpStatus(204)]);
+    const scanner = makeUrlScanner({ http: http.http }, { maxRedirects: 3, timeoutSeconds: 2 });
+
+    const result = await drive(
+      scanner.scan(appId, { urls: urlsOf([publishedEndpoint(web, "https", 8443)], "/healthz") }),
+    );
 
     expect(result.endpoints[0]?.url).toBe("https://localhost:8443/healthz");
     expect(result.endpoints[0]?.outcome).toBe("green");
+    expect(http.requests[0]?.url).toBe("https://localhost:8443/healthz");
     expect(http.requests[0]?.redirect).toBe("follow");
     expect(http.requests[0]?.method).toBe("GET");
   });
 
-  test("skips published non-http endpoints", async () => {
+  test("skips supplied non-HTTP URLs", async () => {
+    // Given: the caller supplies host-facing URLs, including router authorities.
     const http = requestSequence([httpStatus(200)]);
-    const source = endpointsOf([publishedEndpoint(db, "tcp", 5432), publishedEndpoint(web, "http", 8080)]);
-    const scanner = makeUrlScanner({ http: http.http, listEndpoints: source.listEndpoints });
-
-    const result = await drive(scanner.scan(appId));
-
-    expect(result.endpoints).toHaveLength(1);
-    expect(result.endpoints[0]?.service).toBe(web);
-    expect(http.requests).toHaveLength(1);
-  });
-
-  test("supplied urls skip non-HTTP protocols without provider discovery", async () => {
-    // Given: start already knows the host-facing URLs, including router authorities.
-    const http = requestSequence([httpStatus(200)]);
-    const source = endpointsOf([publishedEndpoint(web, "http", 8080)]);
-    const scanner = makeUrlScanner({ http: http.http, listEndpoints: source.listEndpoints });
+    const scanner = makeUrlScanner({ http: http.http });
     const plan = planWithScanner({
       enabled: true,
       path: "/ready",
@@ -186,8 +170,7 @@ describe("makeUrlScanner", () => {
       }),
     );
 
-    // Then: the captured provider is not consulted.
-    expect(source.calls).toHaveLength(0);
+    // Then: only the HTTP(S) URLs are probed.
     expect(result.endpoints.map(({ url, outcome }) => ({ url, outcome }))).toEqual([
       { url: "https://web.demo.lndo.site:4443/ready", outcome: "green" },
       { url: "http://localhost:8080/ready", outcome: "green" },
@@ -200,8 +183,7 @@ describe("makeUrlScanner", () => {
 
   test("skips supplied wildcard hostnames but scans a concrete hostname with a star in the path", async () => {
     const http = requestSequence([httpStatus(200)]);
-    const source = endpointsOf([]);
-    const scanner = makeUrlScanner({ http: http.http, listEndpoints: source.listEndpoints });
+    const scanner = makeUrlScanner({ http: http.http });
 
     const result = await drive(
       scanner.scan(appId, {
@@ -218,27 +200,9 @@ describe("makeUrlScanner", () => {
     ]);
   });
 
-  test("does not rediscover endpoints when every supplied URL is non-HTTP", async () => {
-    // Given an explicit TCP-only list and a discoverable HTTP endpoint.
-    const http = requestSequence([httpStatus(200)]);
-    const source = endpointsOf([publishedEndpoint(web, "http", 8080)]);
-    const scanner = makeUrlScanner({ http: http.http, listEndpoints: source.listEndpoints });
-
-    // When scanning the explicit list.
-    const result = await drive(
-      scanner.scan(appId, { urls: [{ service: db, url: "tcp://localhost:9080/" }] }),
-    );
-
-    // Then neither the TCP endpoint nor an unrelated HTTP endpoint is probed.
-    expect(result.endpoints).toEqual([]);
-    expect(http.requests).toEqual([]);
-    expect(source.calls).toEqual([]);
-  });
-
   test("reports malformed supplied URLs instead of silently skipping them", async () => {
     const http = requestSequence([httpStatus(200)]);
-    const source = endpointsOf([]);
-    const scanner = makeUrlScanner({ http: http.http, listEndpoints: source.listEndpoints }, { retry: 1 });
+    const scanner = makeUrlScanner({ http: http.http }, { retry: 1 });
 
     const result = await drive(scanner.scan(appId, { urls: [{ service: web, url: "http://[broken" }] }));
 
@@ -255,18 +219,13 @@ describe("makeUrlScanner", () => {
     expect(http.requests).toEqual([]);
   });
 
-  test("enabled false short-circuits without probing", async () => {
+  test("enabled false probes no supplied URL", async () => {
     const http = requestSequence([httpStatus(200)]);
-    const source = endpointsOf([publishedEndpoint(web, "http", 8080)]);
-    const scanner = makeUrlScanner(
-      { http: http.http, listEndpoints: source.listEndpoints },
-      { enabled: false },
-    );
+    const scanner = makeUrlScanner({ http: http.http }, { enabled: false });
 
-    const result = await drive(scanner.scan(appId));
+    const result = await drive(scanner.scan(appId, { urls: urlsOf([publishedEndpoint(web, "http", 8080)]) }));
 
     expect(result).toEqual({ appId, endpoints: [] });
-    expect(source.calls).toHaveLength(0);
     expect(http.requests).toHaveLength(0);
   });
 });

@@ -117,7 +117,8 @@ export const withProviderErrorRedaction = (
       options?: { readonly beforeCommit?: Effect.Effect<void, E> },
     ) => effect(runtime.restoreVolume(spec, options)),
     listVolumes: (filter) => effect(runtime.listVolumes(filter)),
-    locateVolume: (ref) => effect(runtime.locateVolume(ref)),
+    locateVolume: (ref, options) => effect(runtime.locateVolume(ref, options)),
+    volumeHolders: (ref, lookup) => effect(runtime.volumeHolders(ref, lookup)),
     ...(adoptDataRoot === undefined
       ? {}
       : { adoptDataRoot: (plan, witness) => effect(adoptDataRoot.call(runtime, plan, witness)) }),

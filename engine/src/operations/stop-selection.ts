@@ -1,5 +1,5 @@
 import { AppResolveError, FileSyncStopError } from "@lando/sdk/errors";
-import { MessageWarnEvent, PostServiceStopEvent, PreServiceStopEvent } from "@lando/sdk/events";
+import { PostServiceStopEvent, PreServiceStopEvent } from "@lando/sdk/events";
 import {
   type AppPlan,
   type AppRef,
@@ -22,6 +22,7 @@ import { routerEnabled } from "../config/router-config.ts";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
 import { routeOwnerFromPlan } from "../lifecycle/route-owner.ts";
 import { republishRetainedRoutes } from "../lifecycle/route-withdrawal.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { type PendingStart, recordedStartCommand } from "./accelerated-start-record.ts";
 import { preflightSelectedStopFileSync, quiesceSelectedStopFileSync } from "./file-sync.ts";
 import { withShutdownObservations } from "./shutdown-observations.ts";
@@ -113,7 +114,6 @@ const warnRunningDependents = Effect.fnUntraced(function* (
   running: ReadonlySet<string>,
 ) {
   if (stopped.size === 0) return;
-  const events = yield* EventService;
   for (const service of Object.values(plan.services)) {
     const name = String(service.name);
     if (!running.has(name)) continue;
@@ -121,14 +121,16 @@ const warnRunningDependents = Effect.fnUntraced(function* (
       .map((dependency) => String(dependency.service))
       .filter((dependency) => stopped.has(dependency));
     if (dependencies.length === 0) continue;
-    yield* events.publish(
-      MessageWarnEvent.make({
-        body: `${name} is still running and depends on ${joinNames(dependencies)}, which ${
+    yield* publishCommandWarnings([
+      {
+        code: "LANDO_DEPENDENCY_STOPPED",
+        message: `${name} is still running and depends on ${joinNames(dependencies)}, which ${
           dependencies.length === 1 ? "was" : "were"
         } stopped.`,
-        timestamp: DateTime.nowUnsafe(),
-      }),
-    );
+        remediation: "Stop it too, or start the services it depends on.",
+        context: { service: name, dependencies: dependencies.join(",") },
+      },
+    ]);
   }
 });
 

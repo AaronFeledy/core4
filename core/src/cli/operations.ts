@@ -63,6 +63,7 @@ export const invokeOperation = <A, E, R>(
   });
 
 export * from "@lando/engine/operations/app-config-lint";
+export * from "@lando/engine/operations/check";
 export * from "@lando/engine/operations/config";
 export * from "@lando/engine/operations/destroy";
 export * from "@lando/engine/operations/exec";
@@ -83,6 +84,7 @@ export * from "@lando/engine/operations/restart";
 export * from "@lando/engine/operations/share";
 export * from "@lando/engine/operations/start";
 export * from "@lando/engine/operations/stop";
+export { type StorageResetAppError, resetAppStorage } from "@lando/engine/operations/storage-reset-app";
 export * from "@lando/engine/operations/tooling";
 export * from "@lando/engine/operations/update";
 export * from "./commands/agent-skills";
@@ -94,6 +96,7 @@ export * from "./commands/app-config-migrate";
 export * from "./commands/app-config-translate";
 export * from "./commands/app-includes-update";
 export * from "./commands/app-includes-verify";
+export * from "./commands/check";
 export * from "./commands/config";
 export * from "./commands/destroy";
 export * from "./commands/exec";

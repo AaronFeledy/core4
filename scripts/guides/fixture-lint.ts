@@ -2,6 +2,7 @@ import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { walkAllNodes } from "./editorial-lint.ts";
+import { type FixtureSnippet, collectFixtureSnippets } from "./fixture-snippet-lint.ts";
 import { type GuideLintDiagnostic, diagnostic } from "./lint-diagnostic.ts";
 import { type MdxNode, elementChildren, propsOf } from "./mdx.ts";
 
@@ -62,7 +63,7 @@ export const lintFixtures = (
     readonly frontmatter: Record<string, unknown>;
     readonly fixtures: ReadonlyArray<GuideFixtureInventoryEntry>;
   },
-): ReadonlyArray<GuideLintDiagnostic> => {
+): { readonly diagnostics: readonly GuideLintDiagnostic[]; readonly snippets: readonly FixtureSnippet[] } => {
   const diagnostics: GuideLintDiagnostic[] = [];
   const references = new Map<string, MdxNode>();
   walkAllNodes(root, (node) => {
@@ -105,5 +106,6 @@ export const lintFixtures = (
         ),
       );
   }
-  return diagnostics;
+  const snippets = collectFixtureSnippets(root, { sourcePath, references, diagnostics });
+  return { diagnostics, snippets };
 };

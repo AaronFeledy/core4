@@ -19,6 +19,7 @@ import { mssqlServiceFeature } from "../services/mssql.ts";
 import { mysqlServiceFeature } from "../services/mysql.ts";
 import { nginxServiceFeature } from "../services/nginx.ts";
 import { nodeServiceFeature } from "../services/node.ts";
+import { nodePackageCacheFeature } from "../services/node-package-cache.ts";
 import { opensearchServiceFeature } from "../services/opensearch.ts";
 import { phpServiceFeature } from "../services/php.ts";
 import { phpmyadminServiceFeature } from "../services/phpmyadmin.ts";
@@ -91,6 +92,7 @@ const definitions: ReadonlyArray<ServiceFeatureDefinition> = [
   mysqlServiceFeature,
   nginxServiceFeature,
   nodeServiceFeature,
+  nodePackageCacheFeature,
   opensearchServiceFeature,
   phpServiceFeature,
   adminerServiceFeature,

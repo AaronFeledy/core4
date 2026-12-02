@@ -2,8 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { ServiceName } from "@lando/sdk/schema";
 import { makeTestCertificateAuthority } from "@lando/sdk/test";
 import { Effect } from "effect";
-import type { AcquisitionDecision } from "../src/port-acquisition.ts";
-import { readAcquisitionState } from "../src/port-acquisition-state.ts";
+import { type AcquisitionState, readAcquisitionState } from "../src/port-acquisition-state.ts";
 import { makeTraefikRouterService } from "../src/proxy.ts";
 import { acquisitionStateFile } from "../src/proxy-paths.ts";
 import type { ProxyFileSystem, ProxyPaths } from "../src/proxy-types.ts";
@@ -23,7 +22,7 @@ const fixture = (platform: ProxyPaths["platform"] = "linux") => {
   const own = new Set<number>();
   const foreign = new Set<number>();
   const ownershipRequests: number[][] = [];
-  const applied: AcquisitionDecision[] = [];
+  const applied: AcquisitionState[] = [];
   let ownershipFails = false;
   const fileSystem: ProxyFileSystem = {
     mkdir: () => Effect.void,
@@ -75,7 +74,7 @@ const fixture = (platform: ProxyPaths["platform"] = "linux") => {
     failOwnership: () => {
       ownershipFails = true;
     },
-    seed: (mode: AcquisitionDecision["mode"], httpPort: number, httpsPort: number) => {
+    seed: (mode: AcquisitionState["mode"], httpPort: number, httpsPort: number) => {
       files.set(
         acquisitionStateFile(paths),
         JSON.stringify({

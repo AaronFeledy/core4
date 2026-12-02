@@ -3,6 +3,7 @@ import { Schema } from "effect";
 import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
 import { FileSyncInfo } from "./file-sync-policy.ts";
 import { AppLifecycleEventName } from "./landofile-events.ts";
+import { StorageScope } from "./mounts.ts";
 import { CheckResult } from "./networking.ts";
 import { OwnedResourcesCleanupResult } from "./resource-ownership.ts";
 import { ServiceInfo, StartedService } from "./service-info.ts";
@@ -142,6 +143,68 @@ export const RestartAppResult = Schema.Struct({
   servicesRemoved: StartAppResult.fields.servicesRemoved,
 }).annotate({ description: "Services and optional readiness checks returned after restarting an app." });
 export type RestartAppResult = typeof RestartAppResult.Type;
+
+const StorageResetStore = {
+  store: Schema.String.annotate({ description: "Native name of the data volume." }),
+  scope: StorageScope,
+  databaseFamily: Schema.optionalKey(Schema.String).annotate({
+    description: "Catalog database family when this store holds that database's data.",
+  }),
+  role: Schema.Literals(["data", "dependency-environment", "shadow", "home", "cache"]).annotate({
+    description:
+      "What the store holds: service data, a dependency environment, a shadow, a home, or a cache.",
+  }),
+  mounts: Schema.NonEmptyArray(
+    Schema.Struct({
+      service: Schema.String.annotate({ description: "Service that mounts the store." }),
+      target: Schema.String.annotate({ description: "Container path the service mounts it at." }),
+    }),
+  ).annotate({ description: "Every desired service that mounts the store, with the path it uses." }),
+};
+
+export const StorageResetResult = Schema.Struct({
+  reset: Schema.Array(
+    Schema.Struct({
+      ...StorageResetStore,
+      previous: Schema.Literals(["removed", "absent"]).annotate({
+        description:
+          "`removed` when this run deleted the volume; `absent` when the proof found nothing to delete.",
+      }),
+      fresh: Schema.Literals(["created", "unconfirmed"]).annotate({
+        description:
+          "`created` when this run recorded a creation fact for the store; `unconfirmed` when none was reported.",
+      }),
+    }),
+  ).annotate({ description: "Stores this reset deleted and recreated." }),
+  kept: Schema.Array(
+    Schema.Union([
+      Schema.Struct({
+        ...StorageResetStore,
+        disposition: Schema.Literal("protected").annotate({
+          description: "The store was kept because something still depends on its contents.",
+        }),
+        reason: Schema.Literals(["home", "cache", "global", "shared", "subpath"]).annotate({
+          description: "Why the store is protected from this reset.",
+        }),
+      }),
+      Schema.Struct({
+        ...StorageResetStore,
+        disposition: Schema.Literal("not-targeted").annotate({
+          description: "The store was not part of this reset's request.",
+        }),
+      }),
+    ]),
+  ).annotate({ description: "Stores of the named services that survive this reset." }),
+}).annotate({
+  description: "Which volumes a storage reset deleted, recreated, or kept, and why.",
+});
+export type StorageResetResult = typeof StorageResetResult.Type;
+
+export const StorageResetAppResult = Schema.Struct({
+  ...StartAppResult.fields,
+  storage: StorageResetResult.annotate({ description: "Volumes replaced or kept by `lando storage:reset`." }),
+}).annotate({ description: "A selected start on fresh storage, with the storage reset outcome." });
+export type StorageResetAppResult = typeof StorageResetAppResult.Type;
 
 export const RebuildAppResult = Schema.Struct({
   app: Schema.String.annotate({ description: "Name of the rebuilt app." }),
@@ -296,6 +359,19 @@ export const InfoAppResult = Schema.Struct({
   }),
 }).annotate({ description: "Service and host-integration observations returned when inspecting an app." });
 export type InfoAppResult = typeof InfoAppResult.Type;
+
+export const CheckAppResult = Schema.Struct({
+  app: Schema.String.annotate({ description: "Name of the checked app, as Lando last applied it." }),
+  checks: Schema.Array(CheckResult).annotate({
+    description:
+      "One result per URL checked, in plan order; empty when no running service has a host HTTP address to check.",
+  }),
+  servicesDown: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
+    description:
+      "Applied services the provider reports stopped or paused; they have no live address, so they have no checks. Omitted when none is down.",
+  }),
+}).annotate({ description: "URL checks rerun against a running app without restarting it." });
+export type CheckAppResult = typeof CheckAppResult.Type;
 
 // ==== Command execution results
 // Captured process results from service execution and named tooling.

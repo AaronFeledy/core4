@@ -1,0 +1,192 @@
+import { ROLE_LABEL, VOLUME_INSTANCE_LABEL } from "@lando/container-runtime/labels";
+import { adoptionReceiptsFromSummary, ownsServiceContainer } from "@lando/container-runtime/native-ownership";
+import { plannedStoreVolumeMatcher } from "@lando/container-runtime/planned-volume-proof";
+import type { NoProviderInstalledError, ServiceStorageResetError } from "@lando/sdk/errors";
+import {
+  type AppPlan,
+  LANDO_DATA_ROOT_LABEL,
+  type VolumeRef,
+  planAppIdentity,
+  planDataId,
+} from "@lando/sdk/schema";
+import {
+  type ProviderError,
+  RuntimeProviderRegistry,
+  type RuntimeProviderShape,
+  type ServiceRuntimeInfo,
+} from "@lando/sdk/services";
+import { Effect, Option } from "effect";
+import { coordinatedVolume } from "../lifecycle/volume-coordination.ts";
+import {
+  coordinationFailure,
+  planAdoptionReceipts,
+  sameVolumeLocation,
+} from "../lifecycle/volume-location.ts";
+import { ownedContainers } from "./stop-selection.ts";
+import { unexpectedHolder, unprovenVolume } from "./storage-reset-refusals.ts";
+import { type SelectedStore, type StorageResetSelection, rowMayHold } from "./storage-reset-selection.ts";
+
+export interface ProvenVolume {
+  readonly store: string;
+  readonly ref: VolumeRef;
+  /** `absent`: nothing to delete; `present`: this exact generation may be deleted. */
+  readonly previous: { readonly kind: "absent" } | { readonly kind: "present"; readonly generation: string };
+}
+
+/** One entry per selected store, in selection order. */
+export type StorageResetProof = ReadonlyArray<ProvenVolume>;
+
+export interface StorageResetPreflight {
+  readonly proof: StorageResetProof;
+  readonly holderRows: ReadonlySet<ServiceRuntimeInfo>;
+}
+
+const proofRefusal = (plan: AppPlan, entry: SelectedStore, detail: string): ServiceStorageResetError => {
+  const [first] = entry.mounts;
+  return unprovenVolume(plan, {
+    store: entry.store.name,
+    service: String(first.service),
+    target: String(first.target),
+    detail,
+  });
+};
+
+const proveVolume = Effect.fnUntraced(function* (input: {
+  readonly plan: AppPlan;
+  readonly entry: SelectedStore;
+  readonly provider: Pick<RuntimeProviderShape, "id" | "locateVolume">;
+  readonly admitted?: StorageResetProof;
+}) {
+  const { plan, entry } = input;
+  const ref: VolumeRef = { app: planDataId(plan), store: entry.store.name, scope: entry.store.scope };
+  const binding = yield* coordinatedVolume(plan, entry.store.name);
+  if (binding === undefined)
+    return yield* coordinationFailure(
+      input.provider.id,
+      `Volume ${entry.store.name} is not bound to the current volume coordination.`,
+    );
+  // Observe again under the coordination: admission may have proved this store before hooks and
+  // builds ran, and the deletion must act on the generation that exists when it is decided.
+  const locator = yield* input.provider.locateVolume(ref);
+  if (!sameVolumeLocation(binding, locator))
+    return yield* proofRefusal(plan, entry, "its native name or physical coordination key changed");
+  if (locator.presence === "absent")
+    return { store: entry.store.name, ref, previous: { kind: "absent" } } satisfies ProvenVolume;
+  if (locator.presence !== "present")
+    return yield* proofRefusal(plan, entry, "its presence was not established");
+  const identity = locator.identity;
+  if (identity === undefined || identity.origin !== "created")
+    return yield* proofRefusal(plan, entry, "it is not a volume this Lando created");
+  if (!sameVolumeLocation(locator, identity))
+    return yield* proofRefusal(plan, entry, "its identity does not match its physical location");
+  if (identity.ownerRoot !== planAppIdentity(plan).appRoot)
+    return yield* proofRefusal(plan, entry, "it belongs to another app's data root");
+  if (locator.labels?.[VOLUME_INSTANCE_LABEL] !== identity.generation)
+    return yield* proofRefusal(plan, entry, "its instance label does not match its generation");
+  const prior = input.admitted?.find(({ store }) => store === entry.store.name);
+  if (
+    prior !== undefined &&
+    (prior.previous.kind !== "present" || prior.previous.generation !== identity.generation)
+  )
+    return yield* proofRefusal(plan, entry, "its generation changed after admission");
+  const receipts = yield* planAdoptionReceipts(plan, entry.store, locator, input.provider.id);
+  if (!plannedStoreVolumeMatcher(plan, entry.store, receipts)(locator.nativeName, locator.labels ?? {}))
+    return yield* proofRefusal(
+      plan,
+      entry,
+      "its labels do not prove this app, owner, and store for this provider",
+    );
+  return {
+    store: entry.store.name,
+    ref,
+    previous: { kind: "present", generation: identity.generation },
+  } satisfies ProvenVolume;
+});
+
+/**
+ * Proves, under the coordination that holds every reset store's exclusive lock, that each may be
+ * deleted by exact generation. The all-container inventory must succeed, and each actual holder
+ * must be an owned container of a service the operation may explicitly remove.
+ */
+export const preflightStorageReset = Effect.fn("StorageReset.preflight")(function* (input: {
+  readonly plan: AppPlan;
+  readonly applied: AppPlan | undefined;
+  readonly selection: StorageResetSelection;
+  readonly provider: Pick<RuntimeProviderShape, "id" | "locateVolume" | "list" | "volumeHolders">;
+  readonly admitted?: StorageResetProof;
+}): Effect.fn.Return<
+  StorageResetPreflight,
+  ProviderError | NoProviderInstalledError | ServiceStorageResetError
+> {
+  const proof: Array<ProvenVolume> = [];
+  for (const entry of input.selection.reset)
+    proof.push(
+      yield* proveVolume({
+        plan: input.plan,
+        entry,
+        provider: input.provider,
+        ...(input.admitted === undefined ? {} : { admitted: input.admitted }),
+      }),
+    );
+  const stores = input.selection.reset.map((entry) => entry.store.name);
+  const observed = yield* input.provider.list({ app: input.plan.id, includeUnplanned: true });
+  const candidates = ownedContainers(input.plan, observed);
+  const serviceRows = candidates.filter((row) => !isHelperRow(row));
+  const registry = yield* Effect.serviceOption(RuntimeProviderRegistry);
+  const readOwnership = Option.getOrUndefined(registry)?.resourceOwnership;
+  const receipts =
+    input.plan.identity?.dataRoot !== undefined &&
+    serviceRows.some((row) => row.labels?.[LANDO_DATA_ROOT_LABEL] === undefined) &&
+    readOwnership !== undefined
+      ? adoptionReceiptsFromSummary(yield* readOwnership(input.plan.provider, input.plan.root))
+      : [];
+  const rows = serviceRows.filter((row) => ownsServiceContainer(input.plan, row, receipts));
+  const ownedById = new Map(rows.map((row) => [row.containerId, row]));
+  const helperIds = new Set(candidates.filter(isHelperRow).map((row) => row.containerId));
+  const holderRows = new Set<ServiceRuntimeInfo>();
+  const removable = new Set(input.selection.holders);
+  const holders = { foreign: new Set<string>(), service: new Set<string>(), helper: new Set<string>() };
+  const blockedStores = new Set<string>();
+  for (const entry of proof) {
+    if (entry.previous.kind !== "present") continue;
+    const liveHolders = yield* input.provider.volumeHolders(entry.ref, { reclaimStaleHelpers: true });
+    for (const { id, name, helper } of liveHolders) {
+      const row = ownedById.get(id);
+      if (helper !== true && !helperIds.has(id) && row !== undefined && removable.has(row.service))
+        holderRows.add(row);
+      else {
+        const group =
+          helper === true || helperIds.has(id)
+            ? holders.helper
+            : row === undefined
+              ? holders.foreign
+              : holders.service;
+        group.add(name);
+        blockedStores.add(entry.store);
+      }
+    }
+  }
+  if (blockedStores.size > 0)
+    return yield* unexpectedHolder(input.plan, {
+      stores: [...blockedStores],
+      holders: [...holders.foreign, ...holders.service, ...holders.helper].sort(),
+      confirmed: true,
+      ...holders,
+    });
+  const storeNames = new Set(stores);
+  for (const row of rows) {
+    if (rowMayHold(row, rows, input.applied, storeNames) === "clear") continue;
+    if (removable.has(row.service)) holderRows.add(row);
+    else holders.service.add(row.nativeName ?? row.service);
+  }
+  if (holders.service.size > 0)
+    return yield* unexpectedHolder(input.plan, {
+      stores,
+      holders: [...holders.service].sort(),
+      confirmed: false,
+      ...holders,
+    });
+  return { proof, holderRows };
+});
+
+const isHelperRow = (row: ServiceRuntimeInfo): boolean => row.labels?.[ROLE_LABEL] !== undefined;

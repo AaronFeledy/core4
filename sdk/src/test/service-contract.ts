@@ -281,6 +281,7 @@ const recordingServiceFeatureDraft = (
   recorded: ReturnType<typeof makeRecordingServiceFeatureContext>["recorded"],
 ) => ({
   env: Array.from(recorded.env.entries()).sort(([left], [right]) => left.localeCompare(right)),
+  routeHostnameEnv: [...recorded.routeHostnameEnv],
   mounts: stableUnknown(recorded.mounts),
   appMounts: stableUnknown(recorded.appMounts),
   buildSteps: stableUnknown(recorded.buildSteps),
@@ -311,6 +312,7 @@ export interface ServiceFeatureContractHarness {
 const makeRecordingServiceFeatureContext = (input: ServiceFeatureContractHarness) => {
   const recorded = {
     env: new Map<string, EnvironmentValue>(),
+    routeHostnameEnv: [] as string[],
     mounts: [] as ServiceMountIntent[],
     appMounts: [] as ServiceAppMountIntent[],
     buildSteps: [] as ServiceBuildStepIntent[],
@@ -339,6 +341,9 @@ const makeRecordingServiceFeatureContext = (input: ServiceFeatureContractHarness
       landoServiceStoreName(input.appSlug ?? "myapp", input.serviceName ?? "web", role),
     addEnv(name, value) {
       recorded.env.set(name, value);
+    },
+    defaultEnvFromPrimaryRouteHostname(name) {
+      recorded.routeHostnameEnv.push(name);
     },
     addMount(mount) {
       recorded.mounts.push(mount);

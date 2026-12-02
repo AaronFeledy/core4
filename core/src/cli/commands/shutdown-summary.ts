@@ -7,12 +7,11 @@
  * or the application's own choice, and 0 is not proof of cleanup.
  */
 
-import { MessageWarnEvent } from "@lando/sdk/events";
-import type { ServiceShutdownObservation } from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
+import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
+import type { LandoCommandWarning, ServiceShutdownObservation } from "@lando/sdk/schema";
+import { Effect } from "effect";
 
 import { escapeDiagnosticText } from "../diagnostic-text";
-import { publishOptionalEvent } from "./optional-event-publish";
 
 export type ShutdownObservations = ReadonlyArray<ServiceShutdownObservation>;
 
@@ -90,40 +89,49 @@ export const shutdownServiceRows = (
 };
 
 /**
- * Warning bodies for the two facts that deserve stderr: an explicit OOMKilled
+ * Coded warnings for the two facts that deserve stderr: an explicit OOMKilled
  * report and a failed inspection. An absent container, unavailable state, or a
  * bare non-zero exit code is routine and stays in the summary line.
  */
-export const shutdownWarnings = (observations: ShutdownObservations | undefined): ReadonlyArray<string> => {
+export const shutdownWarnings = (
+  observations: ShutdownObservations | undefined,
+): ReadonlyArray<LandoCommandWarning> => {
   if (observations === undefined) return [];
   const attribute = spansApps(observations);
   return observations.flatMap((observation) => {
     const subject = attribute ? `${observation.service} (${observation.appId})` : String(observation.service);
-    const warnings: string[] = [];
+    const identity = {
+      app: observation.appId,
+      provider: observation.providerId,
+      service: observation.service,
+      ...(observation.containerId === undefined ? {} : { containerId: observation.containerId }),
+    };
+    const warnings: LandoCommandWarning[] = [];
     if (observation.oomKilled === true) {
-      warnings.push(`${subject}: runtime reported OOMKilled (${statusText(observation)}).`);
+      warnings.push({
+        code: "LANDO_SERVICE_OOM_KILLED",
+        message: `${subject}: runtime reported OOMKilled (${statusText(observation)}).`,
+        remediation: "Check the service's memory usage and container memory limit.",
+        context: identity,
+      } satisfies LandoCommandWarning);
     }
     if (observation.status === "unknown" && observation.reason === "inspect-failed") {
       const { _tag, message, remediation } = observation.diagnostic;
-      warnings.push(
-        `${subject}: shutdown state could not be inspected (${_tag}): ${escapeDiagnosticText(message)} ${escapeDiagnosticText(remediation)}`,
-      );
+      warnings.push({
+        code: "LANDO_SHUTDOWN_STATE_UNKNOWN",
+        message: `${subject}: shutdown state could not be inspected (${_tag}): ${escapeDiagnosticText(message)}`,
+        remediation: escapeDiagnosticText(remediation),
+        context: { ...identity, error: _tag },
+      } satisfies LandoCommandWarning);
     }
     return warnings;
   });
 };
 
-/**
- * Publish the warnings through the command's event bus so they follow the
- * existing warning path: redacted once, a stderr notice for text output and a
- * `LANDO_MESSAGE_WARN` entry in the machine envelope.
- */
 export const publishShutdownWarnings = Effect.fnUntraced(function* (result: {
   readonly shutdownObservations?: ShutdownObservations;
 }) {
-  for (const body of shutdownWarnings(result.shutdownObservations)) {
-    yield* publishOptionalEvent(MessageWarnEvent.make({ body, timestamp: yield* DateTime.now }));
-  }
+  yield* publishCommandWarnings(shutdownWarnings(result.shutdownObservations));
 });
 
 /** Forward an engine teardown receipt's observations; a provider that did not observe contributes no field. */

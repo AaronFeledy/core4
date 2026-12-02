@@ -11,6 +11,7 @@ import {
   ProviderUnavailableError,
   type StateStoreError,
 } from "@lando/sdk/errors";
+import { commandWarningEvent } from "@lando/sdk/events";
 import type {
   AbsolutePath,
   AppPlan,
@@ -88,6 +89,48 @@ export const orphanSelectionPlan = (group: AppliedOrphanGroup, root: AbsolutePat
   fileSync: [],
   metadata: { resolvedAt: now(), source: "orphan-teardown", runtime: 4 },
   extensions: {},
+});
+
+/** JSON preserves separate resource identities even when their names contain commas. */
+const orphanGroupResources = (group: AppliedOrphanGroup, includeVolumes: boolean): string => {
+  const identities = new Map<string, { readonly kind: "container" | "volume"; readonly id: string }>();
+  const add = (kind: "container" | "volume", id: string): void => {
+    identities.set(`${kind}\u0000${id}`, { kind, id });
+  };
+  for (const service of group.services)
+    add("container", service.containerId ?? service.nativeName ?? String(service.service));
+  if (includeVolumes)
+    for (const volume of group.volumes) add("volume", volume.identity?.nativeName ?? volume.ref.store);
+  const sorted = [...identities.entries()]
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+    .map(([, identity]) => identity);
+  return JSON.stringify(sorted);
+};
+
+export const publishProtectedOrphanWarning = Effect.fnUntraced(function* (
+  group: AppliedOrphanGroup,
+  error: AppliedStateVersionError | ProviderUnavailableError,
+  includeVolumes: boolean,
+) {
+  const events = yield* Effect.serviceOption(EventService);
+  if (Option.isNone(events)) return;
+  yield* events.value
+    .publish(
+      commandWarningEvent(
+        {
+          code: "LANDO_RESOURCES_SKIPPED",
+          message: `Skipped resources for app ${group.appId}: ${error.message}`,
+          remediation: error.remediation,
+          context: {
+            app: String(group.appId),
+            provider: String(group.providerId),
+            resources: orphanGroupResources(group, includeVolumes),
+          },
+        },
+        now(),
+      ),
+    )
+    .pipe(orDieWithRole("cleanup"));
 });
 
 /**
@@ -178,17 +221,7 @@ export const tearDownOrphans = Effect.fnUntraced(function* (input: {
           ),
         ).pipe(
           Effect.catchIf(isProtectedAppliedState, (error) =>
-            Effect.gen(function* () {
-              const events = yield* Effect.serviceOption(EventService);
-              if (Option.isSome(events))
-                yield* events.value
-                  .publish({
-                    _tag: "message.warn",
-                    body: `Skipped resources for app ${group.appId}: ${error.message} ${error.remediation}`,
-                    timestamp: now(),
-                  })
-                  .pipe(orDieWithRole("cleanup"));
-            }),
+            publishProtectedOrphanWarning(group, error, removeVolumes),
           ),
         );
       }

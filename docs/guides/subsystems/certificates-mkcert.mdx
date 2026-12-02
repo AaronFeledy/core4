@@ -148,7 +148,7 @@ When mkcert is installed but the local CA is missing, the second line reads `mkc
 lando setup --skip-install-ca
 ```
 
-That installs mkcert and still creates the local CA, but doesn't add it to any trust store. Apps with `certs: true` start as usual. Lando's own URL check trusts that CA, so it does not report the route as unreachable. Start prints one warning instead: browsers may warn until you run `lando setup` without `--skip-install-ca`.
+That installs mkcert and still creates the local CA, but doesn't add it to any trust store. Apps with `certs: true` start as usual. Lando's own URL check trusts that CA, so it does not report the route as unreachable. If the check uses the local CA and the system store doesn't trust it, `lando start --format=json` reports `LANDO_LOCAL_CA_UNTRUSTED`. Browsers may warn until you run `lando setup` without `--skip-install-ca`.
 
 ## Check which trust stores include the CA
 
@@ -169,7 +169,7 @@ Setup adds the CA to the system store with fixed commands it runs through its on
 
 If the CA changes between planning and that step, setup changes nothing, reports the system store as untrusted, and asks you to run `lando setup` again.
 
-With `--format=json`, `result.trustStores` lists every store with its `state` (`trusted`, `untrusted`, or `unknown` when Lando couldn't inspect it) and `changed`, which is true only when Lando saw the store lacking the CA before this run and including it after. Each store that still doesn't trust the CA also appears under `warnings` with code `CA_TRUST_INCOMPLETE`.
+With `--format=json`, `result.trustStores` lists every store with its `state` (`trusted`, `untrusted`, or `unknown` when Lando couldn't inspect it) and `changed`, which is true only when Lando saw the store lacking the CA before this run and including it after. After a trust-installing run, each store not confirmed to be trusted also appears under `warnings` with code `LANDO_CA_TRUST_INCOMPLETE`.
 
 ## Verify
 

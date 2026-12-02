@@ -5,12 +5,13 @@ import {
 } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
 import { LandofileEventStepFailedError, ToolingCompileError } from "@lando/sdk/errors";
-import { MessageInfoEvent, MessageWarnEvent, PostInitEvent, PreInitEvent } from "@lando/sdk/events";
+import { MessageInfoEvent, PostInitEvent, PreInitEvent } from "@lando/sdk/events";
 import type { ExpressionContext } from "@lando/sdk/expressions";
 import type {
   AppPlan,
   EventStep,
   EventStepPlan,
+  LandoCommandWarning,
   LandofileEventName,
   LandofileEventsOutcome,
 } from "@lando/sdk/schema";
@@ -30,14 +31,19 @@ import { DateTime, Effect, Option } from "effect";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
 import { invocationAuthorityForPlan, sitesUnder } from "../planner/invocation-authority.ts";
 import { admitRecordedApp, planAppKind } from "../providers/app-placement.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { EventCommandExecutor } from "../services/event-command-executor.ts";
 import { registerPlanRedaction } from "../services/plan-redaction.ts";
-import { type EventRuntimeError, isEventRuntimeError } from "../tooling/event-errors.ts";
+import {
+  type EventRuntimeError,
+  isEventBoundaryError,
+  isEventRuntimeError,
+} from "../tooling/event-errors.ts";
 import { EventStepCompileError, compileEventStepProgram } from "../tooling/step-compiler.ts";
 import type { ToolingCommandStepLeaf } from "../tooling/step-program.ts";
 import { runToolingStepProgram } from "../tooling/step-runner.ts";
 import { EventInvocationSignal, runCanonicalCommand, withinEventInvocation } from "./event-invocation.ts";
-import { eventStepFailure } from "./event-step-failure.ts";
+import { eventStepFailure, eventStepFailureSource, rememberEventStepSource } from "./event-step-failure.ts";
 import { eventStepFile, eventStepLabel } from "./event-step-identity.ts";
 import { type EventRedactionSources, makeEventStepRunners } from "./event-step-runtime.ts";
 import { resolveInvocationServiceUrls } from "./invocation-service-urls.ts";
@@ -212,14 +218,17 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
       const shellRunner = yield* Effect.serviceOption(ShellRunner);
       if (Option.isNone(eventsOption) || Option.isNone(redactionOption) || Option.isNone(privateFileAccess)) {
         return yield* Effect.fail(
-          new LandofileEventStepFailedError({
-            message: `Event ${eventStepLabel(event, first.source, first.sourceIndex)} requires the app event runtime.`,
-            event,
-            index: first.sourceIndex,
-            kind: authoredStepKind(first.step),
-            outputTail: "",
-            remediation: "Run the lifecycle command with the app bootstrap layer.",
-          }),
+          rememberEventStepSource(
+            new LandofileEventStepFailedError({
+              message: `Event ${eventStepLabel(event, first.source, first.sourceIndex)} requires the app event runtime.`,
+              event,
+              index: first.sourceIndex,
+              kind: authoredStepKind(first.step),
+              outputTail: "",
+              remediation: "Run the lifecycle command with the app bootstrap layer.",
+            }),
+            first.source,
+          ),
         );
       }
       const appPlanRedactionTokens = planValues.substring;
@@ -342,7 +351,6 @@ export const runPostAppEvent = Effect.fn("AppOperation.runPostEvent")(function* 
   return yield* runAppEvent(plan, event, payload).pipe(
     Effect.catch((error) =>
       Effect.gen(function* () {
-        const events = yield* EventService;
         const service = yield* Effect.serviceOption(RedactionService);
         const tokens = yield* registerPlanRedaction(plan);
         const options = {
@@ -359,14 +367,31 @@ export const runPostAppEvent = Effect.fn("AppOperation.runPostEvent")(function* 
           remediation: redactor.redactString(error.remediation),
         };
         const tail = error instanceof LandofileEventStepFailedError ? error.outputTail.trim() : "";
-        yield* events.publish(
-          MessageWarnEvent.make({
-            body: [stepFailure.message, ...(tail.length > 0 ? [tail] : []), stepFailure.remediation].join(
-              " ",
-            ),
-            timestamp: DateTime.nowUnsafe(),
-          }),
-        );
+        const warning: LandoCommandWarning = isEventBoundaryError(error)
+          ? {
+              code: "LANDO_EVENT_STEP_FAILED",
+              message: stepFailure.message,
+              remediation: stepFailure.remediation,
+              context: {
+                app: String(plan.id),
+                event: error.event,
+                error: error._tag,
+                chain: JSON.stringify(error.chain),
+              },
+            }
+          : {
+              code: "LANDO_EVENT_STEP_FAILED",
+              message: [stepFailure.message, ...(tail.length > 0 ? [tail] : [])].join(" "),
+              remediation: stepFailure.remediation,
+              context: {
+                app: String(plan.id),
+                event: error.event,
+                error: "LandofileEventStepFailedError",
+                source: eventStepFailureSource(error),
+                index: String(error.index),
+              },
+            };
+        yield* publishCommandWarnings([warning]);
         return { status: "failed", event, stepFailure } satisfies FailedPostEvent;
       }),
     ),

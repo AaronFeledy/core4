@@ -1,6 +1,6 @@
 import type { ValidationIssue } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
-import { collectDocumentDiagnostics } from "./diagnostics.ts";
+import { captureCommandWarnings } from "../services/command-warnings.ts";
 import {
   type ConfigDocument,
   editorFailedError,
@@ -40,7 +40,7 @@ export const runEditVerb = Effect.fnUntraced(function* <
         ),
       );
     case "edited": {
-      const evaluated = yield* collectDocumentDiagnostics(
+      const evaluated = yield* captureCommandWarnings(
         Effect.gen(function* () {
           return input.validateText === undefined
             ? yield* resolveDocumentEffect(
@@ -61,6 +61,7 @@ export const runEditVerb = Effect.fnUntraced(function* <
         shouldWrite: changed && !input.dryRun,
         decoded,
         warnings: evaluated.warnings,
+        omitted: evaluated.omitted,
       });
       return { changed, valid: true as const, dryRun: input.dryRun };
     }

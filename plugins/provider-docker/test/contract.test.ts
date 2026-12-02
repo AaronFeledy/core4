@@ -437,6 +437,7 @@ const makeFakeApi = () => {
           const containers = Array.from(existing).map((name) => ({
             Id: `${name}-id`,
             Names: [`/${name}`],
+            Mounts: inspectNamedVolumeBinds(configs.get(name), createdVolumes),
             State: running.has(name) ? "running" : "exited",
             Status: running.has(name) ? "Up 5 minutes" : "Exited (0) 2 minutes ago",
             Labels: {

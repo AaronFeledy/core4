@@ -4,7 +4,7 @@ import type {
   HealthcheckError,
   HealthcheckTargetUnsupportedError,
   HealthcheckTimeoutError,
-  PortCollisionError,
+  HttpTrustErrorKind,
   ProxyApplyError,
   ProxyError,
   ProxySetupError,
@@ -29,6 +29,7 @@ import type {
   ProxyStatus,
   RouteEvidence,
   RoutePlan,
+  ScanFailureCause,
   ScanVerdict,
   ServiceName,
 } from "../schema/index.ts";
@@ -148,7 +149,7 @@ export class HealthcheckRunner extends Context.Service<
 
 export type HealthcheckRunnerShape = HealthcheckRunner["Service"];
 
-export type { ScanVerdict } from "../schema/networking.ts";
+export type { ScanFailureCause, ScanVerdict } from "../schema/networking.ts";
 
 export interface ScanEndpoint {
   readonly verdict: ScanVerdict;
@@ -158,17 +159,33 @@ export interface ScanEndpoint {
   readonly reachable: boolean;
   readonly statusCode?: number;
   /**
+   * Why the probe could not reach the URL: `dns`, `connection`, `proxy`,
+   * `tls`, `timeout`, `upstream`, or `no-route`. Scanners SHOULD set it when
+   * they can tell; absent means the scanner could not.
+   */
+  readonly cause?: ScanFailureCause;
+  /**
+   * Classified trust failure behind the cause, or behind a failure that names no cause such as a
+   * blocked network path, so a consumer can pick advice that fits what it observed.
+   */
+  readonly trustKind?: HttpTrustErrorKind;
+  /**
    * Probe-primitive verdict for this URL: `green` (responded with an accepted
    * status), `yellow` (responded, but outside the accepted set), or `red` (no
    * HTTP response). Populated by probe-backed scanners.
    */
   readonly outcome?: ProbeOutcome;
   /**
-   * Optional diagnostic detail (e.g. a redirect, transport error, or next
-   * step for an `expected` verdict). Scanners MUST redact this through the
-   * canonical redaction primitive before returning it.
+   * Optional diagnostic detail (e.g. a redirect or a transport error). Scanners MUST redact this
+   * through the canonical redaction primitive before returning it.
    */
   readonly detail?: string;
+  /**
+   * Optional next step for the user on an `expected` verdict, such as starting an idle service's
+   * server; consumers ignore it on other verdicts. Scanners MUST redact this through the canonical
+   * redaction primitive before returning it.
+   */
+  readonly next?: string;
 }
 
 /** One completed probe attempt; detail is redacted by the scanner before notification. */
@@ -189,26 +206,20 @@ export interface ScanResult {
   readonly endpoints: ReadonlyArray<ScanEndpoint>;
 }
 
-export interface PortCollision {
-  readonly port: number;
-  readonly apps: ReadonlyArray<{ readonly appId: AppId; readonly service: ServiceName }>;
-}
-
 export class UrlScanner extends Context.Service<
   UrlScanner,
   {
     readonly id: string;
     /**
-     * Per-service settings come from options.plan.services[name].scanner.
-     * Omitting the plan scans with the scanner's own defaults.
-     * When `urls` is provided, those host-facing URLs are probed instead of
-     * rediscovering endpoints from the captured provider.
+     * Probes the host-facing URLs in `options.urls` and never discovers endpoints or reads provider
+     * state; the caller selects the targets. Per-service settings come from
+     * `options.plan.services[name].scanner`; without a plan the scanner uses its own defaults.
      */
     readonly scan: (
       appId: AppId,
-      options?: {
+      options: {
         readonly plan?: AppPlan;
-        readonly urls?: ReadonlyArray<{
+        readonly urls: ReadonlyArray<{
           readonly service: ServiceName;
           readonly url: string;
           readonly endpoint?: EndpointRef;
@@ -217,9 +228,6 @@ export class UrlScanner extends Context.Service<
         readonly onAttempt?: (attempt: ScanAttempt) => Effect.Effect<void>;
       },
     ) => Effect.Effect<ScanResult, ScannerError>;
-    readonly detectCollisions: (
-      appIds: ReadonlyArray<AppId>,
-    ) => Effect.Effect<ReadonlyArray<PortCollision>, ScannerError | PortCollisionError>;
   }
 >()("@lando/core/UrlScanner") {}
 

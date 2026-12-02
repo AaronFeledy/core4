@@ -24,7 +24,8 @@ const RECIPE_POST_INIT_OUTPUT = resolve(CORE_ROOT, "src/cli/allowlists/recipe-po
 const RECIPE_POST_INIT_DOCS = resolve(REPOSITORY_ROOT, "docs/reference/recipe-post-init.mdx");
 const BOOTSTRAP_SOURCE =
   'export const COMMAND_REGISTRY_MANIFEST = { commands: {}, source: "built-in-command-registry", topics: {}, version: "0.0.0" } as const;\n';
-const COMMAND_IDS_BOOTSTRAP_SOURCE = "export const BUILT_IN_COMMAND_IDS: ReadonlyArray<string> = [];\n";
+const COMMAND_IDS_BOOTSTRAP_SOURCE =
+  "export const BUILT_IN_COMMAND_IDS: ReadonlyArray<string> = [];\nexport const BUILT_IN_COMMAND_ALIASES: ReadonlyArray<readonly [alias: string, commandId: string]> = [];\n";
 
 const toJsonValue = (value: unknown): JsonValue | undefined => {
   if (value === null || typeof value === "string" || typeof value === "boolean") return value;
@@ -116,13 +117,22 @@ export const COMMAND_REGISTRY_MANIFEST = ${JSON.stringify(manifest, null, 2)} as
 `;
 };
 
-const renderCommandIdsModule = (commandIds: readonly string[]): string => `/**
+const renderCommandIdsModule = (entries: readonly BuiltInCommandEntry[]): string => {
+  const commandIds = entries.map((entry) => entry.spec.id);
+  const aliases = entries
+    .flatMap((entry) => resolveTopLevelAliases(entry.spec).map((alias) => [alias, entry.spec.id] as const))
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+  return `/**
  * **GENERATED FILE** — do not edit by hand.
  *
  * Regenerate via \`bun run scripts/build-command-registry-manifest.ts\`.
  */
 export const BUILT_IN_COMMAND_IDS = ${JSON.stringify(commandIds, null, 2)} as const;
+
+/** Each built-in top-level alias and the canonical command id it runs. */
+export const BUILT_IN_COMMAND_ALIASES: ReadonlyArray<readonly [alias: string, commandId: string]> = ${JSON.stringify(aliases, null, 2)};
 `;
+};
 
 export const renderRecipePostInitAllowlist = (
   entries: readonly Pick<BuiltInCommandEntry, "spec">[],
@@ -151,9 +161,8 @@ const main = async (): Promise<void> => {
   );
   const { builtInCommandEntries } = await import("../core/src/cli/built-in-command-registry.ts");
   const version = await readCoreVersion();
-  const commandIds = builtInCommandEntries.map((entry) => entry.spec.id);
   await writeFormattedOutput(OUTPUT, renderManifestModule(builtInCommandEntries, version));
-  await writeFormattedOutput(COMMAND_IDS_OUTPUT, renderCommandIdsModule(commandIds));
+  await writeFormattedOutput(COMMAND_IDS_OUTPUT, renderCommandIdsModule(builtInCommandEntries));
   await writeFormattedOutput(RECIPE_POST_INIT_OUTPUT, renderRecipePostInitAllowlist(builtInCommandEntries));
   await Bun.write(
     RECIPE_POST_INIT_DOCS,
@@ -201,7 +210,7 @@ const main = async (): Promise<void> => {
     ].join("\n"),
   );
   console.log(
-    `[build-command-registry-manifest] wrote ${OUTPUT} + ${COMMAND_IDS_OUTPUT} (${commandIds.length} commands)`,
+    `[build-command-registry-manifest] wrote ${OUTPUT} + ${COMMAND_IDS_OUTPUT} (${builtInCommandEntries.length} commands)`,
   );
 };
 

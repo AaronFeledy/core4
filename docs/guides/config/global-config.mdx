@@ -86,9 +86,40 @@ The installation config lives at `config.yml` under the resolved user config roo
 
 Each command resolves config once, at startup, and keeps that snapshot. Long-lived runtimes such as `lando mcp serve` or an embedding host keep the config they started with until you restart them.
 
-Lando warns once per command about an unknown key, with the closest match when it has one: `Unknown config.yml key "routerr". Did you mean "router"?`. Text mode prints it as a `⚠` line before the result, including from `lando config get`, `lando config`, and `lando doctor`. `--format=json` carries the same text under `warnings` with code `LANDO_MESSAGE_WARN`.
+Lando warns once per command about an unknown key, with the closest match when it has one: `Unknown config.yml key "routerr". Did you mean "router"?`. Text mode prints it as a `⚠` line before the result, including from `lando config get`, `lando config`, and `lando doctor`. `--format=json` lists it under `warnings` with code `LANDO_CONFIG_UNKNOWN_KEY`. The entry's `message` names the key, `remediation` holds the closest match when there is one, and `context` carries the key as `path` and the file that set it as `file`. A drop-in is named by its own path, not as `config.yml`.
 
-Double-quoted YAML treats `\t` and `\n` as escapes, so `"C:\temp\new"` becomes a tab and a newline. Use single quotes (`'C:\temp\new'`) or doubled backslashes (`"C:\\temp\\new"`) for Windows paths. Lando warns at load when a path-like root value decodes with control characters.
+Double-quoted YAML treats `\t` and `\n` as escapes, so `"C:\temp\new"` becomes a tab and a newline. Use single quotes (`'C:\temp\new'`) or doubled backslashes (`"C:\\temp\\new"`) for Windows paths. Lando warns at load when a path-like root value decodes with control characters. In `--format=json` that warning has code `LANDO_CONFIG_CONTROL_CHARACTER` and the same `path` and `file` context, and its `remediation` is the quoting fix. The warning never repeats the value.
+
+  <Scenario id="config-load-warnings" render={false} reason="Check warning codes and provenance in the public config result">
+    <Step name="view-with-warnings">
+      <Run runtime="library" code={`const fs = yield* Effect.promise(() => import("node:fs/promises"));
+const { join } = yield* Effect.promise(() => import("node:path"));
+const conf = join(context.testDir, "config-warnings");
+const file = join(conf, "config.yml");
+yield* Effect.promise(() => fs.mkdir(conf));
+yield* Effect.promise(() => fs.writeFile(file, 'routerr: warning-typo-canary\nuserDataRoot: "C:\\temp/warning-value-canary"\n'));
+const run = yield* context.runCli("lando config --format=json", { env: {
+  LANDO_USER_CONF_ROOT: conf,
+  LANDO_USER_DATA_ROOT: join(context.testDir, "warning-data"),
+  LANDO_USER_CACHE_ROOT: join(context.testDir, "warning-cache"),
+} });
+expect(run.exitCode).toBe(0);
+const { warnings } = JSON.parse(run.stdout);
+expect(warnings).toHaveLength(2);
+expect(warnings).toEqual(expect.arrayContaining([
+  expect.objectContaining({
+    code: "LANDO_CONFIG_UNKNOWN_KEY",
+    context: { path: "routerr", file },
+  }),
+  expect.objectContaining({
+    code: "LANDO_CONFIG_CONTROL_CHARACTER",
+    context: { path: "userDataRoot", file },
+  }),
+]));
+expect(JSON.stringify(warnings)).not.toMatch(/warning-(value|typo)-canary/);
+`} displayCode="lando config --format=json" />
+    </Step>
+  </Scenario>
 
 `defaultProviderId` is the provider `lando setup` persisted. `LANDO_PROVIDER` overrides it per command and never writes it. See [What persists](../setup/provider-selection.mdx#what-persists).
 
@@ -225,7 +256,7 @@ Use dots to descend into a mapping. If a key itself contains a dot, put it in JS
     </Step>
   </Scenario>
 
-`set` works out the value type for you. It tries your value as text first, then as a number, boolean, null, or JSON, and keeps the first one the config schema accepts. Pass `--type` only when a field accepts more than one type and you want the later one, for example `--type=number` to store `8080` as a number in a field that also accepts text.
+`set` works out the value type for you. It tries your value as text first, then as a YAML document: a number, boolean, null, or a flow collection such as `[a, b]` or `{key: value}`. It keeps the first reading the config schema accepts. Pass `--type` when a field accepts more than one type and you want a later reading, for example `--type=number` to store `8080` as a number in a field that also accepts text, or `--type yaml` to store a list in a field that also accepts text.
 
 When no reading of the value fits, the error reports the one that got past the type check, so `lando config set router.httpPort 99999999` fails with `Expected a value between 1 and 65535`, and its remediation names what the key takes: an integer from 1 to 65535. Each issue in `--format=json` carries `kind`: `type` when the value is the wrong kind of value, `value` when the kind fits but a limit or allowed value rejects it, and `unexpected` or `missing` for a key that shouldn't or must be there.
 
@@ -233,6 +264,127 @@ When no reading of the value fits, the error reports the one that got past the t
     <Step name="set-port">
       <Run command="lando config set router.httpPort 99999999 --format=json" expectExit={1} />
       <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "^(?![\\s\\S]*as text:)[\\s\\S]*takes an integer from 1 to 65535" }} />
+    </Step>
+  </Scenario>
+
+### Write a structured value in any shell
+
+A JSON value needs double quotes inside it, for example `'{"team":"platform"}'`. Windows PowerShell 5.1, the default Windows shell and the one the [Windows installer](../install/windows-installer.mdx) documents, removes embedded double quotes before a native program receives the argument, and `cmd.exe` does not treat single quotes as quotes. The YAML form below has no inner double quotes, so those shells have nothing to strip.
+
+Write the value as YAML instead: wrap the whole value in the shell's double quotes and use YAML flow syntax with no inner double quotes. A plain YAML scalar keeps `:`, `/`, and a leading `:` as written, so a list such as `[app:start, app:stop]` and a mapping such as `{com.example.docs: http://localhost:3000/api/hello}` survive bash, zsh, PowerShell, and `cmd.exe` unchanged.
+
+```sh
+lando config set notify.commands "[app:start, app:stop]" --type yaml
+lando config set serviceDefaults.labels "{com.example.owner: platform, com.example.docs: http://localhost:3000/api/hello}" --type yaml
+lando config get notify.commands --format=json
+```
+
+`set` replaces the whole list or mapping at that key, so include every entry you want to keep.
+
+`--type yaml` parses one YAML 1.2 document and writes the result back as block YAML. It refuses a value containing a `---` or `...` document marker, a value with a YAML tag such as `!reset`, and a number that is not finite. Put a YAML string that needs quoting in single quotes inside the double-quoted value, for example `{authorization: 'Bearer token'}`; that also keeps a `#`, or a leading `!` that would otherwise read as a tag, literal. The same rules apply to `lando app:config set`.
+
+  <Scenario id="portable-yaml-flow-values" render>
+    <Step name="set-flow-list-and-map">
+      <Run command={`lando config set notify.commands "[app:start, app:stop]" --type yaml --format=json`} />
+      <Run command={`lando config set serviceDefaults.labels "{com.example.owner: platform, com.example.docs: http://localhost:3000/api/hello}" --type yaml --format=json`} />
+    </Step>
+    <Step name="read-flow-list-and-map">
+      <Verify command="lando config get notify.commands --format=json" expect={{ stdout: { regex: "\"value\":\\s*\\[\\s*\"app:start\",\\s*\"app:stop\"\\s*\\]" } }} />
+      <Verify command="lando config get serviceDefaults.labels --format=json" expect={{ stdout: { regex: "\"com.example.docs\":\\s*\"http://localhost:3000/api/hello\"" } }} />
+    </Step>
+    <Step name="remove-flow-list-and-map">
+      <Cleanup />
+      <Run command="lando config unset notify.commands" />
+      <Run command="lando config unset serviceDefaults.labels" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="reject-yaml-document-marker" render={false} reason="A --type yaml value is one YAML document">
+    <Step name="refuse-two-documents">
+      <Run runtime="library" code={`const fs = yield* Effect.promise(() => import("node:fs/promises"));
+const { tmpdir } = yield* Effect.promise(() => import("node:os"));
+const { join } = yield* Effect.promise(() => import("node:path"));
+const { config } = yield* Effect.promise(() => import("@lando/engine/operations/config"));
+const { GlobalConfigSources } = yield* Effect.promise(() => import("@lando/engine/services/config"));
+const root = yield* Effect.promise(() => fs.mkdtemp(join(tmpdir(), "lando-guide-yaml-documents-")));
+try {
+  const failure = yield* Effect.flip(config({ subcommand: "set", key: "notify.commands", value: "[app:start]\n---\n[app:stop]", type: "yaml" }).pipe(
+    Effect.provideService(GlobalConfigSources, { env: {}, sources: { user: true, env: false }, rootOverrides: { userConfRoot: root } }),
+  ));
+  expect(failure._tag).toBe("LandofileWriteValidationError");
+  if (failure._tag !== "LandofileWriteValidationError") throw failure;
+  expect(failure.message).toContain("one YAML document");
+  expect(failure.message).not.toContain("app:stop");
+} finally {
+  yield* Effect.promise(() => fs.rm(root, { recursive: true, force: true }));
+}`} displayCode={`config({ subcommand: "set", key: "notify.commands", value: "[a]\n---\n[b]", type: "yaml" })`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="yaml-flow-values-write-block-yaml" render={false} reason="A flow value is stored as block YAML and replaces the whole key">
+    <Step name="write-and-read-config-file">
+      <Run runtime="library" code={`const fs = yield* Effect.promise(() => import("node:fs/promises"));
+const { tmpdir } = yield* Effect.promise(() => import("node:os"));
+const { join } = yield* Effect.promise(() => import("node:path"));
+const { config } = yield* Effect.promise(() => import("@lando/engine/operations/config"));
+const { GlobalConfigSources } = yield* Effect.promise(() => import("@lando/engine/services/config"));
+const root = yield* Effect.promise(() => fs.mkdtemp(join(tmpdir(), "lando-guide-yaml-flow-")));
+const sources = { env: {}, sources: { user: true, env: false }, rootOverrides: { userConfRoot: root } };
+try {
+  yield* config({ subcommand: "set", key: "notify.commands", value: "[app:start, app:stop]", type: "yaml" }).pipe(
+    Effect.provideService(GlobalConfigSources, sources),
+  );
+  yield* config({ subcommand: "set", key: "serviceDefaults.labels", value: "{com.example.owner: platform, com.example.docs: http://localhost:3000/api/hello}", type: "yaml" }).pipe(
+    Effect.provideService(GlobalConfigSources, sources),
+  );
+  const file = join(root, "config.yml");
+  const text = yield* Effect.promise(() => fs.readFile(file, "utf8"));
+  expect(text).toContain("notify:\n  commands:\n    - app:start\n    - app:stop\n");
+  expect(text).toContain("labels:\n    com.example.owner: platform\n    com.example.docs: http://localhost:3000/api/hello\n");
+  yield* config({ subcommand: "set", key: "notify.commands", value: "[app:start]", type: "yaml" }).pipe(
+    Effect.provideService(GlobalConfigSources, sources),
+  );
+  const replaced = yield* Effect.promise(() => fs.readFile(file, "utf8"));
+  expect(replaced).toContain("commands:\n    - app:start\n");
+  expect(replaced).not.toContain("app:stop");
+} finally {
+  yield* Effect.promise(() => fs.rm(root, { recursive: true, force: true }));
+}`} displayCode={`config({ subcommand: "set", key: "notify.commands", value: "[app:start, app:stop]", type: "yaml" })`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="yaml-inference-tries-text-first" render={false} reason="Inference keeps a text field's flow value as text">
+    <Step name="set-text-value">
+      <Run command={`lando config set defaultFileSyncEngine "[passthrough]" --format=json`} />
+      <Verify command="lando config get defaultFileSyncEngine --format=json" expect={{ stdout: { regex: "\"value\":\\s*\"\\[passthrough\\]\"" } }} />
+    </Step>
+    <Step name="remove-text-value">
+      <Cleanup />
+      <Run command="lando config unset defaultFileSyncEngine" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="yaml-quoted-bang-is-text" render={false} reason="A quoted ! in the value is text, not a tag">
+    <Step name="set-quoted-bang">
+      <Run command={`lando config set serviceDefaults.labels "{com.example.note: '!literal'}" --type yaml --format=json`} />
+      <Verify command="lando config get serviceDefaults.labels --format=json" expect={{ stdout: { regex: "\"com.example.note\":\\s*\"!literal\"" } }} />
+    </Step>
+    <Step name="remove-quoted-bang">
+      <Cleanup />
+      <Run command="lando config unset serviceDefaults.labels" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="yaml-refusals-echo-nothing" render={false} reason="Tag and non-finite refusals name the rule without echoing the value">
+    <Step name="refuse-tag">
+      <Run command={`lando config set notify.commands "[not-a-real-secret, !reset]" --type yaml --format=json`} expectExit={1} />
+      <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "cannot carry a YAML tag" }} />
+      <Verify command={`lando config set notify.commands "[not-a-real-secret, !reset]" --type yaml --format=json`} expectExit={1} expect={{ stdout: { not: { regex: "not-a-real-secret" } } }} />
+    </Step>
+    <Step name="refuse-non-finite">
+      <Run command={`lando config set notify.commands "[not-a-real-secret, .inf]" --type yaml --format=json`} expectExit={1} />
+      <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "number that is not finite" }} />
+      <Verify command={`lando config set notify.commands "[not-a-real-secret, .inf]" --type yaml --format=json`} expectExit={1} expect={{ stdout: { not: { regex: "not-a-real-secret" } } }} />
     </Step>
   </Scenario>
 
@@ -368,15 +520,17 @@ const { tmpdir } = yield* Effect.promise(() => import("node:os"));
 const { join } = yield* Effect.promise(() => import("node:path"));
 const { config } = yield* Effect.promise(() => import("@lando/engine/operations/config"));
 const { GlobalConfigSources } = yield* Effect.promise(() => import("@lando/engine/services/config"));
-const { CommandWarnings, makeCommandWarnings } = yield* Effect.promise(() => import("@lando/engine/landofile/command-warnings"));
+const { CommandWarnings, makeCommandWarnings } = yield* Effect.promise(() => import("@lando/engine/services/command-warnings"));
+const { layer: eventLayer } = yield* Effect.promise(() => import("@lando/engine/services/event-service"));
 const root = yield* Effect.promise(() => fs.mkdtemp(join(tmpdir(), "lando-guide-repair-")));
 try {
   const file = join(root, "config.yml");
   yield* Effect.promise(() => fs.writeFile(file, "# my comment\nrouter:\n  httpPort: 99999\ndefaultProvidreId: docker\ntracing:\n  otlp:\n    headers: scalar\n"));
-  const warnings = makeCommandWarnings(true);
+  const warnings = makeCommandWarnings();
   const result = yield* config({ subcommand: "unset", key: "router.httpPort" }).pipe(
     Effect.provideService(GlobalConfigSources, { env: {}, sources: { user: true, env: false }, rootOverrides: { userConfRoot: root } }),
     Effect.provideService(CommandWarnings, warnings),
+    Effect.provide(eventLayer),
   );
   expect(result.changed).toBe(true);
   const recorded = yield* warnings.list;

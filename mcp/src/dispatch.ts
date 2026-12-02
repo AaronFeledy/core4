@@ -4,8 +4,7 @@
  * A projection, not a parallel surface: a tool call resolves to a canonical
  * `LandoCommandSpec`, its input is decoded from the derived schema, the command
  * runs through the retained-runtime `execute` seam (non-interactive), and the
- * result is the command's `CommandResultEnvelope` encoded through the single
- * `encodeCommandResult` seam — redaction included. `pre-mcp-call` /
+ * result is the command's bounded, redacted `CommandResultEnvelope`. `pre-mcp-call` /
  * `post-mcp-call` events publish for every dispatch, including rejected ones.
  *
  * A dispatched command's own tagged failure surfaces as an `ok: false` envelope
@@ -17,11 +16,11 @@
  * after it, never see each other's records in `deprecations`.
  */
 
+import { CommandWarnings, makeCommandWarnings } from "@lando/engine/services/command-warnings";
+import { EventRedactionTokens } from "@lando/engine/services/event-service";
 import { RedactionService } from "@lando/redaction/service";
 import {
   type CommandResultOutcome,
-  buildCommandResultEnvelope,
-  commandResultEnvelopePolicy,
   failureOutcomeFromCause,
   normalizeDefect,
 } from "@lando/sdk/command-result";
@@ -29,11 +28,10 @@ import { McpToolInputError, McpToolNotAllowedError, McpTransportError } from "@l
 import type { LandoEvent } from "@lando/sdk/events";
 import type { Redactor } from "@lando/sdk/secrets";
 import { DeprecationRecorder, Logger, makeDeprecationRecorder } from "@lando/sdk/services";
-import { Cause, Clock, Effect, Option, Predicate, type Schema } from "effect";
+import { Cause, Clock, Effect, Option, Schema } from "effect";
 import { isMcpNeverAllowed } from "./allowlist";
-import { redactBoundedJsonValue, stringifyBoundedJson } from "./bounded-json";
 import { boundedEventString, postEvent, preEvent } from "./call-events";
-import { encodeFailureEnvelope, envelopeTag, envelopeWire, mcpToolNotAllowedError } from "./dispatch-outcome";
+import { encodeCallResult, envelopeTag, mcpToolNotAllowedError } from "./dispatch-outcome";
 import { OutputCapture } from "./output-capture";
 import { encodeProgressFrame } from "./progress";
 import { type McpCommandEntry, type McpCommandSpec, type McpToolInput, validateToolInput } from "./registry";
@@ -51,11 +49,7 @@ export interface McpDispatchResult {
   readonly envelope: import("effect").Schema.Json;
   /** `true` when the dispatched command succeeded (`envelope.ok === true`). */
   readonly ok: boolean;
-  /**
-   * The bounded canonical JSON of `envelope`, serialized with the result
-   * schema's policy. Surfaces reuse it instead of re-serializing without the
-   * policy, which would re-classify exempt schema literals as secrets.
-   */
+  /** JSON for the MCP text block, serialized from the projected envelope. */
   readonly text: string;
 }
 
@@ -179,6 +173,17 @@ export const dispatchTool = Effect.fn("McpService.dispatchTool")(function* (
   }
   const commandId = entry?.spec.id ?? request.toolId;
   const recorder = makeDeprecationRecorder();
+  const warnings = makeCommandWarnings();
+  let tokens: readonly string[] = inputTokens;
+  let capture: OutputCapture | undefined;
+  const captureForResult = () => {
+    if (capture === undefined) {
+      const output = deps.capture ?? new OutputCapture();
+      output.redactValues(tokens);
+      capture = output;
+    }
+    return capture;
+  };
 
   yield* emit(deps, preEvent(deps, { toolId: request.toolId, commandId, appRef }, startedAt));
 
@@ -204,15 +209,20 @@ export const dispatchTool = Effect.fn("McpService.dispatchTool")(function* (
     );
   });
 
-  const failureResult = Effect.fnUntraced(function* (command: string, outcome: CommandResultOutcome) {
-    const envelope = yield* encodeFailureEnvelope(command, outcome, {
-      redactor: yield* deps.resultRedactor([]),
-      capture: deps.capture ?? new OutputCapture(),
+  const failureResult = Effect.fnUntraced(function* (
+    command: string,
+    outcome: CommandResultOutcome,
+    redactor: Redactor,
+  ) {
+    const result = yield* encodeCallResult(command, outcome, {
+      resultSchema: Schema.Unknown,
+      warnings,
+      redactor,
+      capture: captureForResult(),
       deprecations: yield* recorder.records(),
     });
-    yield* emitPost("failure", envelopeTag(envelope));
-    const text = yield* stringifyBoundedJson(envelope, "MCP tool result");
-    return { envelope, ok: false, text };
+    yield* emitPost("failure", envelopeTag(result.envelope));
+    return result;
   });
 
   const runSelected = Effect.fnUntraced(function* (
@@ -239,68 +249,33 @@ export const dispatchTool = Effect.fn("McpService.dispatchTool")(function* (
       ...(request.input?.appPath === undefined ? {} : { appPath: request.input.appPath }),
     };
 
-    const rawOutcome = yield* execute(entry, runInput);
+    tokens = [...tokens, ...(entry.spec.inputRedactionTokens?.(request.input ?? {}) ?? [])];
+    const rawOutcome = yield* execute(entry, runInput).pipe(
+      Effect.provideService(CommandWarnings, warnings),
+      Effect.provideService(EventRedactionTokens, [...(yield* EventRedactionTokens), ...tokens]),
+    );
     const outcome = yield* inspectMcpCommandOutcome(rawOutcome);
-    const tokens = [
-      ...(entry.spec.inputRedactionTokens?.(request.input ?? {}) ?? []),
+    tokens = [
+      ...tokens,
       ...(Object.hasOwn(outcome, "value") ? (entry.spec.redactionTokens?.(outcome.value) ?? []) : []),
     ];
     const redactor = yield* deps.resultRedactor(tokens);
-    const capture = deps.capture ?? new OutputCapture();
-    capture.redactValues(tokens);
+    const capture = captureForResult();
     if (Object.hasOwn(outcome, "value")) {
       for (const frame of entry.spec.streamFrames?.(outcome.value) ?? []) {
         yield* encodeProgressFrame(frame, redactor, capture);
         yield* emitProgressFrame(deps, frame, redactor);
       }
     }
-    const encodedEnvelope = yield* envelopeWire(
-      yield* buildCommandResultEnvelope({
-        command: entry.spec.id,
-        resultSchema: entry.spec.resultSchema,
-        outcome,
-        redactor,
-        deprecations: yield* recorder.records(),
-      }),
-    );
-    const resultPolicy = commandResultEnvelopePolicy(entry.spec.resultSchema);
-    const safeEnvelope = yield* redactBoundedJsonValue(
-      encodedEnvelope,
+    const result = yield* encodeCallResult(entry.spec.id, outcome, {
+      resultSchema: entry.spec.resultSchema,
+      warnings,
+      capture,
       redactor,
-      "MCP tool result",
-      resultPolicy,
-    );
-    if (!Predicate.isObject(safeEnvelope))
-      return yield* Effect.fail(
-        new McpTransportError({
-          message: "MCP command encoding did not produce an object envelope.",
-          remediation: "Return a schema-valid command result.",
-        }),
-      );
-    const withOutput = yield* Effect.try({
-      try: () => capture.fitEnvelope(safeEnvelope, redactor),
-      catch: (error) =>
-        error instanceof McpTransportError
-          ? error
-          : new McpTransportError({
-              message: "MCP final output could not be bounded safely.",
-              remediation: "Return schema-valid bounded command data.",
-            }),
+      deprecations: yield* recorder.records(),
     });
-    // The final serialization must see the same schema policy as the redaction
-    // pass: without it the secret-named-field rule masks a `SecretRef`, a typed
-    // number, or a schema literal that the envelope deliberately kept.
-    const text = yield* stringifyBoundedJson(withOutput, "MCP tool result", redactor, resultPolicy);
-    const envelope: Schema.Json = JSON.parse(text);
-    const ok = Predicate.isObject(envelope) && envelope.ok === true;
-    yield* stringifyBoundedJson(
-      { content: [{ type: "text", text }], structuredContent: envelope, isError: !ok },
-      "MCP tool result frame",
-    );
-
-    yield* emitPost(ok ? "success" : "failure", ok ? undefined : envelopeTag(envelope));
-
-    return { envelope, ok, text };
+    yield* emitPost(result.ok ? "success" : "failure", result.ok ? undefined : envelopeTag(result.envelope));
+    return result;
   });
 
   const run: Effect.Effect<McpDispatchResult, McpDispatchError> = Effect.gen(function* () {
@@ -331,7 +306,8 @@ export const dispatchTool = Effect.fn("McpService.dispatchTool")(function* (
             return { _tag: "Selected" as const, entry, execute };
           })
         : yield* deps.select(request);
-    if (selection._tag === "OwnerFailed") return yield* failureResult(selection.commandId, selection.outcome);
+    if (selection._tag === "OwnerFailed")
+      return yield* failureResult(selection.commandId, selection.outcome, yield* deps.resultRedactor(tokens));
     return yield* runSelected(selection.entry, selection.execute);
   });
 
@@ -348,11 +324,12 @@ export const dispatchTool = Effect.fn("McpService.dispatchTool")(function* (
     yield* emitPost("failure", failure.error._tag);
     return yield* Effect.failCause(exit.cause);
   }
+  const redactor = yield* deps.resultRedactor(tokens);
   const logger = yield* Effect.serviceOption(Logger);
   if (Option.isSome(logger)) {
     yield* logger.value
-      .debug("MCP command defect", { cause: deps.redactor.redactString(Cause.pretty(exit.cause)) })
+      .debug("MCP command defect", { cause: redactor.redactString(Cause.pretty(exit.cause)) })
       .pipe(Effect.ignore);
   }
-  return yield* failureResult(commandId, failure);
+  return yield* failureResult(commandId, failure, redactor);
 }, Effect.uninterruptible);

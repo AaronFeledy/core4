@@ -84,6 +84,15 @@ export const isServiceEnvironmentValuePath = (path: readonly (string | number)[]
   path[2] === "environment" &&
   typeof path[3] === "string";
 
+/** A `services.<name>.dotenv.values.<KEY>` destination, which takes literal text only. */
+export const isServiceDotenvValuePath = (path: readonly (string | number)[]): boolean =>
+  path.length === 5 &&
+  path[0] === "services" &&
+  typeof path[1] === "string" &&
+  path[2] === "dotenv" &&
+  path[3] === "values" &&
+  typeof path[4] === "string";
+
 const SELF_ROUTE_FACTS: ReadonlySet<string> = new Set(PUBLIC_ROUTE_FACTS);
 
 /**

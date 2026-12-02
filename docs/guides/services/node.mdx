@@ -168,6 +168,98 @@ An authored `environment.PORT` must be a literal integer equal to the planned po
 
 Vite does not read `PORT`. For `port: 5173`, use `vite --host 0.0.0.0 --port 5173` in your npm script, or set the equivalent Vite configuration. Keep that port aligned when you change the Landofile.
 
+## Run a Vite dev server
+
+Vite refuses a request whose `Host` header it doesn't know, and Lando's proxy sends your `lndo.site` hostname. A bundled Node service therefore gets Vite's `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS` variable set by Lando itself, so Nuxt, SvelteKit, TanStack Start, React Router, and a plain Vite app answer through the proxy with no `environment:` line.
+
+The value is one hostname, with no scheme or port, such as `app.my-app.lndo.site`. Lando reads it from the service's primary concrete route: the first `https` or `both` route, otherwise the first `http` route, and a wildcard hostname never qualifies. When the selected hostname changes, the next `lando start` recreates the service with the new value. Lando omits the variable when routing is disabled, when the service has no routes, and when every route is a wildcard.
+
+Start the dev server on the service's port and bind it to every interface:
+
+```yaml
+services:
+  app:
+    type: "node:22"
+    primary: true
+    port: 5173
+    command: [":node-install-run", "dev"]
+```
+
+Your `dev` script runs Vite, for example `"dev": "vite --host 0.0.0.0 --port 5173"`. Check the value Lando set:
+
+```sh
+lando exec app -- printenv __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS
+```
+
+That prints `app.<app-name>.lndo.site` by default. A value in the service's `environment`, from `serviceDefaults.environment`, or from an env file wins, and setting the variable to an empty string turns the default off:
+
+```yaml
+services:
+  app:
+    environment:
+      __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS: ""
+```
+
+To allow another hostname, such as a second route's, list it in Vite's `server.allowedHosts`. The variable stays set next to the names you list:
+
+```ts
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  server: { allowedHosts: ['second.example.test'] },
+})
+```
+
+Don't set `allowedHosts: true`, which lets any hostname reach the dev server.
+
+  <Scenario id="vite-plan" render={false} reason="Plan a Vite Landofile that authors no allowed-host value">
+    <Step name="scaffold">
+      <UseFixture name="node-vite" />
+    </Step>
+    <Step name="plan">
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { not: { regex: "__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS" } } }} />
+      <Run command="lando app:cache:refresh --format=json" />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="vite-dev-server" layer="e2e" tags={["@smoke"]} render={false} reason="Serve a real Vite dev server through the proxy with no authored allowed-host value">
+    <Step name="start">
+      <UseFixture name="node-vite" />
+      <Run command="lando start" />
+      <Verify command="lando exec app -- printenv __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS" expect={{ stdout: { regex: "^app[.]node-vite[.][a-z0-9.-]+\\s*$" } }} />
+    </Step>
+    <Hidden reason="Prove the routed URL answers through the proxy">
+      <Step name="route">
+        <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"app\",\\s*\"url\":\\s*\"[^\"]+\",\\s*\"verdict\":\\s*\"ready\"" } }} />
+        <Fetch url="{{route:app}}/" expect={{ status: 200, body: { regex: "Vite through Lando" } }} />
+      </Step>
+    </Hidden>
+    <Step name="blocked-host">
+      <Verify command="lando exec app -- curl -s -H 'Host: evil.example.test' http://localhost:5173/" expect={{ stdout: { regex: "Blocked request[.] This host [(]\"evil[.]example[.]test\"[)] is not allowed" } }} />
+    </Step>
+    <Step name="route-change">
+      <Run command="lando exec app -- cp /app/files/lando-routed.yml.txt /app/.lando.yml" />
+      <Run command="lando start" />
+      <Verify command="lando exec app -- printenv __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS" expect={{ stdout: { regex: "^vite[.]node-vite[.]test\\s*$" } }} />
+    </Step>
+    <Hidden reason="An authored empty string turns the default off">
+      <Step name="opt-out">
+        <Run command="lando exec app -- cp /app/files/lando-opt-out.yml.txt /app/.lando.yml" />
+        <Run command="lando start" />
+        <Verify command="lando exec app -- printenv __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS" expect={{ stdout: { regex: "^\\s*$" } }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
 Node has no default healthcheck or readiness probe, even with an authored `command:`. A command might be a server, an asset watcher, or a queue worker. Add `readiness:` when you want start to wait for application readiness; otherwise Lando checks that the process stays running. Use `healthcheck:` separately for ongoing native monitoring. A command string is enough, and the official `node` image ships `curl`:
 
 ```yaml
@@ -426,6 +518,120 @@ tooling:
 ```
 
 `lando exec worker -- npm install` also works without any tooling.
+
+### Share package downloads across apps
+
+Stock Node services keep npm and pnpm downloads in one cache that every app on
+the same provider shares. A package one app already downloaded installs in the
+next app without downloading it again. It's on by default.
+
+Lando mounts the `lando-cache-node-packages` volume at
+`/var/lib/lando/node-cache` and points npm's cache, and the store of the pnpm
+release Lando installed, at a folder there for whichever user runs the command.
+Root, `node`, and a `lando exec --user` each get their own folder, so one user
+never hits files another user wrote. To see the folder npm uses in a service,
+run this from the app directory:
+
+```bash
+lando exec app -- npm config get cache
+```
+
+It prints a path under `/var/lib/lando/node-cache`.
+
+Lando loads the cache through the service's `NODE_OPTIONS`, ahead of any
+options you set in `environment:`, so your own Node options keep working. A
+`NODE_OPTIONS` you set for one tooling command or `lando exec` replaces the
+service's value, and that command uses npm's default cache. If you point
+`npm_config_cache` or the pnpm store variable somewhere else in `environment:`,
+Lando leaves it alone. An existing pnpm `node_modules` keeps the store it was
+installed from. Yarn keeps its own cache in the service home.
+
+The shared cache survives rebuilds and ordinary `lando destroy` runs. Run
+`lando destroy --purge-caches` from any app that uses the cache, even if
+another app created it. If another app is still running with the cache, Lando
+keeps it and lists it as skipped; stop that app and run the command again.
+After a purge, the next install in each app downloads packages again.
+
+Auth files such as `.npmrc` stay in the service home, not in the cache.
+Tarballs from a private registry that land in the shared cache are visible to
+other local apps on the same provider.
+
+To turn the cache off for a service, set `packageCache: false`:
+
+```yaml
+services:
+  app:
+    type: "node:22"
+    packageCache: false
+```
+
+A custom image or replacement Compose build never gets the shared cache, and
+Lando rejects `packageCache` on one. A mount you author at
+`/var/lib/lando/node-cache` replaces the shared volume.
+
+  <Scenario id="shared-package-cache" render={false} reason="Plan-time JSON proof of the shared Node package cache mount and opt-out">
+    <Step name="plan">
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-demo\nservices:\n  app:\n    type: node:22\n    primary: true\n"));
+lastRun = yield* context.runCli("lando info --format=json");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).toMatch(/lando-cache-node-packages/);
+expect(lastRun.stdout).toMatch(/\/var\/lib\/lando\/node-cache/);`} displayCode={`lando info --format=json`} />
+    </Step>
+    <Step name="opt-out">
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-demo\nservices:\n  app:\n    type: node:22\n    primary: true\n    packageCache: false\n"));
+lastRun = yield* context.runCli("lando info --format=json");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).not.toMatch(/lando-cache-node-packages/);`} displayCode={`lando info --format=json`} />
+    </Step>
+    <Step name="custom-image-rejects-package-cache">
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-demo\nservices:\n  app:\n    type: node:22\n    image: node:22-alpine\n    primary: true\n    packageCache: false\n"));
+lastRun = yield* context.runCli("lando info --format=json");
+expect(lastRun.exitCode).not.toBe(0);
+expect(lastRun.stdout + lastRun.stderr).toMatch(/owns its toolchain through a custom image or build, so packageCache is not allowed/);`} displayCode={`lando info --format=json`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="shared-package-cache-across-apps" layer="e2e" tags={["@smoke"]} render={false} reason="Two real apps share npm downloads, each user gets its own folder, and authored NODE_OPTIONS still applies">
+    <Step name="first-app-downloads">
+      <UseFixture name="node-cache-first" />
+      <Run command="lando start" />
+      <Verify command="lando exec app -- npm config get cache" expect={{ stdout: { regex: "^/var/lib/lando/node-cache/0-[0-9a-f]{12}/npm\\s*$" } }} />
+      <Run command="lando npm install is-number@7.0.0 --no-audit --no-fund" />
+    </Step>
+    <Hidden reason="Another user in the same service gets its own cache folder">
+      <Step name="other-user">
+        <Verify command="lando exec app --user node -- npm config get cache" expect={{ stdout: { regex: "^/var/lib/lando/node-cache/1000-[0-9a-f]{12}/npm\\s*$" } }} />
+      </Step>
+    </Hidden>
+    <Step name="second-app-installs-offline">
+      <UseFixture name="node-cache-second" />
+      <Run command="lando start" />
+      <Run command="lando npm install is-number@7.0.0 --offline --no-audit --no-fund" />
+    </Step>
+    <Hidden reason="An authored NODE_OPTIONS still applies after the cache loader">
+      <Step name="authored-node-options">
+        <Verify command="lando exec app -- node -p 'Math.round(v8.getHeapStatistics().heap_size_limit / 1048576)'" expect={{ stdout: { regex: "^15[0-9]{2}\\s*$" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="A NODE_OPTIONS set for one command replaces the service value and uses npm's default cache">
+      <Step name="command-node-options">
+        <Verify command="lando exec app -- env NODE_OPTIONS= npm config get cache" expect={{ stdout: { regex: "^/root/[.]npm\\s*$" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="A purge keeps the shared cache while another app still runs with it">
+      <Step name="purge-keeps-cache-in-use">
+        <UseFixture name="node-cache-first" />
+        <Verify command="lando destroy -y --volumes --purge-caches --format=json" expect={{ stdout: { regex: "\"resource\":\\s*\"lando-cache-node-packages\",\\s*\"reason\":\\s*\"in use\"" } }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup">
+      <UseFixture name="node-cache-second" />
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+      <UseFixture name="node-cache-first" />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
 
 ### Run a binary your project installed
 
@@ -805,5 +1011,6 @@ when your build owns the toolchain.
 
 - [Run a TanStack Start app on Postgres](./node-tanstack-start.mdx) for a full-stack React app with Drizzle and a server function
 - [Run Playwright end-to-end tests against your app](./node-playwright.mdx) for browser tests from an `e2e` service
+- [Run a Nuxt app on Node](./node-nuxt.mdx) for a Nuxt dev server on your Lando URL, Vitest, and a production build
 
 </Guide>

@@ -11,6 +11,7 @@ import type { StartAppResult } from "@lando/sdk/app";
 import type { CheckResult, ServiceConnection, ServiceRoute, StartedService } from "@lando/sdk/schema";
 import type { RenderContext } from "../renderer-boundary";
 import { isDecoratedContext, summaryPaintOptions } from "../renderer-boundary";
+import { checkSuffix } from "./check-suffix";
 import { ROUTE_PATTERN_OPEN_NOTE, appNetworkText, connectionText, routeText } from "./connection-summary";
 import { START_STATUS_TONES, lifecycleLine, serviceRowsText, summaryToneFromTable } from "./service-summary";
 
@@ -56,28 +57,6 @@ const checkEndpoint = (service: StartedService, check: CheckResult): string | un
       (longest, endpoint) => (longest === undefined || endpoint.length > longest.length ? endpoint : longest),
       undefined,
     );
-
-const checkSuffix = (check: CheckResult): string => {
-  const redirect = check.statusCode !== undefined && check.statusCode >= 300 && check.statusCode < 400;
-  switch (check.verdict) {
-    case "ready":
-      return check.statusCode === undefined ? "" : ` ${check.detail ?? check.statusCode}`;
-    case "expected":
-      return ` · expected${check.detail === undefined ? "" : `: ${check.detail}`}`;
-    case "app-error":
-      return redirect && check.detail !== undefined
-        ? ` · ${check.detail}`
-        : ` ${check.statusCode} from your app`;
-    case "service-error":
-      return ` ${check.statusCode} from the web server`;
-    case "lando-error":
-      return " unreachable";
-    default: {
-      const unreachable: never = check.verdict;
-      return unreachable;
-    }
-  }
-};
 
 const endpointRows = (
   endpoints: readonly Endpoint[],

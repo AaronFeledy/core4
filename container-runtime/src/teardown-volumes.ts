@@ -12,6 +12,7 @@ import { withPhysicalVolumeLocks } from "@lando/state-store/volume-lock";
 import { Context, Effect, Option, Schema } from "effect";
 import type { EngineHttpRequest, EngineHttpResponse, ProviderErrorContext } from "./engine-api.ts";
 import {
+  isVolumeDeleteConflict,
   isVolumeInUse,
   listVolumeHolders,
   volumeInUseMessage,
@@ -121,17 +122,18 @@ const deleteCandidate = Effect.fnUntraced(function* (
   if (!(yield* unchanged)) return "changed" as const;
   const remove = runtime.request({ method: "DELETE", path: volumePath(name) });
   let response = yield* remove;
-  if (shared && isVolumeInUse(response)) return "in use" as const;
+  if (shared && isVolumeDeleteConflict(response)) return "in use" as const;
   if (isVolumeInUse(response)) {
     const redactor = redactorFor(runtime.ctx);
     let holders = yield* listVolumeHolders(runtime.request, name);
     if (
-      yield* removeAllStaleVolumeHolders(runtime.request, {
+      !shared &&
+      (yield* removeAllStaleVolumeHolders(runtime.request, {
         ...runtime,
         providerId: runtime.ctx.providerId,
         holders,
         redactor,
-      })
+      }))
     ) {
       if (!(yield* unchanged)) return "changed" as const;
       response = yield* remove;

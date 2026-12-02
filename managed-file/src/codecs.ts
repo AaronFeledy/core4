@@ -45,14 +45,27 @@ const fail = (
     }),
   );
 
-const ENV_NEEDS_QUOTING = /[\s"#=\\]/u;
-
 // Shared by encode + decode so the env round-trip stays consistent: POSIX
 // env-var names. Keys outside this set cannot decode, so encode rejects them.
 const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 
-const quoteEnvValue = (value: string): string =>
-  `"${value.replace(/\\/gu, "\\\\").replace(/"/gu, '\\"').replace(/\n/gu, "\\n")}"`;
+// A bare value is one phpdotenv reads back unchanged: no whitespace, quote, `#`,
+// `$`, backslash, or escape sequence. Everything else is quoted.
+const ENV_BARE_VALUE_PATTERN = /^[A-Za-z0-9_@%+=:,./-]+$/u;
+
+const quoteEnvValue = (value: string): string => {
+  if (value === "") return '""';
+  if (ENV_BARE_VALUE_PATTERN.test(value)) return value;
+  if (!value.includes("'") && !value.includes("\n") && !value.includes("\r")) return `'${value}'`;
+  const escaped = value
+    .replace(/\\/gu, "\\\\")
+    .replace(/"/gu, '\\"')
+    .replace(/\$/gu, "\\$")
+    .replace(/\n/gu, "\\n")
+    .replace(/\r/gu, "\\r")
+    .replace(/\t/gu, "\\t");
+  return `"${escaped}"`;
+};
 
 const encodeEnv = (
   value: unknown,
@@ -73,16 +86,25 @@ const encodeEnv = (
         remediation: `\`env\` value for "${key}" must be a string, number, or boolean.`,
       });
     }
-    const text = String(raw);
-    lines.push(`${key}=${text === "" || ENV_NEEDS_QUOTING.test(text) ? quoteEnvValue(text) : text}`);
+    lines.push(`${key}=${quoteEnvValue(String(raw))}`);
   }
   lines.push("");
   return Effect.succeed(lines.join("\n"));
 };
 
+const DOUBLE_QUOTED_ESCAPES: Readonly<Record<string, string>> = {
+  "\\": "\\",
+  '"': '"',
+  $: "$",
+  n: "\n",
+  r: "\r",
+  t: "\t",
+};
+
 const unquoteEnvValue = (raw: string): string => {
+  if (raw.length >= 2 && raw.startsWith("'") && raw.endsWith("'")) return raw.slice(1, -1);
   if (raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"')) {
-    return raw.slice(1, -1).replace(/\\(.)/gu, (_, char: string) => (char === "n" ? "\n" : char));
+    return raw.slice(1, -1).replace(/\\(.)/gu, (_, char: string) => DOUBLE_QUOTED_ESCAPES[char] ?? char);
   }
   return raw;
 };

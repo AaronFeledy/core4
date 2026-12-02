@@ -6,9 +6,8 @@ import { refreshAppCache } from "../../commands/app-cache-refresh";
 import { renderRebuildAppResult } from "../../commands/rebuild";
 import { requireConfirmation } from "../../require-confirmation";
 import { type LandoCommandSpec, extractSpecAbortSignal } from "../../spec/command-base";
-import { extractSpecFlags } from "../../spec/command-boundary";
 import { yesFlag } from "../../spec/confirmation-flag";
-import { serviceNamesFlag, specFlagsOf } from "../../spec/input-coercion";
+import { booleanFlag, serviceNamesFlag, specFlagsOf } from "../../spec/input-coercion";
 import { Flags } from "../../spec/metadata";
 import { upgradeSnapshotFlags, upgradeSnapshotOptions } from "./upgrade-snapshot-flag";
 
@@ -23,16 +22,17 @@ export const rebuildOptionsFromInput = (input: unknown): NonNullable<Parameters<
   };
 };
 
-export const runRebuildCommand = Effect.fn("RebuildCommand.run")(function* (input: unknown) {
-  const options = rebuildOptionsFromInput(input);
+const confirmationMessage = (services: ReadonlyArray<string> | undefined): string => {
   const target =
-    options.services === undefined
-      ? "this app"
-      : `services ${options.services.join(", ")} and their prerequisites`;
-  yield* requireConfirmation({
-    yes: extractSpecFlags(input).yes === true,
-    message: `Rebuild ${target}? This recreates containers and discards anything not in the Landofile or a volume.`,
-  });
+    services === undefined ? "this app" : `services ${services.join(", ")} and their prerequisites`;
+  return `Rebuild ${target}? This recreates containers and discards anything not in the Landofile or a volume.`;
+};
+
+export const runRebuildCommand = Effect.fn("RebuildCommand.run")(function* (input: unknown) {
+  const flags = specFlagsOf(input);
+  const options = rebuildOptionsFromInput(input);
+  const yes = booleanFlag(flags, "yes");
+  yield* requireConfirmation({ yes, message: confirmationMessage(options.services) });
   return yield* withIncompleteStartNotice(Effect.andThen(refreshAppCache(), rebuildApp(options)), {
     verb: "rebuild",
     ...(options.services === undefined ? {} : { services: options.services }),
@@ -47,7 +47,7 @@ export const rebuildSpec = {
   namespace: "app",
   topLevelAlias: true,
   bootstrap: "app",
-  usage: "[--service SERVICE] [--yes]",
+  usage: "[--service SERVICE] [--no-snapshot] [--yes]",
   flags: {
     ...upgradeSnapshotFlags,
     yes: yesFlag("Skip the confirmation prompt."),

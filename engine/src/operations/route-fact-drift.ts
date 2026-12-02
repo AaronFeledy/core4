@@ -1,9 +1,6 @@
-import { MessageWarnEvent } from "@lando/sdk/events";
-import type { AppPlan, CommandWarning } from "@lando/sdk/schema";
-import { EventService } from "@lando/sdk/services";
-import { DateTime, Effect, Option } from "effect";
-import { commandWarningsUseMachineOutput, recordCommandWarningOnce } from "../landofile/command-warnings.ts";
+import type { AppPlan, LandoCommandWarning } from "@lando/sdk/schema";
 import { boundRouteFacts, changedRouteFacts, recordedRouteFacts } from "../lifecycle/route-url-evidence.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import type { RouteFacts } from "./connection-url.ts";
 
 export const ROUTE_URL_DRIFT_CODE = "LANDO_ROUTE_URL_DRIFT";
@@ -17,7 +14,7 @@ export const ROUTE_URL_DRIFT_CODE = "LANDO_ROUTE_URL_DRIFT";
 export const routeFactDriftWarnings = (
   applied: AppPlan,
   current: Readonly<Record<string, RouteFacts>>,
-): readonly CommandWarning[] =>
+): readonly LandoCommandWarning[] =>
   Object.values(applied.services).flatMap((consumer) =>
     [...boundRouteFacts(consumer)].flatMap(([target, bound]) => {
       const now = Object.hasOwn(current, target) ? current[target] : undefined;
@@ -41,32 +38,11 @@ export const routeFactDriftWarnings = (
             recorded: recorded.url,
             current: now.url,
           },
-        },
+        } satisfies LandoCommandWarning,
       ];
     }),
   );
 
-/** Records each drift once per command for machine output and, for people, prints it once. */
-export const publishRouteFactDrift = Effect.fnUntraced(function* (
-  applied: AppPlan,
-  current: Readonly<Record<string, RouteFacts>>,
-) {
-  const warnings = routeFactDriftWarnings(applied, current);
-  if (warnings.length === 0) return;
-  const machineOutput = yield* commandWarningsUseMachineOutput;
-  const events = Option.getOrUndefined(yield* Effect.serviceOption(EventService));
-  for (const warning of warnings) {
-    const recorded = yield* recordCommandWarningOnce(warning);
-    // A notice that cannot be printed must not fail the command it only advises; the warning is
-    // already recorded for machine output.
-    if (recorded && !machineOutput && events !== undefined)
-      yield* events
-        .publish(
-          MessageWarnEvent.make({
-            body: `${warning.message} ${warning.remediation}`,
-            timestamp: yield* DateTime.now,
-          }),
-        )
-        .pipe(Effect.catchTag("EventError", () => Effect.void));
-  }
-});
+/** Publishes each drift: the invocation's collector reports one per condition and source. */
+export const publishRouteFactDrift = (applied: AppPlan, current: Readonly<Record<string, RouteFacts>>) =>
+  publishCommandWarnings(routeFactDriftWarnings(applied, current));

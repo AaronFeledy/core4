@@ -1,6 +1,12 @@
-import { mapFailures } from "@lando/sdk/command-result";
-import { ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
-import { type AppPlan, type DataStorePlan, type VolumeLocator, planDataId } from "@lando/sdk/schema";
+import { failureOutcomeFromCause, mapFailures } from "@lando/sdk/command-result";
+import { ProviderUnavailableError, StateStoreError, VolumeOperationError } from "@lando/sdk/errors";
+import {
+  type AppPlan,
+  type DataStorePlan,
+  type VolumeLocator,
+  type VolumeRef,
+  planDataId,
+} from "@lando/sdk/schema";
 import {
   type ProviderError,
   type RuntimeProviderShape,
@@ -16,9 +22,10 @@ import {
   physicalVolumeLockDeadline,
   withPhysicalVolumeLocks,
 } from "@lando/state-store/volume-lock";
-import { Clock, Context, Effect } from "effect";
+import { Clock, Context, Effect, Exit } from "effect";
 
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
+import { retireDeletedVolumeInitialization } from "./volume-initialization.ts";
 import {
   type LocatedPlanVolume,
   coordinationFailure,
@@ -26,6 +33,7 @@ import {
   keySetOf,
   locateCoordinatedVolumes,
   sameKeySet,
+  sameVolumeLocation,
   uniqueByCoordinationKey,
   verifyLocatedVolumes,
 } from "./volume-location.ts";
@@ -80,8 +88,11 @@ const lockRequestsFor = (
 
 export const verifyActiveVolumeCoordination = (
   provider: Pick<RuntimeProviderShape, "id" | "locateVolume">,
+  allowedAbsent?: (volume: LocatedPlanVolume) => boolean,
 ): Effect.Effect<void, ProviderError> =>
-  ActiveLocatedVolumes.pipe(Effect.flatMap((volumes) => verifyLocatedVolumes(volumes, provider)));
+  ActiveLocatedVolumes.pipe(
+    Effect.flatMap((volumes) => verifyLocatedVolumes(volumes, provider, allowedAbsent)),
+  );
 
 export const coordinatedServiceVolume = (plan: AppPlan, store: string) =>
   ActiveLocatedVolumes.pipe(
@@ -91,6 +102,180 @@ export const coordinatedServiceVolume = (plan: AppPlan, store: string) =>
         ?.locator;
     }),
   );
+
+/** The binding of `store` in any scope, as the active coordination currently observes it. */
+export const coordinatedVolume = (plan: AppPlan, store: string) =>
+  ActiveLocatedVolumes.pipe(
+    Effect.map((volumes) => {
+      const app = planDataId(plan);
+      return volumes.find(({ ref }) => ref.app === app && ref.store === store)?.locator;
+    }),
+  );
+
+const removalFailure = (
+  providerId: string,
+  ref: VolumeRef,
+  detail: string,
+  remediation = "Inspect the current volume and resolve the concurrent storage change.",
+) =>
+  new VolumeOperationError({
+    providerId,
+    operation: "removeVolume",
+    store: ref.store,
+    message: `Storage of ${ref.store}: ${detail}`,
+    remediation,
+  });
+
+const rebindVolume = (
+  bindings: ReadonlyArray<LocatedPlanVolume>,
+  binding: LocatedPlanVolume,
+  ref: VolumeRef,
+  locator: VolumeLocator,
+): ReadonlyArray<LocatedPlanVolume> =>
+  bindings.map((candidate) =>
+    candidate.locator.coordinationKey === binding.locator.coordinationKey &&
+    candidate.ref.app === ref.app &&
+    candidate.ref.store === ref.store &&
+    candidate.ref.scope === ref.scope
+      ? { ...candidate, locator }
+      : candidate,
+  );
+
+/**
+ * Rechecks every generation under the caller's exclusive locks before deleting any volume.
+ * The delete stays interruptible; recording its return does not.
+ * The body runs with bindings updated to reflect the observed absences.
+ */
+export const withHeldVolumesRemoved = Effect.fn("Lifecycle.withHeldVolumesRemoved")(function* <
+  A,
+  E,
+  R,
+>(input: {
+  readonly provider: Pick<RuntimeProviderShape, "id" | "locateVolume" | "removeVolume">;
+  readonly volumes: ReadonlyArray<{ readonly ref: VolumeRef; readonly generation: string }>;
+  /** Stores a fresh proof found absent; their bindings are rebound before anything is applied. */
+  readonly absent?: ReadonlyArray<VolumeRef>;
+  readonly beforeRemove: (ref: VolumeRef) => Effect.Effect<void>;
+  /** Runs inside the uninterruptible section immediately before the provider delete is dispatched. */
+  readonly onAttempt?: (ref: VolumeRef) => Effect.Effect<void>;
+  readonly onInUse?: (ref: VolumeRef) => Effect.Effect<void>;
+  readonly recordRemoval: (ref: VolumeRef) => Effect.Effect<void>;
+  readonly body: Effect.Effect<A, E, R>;
+}): Effect.fn.Return<A, E | ProviderError, R> {
+  const { provider } = input;
+  const active = yield* ActiveLocatedVolumes;
+  const held = yield* heldVolumeLocks;
+  const proven: Array<{
+    readonly ref: VolumeRef;
+    readonly generation: string;
+    readonly binding: LocatedPlanVolume;
+  }> = [];
+  const heldBinding = Effect.fnUntraced(function* (target: VolumeRef) {
+    const binding = active.find(
+      ({ ref }) => ref.app === target.app && ref.store === target.store && ref.scope === target.scope,
+    );
+    if (binding === undefined)
+      return yield* removalFailure(provider.id, target, "is not bound to the current volume coordination.");
+    if (
+      !holdsVolumeLock(held, {
+        key: binding.locator.coordinationKey,
+        name: binding.locator.nativeName,
+        mode: "exclusive",
+      })
+    )
+      return yield* removalFailure(
+        provider.id,
+        target,
+        "must be held exclusively before deletion or rebinding.",
+        "Run the storage reset inside the lifecycle volume coordination that holds the physical-volume lock.",
+      );
+    return binding;
+  });
+  const observeHeld = Effect.fnUntraced(function* (binding: LocatedPlanVolume) {
+    const locator = yield* provider.locateVolume(binding.ref);
+    if (!sameVolumeLocation(binding.locator, locator))
+      return yield* removalFailure(
+        provider.id,
+        binding.ref,
+        "changed its native name or physical coordination key.",
+      );
+    return locator;
+  });
+  const proveGeneration = Effect.fnUntraced(function* (binding: LocatedPlanVolume, generation: string) {
+    const current = yield* observeHeld(binding);
+    if (current.presence === "absent") return { absent: current } as const;
+    const identity = current.identity;
+    if (
+      current.presence !== "present" ||
+      identity === undefined ||
+      !sameVolumeLocation(binding.locator, identity) ||
+      identity.generation !== generation
+    )
+      return yield* removalFailure(provider.id, binding.ref, "changed since it was proven.");
+    return { identity } as const;
+  });
+  let bindings = active;
+  for (const volume of input.volumes) {
+    const binding = yield* heldBinding(volume.ref);
+    const observed = yield* proveGeneration(binding, volume.generation);
+    if ("absent" in observed) bindings = rebindVolume(bindings, binding, volume.ref, observed.absent);
+    else proven.push({ ...volume, binding });
+  }
+
+  // A store that was present at admission and is gone now keeps a present binding, and apply
+  // would refuse it after services stopped. Re-observe it absent and rebind under the same hold.
+  for (const ref of input.absent ?? []) {
+    const binding = yield* heldBinding(ref);
+    const observed = yield* observeHeld(binding);
+    if (observed.presence !== "absent")
+      return yield* removalFailure(
+        provider.id,
+        ref,
+        "is no longer absent as it was proven; nothing was deleted.",
+      );
+    bindings = rebindVolume(bindings, binding, ref, observed);
+  }
+  for (const volume of proven) {
+    // Narration may block on observers, so it runs before the uninterruptible section. Only the
+    // attempt record, the delete dispatch, and ledger update are protected:
+    // an attempt the provider committed but never answered is reported as possibly deleted.
+    yield* input.beforeRemove(volume.ref);
+    const observed = yield* proveGeneration(volume.binding, volume.generation);
+    if ("absent" in observed) {
+      bindings = rebindVolume(bindings, volume.binding, volume.ref, observed.absent);
+      continue;
+    }
+    yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        yield* input.onAttempt?.(volume.ref) ?? Effect.void;
+        const deletion = yield* Effect.exit(restore(provider.removeVolume(volume.ref, volume.generation)));
+        if (Exit.isFailure(deletion)) {
+          const primary = failureOutcomeFromCause(deletion.cause);
+          if (
+            primary.kind === "typed" &&
+            primary.error instanceof VolumeOperationError &&
+            primary.error.inUseBy !== undefined
+          ) {
+            yield* input.onInUse?.(volume.ref) ?? Effect.void;
+          }
+          return yield* Effect.failCause(deletion.cause);
+        }
+        yield* input.recordRemoval(volume.ref);
+      }),
+    );
+    yield* retireDeletedVolumeInitialization(observed.identity);
+    const absent = yield* observeHeld(volume.binding);
+    if (absent.presence !== "absent")
+      return yield* removalFailure(
+        provider.id,
+        volume.ref,
+        "is still present after its delete returned.",
+        "Inspect the volume; another process may have recreated it, so no service was started on it.",
+      );
+    bindings = rebindVolume(bindings, volume.binding, volume.ref, absent);
+  }
+  return yield* input.body.pipe(Effect.provideService(ActiveLocatedVolumes, bindings));
+});
 
 export const withPlanVolumeCoordination = Effect.fn("Lifecycle.withPlanVolumeCoordination")(function* <
   A,
@@ -102,6 +287,8 @@ export const withPlanVolumeCoordination = Effect.fn("Lifecycle.withPlanVolumeCoo
   readonly provider: VolumeProvider;
   readonly stateStore: StateStoreShape;
   readonly cachePolicy?: CachePolicy | undefined;
+  /** Stores whose ownership mismatch the caller's own proof refuses after coordination. */
+  readonly ownershipTolerantStores?: ReadonlySet<string> | undefined;
   readonly body: (coordination: VolumeCoordination) => Effect.Effect<A, E, R>;
 }): Effect.fn.Return<A, E | ProviderError | StateStoreError, R> {
   const sharedCaches =
@@ -231,6 +418,7 @@ export const withLaunchVolumeCoordination = Effect.fn("Lifecycle.withLaunchVolum
   readonly additionalPlans?: ReadonlyArray<AppPlan>;
   readonly provider: PreparedRuntimeProvider;
   readonly stateStore: StateStoreShape;
+  readonly ownershipTolerantStores?: ReadonlySet<string> | undefined;
   readonly body: (coordination: VolumeCoordination) => Effect.Effect<A, E, R>;
 }) {
   yield* adoptPlanDataRoot(input.provider, input.plan, input.stateStore);

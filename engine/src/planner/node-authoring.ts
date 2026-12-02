@@ -47,6 +47,16 @@ export const loadAuthorizedServiceProjectFiles = (
       ),
     );
   }
+  if (input.pinnedService.packageCache !== undefined && !node) {
+    return Effect.fail(
+      landofileFailure(
+        input.appRoot,
+        ["services", input.name, "packageCache"],
+        `Service ${input.name} may use packageCache only with a Node service type.`,
+        "Remove packageCache or use a Node service type.",
+      ),
+    );
+  }
   if (input.service.type === "node") {
     const replacementBuild = input.service.build !== undefined && isComposeBuild(input.service.build);
     if (input.service.image !== undefined || replacementBuild) {
@@ -62,13 +72,14 @@ export const loadAuthorizedServiceProjectFiles = (
     }
   }
   if (node && hasCustomImage(input.pinnedService, input.resolvedArtifactTag)) {
-    if (packageRoot !== undefined) {
+    for (const field of ["packageRoot", "packageCache"] as const) {
+      if (input.pinnedService[field] === undefined) continue;
       return Effect.fail(
         landofileFailure(
           input.appRoot,
-          ["services", input.name, "packageRoot"],
-          `Service ${input.name} owns its toolchain through a custom image or build, so packageRoot is not allowed.`,
-          "Remove packageRoot or use a catalog Node type.",
+          ["services", input.name, field],
+          `Service ${input.name} owns its toolchain through a custom image or build, so ${field} is not allowed.`,
+          `Remove ${field} or use a catalog Node type.`,
         ),
       );
     }

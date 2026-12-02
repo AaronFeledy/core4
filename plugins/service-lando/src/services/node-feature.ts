@@ -25,6 +25,8 @@ const DEFAULT_COMMAND = [
   'process.on("SIGTERM",()=>process.exit(0));process.on("SIGINT",()=>process.exit(0));setInterval(()=>{},2147483647);',
 ] as const;
 export const DEFAULT_PORT = 3000;
+// Vite refuses a request whose Host header it does not know; one hostname is enough for Lando's URL.
+export const VITE_ALLOWED_HOSTS_ENV = "__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS" as const;
 export const NODE_LISTENER = {
   port: DEFAULT_PORT,
   daemon: "Node.js",
@@ -62,6 +64,7 @@ const applyNodeFeature = (ctx: ServiceFeatureContext): void => {
   ctx.setArtifact({ kind: "ref", ref: service.image ?? artifactFor(version) });
   ctx.setCommand(service.command ?? [...DEFAULT_COMMAND]);
   ctx.addEnv("PORT", String(port));
+  ctx.defaultEnvFromPrimaryRouteHostname(VITE_ALLOWED_HOSTS_ENV);
   ctx.setListenerAuthority(applicationAuthority(NODE_LISTENER, port, service));
   applyAuthoredProcessFields(ctx, ["user", "entrypoint"]);
   if (globals.length > 0) {

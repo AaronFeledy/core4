@@ -19,6 +19,7 @@ import { AUTHORED_BUILD_STEP_PREFIX } from "./authored-build-step.ts";
 import type { MountAuthoringContext } from "./authored-mount-entry.ts";
 import { compileAuthoredMounts } from "./authored-mounts.ts";
 import { applyAuthoredHealthcheck } from "./authored-probes.ts";
+import { resolveServiceDotenv } from "./dotenv.ts";
 import {
   SERVICE_FEATURES_EXTENSION_KEY,
   mergeComposeExtension,
@@ -191,6 +192,14 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
           extensions: { ...mergedServicePlan.extensions, [catalogDatabaseKey]: source.ref },
         }
       : mergedServicePlan;
+    const dotenv =
+      service.dotenv === undefined
+        ? undefined
+        : yield* resolveServiceDotenv({
+            landofilePath: input.landofilePath ?? appRoot,
+            name,
+            config: service.dotenv,
+          });
     const build = service.build;
     const composeArtifact =
       build !== undefined && isComposeBuild(build) ? composeBuildToArtifact(build, appRoot) : undefined;
@@ -231,6 +240,9 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
       ...(extraArgsProcess === undefined ? {} : { extraArgsProcess }),
       ...(dataVersionProcess === undefined ? {} : { dataVersionProcess }),
       dependencyEnvironments: composition.dependencyEnvironments,
+      ...(composition.routeHostnameEnv.length === 0
+        ? {}
+        : { routeHostnameEnv: composition.routeHostnameEnv }),
       authoredStorage: service.storage,
       hostnames: service.hostnames ?? [],
       authoredArtifact,
@@ -259,6 +271,7 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
       },
       logSources,
       plannedPort,
+      ...(dotenv === undefined ? {} : { dotenv }),
       routes,
       extensions:
         configSourceInputs.length === 0

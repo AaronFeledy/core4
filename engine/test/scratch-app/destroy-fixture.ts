@@ -10,6 +10,7 @@ import {
   ProviderUnavailableError,
   ProxyError,
   ScratchAppError,
+  StateStoreError,
   appliedStateVersionError,
 } from "@lando/sdk/errors";
 import {
@@ -37,6 +38,7 @@ import {
   RuntimeProviderRegistry,
   ScratchAppService,
   StateStore,
+  type StateStoreShape,
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
@@ -94,6 +96,8 @@ interface DestroyFixtureOptions {
   readonly copyFail?: boolean;
   readonly registryFail?: boolean;
   readonly postScratchDestroyFail?: boolean;
+  /** The app build-result index cannot be opened or locked, so its cleanup fails. */
+  readonly buildResultIndexFail?: boolean;
   /** When set, desired plan.bin is not seeded (cache miss). */
   readonly skipDesiredPlan?: boolean;
   /** Old desired-plan frame written instead of the current version. */
@@ -215,7 +219,24 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
     : [];
   if (!options.orphan && !options.ownershipOnly && options.skipDesiredPlan !== true)
     await seedScratchPlan(instanceRoot, plan, options.desiredPlanVersion ?? SCRATCH_DESIRED_PLAN_VERSION);
-  const stateStore = makeStateStore({ privateFileAccess: ownerOnlyFileAccess });
+  const store = makeStateStore({ privateFileAccess: ownerOnlyFileAccess });
+  const stateStore: StateStoreShape =
+    options.buildResultIndexFail === true
+      ? {
+          ...store,
+          open: (spec) =>
+            spec.namespace === "build-results-owned"
+              ? Effect.fail(
+                  new StateStoreError({
+                    reason: "lock",
+                    operation: "open",
+                    message: "build results are locked",
+                    remediation: "Restore access to the build cache and retry.",
+                  }),
+                )
+              : store.open(spec),
+        }
+      : store;
   const currentEngine: EngineIdentity = { fingerprint: "current", endpoint: "unix:///current.sock" };
   const recordedEngine: EngineIdentity = { fingerprint: "recorded", endpoint: "unix:///recorded.sock" };
   // The inventory is the record an explicit destroy may forget and a plain reap may not.

@@ -38,7 +38,27 @@ describe("managed-file codecs — encode", () => {
   });
 
   test("env quotes values that carry whitespace or structural characters", async () => {
-    expect(await run(encode("env", { MSG: "hello world", EMPTY: "" }))).toBe('MSG="hello world"\nEMPTY=""\n');
+    expect(await run(encode("env", { MSG: "hello world", EMPTY: "" }))).toBe(
+      "MSG='hello world'\nEMPTY=\"\"\n",
+    );
+  });
+
+  test.each([
+    ["two words", "A='two words'"],
+    ["a#b", "A='a#b'"],
+    ['a"b', "A='a\"b'"],
+    ["a'b", 'A="a\'b"'],
+    ["$HOME", "A='$HOME'"],
+    ["${NAME}", "A='${NAME}'"],
+    ["a\\b", "A='a\\b'"],
+    ["a=b", "A=a=b"],
+    ["a\nb", 'A="a\\nb"'],
+    ["a\tb", "A='a\tb'"],
+    ["a'b\"c$d", 'A="a\'b\\"c\\$d"'],
+  ])("env quotes %p as %p and decodes it back", async (value, expected) => {
+    const text = await run(encode("env", { A: value }));
+    expect(text).toBe(`${expected}\n`);
+    expect(await run(decode("env", text))).toEqual({ A: value });
   });
 
   test.each(["MY-KEY", "my.key", "1KEY", "has space"])(

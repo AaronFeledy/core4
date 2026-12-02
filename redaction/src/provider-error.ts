@@ -231,6 +231,9 @@ export function redactProviderError(
       return new VolumeOperationError({
         ...baseFields(error, redactor, options),
         ...(error.store === undefined ? {} : { store: redactor.redactString(error.store) }),
+        ...(error.inUseBy === undefined
+          ? {}
+          : { inUseBy: error.inUseBy.map((name) => redactor.redactString(name)) }),
       });
     case "ServiceCopyError":
       return new ServiceCopyError({

@@ -17,6 +17,7 @@ export const precheckSeedEligibility = Effect.fn("Sql.precheckSeedEligibility")(
     readonly serviceName: string;
     /** Table or collection count; fails when the database can't answer, as when it's stopped. */
     readonly count: Effect.Effect<number | undefined, unknown, R>;
+    readonly failedSeedResetTarget?: (store: string) => Effect.Effect<string | undefined>;
   },
 ) {
   const refusal = yield* Effect.gen(function* () {
@@ -29,7 +30,13 @@ export const precheckSeedEligibility = Effect.fn("Sql.precheckSeedEligibility")(
     const state = yield* deps.initialization(identity);
     const record = yield* state.read;
     if (record === null) return undefined;
-    if (record.state._tag !== "fresh") return seedStateError(input.serviceName, record.state._tag);
+    if (record.state._tag !== "fresh") {
+      const target =
+        record.state._tag === "failed" && input.failedSeedResetTarget !== undefined
+          ? yield* input.failedSeedResetTarget(mount.store)
+          : undefined;
+      return seedStateError(input.serviceName, record.state._tag, target);
+    }
     const count = yield* input.count;
     return count !== undefined && count > 0 ? seedStateError(input.serviceName, "fresh") : undefined;
   }).pipe(Effect.catch(() => Effect.succeed(undefined)));

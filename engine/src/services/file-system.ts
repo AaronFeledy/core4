@@ -102,6 +102,8 @@ const stat = async (path: string): Promise<FileStat> => {
       gid: stats.gid,
       mode: stats.mode,
       nlink: stats.nlink,
+      dev: stats.dev,
+      ino: stats.ino,
     };
   } catch (cause) {
     if (codeFrom(cause) === "ENOENT") {
@@ -124,6 +126,8 @@ const lstat = async (path: string): Promise<FileStat> => {
       gid: stats.gid,
       mode: stats.mode,
       nlink: stats.nlink,
+      dev: stats.dev,
+      ino: stats.ino,
     };
   } catch (cause) {
     if (codeFrom(cause) === "ENOENT") {

@@ -1,6 +1,8 @@
-import { type AppPlan, type CommandWarning, groupLogicalEndpoints } from "@lando/sdk/schema";
+import { type AppPlan, type LandoCommandWarning, groupLogicalEndpoints } from "@lando/sdk/schema";
 
-export const selectLowPortWarnings = (plan: AppPlan): readonly CommandWarning[] =>
+type LowPortWarning = Extract<LandoCommandWarning, { code: "LANDO_NONROOT_LOW_PORT_UNVERIFIED" }>;
+
+export const selectLowPortWarnings = (plan: AppPlan): readonly LowPortWarning[] =>
   Object.values(plan.services).flatMap((service) => {
     const user = service.user;
     if (user === undefined || user.length === 0 || /^(?:root|0+)(?::|$)/u.test(user)) return [];
@@ -8,7 +10,7 @@ export const selectLowPortWarnings = (plan: AppPlan): readonly CommandWarning[] 
     return [...ports]
       .filter((port) => port < 1024)
       .map(
-        (port): CommandWarning => ({
+        (port): LowPortWarning => ({
           code: "LANDO_NONROOT_LOW_PORT_UNVERIFIED",
           message: `Service ${service.name} declares container port ${port} as ${user} on ${plan.provider}; low-port permission is unverified.`,
           remediation:

@@ -13,7 +13,6 @@ import {
 } from "@lando/sdk/services";
 import { makeTestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { DateTime, Deferred, Effect, Fiber, Layer, Queue } from "effect";
-import { CommandWarnings, makeCommandWarnings } from "../../src/landofile/command-warnings.ts";
 import { withBuiltArtifactsLock } from "../../src/services/build-artifact-lock.ts";
 import { artifactBuildStoreKey } from "../../src/services/build-artifact-name.ts";
 import { sweepBuiltArtifacts } from "../../src/services/build-artifact-reclamation.ts";
@@ -22,6 +21,7 @@ import {
   openArtifactBuildResults,
   useArtifactBuildResult,
 } from "../../src/services/build-artifact-results.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import * as Events from "../../src/services/event-service.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 
@@ -45,7 +45,7 @@ const fixture = async () => {
   const storeKey = await Effect.runPromise(artifactBuildStoreKey(paths.roots.userCacheRoot));
   const ref = (name: string) => `lando-build-${storeKey}-${name}`;
   const store = makeTestStateStore();
-  const warnings = makeCommandWarnings(true);
+  const warnings = makeCommandWarnings();
   const removed: Array<Parameters<RuntimeProviderShape["removeArtifact"]>[0]> = [];
   let images: readonly ArtifactListing[] = [];
   const base = makeTestRuntimeProvider();
@@ -217,7 +217,9 @@ test.each(["selection", "listing", "removal"] as const)(
         ["LANDO_BUILT_IMAGE_CLEANUP_FAILED", "test"],
         ["LANDO_BUILT_IMAGE_CLEANUP_FAILED", "other"],
       ]);
-      expect(warnings[0]?.message).toContain("next build on that provider removes");
+      // The body names the failure; the remediation carries the next-build promise.
+      expect(warnings[0]?.message).toContain("unavailable");
+      expect(warnings[0]?.remediation).toContain("next build on that provider removes");
     } finally {
       await f.close();
     }

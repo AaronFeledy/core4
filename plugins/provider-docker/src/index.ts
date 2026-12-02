@@ -51,7 +51,11 @@ import type {
 } from "@lando/container-runtime/podman/compose";
 import { composeKnobsForDialect } from "@lando/container-runtime/podman/compose-knobs";
 import { exec, execStream } from "@lando/container-runtime/podman/exec";
-import { inspect, publicationObservationFromInspect } from "@lando/container-runtime/podman/inspect";
+import {
+  inspect,
+  mountObservationFromInspect,
+  publicationObservationFromInspect,
+} from "@lando/container-runtime/podman/inspect";
 import { containerConsoleLogs, logs } from "@lando/container-runtime/podman/logs";
 import {
   bindResolvedProviderOps,
@@ -110,6 +114,7 @@ import {
   listAppliedPlans,
   loadAppliedPlanStrict,
   persistAppliedPlan,
+  pruneAppliedPlan,
   removeAppliedPlan,
 } from "./applied-state.ts";
 import {
@@ -134,6 +139,7 @@ export {
   listAppliedPlans,
   loadAppliedPlanStrict,
   persistAppliedPlan,
+  pruneAppliedPlan,
   removeAppliedPlan,
 } from "./applied-state.ts";
 export { resolveDockerHost } from "./docker-endpoint.ts";
@@ -173,6 +179,8 @@ export interface ProviderLayerOptions {
   readonly sanitizeAppliedPlan?: (plan: AppPlan) => AppPlan;
   /** Lando user-data root; file-mode bind copies live beneath it. */
   readonly userDataRoot?: string;
+  /** File-mode bind staging root without enabling data-root ownership scoping (used by SDK contract harnesses). */
+  readonly fileModeStagingRoot?: string;
 }
 
 export type EmitComposeOptions = Omit<RuntimeEmitComposeOptions, "ctx">;
@@ -180,16 +188,15 @@ export type { EmitComposeResult };
 
 const containerName = (plan: AppPlan, service: ServicePlan) => serviceContainerName(plan, service.name);
 
-const hostSecretsRedactor = () => standaloneSecretsRedactor({ ...process.env });
-
 const unavailable = (
   operation: string,
   message: string,
-  details?: unknown,
-  cause?: unknown,
-  remediation?: string,
+  details: unknown,
+  cause: unknown,
+  remediation: string | undefined,
+  ctx: ProviderErrorContext,
 ) => {
-  const redactor = hostSecretsRedactor();
+  const redactor = redactorFor(ctx);
   return new ProviderUnavailableError({
     providerId: PROVIDER_ID,
     operation,
@@ -202,8 +209,14 @@ const unavailable = (
   });
 };
 
-const internal = (operation: string, message: string, details?: unknown, cause?: unknown) => {
-  const redactor = hostSecretsRedactor();
+const internal = (
+  operation: string,
+  message: string,
+  details: unknown,
+  cause: unknown,
+  ctx: ProviderErrorContext,
+) => {
+  const redactor = redactorFor(ctx);
   return new ProviderInternalError({
     providerId: PROVIDER_ID,
     operation,
@@ -214,22 +227,24 @@ const internal = (operation: string, message: string, details?: unknown, cause?:
   });
 };
 
-const missingApi = (operation: string) =>
+const missingApi = (operation: string, ctx: ProviderErrorContext) =>
   unavailable(
     operation,
     `provider-docker ${operation} requires a Docker API client.`,
     undefined,
     undefined,
     `Ensure the Docker engine API is reachable, then retry \`${operation}\`.`,
+    ctx,
   );
 
 const parseJson = (
   response: DockerHttpResponse,
   operation: string,
+  ctx: ProviderErrorContext,
 ): Effect.Effect<unknown, ProviderInternalError> =>
   Effect.try({
     try: () => (response.body.length === 0 ? {} : (JSON.parse(response.body) as unknown)),
-    catch: (cause) => internal(operation, "Docker API returned malformed JSON.", response, cause),
+    catch: (cause) => internal(operation, "Docker API returned malformed JSON.", response, cause, ctx),
   });
 
 const request = Effect.fn("DockerApi.request")(
@@ -237,8 +252,9 @@ const request = Effect.fn("DockerApi.request")(
     api: DockerApiClient,
     operation: string,
     input: DockerHttpRequest,
+    ctx: ProviderErrorContext,
   ): Effect.Effect<DockerHttpResponse, ProviderUnavailableError | ProviderInternalError> =>
-    api.request === undefined ? Effect.fail(missingApi(operation)) : api.request(input),
+    api.request === undefined ? Effect.fail(missingApi(operation, ctx)) : api.request(input),
 );
 
 export const isNpipeDockerHost = (dockerHost: string): boolean => dockerHost.startsWith("npipe:");
@@ -418,8 +434,10 @@ const unsupportedEndpointUnavailable = (error: UnsupportedDockerEndpointError) =
 
 export const { renderCompose, emitCompose, composePath } = composeAdaptersFor(DOCKER_CTX);
 
-const dockerEnsureImage = (api: DockerApiClient): NonNullable<BringUpOptions["ensureImage"]> =>
-  makeEnsureImage(api, { ctx: dockerContextForEnv({ ...process.env }), dialect: dockerPullDialect });
+const dockerEnsureImage = (
+  api: DockerApiClient,
+  ctx: ProviderErrorContext,
+): NonNullable<BringUpOptions["ensureImage"]> => makeEnsureImage(api, { ctx, dialect: dockerPullDialect });
 
 const isMissingImageDetails = (details: unknown): boolean => {
   if (typeof details !== "object" || details === null) return false;
@@ -451,8 +469,8 @@ interface DiscoveredContainer {
 
 const discoverContainers = Effect.fn("DockerApi.discoverContainers")(function* (
   api: DockerApiClient,
-  labelFilter?: string,
-  ctx: ProviderErrorContext = dockerContextForEnv({ ...process.env }),
+  labelFilter: string | undefined,
+  ctx: ProviderErrorContext,
 ) {
   const filters = labelFilter === undefined ? {} : { label: [labelFilter] };
   const params = new URLSearchParams({
@@ -460,10 +478,15 @@ const discoverContainers = Effect.fn("DockerApi.discoverContainers")(function* (
     filters: JSON.stringify(filters),
   });
 
-  const response = yield* request(api, "list", {
-    method: "GET",
-    path: `/containers/json?${params}` as `/${string}`,
-  });
+  const response = yield* request(
+    api,
+    "list",
+    {
+      method: "GET",
+      path: `/containers/json?${params}` as `/${string}`,
+    },
+    ctx,
+  );
 
   if (response.status < 200 || response.status >= 300) {
     yield* Effect.fail(
@@ -525,13 +548,21 @@ const makeRuntimeProviderWithContext = (
 ) => {
   if (options.platform === undefined) {
     return Effect.fail(
-      unavailable("select", "provider-docker construction requires the resolved host platform."),
+      unavailable(
+        "select",
+        "provider-docker construction requires the resolved host platform.",
+        undefined,
+        undefined,
+        undefined,
+        diagnosticCtx,
+      ),
     );
   }
   const platform = options.platform;
+  const effectiveEnv = options.env ?? process.env;
   const endpoint = resolveDockerHost({
     platform,
-    env: options.env ?? process.env,
+    env: effectiveEnv,
     ...(options.dockerHost === undefined ? {} : { dockerHost: options.dockerHost }),
   });
   if (Result.isFailure(endpoint)) return Effect.fail(unsupportedEndpointUnavailable(endpoint.failure));
@@ -543,7 +574,7 @@ const makeRuntimeProviderWithContext = (
   const dockerApi =
     options.dockerApi ??
     (options.dockerApiFactory === undefined
-      ? makeRuntimeDockerApiClient(resolvedDockerHost, DOCKER_CTX)
+      ? makeRuntimeDockerApiClient(resolvedDockerHost, DOCKER_CTX, { env: effectiveEnv })
       : options.dockerApiFactory(resolvedDockerHost));
   const defaultFactoryConstruction =
     options.dockerApi === undefined && options.dockerApiFactory === undefined;
@@ -669,6 +700,7 @@ const makeRuntimeProviderWithContext = (
               api: dockerApi,
               hostGateway: "host.docker.internal",
               relayImage: AGENT_RELAY_IMAGE,
+              env: effectiveEnv,
             }),
           }
         : {}),
@@ -733,13 +765,13 @@ const makeRuntimeProviderWithContext = (
           ctx: DOCKER_CTX,
           ...execHelper,
           dialect: dockerLifecycleDialect,
-          ensureImage: dockerEnsureImage(dockerApi),
+          ensureImage: dockerEnsureImage(dockerApi, DOCKER_CTX),
           retryCreateOnMissingImage: true,
           startFailureRemediation: dockerStartFailureRemediation,
           platform,
           daemonUrl: resolvedDockerHost,
           userDataRoot:
-            options.userDataRoot ?? options.env?.LANDO_USER_DATA_ROOT ?? process.env.LANDO_USER_DATA_ROOT,
+            options.userDataRoot ?? options.fileModeStagingRoot ?? effectiveEnv.LANDO_USER_DATA_ROOT,
           ...(applyOptions.signal === undefined ? {} : { signal: applyOptions.signal }),
           ...(applyOptions.resolveServiceEnvironment === undefined
             ? {}
@@ -795,6 +827,10 @@ const makeRuntimeProviderWithContext = (
                         unavailable(
                           "logs",
                           `Container for app ${target.app} service ${target.service} not found.`,
+                          undefined,
+                          undefined,
+                          undefined,
+                          DOCKER_CTX,
                         ),
                       );
                     }
@@ -830,16 +866,26 @@ const makeRuntimeProviderWithContext = (
                 Effect.gen(function* () {
                   const appId = container.labels[APP_LABEL] ?? "";
                   const serviceName = container.labels[SERVICE_LABEL] ?? "";
-                  const inspectResponse = yield* request(dockerApi, "list", {
-                    method: "GET",
-                    path: `/containers/${encodeURIComponent(container.name)}/json`,
-                  });
+                  // Address the container the list row is about, not its name: a reused name
+                  // would attach another container's mount table to this row.
+                  const inspectResponse = yield* request(
+                    dockerApi,
+                    "list",
+                    {
+                      method: "GET",
+                      path: `/containers/${encodeURIComponent(container.id)}/json`,
+                    },
+                    DOCKER_CTX,
+                  );
 
                   let publications: ServiceRuntimeInfo["publications"] = { status: "unknown" };
+                  let mounts: ServiceRuntimeInfo["mounts"];
                   if (inspectResponse.status >= 200 && inspectResponse.status < 300) {
-                    publications = publicationObservationFromInspect(
-                      yield* parseJson(inspectResponse, "list"),
-                    );
+                    const inspected = yield* parseJson(inspectResponse, "list", DOCKER_CTX);
+                    publications = publicationObservationFromInspect(inspected);
+                    // The same inspection proves what the container still mounts, so a holder
+                    // check does not have to fall back to the applied plan on this provider.
+                    mounts = mountObservationFromInspect(inspected);
                   } else if (inspectResponse.status === 404) {
                     publications = { status: "missing" };
                   }
@@ -856,6 +902,7 @@ const makeRuntimeProviderWithContext = (
                     nativeName: container.name,
                     labels: container.labels,
                     publications,
+                    ...(mounts === undefined ? {} : { mounts }),
                   };
                 }),
             ),
@@ -929,11 +976,13 @@ export const plugin = definePlugin({
             listAppliedPlans(ctx.stateStore, paths.pluginStateDir(PLUGIN_NAME)),
           ),
         readAppliedPlanStrict: (ctx, appId) => loadAppliedPlanStrict(ctx.stateStore, appId),
+        pruneAppliedPlan: (ctx, target) => pruneAppliedPlan(ctx.stateStore, target),
         make: Effect.fn("RuntimeProvider.make")(function* (ctx) {
-          const { paths, platform, resolveContainerHelper, sanitizeAppliedPlan, eventService } =
+          const { paths, platform, env, resolveContainerHelper, sanitizeAppliedPlan, eventService } =
             yield* providerHostInputs;
           return yield* makeRuntimeProvider({
             platform,
+            env,
             ...(eventService === undefined ? {} : { eventService }),
             resolveContainerHelper,
             appliedPlanState: ctx.stateStore,

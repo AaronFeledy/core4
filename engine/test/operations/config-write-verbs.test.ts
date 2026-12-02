@@ -46,6 +46,13 @@ describe("config write verbs", () => {
     [Schema.String, "8.0", "8.0"],
     [Schema.Union([Schema.String, Schema.Number]), "8080", "8080"],
     [Schema.Union([Schema.String, Schema.Array(Schema.String)]), '["serve"]', '["serve"]'],
+    [Schema.Array(Schema.String), "[:node-install-run, dev]", [":node-install-run", "dev"]],
+    [
+      Schema.Record(Schema.String, Schema.String),
+      "{kind: http, url: http://localhost:3000/api/hello}",
+      { kind: "http", url: "http://localhost:3000/api/hello" },
+    ],
+    [Schema.Union([Schema.String, Schema.Array(Schema.String)]), "[:serve, dev]", "[:serve, dev]"],
     [Schema.String, "  '8.0'  ", "  '8.0'  "],
     [Schema.String, "{a: 1}", "{a: 1}"],
   ])("infers the first valid interpretation for %s and %s", async (schema, raw, expected) => {
@@ -233,7 +240,7 @@ describe("config write verbs", () => {
         expect.objectContaining({
           path: ["value", "port"],
           kind: "type",
-          message: expect.stringMatching(/^as JSON:/),
+          message: expect.stringMatching(/^as yaml:/),
         }),
       ]);
     }
@@ -249,7 +256,7 @@ describe("config write verbs", () => {
         runSetVerb({
           ...io,
           key: "port",
-          raw: "{a: 1}",
+          raw: "{a: 1",
           dryRun: true,
           decode: (tree) => {
             values.push(tree);
@@ -261,7 +268,7 @@ describe("config write verbs", () => {
     // Then
     expect(Result.isFailure(result)).toBe(true);
     expect(values).toEqual([
-      { name: "app", port: "{a: 1}" },
+      { name: "app", port: "{a: 1" },
       { name: "app", port: 80 },
     ]);
     if (Result.isFailure(result)) expect(result.failure.remediation).not.toContain("--type");
