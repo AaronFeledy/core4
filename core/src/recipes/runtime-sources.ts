@@ -14,6 +14,7 @@ import { type SourceStore, type SourceTransports, makeSourceStore } from "@lando
 import { makeGitTransport } from "@lando/source-acquisition/git";
 import { Context, Effect, Option } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
+import { makeSourceGitHttp } from "../runtime/source-git-http";
 import { makeArchiveTransport } from "./archive-transport";
 import { defaultNpmRegistryClient } from "./npm-registry-client";
 import { npmRegistryConfigSnapshot } from "./npm-registry-config";
@@ -56,6 +57,7 @@ export const retainedSourceTransports = Effect.fnUntraced(function* (registryUrl
       {
         trust: () => Effect.runPromise(resolveTrust(requestContext, injectedTrust, trustEnv)),
         systemCaPems: defaultSystemCaPems,
+        http: makeSourceGitHttp(Option.getOrUndefined(client), requestContext),
       },
     ),
     archive,

@@ -14,6 +14,7 @@ import { makeArchiveTransport } from "../recipes/archive-transport";
 import { defaultNpmRegistryClient } from "../recipes/npm-registry-client";
 import { npmRegistryConfigSnapshot } from "../recipes/npm-registry-config";
 import { retainedSourceTransports } from "../recipes/runtime-sources";
+import { makeSourceGitHttp } from "./source-git-http";
 
 export const buildSourceStoreLayer = Layer.effect(
   BuildSourceStore,
@@ -43,6 +44,7 @@ export const baseEngineCompositionInputs: EngineCompositionInputs = {
     });
     const gitOptions = {
       systemCaPems: defaultSystemCaPems,
+      http: makeSourceGitHttp(client, runtime?.requestContext),
       ...(runtime?.resolveNetworkTrust === undefined ? {} : { trust: runtime.resolveNetworkTrust }),
     };
     return {
@@ -58,7 +60,10 @@ export const baseEngineCompositionInputs: EngineCompositionInputs = {
       resolveUserCacheRoot,
       resolveUserIncludesDir,
       sources: {
-        git: makeGitTransport(processRunner),
+        git: makeGitTransport(processRunner, {
+          systemCaPems: defaultSystemCaPems,
+          http: makeSourceGitHttp(),
+        }),
         npmRegistry: defaultNpmRegistryClient(),
         archive: makeArchiveTransport(),
       },
