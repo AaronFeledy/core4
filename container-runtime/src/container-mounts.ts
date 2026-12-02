@@ -49,7 +49,7 @@ export const containerMountIntent = (plan: AppPlan, service: ServicePlan) => {
         const accelerated = mount.realization === "accelerated";
         const source = accelerated ? acceleratedMountVolume(plan, service, mount) : preparedBindSource(mount);
         const strict = !accelerated && mount.createHostPath === false;
-        if (strict || requiresLongMountSyntax(mount.target)) {
+        if (strict || requiresLongMountSyntax(mount.target, accelerated ? undefined : source)) {
           mounts.push({
             Type: accelerated ? "volume" : "bind",
             Source: source,

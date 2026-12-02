@@ -135,7 +135,7 @@ const bindVolumeEntry = (
     };
   }
 
-  return requiresLongMountSyntax(mount.target)
+  return requiresLongMountSyntax(mount.target, source)
     ? { type: "bind", source, target: mount.target, read_only: mount.readOnly }
     : shortVolumeSpec(source, mount.target, mount.readOnly);
 };
