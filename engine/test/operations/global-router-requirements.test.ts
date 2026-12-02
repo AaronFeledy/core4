@@ -253,7 +253,7 @@ test("#2147 globalRestart and globalRebuild skip revalidateStartup for a service
   await Effect.runPromise(globalRestart().pipe(Effect.provide(layer)));
   await Effect.runPromise(globalRebuild().pipe(Effect.provide(layer)));
 
-  expect(calls).toEqual(["status", "status"]);
+  expect(calls).toEqual([]);
 });
 
 test("#2948 globalRestart revalidates an applied router when start fails with an error outside the old catchTags list", async () => {
