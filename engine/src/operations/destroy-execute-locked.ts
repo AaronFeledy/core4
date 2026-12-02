@@ -297,7 +297,7 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
             snapshotsRemoved,
             ...(skipped.length === 0 ? {} : { skipped }),
           },
-          ...receiptSources,
+          ...receiptSources.filter((receipts) => receipts !== undefined && receipts.length > 0),
         ),
         ...observationSources,
       );

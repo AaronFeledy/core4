@@ -147,7 +147,7 @@ test.each(["accelerated", "ordinary", "no-observations"] as const)(
     expect(calls).toEqual(
       mode === "ordinary" ? ["destroy"] : ["quiesce", "flush", "dispose", "targets", "destroy"],
     );
-    expect(result.containers).toEqual(mode === "ordinary" ? [] : [quiesced]);
+    expect(result.containers).toEqual(mode === "ordinary" ? undefined : [quiesced]);
     if (mode === "no-observations") expect(result).not.toHaveProperty("shutdownObservations");
     else expect(result.shutdownObservations).toEqual(observations);
   },
