@@ -57,7 +57,7 @@ test.skipIf(process.platform === "win32").each(["app directory moves", "SIGTERM"
       }
 
       const exit = await Effect.runPromise(
-        Effect.promise(() => proc.exited).pipe(Effect.timeout("5 seconds")),
+        Effect.promise(() => proc.exited).pipe(Effect.timeout("10 seconds")),
       );
       expect(exit).toBe(0);
     } finally {

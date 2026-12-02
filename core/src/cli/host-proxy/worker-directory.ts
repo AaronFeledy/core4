@@ -1,17 +1,33 @@
-import { type Stats, statSync, unwatchFile, watchFile } from "node:fs";
+import { statSync } from "node:fs";
 import { Effect } from "effect";
 
-export const watchWorkerDirectory = (directory: string, onLoss: () => void) =>
+/** Only a confirmed missing path counts; a transient stat error (ESTALE, EIO, EACCES) proves nothing. */
+const directoryAbsent = (directory: string): boolean => {
+  try {
+    return !statSync(directory).isDirectory();
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === "ENOENT" || code === "ENOTDIR";
+  }
+};
+
+/** Calls `onLoss` once the app directory has been missing from its path for several polls in a row. */
+export const watchWorkerDirectory = (
+  directory: string,
+  onLoss: () => void,
+  // A path that is briefly missing (an rsync-style deploy, `rm -rf && git clone`) must not end the session.
+  { intervalMs = 1_000, missingPolls = 3 } = {},
+) =>
   Effect.acquireRelease(
     Effect.sync(() => {
-      const original = statSync(directory);
-      if (!original.isDirectory()) throw new TypeError("Host-proxy worker path is not a directory.");
-      const check = (current: Stats) => {
-        if (!current.isDirectory() || current.dev !== original.dev || current.ino !== original.ino) onLoss();
-      };
-      // Watch the path rather than the inode: moving an ancestor also removes the app from this path.
-      watchFile(directory, { interval: 1_000, persistent: false }, check);
-      return check;
+      let missing = 0;
+      // Stat the path, not an inode, so moving an ancestor also counts.
+      const timer = setInterval(() => {
+        missing = directoryAbsent(directory) ? missing + 1 : 0;
+        if (missing >= missingPolls) onLoss();
+      }, intervalMs);
+      timer.unref();
+      return timer;
     }),
-    (check) => Effect.sync(() => unwatchFile(directory, check)),
+    (timer) => Effect.sync(() => clearInterval(timer)),
   );
