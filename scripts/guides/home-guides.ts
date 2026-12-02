@@ -426,6 +426,16 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/cli/command-specs/app/config/lint.ts"],
   },
   {
+    feature: "landofile-duplicate-keys",
+    guide: "docs/guides/landofile/your-landofile.mdx",
+    sources: ["sdk/src/landofile/mapping-entry.ts", "sdk/src/landofile/parse-diagnostic.ts"],
+  },
+  {
+    feature: "bun-shell-front-matter",
+    guide: "docs/guides/tooling/bun-shell-scripts.mdx",
+    sources: ["engine/src/operations/app-config-lint-scripts.ts", "landofile/src/bun-sh-frontmatter.ts"],
+  },
+  {
     feature: "cli-config-translate",
     guide: "docs/guides/landofile/config-translate.mdx",
     sources: ["core/src/cli/command-specs/app/config/translate.ts"],

@@ -1,4 +1,5 @@
 import { dirname } from "node:path";
+import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
 import { LandofileParseError } from "@lando/sdk/errors";
 import { Effect } from "effect";
@@ -9,7 +10,7 @@ import { type LegacyFailureSource, legacyLoadFailure } from "./legacy-load-failu
 import type { LandofileLoadContext } from "./load-context.ts";
 import { resolveLandofileLoadExpressions } from "./load-expression.ts";
 import { DEFAULT_LANDOFILE_LOAD_POLICY } from "./load-expression-file.ts";
-import { parseLandofile } from "./parser.ts";
+import { parseLandofile, withLandofileParseLayer } from "./parser.ts";
 import { checkDocumentData } from "./pipeline/data.ts";
 import { prepareOverlay } from "./pipeline/prepare.ts";
 import type { LandofileRuntimeInputs } from "./ports.ts";
@@ -21,7 +22,7 @@ import {
   normalizeReferencedFiles,
 } from "./provenance.ts";
 import { hostExpressionEnvironment } from "./recipe-expressions.ts";
-import { buildTemplateEngineRegistry, renderLandofileTemplate } from "./template-render.ts";
+import { buildTemplateEngineRegistry, renderLandofileDocument } from "./template-render.ts";
 import { rejectUnsupportedToolingFeatures } from "./tooling-unsupported.ts";
 import { loadLandofileTs } from "./ts-loader.ts";
 import { validationErrorFromCause } from "./validation.ts";
@@ -41,20 +42,26 @@ export const readFileContent = (filePath: string): Effect.Effect<string, Landofi
   });
 
 const parseLandofileSource = (
-  source: LegacyFailureSource,
+  source: LegacyFailureSource & Pick<LandofileLoadContext, "layer">,
   content: string,
   inputs?: Pick<LandofileRuntimeInputs, "templates">,
 ) =>
-  renderLandofileTemplate({
+  renderLandofileDocument({
     filePath: source.sourceFile,
     content,
     registry: buildTemplateEngineRegistry(inputs?.templates.modules ?? []),
     ...(inputs?.templates.context === undefined ? {} : { context: inputs.templates.context }),
   }).pipe(
-    Effect.flatMap((rendered) =>
-      parseLandofile({ file: source.sourceFile, content: rendered, cwd: dirname(source.sourceFile) }).pipe(
-        Effect.catchTag("LandofileParseError", (error) => legacyLoadFailure(error, content, source)),
-      ),
+    Effect.flatMap(({ content: yaml, rendered }) =>
+      parseLandofile({
+        file: source.sourceFile,
+        content: yaml,
+        cwd: dirname(source.sourceFile),
+        ...(rendered ? { coordinates: { space: "rendered" } } : {}),
+      }).pipe(Effect.catchTag("LandofileParseError", (error) => legacyLoadFailure(error, content, source))),
+    ),
+    mapFailures((error) =>
+      error._tag === "LandofileParseError" ? withLandofileParseLayer(error, source.layer) : error,
     ),
   );
 

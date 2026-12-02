@@ -138,19 +138,13 @@ export interface RenderLandofileTemplateOptions {
   readonly environmentRecorder?: EnvironmentRecorder;
 }
 
-/**
- * Render a Landofile through its declared template engine (if any). With no
- * directive (or `template: none`) the content is returned unchanged.
- */
-export const renderLandofileTemplate = (
-  options: RenderLandofileTemplateOptions,
-): Effect.Effect<string, LandofileParseError> => {
+export const renderLandofileDocument = (options: RenderLandofileTemplateOptions) => {
   const { filePath, content } = options;
   const directive = detectTemplateDirective(content);
-  if (directive === undefined) return Effect.succeed(content);
+  if (directive === undefined) return Effect.succeed({ content, rendered: false });
 
   const blanked = blankLine(content, directive.lineIndex);
-  if (directive.engineId === NONE_ENGINE) return Effect.succeed(blanked);
+  if (directive.engineId === NONE_ENGINE) return Effect.succeed({ content: blanked, rendered: false });
 
   const registry = options.registry ?? EMPTY_TEMPLATE_ENGINE_REGISTRY;
   const engine = registry.get(directive.engineId);
@@ -188,5 +182,11 @@ export const renderLandofileTemplate = (
           mapFailures((error) => parseError(filePath, error.message, error.line, error.column, error.cause)),
         ),
     ),
+    // Only identical text proves the engine preserved positions. The blanked
+    // directive cannot contain a YAML key, and leaves all other sites intact.
+    Effect.map((content) => ({ content, rendered: content !== blanked })),
   );
 };
+
+export const renderLandofileTemplate = (options: RenderLandofileTemplateOptions) =>
+  renderLandofileDocument(options).pipe(Effect.map(({ content }) => content));
