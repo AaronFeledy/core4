@@ -16,18 +16,18 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
-test("reads and renders a relative template source from the recipe root", async () => {
+test("reads a relative template source as bytes from the recipe root", async () => {
   const sourceRoot = await temporary();
   await mkdir(join(sourceRoot, "templates"));
   await Bun.write(join(sourceRoot, "templates", "notice.tmpl"), "app={{ app.name }}\n");
 
   const content = await readAuxiliaryScaffoldContent({
-    file: { src: "templates/notice.tmpl", dest: "notice.txt", template: true },
+    file: { src: "templates/notice.tmpl", dest: "notice.txt" },
     appName: "relative-app",
     sourceRoot,
   });
 
-  expect(content).toBe("app=relative-app\n");
+  expect(content).toEqual(new TextEncoder().encode("app={{ app.name }}\n"));
 });
 
 test("rejects a relative auxiliary source that escapes the recipe root", async () => {

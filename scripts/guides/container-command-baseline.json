@@ -63,8 +63,6 @@
     "lando npm install",
     "lando psql -c 'SELECT version();'"
   ],
-  "docs/guides/recipes/authoring-fetch-allowlist.mdx": ["lando meta recipes validate ./ --format=json"],
-  "docs/guides/recipes/authoring-runs-allowlist.mdx": ["lando meta recipes validate ./ --format=json"],
   "docs/guides/recipes/backdrop-workflow.mdx": [
     "lando bee cc all",
     "lando bee status",

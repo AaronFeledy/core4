@@ -55,9 +55,18 @@ export const compileRecipeSource = (
     return Result.fail(
       recipeSourceFailure(source.id, "secret-invalid", ["options", secrets.failure.promptName]),
     );
-  for (const entry of [...(files ?? []), ...(source.postInit ?? [])]) {
-    if (entry.when !== undefined && Result.isFailure(compileSourceCondition(source, entry.when)))
-      return Result.fail(recipeSourceFailure(source.id, "condition-invalid", ["when"]));
+  for (const [key, entries] of [
+    ["files", declaredFiles ?? []],
+    ["messages", source.messages ?? []],
+  ] as const) {
+    for (const [index, entry] of entries.entries()) {
+      if (
+        "when" in entry &&
+        entry.when !== undefined &&
+        Result.isFailure(compileSourceCondition(source, entry.when))
+      )
+        return Result.fail(recipeSourceFailure(source.id, "condition-invalid", [key, index, "when"]));
+    }
   }
   const destinations = new Set<string>();
   for (const asset of evidence.success.assets) {
@@ -81,7 +90,6 @@ export const compileRecipeSource = (
             dest: asset.dest,
             digest: asset.digest,
             ...(file.mode === undefined ? {} : { mode: file.mode }),
-            ...(file.template === undefined ? {} : { template: file.template }),
           };
     })
     .sort((left, right) => (left.dest < right.dest ? -1 : left.dest > right.dest ? 1 : 0));

@@ -1,10 +1,4 @@
-import type {
-  RecipeConfigLayer,
-  RecipeContentDigest,
-  RecipeFile,
-  RecipePostInitAction,
-  RecipeSource,
-} from "@lando/sdk/schema";
+import type { RecipeConfigLayer, RecipeContentDigest, RecipeFile, RecipeSource } from "@lando/sdk/schema";
 import type { RecipeDeclaration } from "./manifest/origins";
 
 export type RecipeTransportEvidence =
@@ -28,7 +22,6 @@ export interface ResolvedRecipeSource {
   readonly sources: readonly ResolvedAuthoredSource[];
   readonly source: RecipeSource;
   readonly files: readonly ResolvedRecipeDeclaration<RecipeFile>[];
-  readonly postInit: readonly ResolvedRecipeDeclaration<RecipePostInitAction>[];
   readonly configLayers: readonly RecipeConfigLayer[];
   /** All sources are declarative; not evidence of published versions or migration edges. */
   readonly historyEligible: boolean;

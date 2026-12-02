@@ -35,12 +35,12 @@ options:
     type:
       kind: string
     default: initial
-${secret ? "  token:\n    type:\n      kind: secret\n    disposition:\n      kind: init-only\n      sink:\n        kind: stdin\n" : ""}config:
+${secret ? "  token:\n    type:\n      kind: secret\n    disposition:\n      kind: secret-store\n      field: services.web.environment.API_TOKEN\n" : ""}config:
   runtime: 4
 files:
   - src: asset
     dest: asset
-${secret ? "postInit:\n  - type: bun\n    verb: install\n    stdin:\n      prompt: token\n" : ""}`,
+`,
   );
   const encoder = await loadRecipeEncoder();
   const encode = encoder.encode;
@@ -66,7 +66,6 @@ ${secret ? "postInit:\n  - type: bun\n    verb: install\n    stdin:\n      promp
       destination: join(root, "output"),
       userDataRoot: join(root, "state"),
       privateFileAccess: ownerOnlyFileAccess,
-      runPostInit: false,
       ...(supplied ? { answers: { flavor: "final" } } : {}),
       interaction: {
         promptAll: async (_prompts, options) => {
@@ -78,7 +77,7 @@ ${secret ? "postInit:\n  - type: bun\n    verb: install\n    stdin:\n      promp
             ...options?.answers,
             name: "ordered",
             flavor: "final",
-            ...(secret ? { token: "PRIVATE_ORDER_CANARY" } : {}),
+            ...(secret ? { token: "${secret:ORDER_FIXTURE_TOKEN}" } : {}),
           };
         },
         confirm: async () => false,

@@ -9,6 +9,7 @@ import type {
   RecipeSourceError,
 } from "../errors/index.ts";
 import type { RecipeManifest } from "../schema/index.ts";
+import type { InteractionError } from "./interaction.ts";
 
 export class RecipeManifestService extends Context.Service<
   RecipeManifestService,
@@ -24,6 +25,7 @@ export class RecipeManifestService extends Context.Service<
       | RecipeManifestValidationError
       | RecipeSourceError
       | NotImplementedError
+      | InteractionError
     >;
   }
 >()("@lando/core/RecipeManifestService") {}

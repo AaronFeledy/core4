@@ -189,13 +189,11 @@ describe("@lando/sdk package exports", () => {
     expect(schema.EmbeddingPluginPolicy).toBeDefined();
     expect(schema.RecipeRegistryResolution).toBeDefined();
     expect(schema.RecipeRegistryResponse).toBeDefined();
-    expect(schema.RecipeChoicesFrom).toBeDefined();
     expect(schema.PromptType).toBeDefined();
     expect(schema.PromptSpec).toBeDefined();
     expect(schema.PromptChoice).toBeDefined();
     expect(schema.PromptValidate).toBeDefined();
     expect(schema.PromptAnswer).toBeDefined();
-    expect(schema.ChoicesFrom).toBeDefined();
     expect(schema.InteractionServiceContribution).toBeDefined();
     expect(schema.CommandResultFormat).toBeDefined();
     expect(schema.CommandWarning).toBeDefined();
@@ -443,8 +441,6 @@ describe("@lando/sdk package exports", () => {
     expect(errors.InteractionCancelledError).toBeDefined();
     expect(errors.ChoicesUnavailableError).toBeDefined();
     expect(errors.InteractionUnavailableError).toBeDefined();
-    expect(errors.RecipeRunNotAllowedError).toBeDefined();
-    expect(errors.RecipeFetchNotAllowedError).toBeDefined();
     expect(errors.SecretNotFoundError).toBeDefined();
     expect(errors.ConfigTranslateError).toBeDefined();
     expect(errors.ConfigTranslatorConflictError).toBeDefined();
@@ -765,7 +761,6 @@ describe("@lando/sdk package exports", () => {
     expect(recipes.selectMigrationPath).toBeDefined();
     expect(recipes.validateOptionValues).toBeDefined();
     expect(recipes.validateRecipeSecretPrompts).toBeDefined();
-    expect(recipes.secretSinkFailure).toBeDefined();
     expect(recipes.SNAPSHOT_HELPER_ALLOWLIST).toBeDefined();
   });
 

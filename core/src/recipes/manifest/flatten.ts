@@ -1,12 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { dirname, isAbsolute } from "node:path";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
-import {
-  RecipeExtendsError,
-  type RecipeManifestParseError,
-  RecipeManifestValidationError,
-  type RecipeSourceError,
-} from "@lando/sdk/errors";
+import { RecipeExtendsError, RecipeManifestValidationError, type RecipeSourceError } from "@lando/sdk/errors";
 import { validationIssue } from "@lando/sdk/schema";
 import type { SourceSession } from "@lando/source-acquisition";
 import { Effect } from "effect";
@@ -19,6 +14,7 @@ import type {
 import { localParentPath, parentNotFound, readLocalParent } from "../source-parent-local";
 import { validateRecipeSourceObject } from "../source-parse";
 import { recipePathEscapes } from "../source-support";
+import type { RecipeTsAuthorization, RecipeTsError } from "../ts-loader";
 import { composeRecipeSources } from "./merge";
 import type { RecipeDeclarationOrigin } from "./origins";
 import { readRemoteParent } from "./parent-source";
@@ -35,17 +31,14 @@ export interface FlattenRecipeContext {
   readonly signal?: AbortSignal;
   readonly registryUrl?: string;
   readonly allowRecipeTs?: boolean;
+  readonly authorizeRecipeTs?: RecipeTsAuthorization;
   readonly jailRoot?: string;
   readonly evaluation?: "declarative" | "typescript";
   readonly content?: string;
   readonly transport?: RecipeTransportEvidence;
 }
 
-type FlattenError =
-  | RecipeExtendsError
-  | RecipeManifestParseError
-  | RecipeManifestValidationError
-  | RecipeSourceError;
+type FlattenError = RecipeExtendsError | RecipeTsError | RecipeManifestValidationError | RecipeSourceError;
 
 const isRemote = (ref: string) => /^(?:github:|git\+|git@|git:\/\/|npm:|registry:)/u.test(ref);
 const isLocal = (ref: string) => isAbsolute(ref) || /^(?:\.\.?\/|~\/)/u.test(ref);

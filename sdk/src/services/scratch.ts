@@ -60,7 +60,6 @@ export interface ScratchAcquireInput {
   readonly shareGlobalStorage?: boolean;
   readonly excludes?: ReadonlyArray<string>;
   readonly keepOnFailure?: boolean;
-  readonly runPostInit?: boolean;
   readonly noLocalOverrides?: boolean;
   readonly noHostnameSuffix?: boolean;
   readonly hostnames?: ReadonlyArray<string>;

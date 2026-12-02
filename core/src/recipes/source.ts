@@ -4,7 +4,6 @@ import {
   NotImplementedError,
   type RecipeExtendsError,
   RecipeManifestNotFoundError,
-  type RecipeManifestParseError,
   RecipeManifestValidationError,
   type RecipeSourceError,
   causeMessage,
@@ -15,7 +14,7 @@ import { Effect } from "effect";
 import { BUNDLED_RECIPES } from "./bundled";
 import type { RecipeTransportEvidence } from "./resolved-source-types";
 import { validateRecipeSourceObject } from "./source-parse";
-import { loadRecipeTs } from "./ts-loader";
+import { type RecipeTsAuthorization, type RecipeTsError, loadRecipeTs } from "./ts-loader";
 
 const TOP_LEVEL_ID_RE = /^id:[ \t]+(?:"([^"]+)"|'([^']+)'|([^\s#]+))[ \t]*(?:#.*)?$/m;
 
@@ -41,6 +40,7 @@ export interface ResolvedRecipe {
 
 export interface ResolveRecipeOptions {
   readonly cwd: string;
+  readonly authorizeRecipeTs?: RecipeTsAuthorization;
 }
 
 export type RecipeRefScheme = "builtin" | "local" | "git" | "github" | "npm" | "registry" | "unknown";
@@ -110,12 +110,13 @@ const resolveLocalTs = Effect.fnUntraced(function* (
   ref: string,
   expanded: string,
   tsPath: string,
+  authorize: RecipeTsAuthorization | undefined,
 ): Effect.fn.Return<
   ResolvedRecipe,
   | RecipeExtendsError
   | RecipeManifestNotFoundError
   | RecipeManifestValidationError
-  | RecipeManifestParseError
+  | RecipeTsError
   | RecipeSourceError
   | NotImplementedError
 > {
@@ -127,7 +128,12 @@ const resolveLocalTs = Effect.fnUntraced(function* (
         source: tsPath,
       }),
   });
-  const parsed = yield* loadRecipeTs({ filePath: tsPath, recipeRoot: expanded, content });
+  const parsed = yield* loadRecipeTs({
+    filePath: tsPath,
+    recipeRoot: expanded,
+    content,
+    ...(authorize === undefined ? {} : { authorize }),
+  });
   const authoredSource = yield* validateRecipeSourceObject(tsPath, parsed);
   const dirBasename = basename(expanded);
   if (authoredSource.id !== dirBasename) {
@@ -152,7 +158,7 @@ const resolveLocal = Effect.fnUntraced(function* (
   | RecipeExtendsError
   | RecipeManifestNotFoundError
   | RecipeManifestValidationError
-  | RecipeManifestParseError
+  | RecipeTsError
   | RecipeSourceError
   | NotImplementedError
 > {
@@ -187,7 +193,7 @@ const resolveLocal = Effect.fnUntraced(function* (
     );
   }
 
-  if (tsExists) return yield* resolveLocalTs(ref, expanded, tsPath);
+  if (tsExists) return yield* resolveLocalTs(ref, expanded, tsPath, options.authorizeRecipeTs);
 
   if (!yamlExists) {
     return yield* Effect.fail(
@@ -227,7 +233,7 @@ export const resolveRecipeRef = (
   | RecipeExtendsError
   | RecipeManifestNotFoundError
   | RecipeManifestValidationError
-  | RecipeManifestParseError
+  | RecipeTsError
   | RecipeSourceError
   | NotImplementedError
 > => {

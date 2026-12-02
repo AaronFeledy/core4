@@ -39,7 +39,6 @@ config:
 files:
   - src: README.tmpl
     dest: README.md
-    template: true
   - src: banner.txt
     dest: banner.txt
 ```
@@ -58,7 +57,7 @@ Run `lando start`, then `lando exec tools -- busybox --help`.
 Static files are copied byte for byte, so {{ app.name }} stays literal here.
 ```
 
-`config` is the Landofile Lando writes, minus `name:` and the `recipe:` provenance block it adds. `lando init` asks for the app name itself, so a recipe never declares a `name` option. `files` lists files next to `recipe.yml`: a static file is copied byte for byte, and a `template: true` file is decoded as strict UTF-8 with only `{{ app.name }}` replaced. Lando computes each file's digest at init time, so edit `README.tmpl` freely.
+`config` is the Landofile Lando writes, minus `name:` and the `recipe:` provenance block it adds. `lando init` asks for the app name itself, so a recipe never declares a `name` option. `files` lists files next to `recipe.yml`: a plain file copies byte for byte. A `.tmpl` file is decoded as UTF-8 and rendered with the Lando engine. Use `app.name` for the new app name and `options` for its recipe answers. A file with `when: "{{ options.<name> }}"` is included only when that boolean option is true.
 
 The recipe parser is restricted to block YAML: use block mappings and block sequences, never inline `{ ... }` or `[ ... ]`. Leave `options:` out when the recipe has none.
 

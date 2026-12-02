@@ -60,7 +60,6 @@ export interface ScratchStartOptions {
   readonly shareGlobalStorage?: boolean;
   readonly excludes?: ReadonlyArray<string>;
   readonly keepOnFailure?: boolean;
-  readonly runPostInit?: boolean;
   readonly noLocalOverrides?: boolean;
   readonly noHostnameSuffix?: boolean;
   readonly hostnames?: ReadonlyArray<string>;
@@ -225,7 +224,6 @@ export const scratchStartOptionsFromInput = (input: unknown): ScratchStartOption
     ...(flags["share-global-storage"] === true ? { shareGlobalStorage: true } : {}),
     ...(excludes.length === 0 ? {} : { excludes }),
     ...(flags["keep-on-failure"] === true ? { keepOnFailure: true } : {}),
-    ...(flags["run-post-init"] === true ? { runPostInit: true } : {}),
     ...(flags["no-local-overrides"] === true ? { noLocalOverrides: true } : {}),
     ...(flags["no-hostname-suffix"] === true ? { noHostnameSuffix: true } : {}),
     ...(hostnames.length === 0 ? {} : { hostnames }),
@@ -341,7 +339,6 @@ export const scratchStartWithSource = Effect.fn("Scratch.start")(function* (
     ...(options.shareGlobalStorage === undefined ? {} : { shareGlobalStorage: options.shareGlobalStorage }),
     ...(options.excludes === undefined ? {} : { excludes: options.excludes }),
     ...(options.keepOnFailure === undefined ? {} : { keepOnFailure: options.keepOnFailure }),
-    ...(options.runPostInit === undefined ? {} : { runPostInit: options.runPostInit }),
     ...(options.noLocalOverrides === undefined ? {} : { noLocalOverrides: options.noLocalOverrides }),
     ...(options.noHostnameSuffix === undefined ? {} : { noHostnameSuffix: options.noHostnameSuffix }),
     ...(options.hostnames === undefined ? {} : { hostnames: options.hostnames }),

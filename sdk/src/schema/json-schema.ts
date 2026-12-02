@@ -482,12 +482,7 @@ import {
   RouteEvidence,
   RouterConfig,
 } from "./proxy.ts";
-import {
-  RecipeChoicesFrom,
-  RecipeManifest,
-  RecipeRegistryResolution,
-  RecipeRegistryResponse,
-} from "./recipe.ts";
+import { RecipeManifest, RecipeRegistryResolution, RecipeRegistryResponse } from "./recipe.ts";
 import { RecipeDecomposeInput, RecipeDecomposeResult } from "./recipe-decompose.ts";
 import {
   RecipeContentDigest,
@@ -1051,7 +1046,6 @@ const basePublicSchemaRegistry = schemaRegistry({
   FileSyncSessionInfo,
   FileSyncEventChunk,
   FileSyncPlan,
-  RecipeChoicesFrom,
   FileSyncInfo,
   FileSyncPolicy,
   FileSyncPolicyInfo,
@@ -2346,7 +2340,6 @@ const PUBLIC_FIELD_DESCRIPTION_EXEMPTIONS = new Set([
   "PreStopEvent.scope",
   "PreStopEvent.timestamp",
   "PromptSpec.choices",
-  "PromptSpec.choicesFrom",
   "PromptSpec.default",
   "PromptSpec.message",
   "PromptSpec.name",
@@ -2398,19 +2391,13 @@ const PUBLIC_FIELD_DESCRIPTION_EXEMPTIONS = new Set([
   "PublicTranscript.variant",
   "ReadyEvent._tag",
   "ReadyEvent.timestamp",
-  "RecipeChoicesFrom.args",
-  "RecipeChoicesFrom.command",
-  "RecipeChoicesFrom.parse",
   "RecipeManifest.authors",
   "RecipeManifest.deprecated",
   "RecipeManifest.description",
   "RecipeManifest.extends",
-  "RecipeManifest.fetchAllowlist",
   "RecipeManifest.files",
-  "RecipeManifest.postInit",
   "RecipeManifest.prompts",
   "RecipeManifest.requires",
-  "RecipeManifest.runs",
   "RecipeManifest.tags",
   "RecipeManifest.title",
   "RecipeRegistryResolution.kind",

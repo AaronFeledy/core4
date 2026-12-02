@@ -63,10 +63,6 @@ export const appsScratchStartSpec: LandoCommandSpec<ScratchStartResult> = {
       default: false,
       description: "Keep the scratch root and registry entry when startup fails.",
     }),
-    "run-post-init": Flags.boolean({
-      default: false,
-      description: "Run recipe post-init hooks after materialization.",
-    }),
     "no-local-overrides": Flags.boolean({
       default: false,
       description: "Ignore local and user Landofile layers when forking an app.",

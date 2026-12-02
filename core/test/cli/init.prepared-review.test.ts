@@ -7,6 +7,7 @@ import type { LandoEvent } from "@lando/sdk/services";
 import { Effect } from "effect";
 import type { InitAppOptions } from "../../src/cli/commands/init-options.ts";
 import { prepareInitApp } from "../../src/cli/commands/init-preparation.ts";
+import { recipeAssetDigest } from "../../src/recipes/builtin/snapshot-asset.ts";
 import { initAppWithProcessRunner as initApp, ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 
 const roots: string[] = [];
@@ -36,7 +37,6 @@ const fixture = async () => {
     destination: join(root, "output"),
     userDataRoot: join(root, "state"),
     privateFileAccess: ownerOnlyFileAccess,
-    runPostInit: false,
     interaction,
     events: {
       publish: (event) =>
@@ -54,6 +54,7 @@ test("shares the questionnaire prompter and signal while withholding all progres
   const controller = new AbortController();
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
+  let reviewedDigest: string | undefined;
   // When
   const completion = initApp({
     ...f.options,
@@ -62,6 +63,7 @@ test("shares the questionnaire prompter and signal while withholding all progres
       expect(context.interaction).toBe(f.interaction);
       expect(context.signal).toBe(controller.signal);
       expect(review).toMatchObject({ appName: "reviewed", appRoot: f.options.destination });
+      reviewedDigest = review.outputs.find(({ destination }) => destination === ".lando.yml")?.digest;
       expect(await context.interaction.confirm({ name: "skip", message: "skip", default: false })).toBe(
         false,
       );
@@ -81,7 +83,9 @@ test("shares the questionnaire prompter and signal while withholding all progres
   expect(f.confirmations()).toBe(1);
   expect(f.events[0]?._tag).toBe("task.tree.start");
   expect(f.events.at(-1)?._tag).toBe("task.tree.complete");
-  expect(await Bun.file(join(result.directory, ".lando.yml")).text()).toBe(result.preview.landofile);
+  expect(recipeAssetDigest(await Bun.file(join(result.directory, ".lando.yml")).bytes())).toBe(
+    reviewedDigest,
+  );
 });
 
 test("propagates callback rejection by identity without creating progress or files", async () => {
