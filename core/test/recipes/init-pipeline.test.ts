@@ -123,7 +123,6 @@ test("S3 commit checkpoint failure prevents static publication", async () => {
   // Given
   const f = await fixture();
   const prepared = await ready(f.request);
-  let ran = false;
   // When
   const result = await Effect.runPromise(
     Effect.result(
@@ -131,10 +130,6 @@ test("S3 commit checkpoint failure prevents static publication", async () => {
         ...f.publication,
         prepared,
         checkpoint: (point) => (point === "committing" ? Effect.fail("interrupt") : Effect.void),
-        runPostInit: async () => {
-          ran = true;
-          return { executed: [] };
-        },
       }),
     ),
   );
@@ -147,7 +142,6 @@ test("S3 commit checkpoint failure prevents static publication", async () => {
   });
   expect(await Bun.file(join(f.request.appRoot, ".lando.yml")).exists()).toBe(false);
   expect(await Bun.file(join(f.request.appRoot, "config/isolated.conf")).exists()).toBe(false);
-  expect(ran).toBe(false);
 });
 
 test("stored-secret references preserve their canonical reference", () => {

@@ -3,7 +3,6 @@ import { mkdir, mkdtemp, readdir, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { installEngineComposition } from "@lando/engine/composition";
-import * as lando4Module from "@lando/lando4";
 import { plugin } from "@lando/lando4";
 import type { RecipeFile } from "@lando/sdk/schema";
 import { landoTemplateEngine } from "@lando/sdk/template";
@@ -201,7 +200,7 @@ test("uses the registered whole-file engine for a custom support suffix", async 
     f.root,
   );
   const engine = { ...landoTemplateEngine, id: "recipe-fixture", extensions: [".recipe-fixture"] };
-  const contribution = { ...lando4Module, templateEngines: new Map([[engine.id, engine]]) };
+  const contribution = { ...plugin, templateEngines: new Map([[engine.id, engine]]) };
   const current = globalThis.__landoEngineCompositionInputs ?? baseEngineCompositionInputs;
   try {
     installEngineComposition({

@@ -23,7 +23,6 @@ test("reads a relative template source as bytes from the recipe root", async () 
 
   const content = await readAuxiliaryScaffoldContent({
     file: { src: "templates/notice.tmpl", dest: "notice.txt" },
-    appName: "relative-app",
     sourceRoot,
   });
 
@@ -38,7 +37,6 @@ test("rejects a relative auxiliary source that escapes the recipe root", async (
   expect(
     readAuxiliaryScaffoldContent({
       file: { src: relative(sourceRoot, outside), dest: "outside.txt" },
-      appName: "confined",
       sourceRoot,
     }),
   ).rejects.toThrow("inside the recipe root");
@@ -52,7 +50,6 @@ test("rejects an absolute auxiliary source outside the recipe root", async () =>
   expect(
     readAuxiliaryScaffoldContent({
       file: { src: outside, dest: "outside.txt" },
-      appName: "confined",
       sourceRoot,
     }),
   ).rejects.toThrow("inside the recipe root");
@@ -65,7 +62,6 @@ test("rejects a disk auxiliary source without a recipe root or content source", 
   expect(
     readAuxiliaryScaffoldContent({
       file: { src: source, dest: "source.txt" },
-      appName: "rootless",
     }),
   ).rejects.toThrow("recipe root or content source");
 });
@@ -78,7 +74,6 @@ test("does not follow a relative auxiliary source symlink", async () => {
   expect(
     readAuxiliaryScaffoldContent({
       file: { src: "link.txt", dest: "link.txt" },
-      appName: "no-follow",
       sourceRoot,
     }),
   ).rejects.toThrow("symlink");
@@ -98,7 +93,6 @@ test("rejects a source when its validated parent is replaced before open", async
   // When the parent is replaced after validation but before the pathname opens.
   const result = readAuxiliaryScaffoldContent({
     file: { src: "templates/notice.txt", dest: "notice.txt" },
-    appName: "parent-swap",
     sourceRoot,
     openSource: async (path: string, flags: number) => {
       await rename(sourceParent, parkedParent);
@@ -125,7 +119,6 @@ test("rejects a source below an in-tree parent symlink", async () => {
   expect(
     readAuxiliaryScaffoldContent({
       sourceRoot,
-      appName: "app",
       file: { src: "linked/asset", dest: "asset" },
     }),
   ).rejects.toThrow("symlink");
@@ -140,7 +133,6 @@ test("rejects a regular source replaced between validation and open", async () =
   expect(
     readAuxiliaryScaffoldContent({
       sourceRoot,
-      appName: "app",
       file: { src: "asset", dest: "asset" },
       openSource: async (source, flags) => {
         await rename(path, join(sourceRoot, "parked"));

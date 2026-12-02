@@ -52,9 +52,8 @@ test("shares the questionnaire prompter and signal while withholding all progres
   // Given
   const f = await fixture();
   const controller = new AbortController();
-  const entered = Promise.withResolvers<void>();
+  const entered = Promise.withResolvers<string | undefined>();
   const release = Promise.withResolvers<void>();
-  let reviewedDigest: string | undefined;
   // When
   const completion = initApp({
     ...f.options,
@@ -63,15 +62,14 @@ test("shares the questionnaire prompter and signal while withholding all progres
       expect(context.interaction).toBe(f.interaction);
       expect(context.signal).toBe(controller.signal);
       expect(review).toMatchObject({ appName: "reviewed", appRoot: f.options.destination });
-      reviewedDigest = review.outputs.find(({ destination }) => destination === ".lando.yml")?.digest;
       expect(await context.interaction.confirm({ name: "skip", message: "skip", default: false })).toBe(
         false,
       );
-      entered.resolve();
+      entered.resolve(review.outputs.find(({ destination }) => destination === ".lando.yml")?.digest);
       await release.promise;
     },
   });
-  await entered.promise;
+  const reviewedDigest = await entered.promise;
   try {
     expect(f.events).toEqual([]);
     expect(await readdir(f.root)).toEqual([]);
@@ -83,6 +81,7 @@ test("shares the questionnaire prompter and signal while withholding all progres
   expect(f.confirmations()).toBe(1);
   expect(f.events[0]?._tag).toBe("task.tree.start");
   expect(f.events.at(-1)?._tag).toBe("task.tree.complete");
+  if (reviewedDigest === undefined) throw new Error("Missing reviewed Landofile digest");
   expect(recipeAssetDigest(await Bun.file(join(result.directory, ".lando.yml")).bytes())).toBe(
     reviewedDigest,
   );

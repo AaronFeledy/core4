@@ -123,6 +123,7 @@ describe("native argv parser seam", () => {
       answersFile: "answers.json",
       yes: true,
       nonInteractive: false,
+      trust: false,
     });
   });
 
