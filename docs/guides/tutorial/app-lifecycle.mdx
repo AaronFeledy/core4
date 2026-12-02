@@ -294,6 +294,50 @@ A stopped container runs nothing, so `lando exec`, `lando ssh`, tooling commands
 
 `lando stop --format=json` and `lando destroy -y --format=json` carry the same facts under `result.shutdownObservations`. Each entry names the `appId`, `providerId`, and `service`, the exact `containerId` when it was known, and a `status`: `exited` with an optional integer `exitCode`, or `unknown` with a `reason` of `container-absent`, `state-unavailable`, `not-exited`, or `inspect-failed`. A missing `exitCode` means the runtime did not report one; it is never read as `0`. `oomKilled` appears only when the runtime reported it. The field is omitted entirely when the provider supplied no observations.
 
+Lando can stop independent services at the same time. If `web` uses `db` during shutdown, list `db` under `web`'s `depends_on` so Lando stops `web` first. Once all services that depend on `db` have stopped and a stop slot is free, `db` can stop without waiting for unrelated services. For services that Lando has already applied, shutdown follows those recorded dependencies, not unapplied Landofile edits or the order in which you list services. Whole-app `lando restart`, `lando rebuild`, and `lando destroy` use the same dependency order for shutdown.
+
+If Lando can't stop a service, it leaves that service's dependencies alone and continues stopping unrelated services. The error names the failed service. Use `--format=json` to see skipped services in `error.details.notAttemptedServices`. `lando stop -s` stops only the services you name, one at a time.
+
+  <Scenario id="stop-order" layer="e2e" timeout={900000} render={false} reason="Concurrent bring-down keeps dependency order and reports every halt">
+    <Step name="stop">
+      <UseFixture name="app-lifecycle-stop-order" />
+      <Verify command="lando start --format=json" />
+      <Verify command="lando stop --format=json" expect={{ stdout: { regex: "(?=[\\s\\S]*\\{(?=[^{}]*\"service\":\\s*\"left\")(?=[^{}]*\"status\":\\s*\"exited\")(?=[^{}]*\"exitCode\":\\s*0\\s*[,}])[^{}]*\\})(?=[\\s\\S]*\\{(?=[^{}]*\"service\":\\s*\"right\")(?=[^{}]*\"status\":\\s*\"exited\")(?=[^{}]*\"exitCode\":\\s*0\\s*[,}])[^{}]*\\})(?=[\\s\\S]*\\{(?=[^{}]*\"service\":\\s*\"web\")(?=[^{}]*\"status\":\\s*\"exited\")(?=[^{}]*\"exitCode\":\\s*0\\s*[,}])[^{}]*\\})(?=[\\s\\S]*\\{(?=[^{}]*\"service\":\\s*\"db\")(?=[^{}]*\"status\":\\s*\"exited\")(?=[^{}]*\"exitCode\":\\s*0\\s*[,}])[^{}]*\\})" } }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/left.log" expect={{ regex: "gen=1 sigterm t=\\d+\\ngen=1 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/right.log" expect={{ regex: "gen=1 sigterm t=\\d+\\ngen=1 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/web.log" expect={{ regex: "gen=1 sigterm t=\\d+\\ngen=1 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/db.log" expect={{ regex: "gen=1 sigterm t=\\d+\\ngen=1 exit=0 t=\\d+\\n" }} />
+    </Step>
+    <Step name="restart">
+      <Verify command="lando start --format=json" />
+      <Verify command="lando restart --format=json" />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/left.log" expect={{ regex: "gen=2 sigterm t=\\d+\\ngen=2 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/right.log" expect={{ regex: "gen=2 sigterm t=\\d+\\ngen=2 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/web.log" expect={{ regex: "gen=2 sigterm t=\\d+\\ngen=2 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/db.log" expect={{ regex: "gen=2 sigterm t=\\d+\\ngen=2 exit=0 t=\\d+\\n" }} />
+    </Step>
+    <Step name="rebuild">
+      <Verify command="lando start --format=json" />
+      <Verify command="lando rebuild -y --format=json" />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/left.log" expect={{ regex: "gen=3 sigterm t=\\d+\\ngen=3 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/right.log" expect={{ regex: "gen=3 sigterm t=\\d+\\ngen=3 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/web.log" expect={{ regex: "gen=3 sigterm t=\\d+\\ngen=3 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/db.log" expect={{ regex: "gen=3 sigterm t=\\d+\\ngen=3 exit=0 t=\\d+\\n" }} />
+    </Step>
+    <Step name="destroy">
+      <Verify command="lando start --format=json" />
+      <Verify command="lando destroy -y --format=json" expect={{ stdout: { regex: "(?=[\\s\\S]*\\{(?=[^{}]*\"service\":\\s*\"left\")(?=[^{}]*\"status\":\\s*\"exited\")(?=[^{}]*\"exitCode\":\\s*0\\s*[,}])[^{}]*\\})(?=[\\s\\S]*\\{(?=[^{}]*\"service\":\\s*\"right\")(?=[^{}]*\"status\":\\s*\"exited\")(?=[^{}]*\"exitCode\":\\s*0\\s*[,}])[^{}]*\\})(?=[\\s\\S]*\\{(?=[^{}]*\"service\":\\s*\"web\")(?=[^{}]*\"status\":\\s*\"exited\")(?=[^{}]*\"exitCode\":\\s*0\\s*[,}])[^{}]*\\})(?=[\\s\\S]*\\{(?=[^{}]*\"service\":\\s*\"db\")(?=[^{}]*\"status\":\\s*\"exited\")(?=[^{}]*\"exitCode\":\\s*0\\s*[,}])[^{}]*\\})" } }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/left.log" expect={{ regex: "gen=4 sigterm t=\\d+\\ngen=4 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/right.log" expect={{ regex: "gen=4 sigterm t=\\d+\\ngen=4 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/web.log" expect={{ regex: "gen=4 sigterm t=\\d+\\ngen=4 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/db.log" expect={{ regex: "gen=4 sigterm t=\\d+\\ngen=4 exit=0 t=\\d+\\n" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
 ## Keep data across stop, restart, and destroy
 
 Database data stores, persistent homes, excluded directories such as `node_modules`, and caches use named volumes. The app lifecycle commands retain that storage unless you request its removal with `--volumes`, `--purge`, or `--purge-caches`. Bind mounts keep their files on the host instead.

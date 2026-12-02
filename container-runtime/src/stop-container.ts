@@ -3,8 +3,10 @@ import { ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/erro
 import {
   type ContainerBringDownAction,
   type ContainerDisposition,
+  type ServiceName,
   ServiceShutdownObservation,
 } from "@lando/sdk/schema";
+import type { Redactor } from "@lando/sdk/secrets";
 import { Effect, Option, Schema } from "effect";
 import { removeRuntimeContainer } from "./container-removal.ts";
 import type { EngineHttpApi, ProviderErrorContext } from "./engine-api.ts";
@@ -14,16 +16,82 @@ import { type ShutdownIdentity, absentShutdown, observeShutdown } from "./shutdo
 
 const FailureFacts = Schema.Struct({ shutdownObservations: Schema.Array(ServiceShutdownObservation) });
 
+export const retainedShutdownObservations = (
+  error: ProviderInternalError | ProviderUnavailableError,
+): ReadonlyArray<ServiceShutdownObservation> => {
+  const existing = Schema.decodeUnknownOption(FailureFacts)(error.details);
+  return Option.isSome(existing) ? existing.value.shutdownObservations : [];
+};
+
+// Leave room for shutdown observations in the redactor's 65,536-unit, 2,048-visit budget.
+const MAX_REPORTED_SERVICES = 32;
+const MAX_REPORTED_MESSAGE = 512;
+
+interface StoppedServiceFailure {
+  readonly service: ServiceName;
+  readonly operation: string;
+  readonly message: string;
+}
+
+interface ServiceStopFailureFacts {
+  readonly service: ServiceName;
+  /** Peers that failed, in reporting order; the primary is not repeated. */
+  readonly failedServices: ReadonlyArray<StoppedServiceFailure>;
+  readonly notAttemptedServices: ReadonlyArray<ServiceName>;
+  readonly shutdownObservations: ReadonlyArray<ServiceShutdownObservation>;
+}
+
+// Callers classify a single failure reason, so peers belong in details, not the cause.
+export const withServiceStopFailures = (
+  error: ProviderInternalError | ProviderUnavailableError,
+  facts: ServiceStopFailureFacts,
+  redactor: Redactor,
+): ProviderInternalError | ProviderUnavailableError => {
+  const failedServices = facts.failedServices.slice(0, MAX_REPORTED_SERVICES).map((peer) => ({
+    service: String(peer.service),
+    operation: peer.operation,
+    message: redactor.redactString(peer.message).slice(0, MAX_REPORTED_MESSAGE),
+  }));
+  const notAttemptedServices = facts.notAttemptedServices
+    .slice(0, MAX_REPORTED_SERVICES)
+    .map((service) => String(service));
+  const failedOmitted = facts.failedServices.length - failedServices.length;
+  const notAttemptedOmitted = facts.notAttemptedServices.length - notAttemptedServices.length;
+  const details = {
+    service: String(facts.service),
+    shutdownObservations: facts.shutdownObservations,
+    failedServices,
+    ...(failedOmitted > 0 ? { failedServicesOmitted: failedOmitted } : {}),
+    notAttemptedServices,
+    ...(notAttemptedOmitted > 0 ? { notAttemptedServicesOmitted: notAttemptedOmitted } : {}),
+  } satisfies Record<string, unknown>;
+  const fields = {
+    providerId: error.providerId,
+    operation: error.operation,
+    // Counts name every failure, not the bounded slice: the primary plus the untruncated peers.
+    message: `${redactor.redactString(`Service "${facts.service}": ${error.message}`)} (${facts.failedServices.length + 1} failed, ${facts.notAttemptedServices.length} not attempted)`,
+    remediation: error.remediation,
+    cause: error,
+    details: redactDetails(details, redactor),
+  };
+  switch (error._tag) {
+    case "ProviderInternalError":
+      return new ProviderInternalError(fields);
+    case "ProviderUnavailableError":
+      return new ProviderUnavailableError(fields);
+    default: {
+      const unreachable: never = error;
+      return unreachable;
+    }
+  }
+};
+
 export const retainShutdownObservations = (
   error: ProviderInternalError | ProviderUnavailableError,
   observations: readonly ServiceShutdownObservation[],
 ): ProviderInternalError | ProviderUnavailableError => {
   if (observations.length === 0) return error;
-  const existing = Schema.decodeUnknownOption(FailureFacts)(error.details);
-  const shutdownObservations = [
-    ...observations,
-    ...(Option.isSome(existing) ? existing.value.shutdownObservations : []),
-  ];
+  const shutdownObservations = [...observations, ...retainedShutdownObservations(error)];
   const fields = {
     providerId: error.providerId,
     operation: error.operation,
