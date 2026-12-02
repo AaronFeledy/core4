@@ -101,5 +101,5 @@ test("appliedGlobalRouterStartupPlan keeps router and requires for renamed backi
       yield* revalidateAppliedGlobalRouterStartup(serviceless);
     }).pipe(Effect.provide(Layer.succeed(RouterService, router))),
   );
-  expect(calls).toEqual(["revalidate", "status"]);
+  expect(calls).toEqual(["revalidate"]);
 });
