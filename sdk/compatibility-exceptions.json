@@ -4520,7 +4520,7 @@
         "path": "$.postInit"
       }
     ],
-    "justification": "#2504 replaces executable init hooks with conditional messages (§8.8.8). The init result reports emitted messages instead of action-execution receipts."
+    "justification": "Init emits conditional next-step messages. Its result reports emitted messages rather than receipts for executable hooks, which recipes no longer support."
   },
   {
     "fingerprint": "sha256:cffae6a3580044a5a33524cbbb466641dbe37f8a33fa4a89f08544f5fc20b391",
@@ -4539,7 +4539,7 @@
         "path": "$.preview.actions"
       }
     ],
-    "justification": "#2504 makes init preparation declarative (§8.8.7–8.8.8). Init, describe, and validate share a preview of applicable messages, with no executable actions to preview."
+    "justification": "Init, describe and validate share a read-only preview of the applicable messages. Recipes no longer declare executable actions to preview."
   },
   {
     "fingerprint": "sha256:d02a7f5bebb353bded8c42b85abc5b8c76c36951501e33b4a5f3d869870147d0",
@@ -4550,7 +4550,7 @@
         "path": "$.postInit"
       }
     ],
-    "justification": "#2504 removes authored post-init hooks (§8.8.3, §8.8.8). Describe reports applicable messages in its readiness preview rather than exposing a separate action list."
+    "justification": "Recipe description reports applicable messages in its readiness preview. It no longer exposes a separate list of executable hooks."
   },
   {
     "fingerprint": "sha256:07ba5483558a04e309826e9a2fa73ef5f7c4f2ffc8770aafd523313c029b5929",
@@ -4569,7 +4569,7 @@
         "path": "$.secrets.additionalProperties.anyOf"
       }
     ],
-    "justification": "#2504 removes init-only secret sinks. Recipe translation and decomposition now receive only stored-secret references; raw values and executable secret sinks are excluded (§8.8.5)."
+    "justification": "Recipe translation and decomposition receive only stored-secret references. They do not accept raw secret values or executable init-only secret sinks."
   },
   {
     "fingerprint": "sha256:c4fdcb9fbfd88bacfca4212ed9146d69445cccf6ed2008f4c6cb9812c18a19b3",
@@ -4580,7 +4580,7 @@
         "path": "$.anyOf"
       }
     ],
-    "justification": "#2504 collapses the reference union to its sole supported variant, `secret-store`; the removed variants represented init-only sinks. Recipe translation accepts one canonical reference and no raw value (§8.8.5)."
+    "justification": "Recipe translation accepts one canonical stored-secret reference. The removed union variants described init-only sinks and cannot be supplied to a declarative recipe."
   },
   {
     "fingerprint": "sha256:de172e3030474f130dd5307aace84f72e6f371bd14a6ae23c0fc1fb2175e619f",
@@ -4595,7 +4595,7 @@
         "path": "$.prompts.items.choicesFrom"
       }
     ],
-    "justification": "#2504 removes command-backed prompt choices from the recipe interaction contract (§8.10.1). Literal recipe choices remain; expression and plugin choice sources are separate work (#2511)."
+    "justification": "Recipe prompts use literal choices. The retired choicesFrom field executed a command; declarative choice sources are tracked separately in #2511."
   },
   {
     "fingerprint": "sha256:6311bb1b9cf5af7f2a24636153b2b648b4612aadd217312e081a4ee36d875892",
@@ -4606,7 +4606,7 @@
         "path": "$"
       }
     ],
-    "justification": "#2504 removes the `RecipeChoicesFrom` schema because it described an executable command, not the declarative expression and plugin choice sources required by §8.10.1."
+    "justification": "The retired RecipeChoicesFrom schema described an executable command. Declarative prompt choices do not execute a host command."
   },
   {
     "fingerprint": "sha256:0d1a8958c87d4604f7a257cd0a1b8c26391102a4491e450a7374b0bae2fe6910",
@@ -4629,7 +4629,7 @@
         "path": "$.runs"
       }
     ],
-    "justification": "#2504 retires recipe command and fetch allowlists (§8.8.3). The declarative initializer executes no authored actions and reads only declared support files from the acquired source."
+    "justification": "Recipe init runs no authored commands and reads only declared support files from the acquired source. Author-controlled run and fetch allowlists are no longer applicable."
   },
   {
     "fingerprint": "sha256:442ad6cb765babff44faaf5d487bbbf1fff2fa921ea70b8d00828bc6e8fe5509",
@@ -4640,7 +4640,7 @@
         "path": "$.files.items.engine"
       }
     ],
-    "justification": "#2504 removes per-file engine selection in recipes (§8.8.2). A registered safe whole-file suffix selects the support-file engine."
+    "justification": "A registered safe whole-file suffix selects the support-file engine. The recipe cannot override that choice with an engine field."
   },
   {
     "fingerprint": "sha256:3c32c1df9c8a796d1341474d3e9917f94381971af8f9abf006a12b89a158f2c4",
@@ -4651,7 +4651,7 @@
         "path": "$.files.items.template"
       }
     ],
-    "justification": "#2504 removes per-file template booleans in recipes (§8.8.2). A registered safe whole-file suffix opts into rendering; other sources copy byte-for-byte."
+    "justification": "A registered safe whole-file suffix opts a support file into rendering. Plain sources copy byte-for-byte without a template flag."
   },
   {
     "fingerprint": "sha256:2fbbe6a3aa8227033a884ba418e99263dc0689679611a29afc7937c1b0ac31dc",
@@ -4666,7 +4666,7 @@
         "path": "$.postInit"
       }
     ],
-    "justification": "#2504 rejects `postInit` on RecipeSource and removes executable actions from the derived RecipeManifest (§8.8.3, §8.8.8). Ordered conditional messages are the declarative replacement."
+    "justification": "RecipeSource rejects postInit and RecipeManifest no longer carries executable actions. Ordered conditional messages replace authored hooks."
   },
   {
     "fingerprint": "sha256:7ee1c02d9e508d98062ea0010381b2e84c8e9ff181de82520d324d5843e1141f",
@@ -4677,7 +4677,7 @@
         "path": "$.prompts.items.disposition.anyOf"
       }
     ],
-    "justification": "#2504 removes init-only secret dispositions from recipe prompts; their sole valid disposition is now a stored-secret reference (§8.8.5)."
+    "justification": "Recipe secret prompts accept only a stored-secret reference. They no longer declare executable init-only secret sinks."
   },
   {
     "fingerprint": "sha256:1f6fcd855a39c69efa572a10da1a6a417a22c5a43840b395529d70a5a9a84952",
@@ -4688,7 +4688,7 @@
         "path": "$.files.items.anyOf"
       }
     ],
-    "justification": "#2504 removes `template` and `engine` from normal authored support-file declarations and allows an options-only `when` (§8.8.2–8.8.3). Inherited-file drops remain valid."
+    "justification": "Authored support files select rendering by suffix and can use an options-only when condition instead of template or engine keys. Inherited-file drops remain valid."
   },
   {
     "fingerprint": "sha256:32518a8ba25a68c68cb8e1d818e2b3987cb733858cde6eb9cd8700ed1fffb9cc",
@@ -4703,6 +4703,6 @@
         "path": "$.anyOf[1].disposition.anyOf"
       }
     ],
-    "justification": "#2504 narrows authored secret options to `secret-store` after removing executable init-only sinks and raw values (§8.8.3, §8.8.5)."
+    "justification": "Authored secret options use only secret-store. Raw values and executable init-only secret sinks are not accepted by recipe init."
   }
 ]
