@@ -249,6 +249,12 @@ export type PlannedServiceDraft = {
    */
   readonly routeHostnameEnv?: readonly string[];
   readonly authoredStorage: ServiceConfig["storage"];
+  /**
+   * The author's Landofile `command:` after type normalization and launcher
+   * lowering, recorded only when the Landofile sets one. Supervision compares
+   * the planned command against it.
+   */
+  readonly authoredCommand?: ServicePlan["command"];
   readonly hostnames: ReadonlyArray<string>;
   readonly authoredArtifact: ServicePlan["artifact"];
   readonly pullPolicy: ServicePlan["pullPolicy"];
@@ -257,6 +263,7 @@ export type PlannedServiceDraft = {
   readonly draft: AppFeatureServiceDraft;
   readonly logSources: ReadonlyArray<LogSource>;
   readonly plannedPort?: ServicePlan["plannedPort"];
+  readonly dotenv?: ServicePlan["dotenv"];
   readonly routes: ReadonlyArray<NormalizedRoute> | undefined;
   readonly extensions: ServicePlan["extensions"];
   /**

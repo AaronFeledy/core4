@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createBufferedRendererIO } from "@lando/renderer/io";
+import { MessageWarnEvent } from "@lando/sdk/events";
 import { CommandResultEnvelope, StreamFrame } from "@lando/sdk/schema";
 import { EventService, StreamFrameSink } from "@lando/sdk/services";
-import { Effect, Layer, Option, Schema } from "effect";
+import { DateTime, Effect, Layer, Option, Schema } from "effect";
 import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
 import { infoSpec } from "../../src/cli/command-specs/app/info.ts";
-import { CommandWarnings } from "../../src/cli/command-warnings.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { preCommandOutputMode } from "../../src/cli/spec/command-boundary.ts";
 import { connections } from "./connection-fixtures";
@@ -372,7 +372,7 @@ describe("the machine controls behave the same under yaml as under json", () => 
   const emit = async (
     resultFormat: "json" | "yaml",
     extra: Record<string, unknown> = {},
-    effect: Effect.Effect<unknown, unknown> = Effect.succeed(value),
+    effect: Effect.Effect<unknown, unknown, EventService> = Effect.succeed(value),
   ) => {
     const io = createBufferedRendererIO();
     await runWithRendererHandling(effect, {
@@ -429,11 +429,12 @@ describe("the machine controls behave the same under yaml as under json", () => 
 
   test("warnings land in the yaml envelope instead of stderr", async () => {
     const warn = Effect.gen(function* () {
-      const warnings = yield* CommandWarnings;
-      yield* warnings.add({ code: "example", message: "heads up" });
+      yield* (yield* EventService).publish(
+        MessageWarnEvent.make({ code: "example", body: "heads up", timestamp: yield* DateTime.now }),
+      );
       return value;
     });
-    const io = await emit("yaml", {}, warn as unknown as Effect.Effect<unknown, unknown>);
+    const io = await emit("yaml", {}, warn);
     const parsed = Bun.YAML.parse(io.stdout()) as Record<string, unknown>;
     expect(parsed.warnings).toEqual([{ code: "example", message: "heads up" }]);
     expect(io.stderr()).toBe("");

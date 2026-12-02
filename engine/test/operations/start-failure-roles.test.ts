@@ -5,10 +5,10 @@ import { GlobalAppError, ProviderUnavailableError, ServiceStartError } from "@la
 import { AbsolutePath } from "@lando/sdk/schema";
 import { GlobalAppService } from "@lando/sdk/services";
 import { Cause, Effect, Exit } from "effect";
-import { CommandWarnings, makeCommandWarnings } from "../../src/landofile/command-warnings.ts";
 import { mergeFailure } from "../../src/lifecycle/failure-compensation.ts";
 import { startAppForTarget } from "../../src/operations/start.ts";
 import { withIncompleteStartNotice } from "../../src/operations/start-incomplete-notice.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import { recoveryHarness, target } from "./accelerated-start-recovery-support.ts";
 import { makeHarness, plan } from "./start-progress-topology-support.ts";
 
@@ -104,7 +104,7 @@ const noticeTarget = {
 };
 
 test("a pending resume preparation failure records the mutated-case notice", async () => {
-  const warnings = makeCommandWarnings(false);
+  const warnings = makeCommandWarnings({ failureNotices: true });
   const preparedTargets: string[] = [];
   const harness = await Effect.runPromise(
     recoveryHarness({
@@ -149,7 +149,7 @@ test("a pending resume preparation failure records the mutated-case notice", asy
 
 test("a provider apply failure records the left-in-place inventory notice", async () => {
   // Given: a start whose provider apply fails after the attempt began changing the app.
-  const warnings = makeCommandWarnings(false);
+  const warnings = makeCommandWarnings({ failureNotices: true });
   const harness = makeHarness({
     apply: () =>
       Effect.fail(
@@ -186,7 +186,7 @@ test("a provider apply failure records the left-in-place inventory notice", asyn
 
 test("a failure before any app mutation records the no-change notice", async () => {
   // Given: global auto-start fails before any app-owned acquisition or provider apply.
-  const warnings = makeCommandWarnings(false);
+  const warnings = makeCommandWarnings({ failureNotices: true });
   const harness = makeHarness({ globalServiceIds: ["traefik"] });
   const globalPaths = fixtureGlobalPaths(harness);
   const plannedApp = { ...plan, requires: { globalServices: ["traefik"] } };

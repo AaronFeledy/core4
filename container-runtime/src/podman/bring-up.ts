@@ -42,6 +42,7 @@ import {
 } from "@lando/sdk/schema";
 import type { ApplyOptions, ApplyResult, EventService, ProviderError } from "@lando/sdk/services";
 import { Cause, Context, DateTime, Duration, Effect, Exit, Option, Schema, Stream } from "effect";
+import { commandSupervisionStop, usesCommandSupervision } from "../command-supervision.ts";
 import { prepareContainerHelperMounts } from "../container-helper-mount.ts";
 import { removeRuntimeContainer } from "../container-removal.ts";
 import { nativeStartIntervalNs } from "../create-values.ts";
@@ -49,6 +50,7 @@ import { sharedNetworkLabels } from "../data-root-labels.ts";
 import { type AdoptionReceipt, dataRootRefusal, decideDataRootOwnership } from "../data-root-ownership.ts";
 import {
   dataVersionRemediation,
+  incarnationLogSince,
   startupFailureLogLines,
   startupFailureLogLookback,
   startupLogsCommand,
@@ -70,11 +72,13 @@ import {
   unsupportedHealthcheckTarget,
   validateHealthcheckExecution,
 } from "../healthcheck-attempt.ts";
-import { inspectImageUser } from "../image-build-user.ts";
+import { validateDockerfileUser } from "../image-build-user.ts";
+import { type ImageConfig, inspectImageConfig } from "../image-config.ts";
 import { isProducedArtifact, producedImageMissing } from "../image-ensure.ts";
 import { PROVIDER_LABEL, VOLUME_INSTANCE_LABEL } from "../labels.ts";
 import { listenerAuthorityAction, listenerDiagnostic } from "../listener-diagnostic.ts";
 import { observeTcpListener } from "../listener-observation.ts";
+import { SERVICE_LOG_TAIL_REPORT, redactedLogTail } from "../log-tail.ts";
 import {
   containerOwnershipLabels,
   decodeNativeObservation,
@@ -186,6 +190,12 @@ interface InspectResult {
   readonly body?: unknown;
 }
 
+type StartFailure = {
+  readonly status: "exited" | "dead" | "not-running";
+  readonly exitCode?: number;
+  readonly since?: string;
+};
+
 /**
  * `startedIdentity` is the ownership-verified native id this start owns (create 201
  * body, 409 ownership read, or the already-verified reuse id). Gated services start
@@ -200,12 +210,31 @@ interface StartResult {
     readonly error: ServiceStartError;
   };
   readonly continuationCause?: Cause.Cause<ProviderError>;
-  readonly startFailure?: {
-    readonly status: "exited" | "dead" | "not-running";
-    readonly exitCode?: number;
-    readonly since?: string;
-  };
+  readonly startFailure?: StartFailure;
 }
+
+const startFailureOf = (observed: ReturnType<typeof startObservation>): StartFailure => ({
+  status: observed.status === "exited" || observed.status === "dead" ? observed.status : "not-running",
+  ...("exitCode" in observed && observed.exitCode !== undefined ? { exitCode: observed.exitCode } : {}),
+  ...("since" in observed && observed.since !== undefined ? { since: observed.since } : {}),
+});
+
+/** The incarnation a failed start left behind, when the container exited or died. */
+const startFailureExit = (failure: StartFailure, containerId: string): DependencyExit | undefined => {
+  const incarnation = { containerId, ...(failure.since === undefined ? {} : { since: failure.since }) };
+  switch (failure.status) {
+    case "not-running":
+      return undefined;
+    case "dead":
+      return { status: "dead", ...incarnation };
+    case "exited":
+      return {
+        status: "exited",
+        ...incarnation,
+        ...(failure.exitCode === undefined ? {} : { exitCode: failure.exitCode }),
+      };
+  }
+};
 
 /**
  * Provider-supplied remediation for a bring-up failure; `undefined` keeps the
@@ -255,6 +284,8 @@ interface BringUpDeps {
   readonly creationEnvironments: Map<string, Readonly<Record<string, string>>>;
   readonly changes: Map<string, ServiceContainerChange>;
   readonly networkIds: Map<string, string>;
+  /** The exited or dead incarnation behind a direct start failure, so its log capture can bound to that run. */
+  readonly startExits: Map<string, DependencyExit>;
   /** Cached once per bringUp; never construct per failure/inspect line. */
   readonly redactor: ReturnType<typeof redactorFor>;
 }
@@ -417,7 +448,8 @@ const createContainerRequest = (
   service: ServicePlan,
   name: string,
   endpoints: ReadonlyArray<EndpointPlan>,
-  createUser?: string,
+  createUser: string | undefined,
+  imageEntrypoint: ReadonlyArray<string> | null | undefined,
 ) => {
   const knobs = realizePodmanComposeKnobs(service, {
     dialect: (deps.options.dialect ?? libpodLifecycleDialect).engine,
@@ -430,6 +462,7 @@ const createContainerRequest = (
   const gatewayPriority =
     (deps.options.dialect ?? libpodLifecycleDialect).sharedNetworkAttachment === "connect-after-create" &&
     attachments.length > 0;
+  const stop = usesCommandSupervision(service) ? commandSupervisionStop(service) : undefined;
   const body = {
     ...containerCreateBodyFragment(plan, service, {
       name,
@@ -459,8 +492,10 @@ const createContainerRequest = (
       },
       environment: deps.creationEnvironments.get(service.name) ?? literalServiceEnvironment(service),
       ...(createUser === undefined ? {} : { createUser }),
+      ...(imageEntrypoint === undefined ? {} : { imageEntrypoint }),
     }),
     ...knobs.topLevel,
+    ...(stop === undefined ? {} : { StopSignal: stop.signal.name, StopTimeout: stop.timeoutSeconds }),
   };
   const searchParams = new URLSearchParams({ name, ...knobs.query });
   const path: EngineHttpRequest["path"] = `/containers/create?${searchParams.toString()}`;
@@ -664,26 +699,64 @@ export const isMissingImageCreateResponse = (response: EngineHttpResponse): bool
  * numeric user. Otherwise an authored `user:` wins, and without one the image's
  * own user is read without running anything.
  */
+const needsInheritedImageUser = (service: ServicePlan): boolean =>
+  service.projectUser !== undefined &&
+  projectUserNumericCreateUser(service) === undefined &&
+  !(service.user !== undefined && service.user.length > 0);
+
 const resolvedCreateUser = (
   deps: BringUpDeps,
   service: ServicePlan,
+  imageUser: string | undefined,
 ): Effect.Effect<string | undefined, ProviderError> => {
   if (service.projectUser === undefined) return Effect.succeed(undefined);
   // A renumbered custom image replaces its authored numeric user with the host ids.
   const numeric = projectUserNumericCreateUser(service);
   if (numeric !== undefined) return Effect.succeed(numeric);
   if (service.user !== undefined && service.user.length > 0) return Effect.succeed(service.user);
-  const artifact = service.artifact;
-  const request = deps.api.request;
-  if (artifact?.kind !== "ref" || request === undefined) return Effect.succeed("root");
-  return inspectImageUser({
-    baseRef: artifact.ref,
+  if (imageUser === undefined) return Effect.succeed("root");
+  return validateDockerfileUser(
+    imageUser === "" ? "root" : imageUser,
+    "service image user",
+    deps.options.ctx.providerId,
+    "bringUp.create",
+  );
+};
+
+const inheritsImageEntrypoint = (service: ServicePlan): boolean =>
+  usesCommandSupervision(service) && service.entrypoint === undefined;
+
+/** Image facts the create request needs, read once per attempt. */
+interface PreparedCreateImage {
+  readonly config: ImageConfig | undefined;
+}
+
+const createImageConfig = (
+  deps: BringUpDeps,
+  service: ServicePlan,
+): Effect.Effect<ImageConfig | undefined, ProviderError> => {
+  if (!needsInheritedImageUser(service) && !inheritsImageEntrypoint(service))
+    return Effect.succeed(undefined);
+  if (service.artifact?.kind !== "ref" || deps.api.request === undefined) return Effect.succeed(undefined);
+  return inspectImageConfig({
+    baseRef: service.artifact.ref,
     providerId: deps.options.ctx.providerId,
-    request,
+    request: deps.api.request,
     operation: "bringUp.create",
     subject: "service image",
   });
 };
+
+const prepareCreateImage = (
+  deps: BringUpDeps,
+  service: ServicePlan,
+): Effect.Effect<PreparedCreateImage, ProviderError> =>
+  Effect.gen(function* () {
+    if (service.artifact?.kind === "ref" && deps.options.ensureImage !== undefined) {
+      yield* deps.options.ensureImage({ service, ref: service.artifact.ref, force: false });
+    }
+    return { config: yield* createImageConfig(deps, service) };
+  });
 
 const buildCreateRequest = Effect.fn("RuntimeProvider.buildCreateRequest")(function* (
   deps: BringUpDeps,
@@ -691,10 +764,25 @@ const buildCreateRequest = Effect.fn("RuntimeProvider.buildCreateRequest")(funct
   service: ServicePlan,
   name: string,
   endpoints: ReadonlyArray<EndpointPlan>,
+  prepared: PreparedCreateImage,
 ) {
-  const createUser = yield* resolvedCreateUser(deps, service);
+  const image = prepared.config;
+  const createUser = yield* resolvedCreateUser(
+    deps,
+    service,
+    needsInheritedImageUser(service) ? image?.user : undefined,
+  );
   return yield* Effect.try({
-    try: () => createContainerRequest(deps, plan, service, name, endpoints, createUser),
+    try: () =>
+      createContainerRequest(
+        deps,
+        plan,
+        service,
+        name,
+        endpoints,
+        createUser,
+        inheritsImageEntrypoint(service) ? image?.entrypoint : undefined,
+      ),
     catch: (cause) =>
       cause instanceof ServiceStartError
         ? cause
@@ -783,6 +871,8 @@ const identityFromCreateResponse = (
 interface CreateContainerResult {
   readonly endpoints: ReadonlyArray<EndpointPlan>;
   readonly identity?: string;
+  /** The image facts the successful create used, after any forced pull. */
+  readonly prepared: PreparedCreateImage;
 }
 
 const createContainer = Effect.fnUntraced(function* (
@@ -792,16 +882,15 @@ const createContainer = Effect.fnUntraced(function* (
   name: string,
   endpoints: ReadonlyArray<EndpointPlan>,
   reassign: (exclude: ReadonlySet<number>) => Effect.Effect<ReadonlyArray<EndpointPlan>, BringUpError>,
+  prepared?: PreparedCreateImage,
 ): Effect.fn.Return<CreateContainerResult, BringUpError> {
   yield* prepareCreationEnvironment(deps, plan, service);
-  if (service.artifact?.kind === "ref" && deps.options.ensureImage !== undefined) {
-    yield* deps.options.ensureImage({ service, ref: service.artifact.ref, force: false });
-  }
-  let createRequest = yield* buildCreateRequest(deps, plan, service, name, endpoints);
+  let preparedImage = prepared ?? (yield* prepareCreateImage(deps, service));
+  let createRequest = yield* buildCreateRequest(deps, plan, service, name, endpoints, preparedImage);
   const response = yield* request(deps, { method: "POST", ...createRequest });
   if (response.status === 201 || response.status === 200 || response.status === 409) {
     const identity = yield* identityFromCreateResponse(deps, plan, service, name, response);
-    return { endpoints, ...(identity === undefined ? {} : { identity }) };
+    return { endpoints, prepared: preparedImage, ...(identity === undefined ? {} : { identity }) };
   }
   if (
     deps.options.retryCreateOnMissingImage === true &&
@@ -817,10 +906,15 @@ const createContainer = Effect.fnUntraced(function* (
       );
     }
     yield* deps.options.ensureImage({ service, ref: service.artifact.ref, force: true });
-    const retry = yield* request(deps, { method: "POST", ...createRequest });
+    // A forced pull can replace the image configuration.
+    preparedImage = { config: yield* createImageConfig(deps, service) };
+    const retry = yield* request(deps, {
+      method: "POST",
+      ...(yield* buildCreateRequest(deps, plan, service, name, endpoints, preparedImage)),
+    });
     if (retry.status === 201 || retry.status === 200 || retry.status === 409) {
       const identity = yield* identityFromCreateResponse(deps, plan, service, name, retry);
-      return { endpoints, ...(identity === undefined ? {} : { identity }) };
+      return { endpoints, prepared: preparedImage, ...(identity === undefined ? {} : { identity }) };
     }
     if (!isHostPortBindRejection(retry)) {
       return yield* Effect.fail(
@@ -848,11 +942,11 @@ const createContainer = Effect.fnUntraced(function* (
     );
   }
   const rebound = yield* reassign(createAssignedHostPorts(endpoints));
-  createRequest = yield* buildCreateRequest(deps, plan, service, name, rebound);
+  createRequest = yield* buildCreateRequest(deps, plan, service, name, rebound, preparedImage);
   const bindRetry = yield* request(deps, { method: "POST", ...createRequest });
   if (bindRetry.status === 201 || bindRetry.status === 200 || bindRetry.status === 409) {
     const identity = yield* identityFromCreateResponse(deps, plan, service, name, bindRetry);
-    return { endpoints: rebound, ...(identity === undefined ? {} : { identity }) };
+    return { endpoints: rebound, prepared: preparedImage, ...(identity === undefined ? {} : { identity }) };
   }
   return yield* Effect.fail(
     podmanFailure(deps, {
@@ -951,7 +1045,7 @@ const stopCompletionJob = Effect.fnUntraced(function* (
   const { status } = stopped.value;
   if (status !== 204 && status !== 304 && status !== 404)
     return yield* failure(`the stop request returned HTTP ${status}.`);
-  const observed = yield* Effect.interruptible(
+  const { observation: observed } = yield* Effect.interruptible(
     observeShutdown(identity, { api: deps.api, ctx: deps.options.ctx }),
   );
   if (observed.status === "exited" || observed.reason === "container-absent") return;
@@ -1097,8 +1191,11 @@ const startService = Effect.fnUntraced(function* (
   let anonymousVolumes: readonly string[] = [];
   let before = inspected;
   let startedIdentity: string | undefined = before.exists ? existingId : undefined;
+  let preparedCreateImage: PreparedCreateImage | undefined;
   if (replacing) {
     yield* prepareCreationEnvironment(deps, plan, service);
+    // Keep the predecessor if image inspection fails.
+    preparedCreateImage = yield* prepareCreateImage(deps, service);
     if (existingId !== undefined) {
       yield* stopContainerSilent(deps, existingId);
       anonymousVolumes = yield* anonymousVolumePaths(deps, service, inspected.body);
@@ -1138,9 +1235,18 @@ const startService = Effect.fnUntraced(function* (
       : service.endpoints;
   if (!before.exists) {
     createEndpoints = yield* prepareEndpoints();
-    const created = yield* createContainer(deps, plan, service, name, createEndpoints, prepareEndpoints);
+    const created = yield* createContainer(
+      deps,
+      plan,
+      service,
+      name,
+      createEndpoints,
+      prepareEndpoints,
+      preparedCreateImage,
+    );
     createEndpoints = created.endpoints;
     startedIdentity = created.identity;
+    preparedCreateImage = created.prepared;
     changed = true;
   }
   if (needsIdentity && startedIdentity === undefined) {
@@ -1168,6 +1274,8 @@ const startService = Effect.fnUntraced(function* (
       let retry: EngineHttpResponse | undefined;
       if (isHostPortBindRejection(response) && assigned.size > 0) {
         yield* prepareCreationEnvironment(deps, plan, service);
+        // Keep the container this recovery replaces if image inspection fails.
+        preparedCreateImage ??= yield* prepareCreateImage(deps, service);
         const recoveryId =
           startedIdentity ??
           (yield* inspectOwnedNativeId(
@@ -1197,6 +1305,7 @@ const startService = Effect.fnUntraced(function* (
           name,
           createEndpoints,
           prepareEndpoints,
+          preparedCreateImage,
         );
         createEndpoints = recovered.endpoints;
         // Bind recovery swaps the proof to the replacement container.
@@ -1281,16 +1390,16 @@ const startService = Effect.fnUntraced(function* (
       return {
         changed,
         ...(startedIdentity === undefined ? {} : { startedIdentity }),
-        startFailure: {
-          status:
-            observed.status === "exited" || observed.status === "dead" ? observed.status : "not-running",
-          ...("exitCode" in observed && observed.exitCode !== undefined
-            ? { exitCode: observed.exitCode }
-            : {}),
-          ...("since" in observed && observed.since !== undefined ? { since: observed.since } : {}),
-        },
+        startFailure: startFailureOf(observed),
       };
     }
+    const failure = startFailureOf(observed);
+    const exitedId =
+      failure.status === "not-running"
+        ? undefined
+        : (startedIdentity ?? (yield* verifiedStartId(deps, plan, service, after.body)));
+    const exit = exitedId === undefined ? undefined : startFailureExit(failure, exitedId);
+    if (exit !== undefined) deps.startExits.set(String(service.name), exit);
     return yield* Effect.fail(
       podmanFailure(deps, {
         service,
@@ -1411,36 +1520,7 @@ const terminalDependency = (
       };
 };
 
-const SERVICE_START_LOG_TAIL_LINES = 50;
-const SERVICE_START_LOG_TAIL_MAX_CHARS = 4000;
 const SERVICE_START_LOG_TAIL_TIMEOUT = Duration.seconds(4);
-
-export const capRedactedLogLines = (
-  lines: ReadonlyArray<string>,
-): { readonly lines: string[]; readonly truncated: boolean } => {
-  const kept: string[] = [];
-  let used = 0;
-  let truncated = lines.length > SERVICE_START_LOG_TAIL_LINES;
-  for (let index = lines.length - 1; index >= 0 && kept.length < SERVICE_START_LOG_TAIL_LINES; index -= 1) {
-    const line = lines[index];
-    if (line === undefined) continue;
-    const separator = kept.length === 0 ? 0 : 1;
-    const remaining = SERVICE_START_LOG_TAIL_MAX_CHARS - used - separator;
-    if (remaining <= 0) {
-      truncated = true;
-      break;
-    }
-    if (line.length <= remaining) {
-      kept.unshift(line);
-      used += line.length + separator;
-      continue;
-    }
-    kept.unshift(line.slice(line.length - remaining));
-    truncated = true;
-    break;
-  }
-  return { lines: kept, truncated };
-};
 
 const captureServiceLogTail = Effect.fnUntraced(
   function* (
@@ -1461,32 +1541,35 @@ const captureServiceLogTail = Effect.fnUntraced(
     ProviderError
   > {
     const exit = extras?.exit;
-    const since = service.dataVersion === undefined ? undefined : exit?.since;
-    const contract = since === undefined ? undefined : service.dataVersion;
-    const tail = startupFailureLogLookback(contract);
+    const since = exit?.since;
+    const startedAt = since === undefined ? undefined : DateTime.toEpochMillis(DateTime.makeUnsafe(since));
+    const contract = service.dataVersion;
+    const tail = startupFailureLogLookback(since === undefined ? "newest" : "incarnation");
     const collected = yield* Stream.runCollect(
       containerConsoleLogs(
         deps.api,
         deps.options.ctx,
         exit?.containerId ?? containerName(plan, service),
         service.name,
-        { follow: false, tail, sources: [], ...(since === undefined ? {} : { since }) },
+        {
+          follow: false,
+          tail,
+          sources: [],
+          ...(startedAt === undefined ? {} : { since: incarnationLogSince(startedAt) }),
+        },
       ),
     );
-    if (collected.length === 0) return undefined;
     const provided = yield* Effect.serviceOption(StartFailureLogRedactor);
     const redactor = Option.isSome(provided) ? provided.value : deps.redactor;
-    const raw = collected.map((chunk) => chunk.line).join("\n");
+    // With `since`, display the same incarnation-filtered lines classification reads.
+    const shown =
+      startedAt === undefined
+        ? collected.flatMap((chunk) => chunk.line.split("\n"))
+        : startupFailureLogLines(collected, startedAt, tail);
+    if (shown.length === 0) return undefined;
     const dataVersion =
       contract !== undefined && since !== undefined
-        ? classifyDataVersionRefusal(contract, {
-            exitCode: extras?.exitCode,
-            lines: startupFailureLogLines(
-              collected,
-              DateTime.toEpochMillis(DateTime.makeUnsafe(since)),
-              tail,
-            ),
-          })
+        ? classifyDataVersionRefusal(contract, { exitCode: extras?.exitCode, lines: shown })
         : undefined;
     const current =
       dataVersion === undefined || exit === undefined
@@ -1499,8 +1582,7 @@ const captureServiceLogTail = Effect.fnUntraced(
       current.state.status === exit?.status &&
       current.state.since === since &&
       current.state.exitCode === exit.exitCode;
-    const redacted = redactor.redactString(raw);
-    const { lines, truncated } = capRedactedLogLines(redacted.split("\n"));
+    const { lines, truncated } = redactedLogTail(shown, redactor, SERVICE_LOG_TAIL_REPORT);
     return {
       logTail: {
         service: String(service.name),
@@ -1556,7 +1638,18 @@ const captureStartFailure = (
     !aborted && error instanceof ServiceStartError
       ? plan.services[ServiceName.make(error.service)]
       : undefined;
-  const capture = named === undefined ? Effect.succeed(undefined) : captureServiceLogTail(deps, plan, named);
+  const exit = named === undefined ? undefined : deps.startExits.get(String(named.name));
+  const capture =
+    named === undefined
+      ? Effect.succeed(undefined)
+      : captureServiceLogTail(
+          deps,
+          plan,
+          named,
+          exit === undefined
+            ? undefined
+            : { exit, ...(exit.exitCode === undefined ? {} : { exitCode: exit.exitCode }) },
+        );
   return capture.pipe(
     Effect.catchCause((cause) => Effect.failCause(mergeFailure(Cause.fail(error), cause, "cleanup"))),
     Effect.flatMap((captured) =>
@@ -1568,6 +1661,28 @@ const captureStartFailure = (
     ),
   );
 };
+
+// Reject invalid stop knobs before removing any stale containers.
+const validateCommandSupervision = (deps: BringUpDeps, plan: AppPlan): Effect.Effect<void, BringUpError> =>
+  Effect.forEach(
+    Object.values(plan.services),
+    (service) =>
+      !usesCommandSupervision(service)
+        ? Effect.void
+        : Effect.try({
+            try: () => {
+              commandSupervisionStop(service);
+            },
+            catch: (cause) =>
+              podmanFailure(deps, {
+                service,
+                operation: "bringUp.create",
+                message: `Service ${service.name} declares a graceful-stop value Lando cannot apply.`,
+                cause,
+              }),
+          }),
+    { discard: true },
+  );
 
 export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
   logicalPlan: AppPlan,
@@ -1587,8 +1702,10 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
     creationEnvironments: new Map(),
     changes: new Map(),
     networkIds: new Map(),
+    startExits: new Map(),
     redactor: redactorFor(options.ctx),
   };
+  yield* validateCommandSupervision(deps, plan);
 
   const networkNames = new Set(
     Object.values(plan.services).flatMap((service) =>
@@ -1752,17 +1869,9 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
       const failure = started.startFailure;
       if (failure === undefined) return { changed: started.changed };
       const containerId = started.startedIdentity;
-      if (containerId === undefined || failure.status === "not-running")
+      const terminalExit = containerId === undefined ? undefined : startFailureExit(failure, containerId);
+      if (terminalExit === undefined)
         return { changed: started.changed, dependencyUnavailable: { reason: "unverified" as const } };
-      const incarnation = { containerId, ...(failure.since === undefined ? {} : { since: failure.since }) };
-      const terminalExit: DependencyExit =
-        failure.status === "dead"
-          ? { status: "dead", ...incarnation }
-          : {
-              status: "exited",
-              ...incarnation,
-              ...(failure.exitCode === undefined ? {} : { exitCode: failure.exitCode }),
-            };
       return { changed: started.changed, terminalExit };
     }),
     checkHostProbeGreen: Effect.fnUntraced(function* (service): Effect.fn.Return<

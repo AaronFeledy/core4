@@ -212,13 +212,9 @@ A snapshot restores only into the database volume that took it, with matching ow
 
 ## Seed a fresh database
 
-`db:seed` loads a dump file or one of this app's snapshots into a database Lando freshly created that nothing has written to yet. It never prompts, because there is nothing to replace. That makes a snapshot a fast reset point that survives `--volumes`. This throws away the current database:
+`db:seed` loads a dump file or one of this app's snapshots into a fresh database before anything else writes to it. It doesn't prompt. If you need to replace an existing database volume first, see [Seed a fresh database from a snapshot](../cli/storage.mdx#seed-a-fresh-database-from-a-snapshot). Make sure the snapshot you want to seed exists before deleting the current data.
 
-```sh
-lando destroy -y --volumes
-lando start
-lando db:seed --snapshot before-change
-```
+Reset does not request rebuild refresh. Normal pull policy still applies; snapshot seed requires the exact observed server version and immutable image, and a fresh eligible store. If the server version or image no longer matches, load a `db:export` dump with `lando db:seed <file> --service <service>` instead.
 
 `db:seed` also copies straight from another running Lando app of the same database type on the selected provider. The apps can have different owners. `--from-app` takes the source app's id (its Landofile `name`), `--from-path` takes its folder, and `--from-service` picks the source's database service when it has more than one. Lando streams the dump between the two containers through a checked temp file in its own scratch space; nothing lands in your checkout and credentials stay off the command line:
 
@@ -250,7 +246,7 @@ lando db:snapshots:prune --recovery --keep-latest 0 --preview
 lando db:snapshots:prune --recovery --keep-latest 0 --yes
 ```
 
-Prune and purge delete native data through the recording provider before removing the catalog entry. If deletion fails, the snapshot stays listed so you can retry. If automatic retention warns that cleanup failed, your database operation still succeeded; older recovery snapshots may remain until a later successful operation retries cleanup.
+Prune and purge delete native data through the recording provider before removing the catalog entry. If deletion fails, the snapshot stays listed so you can retry. If automatic retention warns that cleanup failed, your database operation still succeeded; older recovery snapshots may remain until a later successful operation retries cleanup. With `--format=json`, that warning is in `warnings` with code `LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED` and the database service under `context.service`.
 
 ## Restore points before version upgrades
 

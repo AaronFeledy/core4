@@ -59,6 +59,28 @@ const plan: AppPlan = {
 const fingerprint = (value: ServicePlan, app: AppPlan = plan) =>
   commonContainerLabels(app, value)[CREATE_CONFIG_LABEL];
 
+test("a service without dotenv keeps its create fingerprint", () => {
+  // Given the fixture service from before the optional dotenv field existed.
+  // Then the label is byte-identical to that release, so no container is replaced.
+  expect(fingerprint(service)).toBe("v4:8391d67fcfc606a9c5fbe2b72d44c3695bcdc8c22729e500f24fb6fd057f5404");
+});
+
+test("dotenv file and values participate in container identity but the seed does not", () => {
+  const withDotenv = (dotenv: NonNullable<ServicePlan["dotenv"]>) => ({ ...service, dotenv });
+  const original = fingerprint(withDotenv({ file: ".env", values: { DB_HOST: "database" } }));
+  expect(fingerprint(withDotenv({ file: ".env", values: { DB_HOST: "database" } }))).toBe(original);
+  expect(fingerprint(withDotenv({ file: ".env", values: { DB_HOST: "db" } }))).not.toBe(original);
+  expect(fingerprint(withDotenv({ file: "config/.env", values: { DB_HOST: "database" } }))).not.toBe(
+    original,
+  );
+  expect(
+    fingerprint(withDotenv({ file: ".env", seed: ".env.example", values: { DB_HOST: "database" } })),
+  ).toBe(original);
+  expect(
+    fingerprint(withDotenv({ file: ".env", values: { DB_HOST: "database", APP_ENV: "local" } })),
+  ).not.toBe(original);
+});
+
 test("only a change to the realized router port changes the create fingerprint", () => {
   const fromPort = (port: number) => ({
     ...service,
@@ -666,6 +688,37 @@ describe("desired immutable create config", () => {
     // Then credentials remain outside create-config identity.
     expect(fingerprint(withCredentials)).toBe(fingerprint(service));
     expect(fingerprint(rotated)).toBe(fingerprint(service));
+  });
+
+  test("fingerprints a supervised stop tuple once, whatever the authored spelling", () => {
+    const helperBind = {
+      type: "bind" as const,
+      origin: "integration" as const,
+      source: "/helper",
+      target: PortablePath.make("/run/lando/helper"),
+      readOnly: true,
+      realization: "passthrough" as const,
+    };
+    const supervised = (compose: Record<string, unknown>): ServicePlan => ({
+      ...service,
+      command: ["npm", "run", "start"],
+      mounts: [helperBind],
+      extensions: { "@lando/core/command-supervision": "service-run", compose },
+    });
+    // Equivalent spellings of one signal are one create identity.
+    expect(fingerprint(supervised({ stop_signal: "TERM" }))).toBe(
+      fingerprint(supervised({ stop_signal: "SIGTERM" })),
+    );
+    // The deadline is the supervision tuple, so a changed one still drifts.
+    expect(fingerprint(supervised({ stop_grace_period: 30 }))).not.toBe(
+      fingerprint(supervised({ stop_grace_period: 31 })),
+    );
+    // An unsupervised service keeps the preserved-knob identity it always had.
+    const unsupervised = (stop_signal: string): ServicePlan => ({
+      ...service,
+      extensions: { compose: { stop_signal } },
+    });
+    expect(fingerprint(unsupervised("TERM"))).not.toBe(fingerprint(unsupervised("SIGTERM")));
   });
 
   test("overrides a user-supplied fingerprint and excludes the agent session label", () => {

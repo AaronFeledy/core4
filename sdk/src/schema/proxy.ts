@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 
-import { DomainName, RouteHostname } from "./hostname.ts";
+import { DomainName, RouteHostname, domainWithoutNumericLastLabel } from "./hostname.ts";
 import { RoutePlan } from "./networking.ts";
 import { AppId, PortNumber } from "./primitives.ts";
 import { SHA256_HEX_PATTERN, patternString } from "./string-forms.ts";
@@ -105,9 +105,9 @@ export const RouterConfig = Schema.Struct({
 export type RouterConfig = typeof RouterConfig.Type;
 
 export const ProxyConfig = Schema.Struct({
-  defaultDomain: DomainName.annotateKey({
+  defaultDomain: DomainName.pipe(Schema.check(domainWithoutNumericLastLabel)).annotateKey({
     description:
-      "Plain DNS domain used when routes omit a custom domain, without a scheme, port, path, or wildcard.",
+      "Plain DNS domain used when routes omit a custom domain, without a scheme, port, path, or wildcard; its last label cannot be a number.",
   }),
   router: Schema.optionalKey(RouterConfig).annotate({
     description: "Shared host-router bind address and port policy.",

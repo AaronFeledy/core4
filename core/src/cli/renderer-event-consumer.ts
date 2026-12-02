@@ -7,6 +7,7 @@
  * concludes, so nothing it writes can follow the terminal document.
  */
 
+import type { CommandWarningsShape } from "@lando/engine/services/command-warnings";
 import type { RedactionService } from "@lando/redaction/service";
 import type { RendererIO } from "@lando/renderer/io";
 import * as RendererOutput from "@lando/renderer/output";
@@ -16,14 +17,13 @@ import type { EventService, LandoEvent } from "@lando/sdk/services";
 import { Effect, type Layer } from "effect";
 import { FinishCommandProgress, SuspendCommandProgress } from "./command-progress";
 import { startCommandProgressConsumer } from "./command-progress-handoff";
-import type { CommandWarningsShape } from "./command-warnings";
 import { interruptOnAbort } from "./interrupt-on-abort";
 import type { OutputRouting } from "./output-routing";
 import { startMachineEventConsumer } from "./renderer-machine-events";
 import type { RendererMode } from "./renderer-selection";
 
 /** Selects the event consumer layer for the given routing and renderer mode. */
-export const selectEventConsumerLayer = (
+const selectEventConsumerLayer = (
   routing: OutputRouting,
   rendererMode: RendererMode,
   io: RendererIO,
@@ -47,16 +47,18 @@ export const selectEventConsumerLayer = (
   }
 };
 
-export interface EventConsumerOptions {
+interface EventConsumerOptions {
   readonly routing: OutputRouting;
   readonly rendererMode: RendererMode;
   readonly io: RendererIO;
   readonly landoRenderer: RendererContribution;
   readonly signal: AbortSignal | undefined;
   readonly commandWarnings: CommandWarningsShape;
+  /** How many admitted warnings the consumers drained; the boundary appends the rest. */
+  readonly warningsCoverage: { value: number };
   readonly observeProgressWith: (observe: (event: LandoEvent) => void) => void;
-  /** The frame route's redactor and event-frame encoder. */
-  readonly frameRedactor: Effect.Effect<Redactor, never, RedactionService>;
+  /** The invocation's redactor for frames and replayed warnings, built from its token set. */
+  readonly redactor: Effect.Effect<Redactor, never, RedactionService>;
   readonly encodeEventFrame: (event: LandoEvent, redactor: Redactor) => Effect.Effect<string>;
 }
 
@@ -72,7 +74,7 @@ export const withEventConsumer = <A, E, R>(
   Effect.scoped(
     Effect.gen(function* () {
       if (options.routing.events === "frames") {
-        const redactor = yield* options.frameRedactor;
+        const redactor = yield* options.redactor;
         const finish = yield* interruptOnAbort(
           startMachineEventConsumer(options.encodeEventFrame, redactor),
           options.signal,
@@ -80,11 +82,8 @@ export const withEventConsumer = <A, E, R>(
         const finishFrames = interruptOnAbort(
           Effect.gen(function* () {
             const dropped = yield* finish;
-            if (dropped > 0)
-              yield* options.commandWarnings.add({
-                code: "LANDO_EVENT_FRAMES_DROPPED",
-                message: `${dropped} events were dropped because the output reader fell behind.`,
-              });
+            // The frame stream has ended; this notice can only reach the envelope.
+            if (dropped > 0) yield* options.commandWarnings.noteDroppedEventFrames(dropped);
           }),
           options.signal,
         );
@@ -97,7 +96,13 @@ export const withEventConsumer = <A, E, R>(
         options.landoRenderer,
       );
       if (layer === undefined) return yield* execute(Effect.void);
-      const progress = yield* startCommandProgressConsumer(layer);
+      // Narration replays the invocation's warnings at startup and appends unseen ones after the
+      // result; both are painted with this redactor, so its registry is the one people see.
+      const progress = yield* startCommandProgressConsumer(layer, {
+        redactor: yield* options.redactor,
+        coverage: options.warningsCoverage,
+        ...(options.routing.stdout === "human" ? { collector: options.commandWarnings } : {}),
+      });
       options.observeProgressWith(progress.observe);
       return yield* execute(Effect.void).pipe(
         Effect.provideService(FinishCommandProgress, progress.finish),

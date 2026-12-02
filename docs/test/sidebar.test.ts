@@ -125,6 +125,7 @@ describe("docs sidebar", () => {
     expect(slugs).toContain("guides/tutorial/from-lando-3");
     expect(slugs).toContain("guides/node-postgres");
     expect(slugs).toContain("guides/cli/everyday-commands");
+    expect(slugs).toContain("guides/cli/storage");
     expect(slugs).toContain("guides/services/file-ownership");
     expect(slugs).toContain("guides/cli/cache-refresh");
     expect(slugs).toContain("guides/cli/verbosity-and-debug");
@@ -148,6 +149,8 @@ describe("docs sidebar", () => {
     expect(slugs).toContain("guides/recipes/laravel-reverb");
     expect(slugs).toContain("guides/recipes/laravel-horizon");
     expect(slugs).toContain("guides/recipes/laravel-vite");
+    expect(slugs).toContain("guides/recipes/laravel-testing");
+    expect(slugs).toContain("guides/recipes/statamic-workflow");
     expect(slugs).toContain("guides/recipes/sveltekit-workflow");
     expect(slugs).toContain("guides/recipes/nextjs-workflow");
     expect(slugs).toContain("guides/recipes/node-api-workflow");

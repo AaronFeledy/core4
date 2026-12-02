@@ -1,4 +1,6 @@
+import { onTestFinished } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
@@ -43,7 +45,9 @@ import { startApp } from "../../src/operations/start.ts";
 import { applyTreeId } from "../../src/operations/start-progress.ts";
 import * as EnvironmentValueResolverLayer from "../../src/services/environment-value-resolver.ts";
 import { makeEnvSecretStore } from "../../src/services/secret-store.ts";
+import { terminateOwnedHostProxyWorkersInRoot } from "../../src/subsystems/host-proxy/worker-ownership.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
+import { admitPublishedEvent } from "../_support/event-service-double.ts";
 import * as TestLandofileLayers from "../services/landofile-layer.ts";
 import * as BunShellRunner from "../shell-runner.ts";
 import { emptySnapshotsLayer } from "./data-mover-support.ts";
@@ -92,10 +96,6 @@ export const web: ServicePlan = {
   extensions: {},
 };
 
-const harnessRoots: string[] = [];
-process.once("exit", () => {
-  for (const root of harnessRoots) rmSync(root, { recursive: true, force: true });
-});
 const testAppRoot = mkdtempSync(join(tmpdir(), "lando-test-start-"));
 process.once("exit", () => rmSync(testAppRoot, { recursive: true, force: true }));
 
@@ -192,7 +192,17 @@ export const makeHarness = (
   const plannedApp = options.plannedApp ?? plan;
   const stateStore = options.stateStore ?? makeTestStateStore();
   const userDataRoot = mkdtempSync(join(tmpdir(), "lando-start-harness-"));
-  harnessRoots.push(userDataRoot);
+  onTestFinished(async () => {
+    try {
+      await Effect.runPromise(
+        Effect.flatMap(PrivateFileAccessService, (privateFileAccess) =>
+          terminateOwnedHostProxyWorkersInRoot(userDataRoot, { privateFileAccess }),
+        ).pipe(Effect.provide(PrivateFileAccessService.layer)),
+      );
+    } finally {
+      await rm(userDataRoot, { recursive: true, force: true });
+    }
+  });
   const fixtureStore = StateStore.of({
     ...stateStore.service,
     withLock: (key, body) =>
@@ -471,15 +481,22 @@ export const makeHarness = (
       EventService.of({
         publish: (event) =>
           Schema.is(LandoEventSchema)(event)
-            ? Effect.sync(() => {
-                events.push(event);
-                if (
-                  event._tag === "task.tree.start" &&
-                  event.parentId === applyTreeId(String(plannedApp.id))
-                ) {
-                  signalApplyTreeStart();
-                }
-              }).pipe(Effect.andThen(options.onPublish?.(event) ?? Effect.void))
+            ? // The double reuses the production admission, so a repeated warning is refused here too.
+              admitPublishedEvent(event).pipe(
+                Effect.flatMap((admitted) =>
+                  admitted
+                    ? Effect.sync(() => {
+                        events.push(event);
+                        if (
+                          event._tag === "task.tree.start" &&
+                          event.parentId === applyTreeId(String(plannedApp.id))
+                        ) {
+                          signalApplyTreeStart();
+                        }
+                      }).pipe(Effect.andThen(options.onPublish?.(event) ?? Effect.void))
+                    : Effect.void,
+                ),
+              )
             : Effect.die(new TypeError(`Unexpected event in start progress topology test: ${event._tag}`)),
         subscribe: () => Stream.die("not used"),
         subscribeQueue: Effect.die("not used"),

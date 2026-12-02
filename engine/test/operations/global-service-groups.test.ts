@@ -29,7 +29,6 @@ import { TestRuntimeProvider } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, DateTime, Effect, Exit, Layer, Schema } from "effect";
 import { withGlobalMutation } from "../../src/global-app/mutation.ts";
-import { CommandWarnings, makeCommandWarnings } from "../../src/landofile/command-warnings.ts";
 import {
   readGlobalConsumerReservations,
   withGlobalConsumerReservation,
@@ -39,6 +38,7 @@ import {
   globalServiceGroupError,
 } from "../../src/operations/global-service-groups.ts";
 import { prepareProvider } from "../../src/providers/prepared.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import * as EventServiceLayer from "../../src/services/event-service.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
@@ -166,7 +166,7 @@ test("a recreated global data volume warns against the unfiltered record", async
     identity: { appRoot: root, ownerKey: "owner" },
     stores,
   };
-  const warnings = makeCommandWarnings(false);
+  const warnings = makeCommandWarnings();
 
   await Effect.runPromise(
     applyGlobalServiceGroups(
@@ -412,7 +412,7 @@ describe("global service groups", () => {
       endpoints: [{ kind: "internal", protocol: "http", port: 80 }],
     });
     const plan = planWith([lowPort("first"), lowPort("second")]);
-    const warnings = makeCommandWarnings(true);
+    const warnings = makeCommandWarnings();
     // When both builds fail.
     const outcome = await Effect.runPromise(
       applyGlobalServiceGroups(

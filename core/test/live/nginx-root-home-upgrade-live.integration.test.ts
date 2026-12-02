@@ -13,7 +13,11 @@ const decodeWarning = Schema.decodeUnknownOption(
     Schema.Struct({
       _tag: Schema.Literal("event"),
       event: Schema.Literal("message.warn"),
-      payload: Schema.Struct({ body: Schema.String }),
+      payload: Schema.Struct({
+        code: Schema.Literal("LANDO_DATA_VOLUME_NOT_CARRIED"),
+        remediation: Schema.String,
+        context: Schema.Struct({ service: Schema.String, store: Schema.String, target: Schema.String }),
+      }),
     }),
   ),
 );
@@ -98,7 +102,9 @@ services:
             const suggestions = applied.split("\n").flatMap((line) => {
               const warning = decodeWarning(line);
               if (Option.isNone(warning)) return [];
-              const snippet = /storage:\s*\[\s*\{[^}\n]+\}\s*\]/u.exec(warning.value.payload.body)?.[0];
+              const { context, remediation } = warning.value.payload;
+              expect(context).toEqual({ service: "web", store: oldHome.store, target: "/root" });
+              const snippet = /storage:\s*\[\s*\{[^}\n]+\}\s*\]/u.exec(remediation)?.[0];
               return snippet === undefined ? [] : [decodeReattachment(Bun.YAML.parse(snippet))];
             });
             expect(suggestions).toEqual([{ storage: [{ store: oldHome.store, target: "/root" }] }]);

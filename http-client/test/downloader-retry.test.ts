@@ -128,11 +128,11 @@ const scriptedClient = (steps: ReadonlyArray<Step>, dir?: string) => {
 
 const capturingEvents = () => {
   const events: LandoEvent[] = [];
-  const warned = Effect.runSync(Queue.unbounded<LandoEvent>());
+  const retries = Effect.runSync(Queue.unbounded<LandoEvent>());
   const service: Context.Service.Shape<typeof EventService> = {
     publish: (event) =>
       Effect.sync(() => void events.push(event)).pipe(
-        Effect.andThen(event._tag === "message.warn" ? Queue.offer(warned, event) : Effect.void),
+        Effect.andThen(event._tag === "message.info" ? Queue.offer(retries, event) : Effect.void),
         Effect.asVoid,
       ),
     subscribe: () => Stream.empty,
@@ -145,7 +145,7 @@ const capturingEvents = () => {
   return {
     layer: Layer.succeed(EventService, service),
     events,
-    nextWarning: Queue.take(warned),
+    nextRetry: Queue.take(retries),
     ofTag: (tag: string) => events.filter((event) => event._tag === tag),
   };
 };
@@ -231,7 +231,7 @@ describe("Downloader transient retry", () => {
       let getsBeforeBackoff = -1;
       const { exit, harness } = await runDownload(fileRequest(dir), transport, (_fiber, h) =>
         Effect.gen(function* () {
-          yield* h.nextWarning;
+          yield* h.nextRetry;
           yield* TestClock.adjust("999 millis");
           getsBeforeBackoff = transport.calls.length;
           yield* TestClock.adjust("1 millis");
@@ -245,9 +245,10 @@ describe("Downloader transient retry", () => {
       const posts = harness.ofTag("post-download");
       expect(posts.length).toBe(1);
       expect(posts[0]).toMatchObject({ outcome: "success", attempts: 2 });
-      const warnings = harness.ofTag("message.warn");
-      expect(warnings.length).toBe(1);
-      expect(warnings[0]).toMatchObject({
+      expect(harness.ofTag("message.warn")).toEqual([]);
+      const notices = harness.ofTag("message.info");
+      expect(notices.length).toBe(1);
+      expect(notices[0]).toMatchObject({
         body: "Retrying artifact.bin from https://artifacts.test (attempt 2 of 3): the connection was reset (ECONNRESET).",
       });
     });
@@ -267,7 +268,7 @@ describe("Downloader transient retry", () => {
       );
       // When
       const { exit } = await runDownload(fileRequest(dir), transport, (_fiber, h) =>
-        Effect.andThen(h.nextWarning, TestClock.adjust("1 second")),
+        Effect.andThen(h.nextRetry, TestClock.adjust("1 second")),
       );
       // Then: the second GET saw no stale temp file and the first response was already released.
       expect(Exit.isSuccess(exit)).toBe(true);
@@ -280,11 +281,11 @@ describe("Downloader transient retry", () => {
     await withTempDir(async (dir) => {
       const flaky = scriptedClient([{ kind: "status", status: 503 }]);
       const retried = await runDownload(fileRequest(dir), flaky, (_fiber, h) =>
-        Effect.andThen(h.nextWarning, TestClock.adjust("1 second")),
+        Effect.andThen(h.nextRetry, TestClock.adjust("1 second")),
       );
       expect(Exit.isSuccess(retried.exit)).toBe(true);
       expect(flaky.calls.length).toBe(2);
-      expect(retried.harness.ofTag("message.warn")[0]).toMatchObject({
+      expect(retried.harness.ofTag("message.info")[0]).toMatchObject({
         body: expect.stringContaining("the origin returned HTTP 503"),
       });
 
@@ -312,6 +313,7 @@ describe("Downloader transient retry", () => {
         transportCode: "ECONNRESET",
         attempts: 1,
       });
+      expect(harness.ofTag("message.info")).toEqual([]);
       expect(harness.ofTag("message.warn")).toEqual([]);
     });
   });
@@ -349,6 +351,7 @@ describe("Downloader transient retry", () => {
         const { exit, harness } = await runDownload(fileRequest(dir, extra), transport);
         expect(Exit.isFailure(exit)).toBe(true);
         expect(transport.calls.length).toBe(1);
+        expect(harness.ofTag("message.info")).toEqual([]);
         expect(harness.ofTag("message.warn")).toEqual([]);
       });
     });
@@ -360,9 +363,9 @@ describe("Downloader transient retry", () => {
       const transport = scriptedClient([reset, reset, reset]);
       const { exit, harness } = await runDownload(fileRequest(dir), transport, (_fiber, h) =>
         Effect.gen(function* () {
-          yield* h.nextWarning;
+          yield* h.nextRetry;
           yield* TestClock.adjust("1 second");
-          yield* h.nextWarning;
+          yield* h.nextRetry;
           yield* TestClock.adjust("2 seconds");
         }),
       );
@@ -372,7 +375,8 @@ describe("Downloader transient retry", () => {
       expect(error?.message).toBe(
         "Couldn't download artifact.bin from https://artifacts.test: the connection was reset (ECONNRESET). Gave up after 3 attempts.",
       );
-      expect(harness.ofTag("message.warn").length).toBe(2);
+      expect(harness.ofTag("message.info")).toHaveLength(2);
+      expect(harness.ofTag("message.warn")).toEqual([]);
       expect(harness.ofTag("post-download")).toMatchObject([{ outcome: "failure", attempts: 3 }]);
     });
   });
@@ -381,7 +385,7 @@ describe("Downloader transient retry", () => {
     await withTempDir(async (dir) => {
       const transport = scriptedClient([{ kind: "open-error", cause: bunError("ECONNREFUSED") }]);
       const { exit, harness } = await runDownload(fileRequest(dir), transport, (fiber, h) =>
-        Effect.andThen(h.nextWarning, Fiber.interrupt(fiber)),
+        Effect.andThen(h.nextRetry, Fiber.interrupt(fiber)),
       );
       expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
       expect(transport.calls.length).toBe(1);
@@ -397,7 +401,7 @@ describe("Downloader transient retry", () => {
       const transport = scriptedClient([{ kind: "status-error", status: 503 }, { kind: "ok" }]);
       const { exit } = await runDownload(fileRequest(dir), transport, (_fiber, h) =>
         Effect.gen(function* () {
-          yield* h.nextWarning;
+          yield* h.nextRetry;
           yield* TestClock.adjust("1 second");
         }),
       );
@@ -413,6 +417,7 @@ describe("Downloader transient retry", () => {
         const transport = scriptedClient([{ kind: "release-defect", cause: bunError("ECONNRESET") }]);
         const { exit, harness } = await runDownload(fileRequest(dir), transport, undefined, optIn);
         expect(transport.calls).toHaveLength(1);
+        expect(harness.ofTag("message.info")).toEqual([]);
         expect(harness.ofTag("message.warn")).toEqual([]);
         if (Exit.isSuccess(exit)) throw new Error("Expected transfer failure");
         expect(failureOutcomeFromCause(exit.cause)).toMatchObject({
@@ -429,6 +434,7 @@ describe("Downloader transient retry", () => {
       const transport = scriptedClient([{ kind: "verified-release-defect" }]);
       const { exit, harness } = await runDownload(fileRequest(dir, { expectedSizeBytes: 0 }), transport);
       expect(transport.calls).toHaveLength(1);
+      expect(harness.ofTag("message.info")).toEqual([]);
       expect(harness.ofTag("message.warn")).toEqual([]);
       expect(harness.ofTag("post-download")).toMatchObject([
         { outcome: "failure", attempts: 1, failureDetail: "size-mismatch" },

@@ -84,6 +84,18 @@ Aliases: `lando agent:skills:update`
 
 Rebuild the app plan, tooling graph, and command index without starting services.
 
+## `lando app:check`
+
+Re-run the URL checks for the running app.
+
+Aliases: `lando check`
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--only` | Run only the check with this id (repeatable). |
+
 ## `lando app:config`
 
 Read or write the current app's Landofile.
@@ -593,6 +605,20 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--service, -s` | Service to stop, without stopping its dependents (repeatable) |
+
+## `lando app:storage:reset`
+
+Replace selected services' data volumes and start on fresh storage.
+
+Aliases: `lando storage:reset`
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--path` | Reset only the volume mounted at this container path (repeatable). |
+| `--service, -s` | Select a service whose storage to reset (repeatable). |
+| `--yes, -y` | Skip confirmation. Lando takes no snapshot; export wanted data first. |
 
 ## `lando apps:gc`
 

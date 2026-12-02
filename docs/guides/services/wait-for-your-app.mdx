@@ -51,7 +51,7 @@ services:
       - http://localhost:3000/
 ```
 
-Write the service `command:` as a list too, `[node, server.mjs]`. The service runs under Lando's init process, which forwards SIGTERM to the process it started; a string command puts `sh -c` in that position, and the shell does not pass the signal on to your server. Handle SIGTERM in the app so it finishes in-flight work before it exits. See [Stop cleanly](./node.mdx#stop-cleanly) for the `init` option.
+Handle SIGTERM in the app so it can finish in-flight work before it exits. See [Stop a service cleanly](./stop-cleanly.mdx) for when Lando delivers that signal.
 
 ## Set timing on an object
 
@@ -305,6 +305,8 @@ Make your server listen on 0.0.0.0:3000; your application owns this listener and
 ```
 
 This configuration advice is separate from socket evidence. It appears only for the matching port, not when that port is already bound. If socket evidence is unavailable after a readiness probe fails or times out, the ownership advice can still supply the action. A failed `service_healthy` gate uses the dependency's advice, never the service waiting on it. Create and container-start failures don't append listener advice.
+
+The post-start URL scan reuses these listener findings for unreachable URLs, including a routed 502 or 504 that turns out to be a missing listener. See [Turn the router off and tune the post-start URL scanner](./router-and-scanner.mdx).
 
 Lando's built-in TCP checks connect through the service's network name, the same way other services reach it, so a daemon bound only to loopback fails them. They need `bash` or `nc` in the image; a custom image with neither fails with a message saying so, and you can replace the check with your own `healthcheck:` or `readiness:`.
 

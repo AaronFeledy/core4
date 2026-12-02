@@ -48,7 +48,7 @@ export const runMetaUninstall = async (
     hostEnv: context.env,
   });
   return runCompiledCommand(
-    uninstall(uninstallOptionsFromInput(input, prepare)),
+    uninstall({ ...uninstallOptionsFromInput(input, prepare), env: context.env }),
     Layer.mergeAll(
       PrivateFileAccessService.layer,
       // sudo may ask once, before the first step, only in a terminal run.

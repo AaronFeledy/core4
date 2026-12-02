@@ -1,6 +1,6 @@
 # Lando v4: Mission, Tenets, and Non-Goals
 
-> **Part 1 of 21** · [Index](./README.md)
+> **Part 1 of 22** · [Index](./README.md)
 > **Read next:** [02 Toolchain](./02-toolchain.md)
 
 This part states the mission, non-negotiable tenets, core boundaries, default distribution, non-goals, and open decisions. Implementation status and release bars live only in the [ROADMAP](./ROADMAP.md); release stages never put specified work out of scope.
@@ -58,6 +58,7 @@ Core owns:
 - Opt-in composition of environments, operations, and explicit lifetime ownership (§22).
 - Global-app identity, lifecycle, CLI, plugin enablement, and required-service integration; plugins own contributed services (§20).
 - Scratch-app identity, scoped lifecycle, isolation transforms, registry, and orphan cleanup; plugins MAY contribute inputs, not scratch ownership (§21).
+- The agent-based development foundation: service profiles, `AgentProvider` registration and sandbox compilation, the host-side `EgressProxy`, Streamable HTTP MCP, sensitive-target tunnel visibility, app checkpoints over `DataMover`, parallel worktree environments, verification-browser trust/projection, and onboarding (§24).
 - The embedded Bun user surface, its allowed verbs, redaction, recursion, and host-proxy policy (§2.1, §8.2.4, §10.10).
 - The canonical service-type catalog and recipe set. Recipes MUST decompose into ordinary Landofile data with inert provenance (§6.12, §8.8).
 
@@ -68,6 +69,7 @@ Core does not own:
 - mkcert, dockerode, dockerfile generators, Compose binaries, or provider-specific runtimes.
 - v3 execution, resource adoption, state import, retired image emulation, or Lando 3 binary management.
 - Hoster-specific synchronization: vendor APIs, vendor tools, environment models, and credential formats belong to `RemoteSource`, `Dataset`, and `InitSource` plugins. Core owns only the generic orchestration, `CodeSync`, setup, and tool-execution contracts of §10.12 and §8.8.13.
+- Specific coding-agent harnesses, LLM routers, or agent chat UIs: individual coding agents belong to `AgentProvider` plugins (§24.3); core owns only the vendor-neutral sandbox, egress, MCP, checkpoint, worktree, and observability foundation (§24).
 
 Core and the bundled Lando 3 translator MUST NOT adopt v3 containers, volumes, networks, state, custom basename settings, images, helpers, environment, or execution order, or download/manage a Lando 3 binary. The Lando 3 translator MUST NOT perform hoster synchronization; generic orchestration delegates vendor behavior to §10.12 plugins. Explicit custom-name settings are diagnosed only.
 
@@ -86,7 +88,7 @@ Bundled plugins remain separate packages governed by the public plugin contract.
 | Logger | Built-in Effect logger | Always available |
 | Renderer | `@lando/renderer-lando` | Bundled default |
 | Notifications | `@lando/notify-lando` | Bundled optional policy plugin |
-| Whole-file templates | `@lando/template-handlebars`, `@lando/template-mustache` | Bundled optional |
+| Whole-file templates | `lando`, `@lando/template-mustache` | Core default; bundled optional Mustache |
 | File sync | `@lando/file-sync-mutagen` | Bundled; selected for slow bind mounts |
 | Global mail capture | `@lando/service-mailpit` | Bundled optional |
 | Scheduled jobs | `@lando/schedule` | Bundled. Contributes the `schedule.compile` AppFeature and the `schedule:list` and `schedule:run` commands (§6.2.2, §8.2.8). It creates schedule sidecars only for services with a non-empty `schedule` and MUST NOT add a host scheduler or host daemon. |
@@ -116,6 +118,7 @@ The forms ship from the same source at the same version and MUST NOT drift.
 - Bundled file-sync engines beyond Mutagen (`passthrough` is a no-session policy, not an engine), or file-sync-owned TCP/UDP forwarding (§10.6).
 - Copy-on-write scratch isolation, scratch fleets, fork-source hot reload, or scratch apps as expression sources (§21.15).
 - Foreign automation dialects/protocols and the execution-platform features excluded by §22.1.
+- Bundling or privileging a specific coding-agent harness or LLM provider in core, mutating Git during checkpoint restore, or exposing unauthenticated agent UIs, HTTP MCP endpoints, or CDP/BiDi browser ports on loopback or `0.0.0.0` (§24.12).
 
 ### 14.2 Open decisions
 

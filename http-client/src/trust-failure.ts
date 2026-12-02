@@ -6,6 +6,7 @@
 import { HttpTrustError } from "@lando/sdk/errors";
 
 import { withoutFetchVerboseHint } from "./fetch-message.ts";
+import { trustRemediation } from "./transport-failure.ts";
 
 const isProxyTunnelError = (cause: unknown): cause is Error & { code: "ERR_PROXY_TUNNEL"; status: number } =>
   cause instanceof Error &&
@@ -61,21 +62,19 @@ const certificateTrustError = (
     ),
     urlOrigin: url.origin,
     kind,
-    remediation:
-      kind === "missing-custom-ca"
-        ? "Supply the issuer CA through network.ca.certs or LANDO_NETWORK_CA_CERTS."
-        : "The server certificate failed verification (expired, not yet valid, wrong host, or revoked); adding a CA does not fix it. Check the host clock, whether a captive portal or proxy is rewriting TLS, or the server's certificate.",
+    remediation: trustRemediation(kind),
     cause,
   });
 };
 
 export const trustFailure = (url: URL, cause: unknown, redact: (value: string) => string): unknown => {
   if (isProxyTunnelError(cause)) {
+    const kind = cause.status === 407 ? "proxy-authentication" : "proxy-tunnel-refused";
     return new HttpTrustError({
       message: redact(cause.message),
       urlOrigin: url.origin,
-      kind: cause.status === 407 ? "proxy-authentication" : "proxy-tunnel-refused",
-      remediation: `Proxy answered ${cause.status}; check network.proxy / HTTPS_PROXY credentials or add the host to network.proxy.noProxy / NO_PROXY.`,
+      kind,
+      remediation: `Proxy answered ${cause.status}. ${trustRemediation(kind)}`,
       cause,
     });
   }

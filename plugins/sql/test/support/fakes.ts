@@ -22,6 +22,7 @@ import {
   SnapshotInfo,
   planAppIdentity,
 } from "@lando/sdk/schema";
+import type { LandoEvent } from "@lando/sdk/services";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { volumeInitialization } from "@lando/state-store/volume-initialization";
 import { DateTime, Effect, Stream, absurd } from "effect";
@@ -51,6 +52,7 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
   const restores: Array<ReturnType<SqlTestHarness["restores"]>[number]> = [];
   const execs: RecordedExec[] = [];
   const published: string[] = [];
+  const events: LandoEvent[] = [];
   const lifecycle: SqlLifecycleStep[] = [];
   const snapshotFilters: SnapshotFilter[] = [];
   let countAttempts = 0;
@@ -257,6 +259,7 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
               }),
             ];
       }),
+    removeSnapshot: () => Effect.void,
     pruneSnapshots: () => Effect.succeed([]),
     stagingDir: join(root, "transfer-staging"),
     privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
@@ -370,6 +373,7 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
     publish: (event) =>
       Effect.sync(() => {
         published.push(String(event._tag));
+        events.push(event);
       }),
   };
 
@@ -382,6 +386,7 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
     restores: () => restores,
     execs: () => execs,
     published: () => published,
+    events: () => events,
     lifecycle: () => lifecycle,
     snapshotFilters: () => snapshotFilters,
     countAttempts: () => countAttempts,

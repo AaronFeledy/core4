@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { writeFile } from "node:fs/promises";
 import { AppId, ServiceName } from "@lando/sdk/schema";
-import { Effect, type Scope, Stream } from "effect";
+import { EventService, type LandoEvent } from "@lando/sdk/services";
+import { Effect, Layer, type Scope, Stream } from "effect";
 import { listAppliedPlans, persistAppliedPlan } from "../src/applied-state.ts";
 import { makeRuntimeProvider } from "../src/index.ts";
 import { webFor, withInventory } from "./resource-ownership-support.ts";
@@ -140,8 +141,24 @@ test("ownership sweep skips and reports unreadable A while removing B's labeled 
         },
       }),
     );
+    const warnings: LandoEvent[] = [];
     const result = await Effect.runPromise(
-      provider.cleanupOwnedResources?.(root, { volumes: false }) ?? Effect.die("missing cleanup"),
+      (provider.cleanupOwnedResources?.(root, { volumes: false }) ?? Effect.die("missing cleanup")).pipe(
+        Effect.provide(
+          Layer.mock(EventService, { publish: (event) => Effect.sync(() => void warnings.push(event)) }),
+        ),
+      ),
+    );
+    expect(warnings).toMatchObject(
+      [
+        ["container", "lando-owned--web"],
+        ["network", "lando-owned"],
+      ].map(([kind, resource]) => ({
+        _tag: "message.warn",
+        code: "LANDO_RESOURCES_SKIPPED",
+        context: { app: "owned", provider: "docker", kind, resource },
+        remediation: expect.stringContaining(path),
+      })),
     );
     expect(result.servicesRemoved).toEqual([ServiceName.make("web")]);
     expect(result.skipped?.map((entry) => entry.appId)).toEqual([a.id, a.id]);

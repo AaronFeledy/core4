@@ -5,13 +5,13 @@ import { TestRuntimeProvider } from "@lando/sdk/test";
 import { volumeInitialization } from "@lando/state-store/volume-initialization";
 import { Effect, Result } from "effect";
 import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
-import { CommandWarnings, makeCommandWarnings } from "../../src/landofile/command-warnings.ts";
 import { RECREATED_DATA_VOLUME_CODE } from "../../src/lifecycle/recreated-volumes.ts";
 import { destroyApp } from "../../src/operations/destroy.ts";
 import { restartApp } from "../../src/operations/restart.ts";
 import { startApp } from "../../src/operations/start.ts";
 import { haltAppRuntime, stopApp } from "../../src/operations/stop.ts";
 import { resolveTeardownEvidence } from "../../src/providers/applied-state-resolution.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
@@ -258,7 +258,7 @@ const withDataVolume = (app: AppPlan): AppPlan => ({
 
 const recreatedVolumeRun = async (operation: "start" | "selected start" | "restart", recorded: boolean) => {
   const plannedApp = withDataVolume(plan);
-  const warnings = makeCommandWarnings(false);
+  const warnings = makeCommandWarnings();
   const harness = makeHarness({
     plannedApp,
     ...(recorded

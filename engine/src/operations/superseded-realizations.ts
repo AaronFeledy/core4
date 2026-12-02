@@ -1,8 +1,9 @@
 import { hasExactVolumeTeardown } from "@lando/container-runtime/provider-assembly";
 import { AppResolveError, FileSyncStartError } from "@lando/sdk/errors";
-import { MessageWarnEvent } from "@lando/sdk/events";
+import { MessageInfoEvent } from "@lando/sdk/events";
 import {
   type AppPlan,
+  type ContainerBringDownReceipt,
   type OwnedResourcesCleanupResult,
   type ServiceShutdownObservation,
   type VolumeRemovalCounts,
@@ -31,11 +32,13 @@ import {
 } from "./file-sync-acquire.ts";
 import { fileSyncBundle } from "./file-sync-bundle.ts";
 import { withShutdownObservations } from "./shutdown-observations.ts";
+import { withContainerReceipts } from "./stop-receipts.ts";
 import { markUpgradeTeardown } from "./upgrade-teardown-boundary.ts";
 
 export type RetirementReceipt = {
   readonly appIds: readonly string[];
   readonly servicesRemoved: readonly string[];
+  readonly containers?: readonly ContainerBringDownReceipt[];
   readonly volumesRemoved: VolumeRemovalCounts;
   readonly skipped?: OwnedResourcesCleanupResult["skipped"];
   readonly shutdownObservations?: readonly ServiceShutdownObservation[];
@@ -122,12 +125,14 @@ export const prepareSupersededRealizations = Effect.fn("AppOperation.prepareSupe
       const servicesRemoved = new Set<string>();
       let volumesRemoved: VolumeRemovalCounts = { ...noVolumesRemoved };
       const observations: Array<readonly ServiceShutdownObservation[] | undefined> = [];
+      const receipts: Array<readonly ContainerBringDownReceipt[] | undefined> = [];
       const skipped: NonNullable<OwnedResourcesCleanupResult["skipped"]>[number][] = [];
       for (const { old, app, disposal } of prepared) {
         const body = Effect.gen(function* () {
           yield* disposal.quiesceRetained;
           const quiesced = yield* disposal.dispose;
           observations.push(quiesced.shutdownObservations);
+          receipts.push(quiesced.containers);
           yield* markUpgradeTeardown(old.id);
           yield* cleanupAppWorkers(app, "retire");
           const outcome = yield* provider.bringDown(
@@ -140,6 +145,7 @@ export const prepareSupersededRealizations = Effect.fn("AppOperation.prepareSupe
             },
           );
           observations.push(outcome.shutdownObservations);
+          if ("containers" in outcome) receipts.push(outcome.containers);
           switch (outcome.kind) {
             case "removed":
               skipped.push(...(outcome.skipped ?? []));
@@ -162,7 +168,7 @@ export const prepareSupersededRealizations = Effect.fn("AppOperation.prepareSupe
                 .filter((store) => store.kind === "data" && store.scope !== "global")
                 .map((store) => store.name);
           yield* events.publish(
-            MessageWarnEvent.make({
+            MessageInfoEvent.make({
               body:
                 execution.narration === "teardown"
                   ? `Retired ${old.name}: ${outcome.kind === "removed" ? "removed its containers and networks" : "no runtime resources remained"}; ${outcome.kind === "removed" && outcome.volumesRemoved.data > 0 ? "removed its named data volumes" : "kept its named data volumes"}${outcome.kind === "removed" && outcome.volumesRemoved.cache > 0 ? " and removed its cache volumes" : ""}.`
@@ -186,12 +192,15 @@ export const prepareSupersededRealizations = Effect.fn("AppOperation.prepareSupe
         }
       }
       return withShutdownObservations(
-        {
-          appIds: superseded.map((plan) => plan.id),
-          servicesRemoved: [...servicesRemoved],
-          volumesRemoved,
-          ...(skipped.length === 0 ? {} : { skipped }),
-        },
+        withContainerReceipts(
+          {
+            appIds: superseded.map((plan) => plan.id),
+            servicesRemoved: [...servicesRemoved],
+            volumesRemoved,
+            ...(skipped.length === 0 ? {} : { skipped }),
+          },
+          ...receipts,
+        ),
         ...observations,
       ) satisfies RetirementReceipt;
     }).pipe(Effect.provide(context));

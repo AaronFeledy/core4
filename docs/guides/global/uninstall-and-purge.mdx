@@ -255,7 +255,7 @@ Volumes declared with `scope: global` normally survive both:
 lando global:destroy --purge
 ```
 
-If an upgrade moves your global services to new volumes, Lando names the old volumes it kept. `lando global:destroy --volumes` can delete the old volumes Lando verified as belonging to this installation. Lando leaves any unverified volumes untouched.
+If an upgrade moves your global services to new volumes, Lando names the old volumes it kept in `LANDO_GLOBAL_VOLUMES_RETAINED`. Its `context.retained` lists the volumes Lando verified as belonging to this installation and `context.unverified` lists the rest. `lando global:destroy --volumes` can remove retained volumes after verifying their ownership again. Run it only to destroy the whole global app: its containers, networks, and service- and app-scoped data volumes. Lando leaves unverified volumes untouched.
 
 Stop and destroy use the global app's applied state, so an invalid edit to a global Landofile doesn't block cleanup. Fix the config before starting the app again.
 

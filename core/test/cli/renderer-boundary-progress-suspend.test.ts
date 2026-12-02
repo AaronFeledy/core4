@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { PassThrough, Writable } from "node:stream";
 import * as LandoEventService from "@lando/engine/services/event-service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
+import { identityRedactor } from "@lando/sdk/command-result";
 import { TaskTreeStartEvent } from "@lando/sdk/events";
 import { EventService } from "@lando/sdk/services";
 import { Context, Deferred, Effect, Fiber, Layer, Queue, Schema } from "effect";
@@ -11,6 +12,8 @@ import { runWithRendererHandling } from "../../src/cli/renderer-boundary";
 import { makeInteractionService } from "../../src/interaction/service";
 
 const timestamp = "2026-11-25T00:00:00.000Z";
+/** The consumer always paints replayed events with a redactor; these tests register no values. */
+const progressOptions = () => ({ redactor: identityRedactor, coverage: { value: 0 } });
 const publish = (body: string) =>
   Effect.flatMap(EventService, (events) => events.publish({ _tag: "message.info", body, timestamp }));
 const openTree = Effect.flatMap(EventService, (events) =>
@@ -49,7 +52,7 @@ describe("command progress handoff", () => {
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const progress = yield* startCommandProgressConsumer(render);
+          const progress = yield* startCommandProgressConsumer(render, progressOptions());
           yield* progress.suspension.suspend(Effect.void).pipe(Effect.provideService(Source, "prompt"));
         }),
       ).pipe(Effect.provide(LandoEventService.layer), Effect.provideService(Source, "invocation")),
@@ -76,7 +79,7 @@ describe("command progress handoff", () => {
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const progress = yield* startCommandProgressConsumer(consumerLayer);
+          const progress = yield* startCommandProgressConsumer(consumerLayer, progressOptions());
           const committed = yield* Deferred.make<void>();
           const releaseObserver = yield* Deferred.make<void>();
           const publisher = yield* progress.suspension.suspend(
@@ -200,7 +203,7 @@ describe("command progress handoff", () => {
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const consumer = yield* startCommandProgressConsumer(counted);
+          const consumer = yield* startCommandProgressConsumer(counted, progressOptions());
           yield* consumer.suspension.suspend(consumer.suspension.suspend(Effect.void));
         }),
       ).pipe(Effect.provide(LandoEventService.layer)),
@@ -261,7 +264,7 @@ describe("prompts during live progress", () => {
     const answer = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const consumer = yield* startCommandProgressConsumer(terminal.liveTree);
+          const consumer = yield* startCommandProgressConsumer(terminal.liveTree, progressOptions());
           consumer.observe(
             Schema.decodeUnknownSync(TaskTreeStartEvent)({
               _tag: "task.tree.start",
@@ -292,7 +295,7 @@ describe("prompts during live progress", () => {
     const answer = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const consumer = yield* startCommandProgressConsumer(terminal.liveTree);
+          const consumer = yield* startCommandProgressConsumer(terminal.liveTree, progressOptions());
           return yield* service
             .confirm({ name: "approve", message: "Approve these changes?", yes: true, default: true })
             .pipe(Effect.provideService(SuspendCommandProgress, consumer.suspension));

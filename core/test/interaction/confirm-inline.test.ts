@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { PassThrough, Writable } from "node:stream";
+import { RendererHost } from "@lando/renderer/io";
 import { loadInteractivePromptDriver } from "@lando/renderer-lando";
 import { InteractionCancelledError } from "@lando/sdk/errors";
+import { InteractionService } from "@lando/sdk/services";
+import { Effect } from "effect";
+import { requireConfirmation } from "../../src/cli/require-confirmation";
 import { resetInteractivePromptDegradationForTest } from "../../src/interaction/interactive-driver.ts";
 import { makePromiseInteractionPrompter } from "../../src/interaction/prompter.ts";
 import {
@@ -46,6 +50,74 @@ const fixture = (signal?: AbortSignal) => {
 };
 
 afterEach(resetInteractivePromptDegradationForTest);
+
+test("a fire-and-forget stderr sink cannot present a command confirmation", async () => {
+  const h = fixture();
+  h.stdin.end("yes\n");
+  try {
+    const result = await Effect.runPromise(
+      requireConfirmation({ yes: false, message: "Delete this volume?" }).pipe(
+        Effect.provideService(
+          InteractionService,
+          makeInteractionService({ stdin: h.stdin, stderr: h.stderr }),
+        ),
+        Effect.provideService(RendererHost, {
+          env: {},
+          io: { writeStdout: () => {}, writeStderr: () => {} },
+        }),
+        Effect.result,
+      ),
+    );
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "CommandConfirmationError", reason: "non-interactive" },
+    });
+    expect(h.stdin.readableLength).toBe(4);
+  } finally {
+    h.stdin.destroy();
+    h.stderr.destroy();
+  }
+});
+
+test.each([false, true])(
+  "reads a buffered approval only after the full disclosure succeeds (failure=%s)",
+  async (fails) => {
+    const message = ["Reset?", ...Array.from({ length: 5000 }, (_, i) => `Approved volume ${i}`)].join("\n");
+    const pending = Promise.withResolvers<(error?: Error) => void>();
+    const stdin = Object.assign(new PassThrough(), { isTTY: true });
+    const writes: string[] = [];
+    const stderr = Object.assign(
+      new Writable({
+        write(chunk, _encoding, done) {
+          writes.push(String(chunk));
+          pending.resolve(done);
+        },
+      }),
+      { isTTY: true },
+    );
+    stdin.end("yes\n");
+    try {
+      const answer = Effect.runPromise(
+        requireConfirmation({ yes: false, message }).pipe(
+          Effect.provideService(InteractionService, makeInteractionService({ stdin, stderr })),
+          Effect.result,
+        ),
+      );
+      const deliver = await pending.promise;
+      expect(writes.join("")).toContain(message);
+      expect(stdin.readableLength).toBe(4);
+      deliver(fails ? new Error("stderr delivery failed") : undefined);
+      expect(await answer).toMatchObject(
+        fails
+          ? { _tag: "Failure", failure: { _tag: "CommandConfirmationError", reason: "non-interactive" } }
+          : { _tag: "Success" },
+      );
+    } finally {
+      stdin.destroy();
+      stderr.destroy();
+    }
+  },
+);
 
 describe("rich-driver confirmations use the shared inline reader", () => {
   test.each([

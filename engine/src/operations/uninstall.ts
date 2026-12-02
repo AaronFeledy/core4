@@ -2,10 +2,22 @@ import { existsSync, lstatSync, readFileSync, readdirSync, writeFileSync } from 
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { makeLandoPaths, normalizeHostPlatform } from "@lando/paths";
+import {
+  type LandoRoots,
+  isPathWithin,
+  makeLandoPaths,
+  normalizeHostPlatform,
+  resolveLandoRoots,
+} from "@lando/paths";
+import { AmbiguousConfigFile } from "@lando/paths/config-sources";
 import { createStandaloneRedactor } from "@lando/redaction";
 
-import { type HostChangeFailedError, type PrivilegeError, causeMessage } from "@lando/sdk/errors";
+import {
+  ConfigError,
+  type HostChangeFailedError,
+  type PrivilegeError,
+  causeMessage,
+} from "@lando/sdk/errors";
 import {
   type HostChangeReceipt,
   type HostUninstallOutcomeStatus,
@@ -22,8 +34,6 @@ import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-s
 import { makeStateStore } from "@lando/state-store/service";
 import { type Context, DateTime, Effect, Option, Result, Schema } from "effect";
 import { writeFileAtomicViaRename } from "../cache/atomic";
-import { resolveUserCacheRoot } from "../cache/paths";
-import { resolveUserDataRoot } from "../config/roots";
 import { defaultPosixShellProfilePath } from "../host/shell-profile";
 import { hostChangeStepRunner } from "../host-changes/apply.ts";
 import { privilegePurpose } from "../host-changes/plan.ts";
@@ -79,7 +89,7 @@ import {
   formatUninstallRuntimeDirStepError,
   leftoverUninstallRuntimeDirError,
 } from "./uninstall-runtime-error";
-import { inspectShellenvBlocks } from "./uninstall-shell-entries";
+import { canonicalRoot, inspectShellenvBlocks } from "./uninstall-shell-entries";
 
 export { contributedStepId } from "./uninstall-contributions";
 export {
@@ -135,6 +145,7 @@ export interface PreparedUninstallCleanup {
 }
 
 export interface UninstallOptions {
+  readonly env?: Readonly<Record<string, string | undefined>>;
   readonly dryRun?: boolean;
   readonly yes?: boolean;
   readonly keepData?: boolean;
@@ -277,10 +288,13 @@ const installedBinaryStep = (recordFile: string, destination?: string): Uninstal
   }
 };
 
-const uninstallShellProfiles = (options: UninstallOptions): ReadonlyArray<string> => {
-  const recordFile = makeLandoPaths({
-    userDataRoot: options.userDataRoot ?? resolveUserDataRoot(),
-  }).installRecordFile;
+type LocatedUninstall = UninstallOptions & LandoRoots;
+
+const uninstallRoots = (options: UninstallOptions) =>
+  resolveLandoRoots(options, ["userDataRoot", "userCacheRoot"]);
+
+const uninstallShellProfiles = (options: LocatedUninstall): ReadonlyArray<string> => {
+  const recordFile = makeLandoPaths(options).installRecordFile;
   const text = tryReadText(recordFile, defaultReadText);
   const record =
     text === undefined ? undefined : Effect.runSync(Effect.result(decodeInstallRecord(text, recordFile)));
@@ -592,7 +606,7 @@ export const buildUninstallPlan = async (
   unreadableReceipts?: UnreadableReceipts,
 ): Promise<ReadonlyArray<UninstallPlanStep>> => {
   const built = await buildUninstallPlanWithContributions(
-    options,
+    { ...options, ...uninstallRoots(options) },
     mode,
     platform,
     hostMaintenanceRegistry,
@@ -603,16 +617,14 @@ export const buildUninstallPlan = async (
 };
 
 const buildUninstallPlanWithContributions = async (
-  options: UninstallOptions = {},
+  options: LocatedUninstall,
   mode?: UninstallMode,
   platform: ReturnType<typeof normalizeHostPlatform> = normalizeHostPlatform(),
   hostMaintenanceRegistry: Option.Option<HostMaintenanceRegistryShape> = Option.none(),
   receipts: ReadonlyArray<HostChangeReceipt> = [],
   unreadableReceipts?: UnreadableReceipts,
 ): Promise<UninstallPlanBuild> => {
-  const userDataRoot = options.userDataRoot ?? resolveUserDataRoot();
-  const userCacheRoot = options.userCacheRoot ?? resolveUserCacheRoot();
-  const userConfRoot = options.userConfRoot ?? makeLandoPaths({ userDataRoot }).roots.userConfRoot;
+  const { userDataRoot, userCacheRoot, userConfRoot } = options;
   const exists = options.exists ?? existsSync;
   const machineClassification =
     options.readManagedProviderMachine?.(userDataRoot) ??
@@ -881,14 +893,13 @@ interface UninstallExecution {
 const undoRedactor = createStandaloneRedactor("secrets");
 
 const executeUninstall = async (
-  options: UninstallOptions,
+  options: LocatedUninstall,
   mode: UninstallMode,
   hostMaintenanceRegistry: Option.Option<HostMaintenanceRegistryShape>,
   elevateEffect: ElevateCapability | undefined,
   execution: UninstallExecution,
 ): Promise<UninstallResult> => {
-  const userDataRoot = options.userDataRoot ?? resolveUserDataRoot();
-  const userCacheRoot = options.userCacheRoot ?? resolveUserCacheRoot();
+  const { userDataRoot, userCacheRoot } = options;
   const platform = normalizeHostPlatform();
   const remove = options.remove ?? defaultRemove;
   const exists = options.exists ?? ((path: string) => existsSync(path));
@@ -944,6 +955,14 @@ const executeUninstall = async (
   const recordFile = makeLandoPaths({ userDataRoot }).installRecordFile;
   const executed: UninstallStepResult[] = [];
   let blockUserDataRoot = false;
+  // Roots may be one directory (macOS keeps config and data together) or nest
+  // through overrides. A step whose target holds the data root must not bypass
+  // the data root's guards, so it waits at its place for that root's fate.
+  const dataRoot = canonicalRoot(userDataRoot);
+  const heldByDataRoot: {
+    readonly index: number;
+    readonly step: Extract<UninstallPlanStep, { readonly status: "owned" }>;
+  }[] = [];
 
   for (const step of steps) {
     const contribution = contributionBindings.get(step.id);
@@ -1063,6 +1082,11 @@ const executeUninstall = async (
     }
     if (!step.destructive || step.status !== "owned") {
       executed.push(skippedStepResult(step));
+      continue;
+    }
+    if (step.id !== "user-data-root" && isPathWithin(canonicalRoot(step.target), dataRoot)) {
+      heldByDataRoot.push({ index: executed.length, step });
+      executed.push({ ...step, outcome: "manual" });
       continue;
     }
     try {
@@ -1186,6 +1210,23 @@ const executeUninstall = async (
     }
   }
 
+  for (const { index, step } of heldByDataRoot) {
+    if (existsSync(userDataRoot)) {
+      executed[index] = {
+        ...step,
+        outcome: "manual",
+        detail: `Preserve the ${step.label} because it holds the user data root, which this uninstall kept.`,
+      };
+      continue;
+    }
+    try {
+      await remove(step.target);
+      executed[index] = { ...step, outcome: "completed" };
+    } catch (cause) {
+      executed[index] = { ...step, outcome: "failed", error: causeMessage(cause) };
+    }
+  }
+
   const failed = executed.some((step) => step.outcome === "failed");
   // Only resolve (and possibly mkdtemp) a report location when there is actually a
   // failure report to write; a clean run must never allocate a fallback temp dir.
@@ -1260,6 +1301,7 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
   options: UninstallOptions = {},
 ): Effect.fn.Return<
   UninstallResult,
+  | ConfigError
   | UninstallUndoNeedsPurgeError
   | UninstallUndoUnavailableError
   | UninstallUndoUnknownError
@@ -1271,6 +1313,13 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
   | HostChangeFailedError,
   PrivateFileAccessService
 > {
+  const roots = yield* Effect.try({
+    try: () => uninstallRoots(options),
+    catch: (error) => {
+      if (error instanceof AmbiguousConfigFile) return new ConfigError(error);
+      throw error;
+    },
+  });
   const hostMaintenanceRegistry = yield* Effect.serviceOption(HostMaintenanceRegistry);
   const privilege = yield* Effect.serviceOption(PrivilegeService);
   const runner = Option.getOrUndefined(yield* Effect.serviceOption(ProcessRunner));
@@ -1286,6 +1335,7 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
     ((userDataRoot: string) => defaultTeardownHostProxySessions(userDataRoot, privateFileAccess));
   const resolvedOptions = {
     ...options,
+    ...roots,
     ...(elevate === undefined ? {} : { elevate }),
     teardownHostProxySessions,
   };
@@ -1300,7 +1350,7 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
     makeHostChangeReceiptStore(
       makeStateStore({
         privateFileAccess,
-        roots: makeLandoPaths({ userDataRoot: options.userDataRoot ?? resolveUserDataRoot() }).roots,
+        roots,
         writer: CORE_VERSION,
       }),
     );
@@ -1310,7 +1360,7 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
   const receipts = Result.isSuccess(listed) ? listed.success : [];
   const unreadableReceipts: UnreadableReceipts | undefined = Result.isFailure(listed)
     ? {
-        file: hostChangeReceiptsFile(options.userDataRoot ?? resolveUserDataRoot()),
+        file: hostChangeReceiptsFile(roots.userDataRoot),
         reason: undoRedactor.redactString(listed.failure.message),
       }
     : undefined;
@@ -1364,7 +1414,7 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
   try {
     const built = yield* Effect.promise(() =>
       buildUninstallPlanWithContributions(
-        options,
+        resolvedOptions,
         mode,
         platform,
         hostMaintenanceRegistry,

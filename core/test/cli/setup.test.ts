@@ -44,6 +44,7 @@ import {
   ProxySetupError,
   SshError,
 } from "@lando/sdk/errors";
+import { MessageWarnEvent } from "@lando/sdk/events";
 import {
   AbsolutePath,
   AppId,
@@ -521,8 +522,11 @@ describe("meta:setup command", () => {
             Effect.map(real.lstat(path), (stat) => {
               if (options.hardLink === true && path === hardLink) return { ...stat, uid: 0, nlink: 2 };
               if (rootOwned.has(path)) return { ...stat, uid: 0 };
-              // The host's temp directory may be group-writable, which the walker would refuse.
-              return base.startsWith(`${path}/`) ? { ...stat, mode: (stat.mode ?? 0) & ~0o022 } : stat;
+              // The host's temp tree may be group-writable (its umask is not 022), which the walker
+              // would refuse; the fixture's own roots are the user's, as they are on a 022 host.
+              return path === base || path.startsWith(`${base}/`)
+                ? { ...stat, mode: (stat.mode ?? 0) & ~0o022 }
+                : stat;
             }),
         });
         const order: string[] = [];
@@ -971,7 +975,7 @@ describe("meta:setup command", () => {
       // Given a sidecar setup failure on an otherwise available provider.
       const userDataRoot = await mkdtemp(join(tmpdir(), "lando-setup-ssh-unavailable-"));
       const calls: string[] = [];
-      const warnings: string[] = [];
+      const warnings: MessageWarnEvent[] = [];
       const rootMessage = "statfs /home/test/.ssh: no such file or directory";
       const message = `SSH agent sidecar could not start: ${rootMessage}`;
       const provider = {
@@ -993,7 +997,7 @@ describe("meta:setup command", () => {
       const events = EventService.of({
         publish: (event) =>
           Effect.sync(() => {
-            if (event._tag === "message.warn" && typeof event.body === "string") warnings.push(event.body);
+            if (Schema.is(MessageWarnEvent)(event)) warnings.push(event);
           }),
         subscribe: () => Stream.empty,
         subscribeQueue: Effect.die("unused subscription queue"),
@@ -1054,9 +1058,13 @@ describe("meta:setup command", () => {
           `Apps still start without SSH agent forwarding. Fix the cause, then rerun \`${setupCommand}\`.`,
         );
         expect(warnings).toHaveLength(1);
-        expect(warnings[0]).toContain(rootMessage);
-        expect(warnings[0]).toContain(shell?.remediation ?? "missing remediation");
-        expect(warnings[0]).not.toContain("super-secret");
+        expect(warnings[0]).toMatchObject({
+          code: "LANDO_SSH_AGENT_UNAVAILABLE",
+          remediation: shell?.remediation ?? "missing remediation",
+          context: { phase: "setup", error: "SshError" },
+        });
+        expect(warnings[0]?.body).toContain(rootMessage);
+        expect(JSON.stringify(warnings[0])).not.toContain("super-secret");
       } finally {
         await rm(userDataRoot, { recursive: true, force: true });
       }

@@ -45,6 +45,20 @@ Start it. Lando puts the database on the app network:
     </Step>
   </Scenario>
 
+  <Scenario id="system-name-default-database" render={false} reason="An app named after a PostgreSQL system database gets a _db default database">
+    <Step name="scaffold">
+      <UseFixture name="postgres-demo" />
+      <Run command="lando app:config:set name template1" />
+      <Run command="lando app:cache:refresh" />
+    </Step>
+    <Step name="inspect">
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"database\":\\s*\"template1_db\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
 ## Connect from another service
 
 Other services use the service name as the hostname. Here that's `db`. Defaults:
@@ -52,7 +66,7 @@ Other services use the service name as the hostname. Here that's `db`. Defaults:
 | Setting | Value |
 | --- | --- |
 | Host | `db` |
-| Database | the folder's data name (here `postgres-demo`, the name this folder's data was first created under); override with `creds.database` under `services.db` |
+| Database | the folder's data name (here `postgres-demo`, the name this folder's data was first created under, with a `_db` suffix when that name is `template0` or `template1`); override with `creds.database` under `services.db` |
 | User | `lando` |
 | Password | `lando`; `lando info` prints it, and another service reads `{{ services.db.creds.password }}` |
 
@@ -195,20 +209,26 @@ For vector search on Postgres 18, [use a pgvector image](./postgres-pgvector.mdx
 
 PostgreSQL can't open an existing data directory from a different major. If you change `postgres:16` to `postgres:17` while 16 is still running, `lando start --format=json` reports `ServiceDataVersionError` with `dataVersion.direction: "upgrade"` and leaves 16 running. If the old server was stopped, the native refusal reports the same versions under `ServiceNotReadyError` for a standalone service, or `ServiceStartError` if a dependent service is blocked.
 
-Lando doesn't save a restore point for this change because it isn't an in-place upgrade. Export the data and restore it on the new major. Before deleting volumes, verify the export and back up other services: volume deletion removes every service's data in the app.
+Lando doesn't save a restore point for this change because it isn't an in-place upgrade. Export the data, give `db` a fresh data volume on the new major, and import the export. The reset in step 3 deletes everything in `db`'s data volume without a snapshot, so check the export before you run it. Other services keep their data.
 
-1. Export it while the old major still runs: `lando db:export dump.sql.gz --service db`
-2. Delete the old data volume: `lando destroy -y --volumes`
-3. Change `type:` to the new major, then start: `lando start`
-4. Load the dump: `lando db:import dump.sql.gz --service db --yes`
+1. Export the database while the old major still runs: `lando db:export dump.sql.gz --service db`
+2. Change `type:` to the new major: `lando app:config:set services.db.type postgres:17`
+3. Reset `db` and start it on a fresh data volume: `lando storage:reset -s db -y`
+4. Load the export: `lando db:import dump.sql.gz --service db --yes`
+
+Then check the server version with `lando psql -c 'SHOW server_version;'` and that your app can read its data. [Give one service fresh storage](../tutorial/app-lifecycle.mdx#give-one-service-fresh-storage) explains which volumes the reset keeps.
 
   <Scenario id="change-major" layer="e2e" timeout={600000} render>
-    <Hidden reason="Start the stock PostgreSQL 16 service">
+    <Hidden reason="Start the stock PostgreSQL 16 service with a row to carry across">
       <Step name="seed">
         <UseFixture name="postgres-demo" />
         <Run command="lando start" />
+        <Run command={`lando psql -c "CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('still here');"`} />
       </Step>
     </Hidden>
+    <Step name="export">
+      <Run command="lando db:export dump.sql.gz --service db" />
+    </Step>
     <Step name="refusal">
       <Run command="lando app:config:set services.db.type postgres:17" />
       <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"ServiceDataVersionError")(?=.*"direction":"upgrade")(?=.*"dataVersion":"16")(?=.*"imageVersion":"17")' } }} />
@@ -219,6 +239,12 @@ Lando doesn't save a restore point for this change because it isn't an in-place 
         <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"ServiceNotReadyError")(?=.*"direction":"upgrade")(?=.*"dataVersion":"16")(?=.*"imageVersion":"17")(?=.*"evidence":"server")' } }} />
       </Step>
     </Hidden>
+    <Step name="reset-and-import">
+      <Verify command="lando storage:reset -s db -y --format=json" expect={{ stdout: { regex: '"store":\\s*"[^"]*db--postgresql-data"(?:(?!"store")[\\s\\S])*?"previous":\\s*"removed",\\s*"fresh":\\s*"created"' } }} />
+      <Run command="lando db:import dump.sql.gz --service db --yes" />
+      <Verify command="lando psql -c 'SHOW server_version;'" expect={{ stdout: { regex: "\\b17[.]" } }} />
+      <Verify command="lando psql -tA -c 'SELECT body FROM notes'" expect={{ stdout: { regex: "still here" } }} />
+    </Step>
     <Step name="cleanup"><Cleanup /><Run command="lando destroy -y --volumes" /></Step>
   </Scenario>
 

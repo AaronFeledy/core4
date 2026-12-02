@@ -1,8 +1,10 @@
+import { resettableDatabaseMount } from "@lando/container-runtime/data-version-diagnostic";
 import { VolumeNotFoundError } from "@lando/sdk/errors";
+import { type AppPlan, ServiceName } from "@lando/sdk/schema";
 import { Effect } from "effect";
 
 import { type SqlFamily, familyFromServiceType } from "./families.ts";
-import type { SqlPlanService } from "./views.ts";
+import type { SqlPlan, SqlPlanService } from "./views.ts";
 
 const destinations = {
   mysql: "/var/lib/mysql",
@@ -32,4 +34,36 @@ export const requireDatabaseMount = (
           remediation: "Provide exactly one persistent mount at the database family's data destination.",
         }),
       );
+};
+
+export const failedSeedResetTarget = (input: {
+  readonly applied: AppPlan;
+  readonly appliedSql: SqlPlan;
+  readonly desired: AppPlan;
+  readonly service: string;
+  readonly store: string;
+}): Effect.Effect<string | undefined> => {
+  const { applied, appliedSql, desired, service, store } = input;
+  const name = ServiceName.make(service);
+  const sql = appliedSql.services[service];
+  const previous = applied.services[name];
+  const next = desired.services[name];
+  if (
+    sql === undefined ||
+    previous === undefined ||
+    next === undefined ||
+    desired.provider !== applied.provider ||
+    next.connection?.family !== previous.connection?.family
+  )
+    return Effect.succeed(undefined);
+  return requireDatabaseMount(sql, appliedSql.id).pipe(
+    Effect.map((mount) =>
+      mount.store === store &&
+      resettableDatabaseMount(applied, previous, mount.target)?.store === store &&
+      resettableDatabaseMount(desired, next, mount.target)?.store === store
+        ? mount.target
+        : undefined,
+    ),
+    Effect.catch(() => Effect.succeed(undefined)),
+  );
 };

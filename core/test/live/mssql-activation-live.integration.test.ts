@@ -226,7 +226,8 @@ live(
             _tag: "ServiceStartError",
             operation: "database-credential-convergence",
             service: "client",
-            details: { dependency: "db", reason: "preflight" },
+            details: { dependency: "db", reason: "unsafe-name" },
+            remediation: expect.stringContaining("`creds.database` under `services.db`"),
           },
         });
         expect(refused.exitCode, refused.stderr).toBe(1);

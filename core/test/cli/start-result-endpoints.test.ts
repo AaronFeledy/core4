@@ -257,13 +257,18 @@ describe("renderStartAppResult endpoint hyperlinks", () => {
         url: `${url}/health`,
         verdict: index === 0 ? "ready" : index === 1 ? "app-error" : "expected",
         statusCode: index === 0 ? 200 : index === 1 ? 500 : 502,
-        ...(index === 2 ? { detail: "lando npm start" } : {}),
+        ...(index === 2
+          ? {
+              detail: "nothing is listening on port 3000 yet",
+              next: "Start your server or set `command:` in your Landofile.",
+            }
+          : {}),
       })),
     };
     expect(buildStartSummary(result).sections[0]?.rows.map((row) => row.label)).toEqual([
       "https://my-app.lndo.site/alpha 200",
       "https://my-app.lndo.site/beta 500 from your app",
-      "https://my-app.lndo.site/idle · expected: lando npm start",
+      "https://my-app.lndo.site/idle · expected: nothing is listening on port 3000 yet; start your server or set `command:` in your Landofile.",
     ]);
   });
   test("gives a route the verdict of its own check, not a longer sibling route's", () => {

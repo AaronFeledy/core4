@@ -17,5 +17,22 @@ test.each([false, true])(
     );
     expect(failure).toBe(mutationFails ? "mutation failed" : "effective readiness failed");
     expect(f.published()).toEqual(mutationFails ? ["message.warn"] : []);
+    const warnings = f.events().filter((event) => event._tag === "message.warn");
+    if (mutationFails) {
+      expect(warnings[0]?.body).toBe(
+        "Lando could not confirm that service database resumed and became ready after the failed SQLite operation.",
+      );
+    }
+    expect(warnings).toMatchObject(
+      mutationFails
+        ? [
+            {
+              code: "LANDO_SERVICE_NOT_RESUMED",
+              remediation: "Run `lando start` to bring it back.",
+              context: { service: "database" },
+            },
+          ]
+        : [],
+    );
   },
 );

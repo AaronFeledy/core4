@@ -1,18 +1,14 @@
-/**
- * Compact, factual shutdown details for the stop/destroy summaries.
- *
- * Everything here repeats what the daemon reported: an exit code, a reason the
- * exit state is unknown, or an explicit OOMKilled bit. Nothing infers a graceful
- * or forced shutdown from a code: 137 may be the OOM killer, an external signal,
- * or the application's own choice, and 0 is not proof of cleanup.
- */
+/** Exit details and stop request times for the stop/destroy summaries. */
 
-import { MessageWarnEvent } from "@lando/sdk/events";
-import type { ServiceShutdownObservation } from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
+import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
+import type {
+  ContainerBringDownReceipt,
+  LandoCommandWarning,
+  ServiceShutdownObservation,
+} from "@lando/sdk/schema";
+import { Effect } from "effect";
 
 import { escapeDiagnosticText } from "../diagnostic-text";
-import { publishOptionalEvent } from "./optional-event-publish";
 
 export type ShutdownObservations = ReadonlyArray<ServiceShutdownObservation>;
 
@@ -58,72 +54,89 @@ const spansApps = (observations: ShutdownObservations): boolean =>
 
 /**
  * Service rows for {@link teardownLine}: the stopped names in their original
- * order, each followed by its observed detail. A name observed under several
- * app identities is listed once with every fact attributed, so a repeated name
- * is never paired with the wrong app. Names without an observation stay bare
- * and observations without a stopped name stay out of the line.
+ * order, with exit facts and stop timings joined only by exact container id.
  */
 export const shutdownServiceRows = (
   names: ReadonlyArray<string>,
-  observations: ShutdownObservations | undefined,
+  observations: ShutdownObservations = [],
+  containers: readonly ContainerBringDownReceipt[] = [],
 ): ReadonlyArray<string> => {
-  if (observations === undefined || observations.length === 0) return names;
+  if (observations.length === 0) return names;
   const attribute = spansApps(observations);
   const rendered = new Set<string>();
   const rows: string[] = [];
   for (const name of names) {
+    if (rendered.has(name)) continue;
     const matches = observations.filter((observation) => observation.service === name);
     if (matches.length === 0) {
       rows.push(name);
       continue;
     }
-    if (rendered.has(name)) continue;
     rendered.add(name);
-    const details = matches.map((observation) =>
-      attribute
-        ? `${observation.appId}: ${shutdownDetailText(observation)}`
-        : shutdownDetailText(observation),
-    );
+    const details = matches.map((observation) => {
+      const app = attribute ? `${observation.appId}: ` : "";
+      const detail = `${app}${shutdownDetailText(observation)}`;
+      const timing =
+        observation.containerId === undefined
+          ? undefined
+          : containers.find(
+              (receipt) =>
+                receipt.service === observation.service && receipt.containerId === observation.containerId,
+            )?.stopRequest;
+      if (timing === undefined) return detail;
+      const seconds = (timing.elapsedMs / 1000).toFixed(1);
+      const grace = timing.gracePeriodSeconds;
+      return `${detail}, ${seconds} s${grace === undefined ? "" : ` of ${grace} s grace`}`;
+    });
     rows.push(`${name} (${details.join("; ")})`);
   }
   return rows;
 };
 
 /**
- * Warning bodies for the two facts that deserve stderr: an explicit OOMKilled
+ * Coded warnings for the two facts that deserve stderr: an explicit OOMKilled
  * report and a failed inspection. An absent container, unavailable state, or a
  * bare non-zero exit code is routine and stays in the summary line.
  */
-export const shutdownWarnings = (observations: ShutdownObservations | undefined): ReadonlyArray<string> => {
+export const shutdownWarnings = (
+  observations: ShutdownObservations | undefined,
+): ReadonlyArray<LandoCommandWarning> => {
   if (observations === undefined) return [];
   const attribute = spansApps(observations);
   return observations.flatMap((observation) => {
     const subject = attribute ? `${observation.service} (${observation.appId})` : String(observation.service);
-    const warnings: string[] = [];
+    const identity = {
+      app: observation.appId,
+      provider: observation.providerId,
+      service: observation.service,
+      ...(observation.containerId === undefined ? {} : { containerId: observation.containerId }),
+    };
+    const warnings: LandoCommandWarning[] = [];
     if (observation.oomKilled === true) {
-      warnings.push(`${subject}: runtime reported OOMKilled (${statusText(observation)}).`);
+      warnings.push({
+        code: "LANDO_SERVICE_OOM_KILLED",
+        message: `${subject}: runtime reported OOMKilled (${statusText(observation)}).`,
+        remediation: "Check the service's memory usage and container memory limit.",
+        context: identity,
+      } satisfies LandoCommandWarning);
     }
     if (observation.status === "unknown" && observation.reason === "inspect-failed") {
       const { _tag, message, remediation } = observation.diagnostic;
-      warnings.push(
-        `${subject}: shutdown state could not be inspected (${_tag}): ${escapeDiagnosticText(message)} ${escapeDiagnosticText(remediation)}`,
-      );
+      warnings.push({
+        code: "LANDO_SHUTDOWN_STATE_UNKNOWN",
+        message: `${subject}: shutdown state could not be inspected (${_tag}): ${escapeDiagnosticText(message)}`,
+        remediation: escapeDiagnosticText(remediation),
+        context: { ...identity, error: _tag },
+      } satisfies LandoCommandWarning);
     }
     return warnings;
   });
 };
 
-/**
- * Publish the warnings through the command's event bus so they follow the
- * existing warning path: redacted once, a stderr notice for text output and a
- * `LANDO_MESSAGE_WARN` entry in the machine envelope.
- */
 export const publishShutdownWarnings = Effect.fnUntraced(function* (result: {
   readonly shutdownObservations?: ShutdownObservations;
 }) {
-  for (const body of shutdownWarnings(result.shutdownObservations)) {
-    yield* publishOptionalEvent(MessageWarnEvent.make({ body, timestamp: yield* DateTime.now }));
-  }
+  yield* publishCommandWarnings(shutdownWarnings(result.shutdownObservations));
 });
 
 /** Forward an engine teardown receipt's observations; a provider that did not observe contributes no field. */
