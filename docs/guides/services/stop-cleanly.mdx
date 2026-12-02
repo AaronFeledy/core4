@@ -235,6 +235,8 @@ That direct signal goes out once. A process that starts after it gets no signal 
 
 If your command had already exited on its own before the stop, the code is that command's.
 
-The code tells you how the service ended, not whether your handler finished its work. To confirm that, have the handler write a log line or a file. See [Read what stop reports](../tutorial/app-lifecycle.mdx#read-what-stop-reports) for the other fields.
+`lando stop` also shows how long each service took to stop, next to its grace period, for example `worker (exit 0, 6.3 s of 10 s grace)`. A service that used the whole grace period still had something running when it ended; give it more time with `stop_grace_period` or make sure your program handles the signal.
+
+The code and the time tell you how the service ended, not whether your handler finished its work. To confirm that, have the handler write a log line or a file. See [Read what stop reports](../tutorial/app-lifecycle.mdx#read-what-stop-reports) for the other fields.
 
 </Guide>

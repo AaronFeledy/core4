@@ -1,4 +1,9 @@
-import { type ConfigLayer, configRecord, mergeGlobalConfigSources } from "@lando/paths/config-sources";
+import {
+  AmbiguousConfigFile,
+  type ConfigLayer,
+  configRecord,
+  mergeGlobalConfigSources,
+} from "@lando/paths/config-sources";
 import { AgentEnvPatternError, ConfigError } from "@lando/sdk/errors";
 import {
   GlobalConfig,
@@ -53,6 +58,7 @@ export const decodeGlobalConfigSources = (
   const path = file !== undefined && "file" in file ? file.file : "";
   for (const layer of stack) {
     if ("error" in layer && layer.error !== undefined) {
+      if (layer.error instanceof AmbiguousConfigFile) return Result.fail(new ConfigError(layer.error));
       return Result.fail(
         new ConfigError({
           path: layer.file,

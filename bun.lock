@@ -55,7 +55,6 @@
         "@lando/telemetry": "workspace:*",
         "@types/mdast": "4.0.4",
         "effect": "catalog:",
-        "jsonc-parser": "3.3.1",
         "remark-frontmatter": "5.0.0",
         "remark-mdx": "3.1.1",
         "remark-parse": "11.0.0",
@@ -124,6 +123,7 @@
         "@lando/state-store": "workspace:*",
         "@lando/telemetry": "workspace:*",
         "effect": "catalog:",
+        "jsonc-parser": "3.3.1",
         "semver": "^7.8.6",
       },
       "devDependencies": {

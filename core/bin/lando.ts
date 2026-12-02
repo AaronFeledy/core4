@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { ensureHostProxyNoProxy } from "@lando/engine/subsystems/host-proxy/proxy-bypass";
 import { makeAppDiscoveryResolver } from "@lando/landofile/traversal-policy";
 import { resolveLandoRoots, updateHandoffDir } from "@lando/paths";
+import { AmbiguousConfigFile } from "@lando/paths/config-sources";
 
 import { hasDiagnosticFlag, landoControlRole } from "../src/cli/lando-flags";
 import { installProcessLifecycle } from "../src/cli/process-lifecycle";
@@ -37,6 +38,16 @@ const writeLine = async (destination: "stdout" | "stderr", text: string): Promis
   writeStdioLine(destination, text);
 };
 const isCompiledEntry = Bun.isStandaloneExecutable;
+
+const deferredReceiptRoots = () => {
+  try {
+    const roots = resolveLandoRoots({}, ["userDataRoot"]);
+    return existsSync(updateHandoffDir(roots.userDataRoot)) ? roots : undefined;
+  } catch (error) {
+    if (error instanceof AmbiguousConfigFile) return undefined; // Leave receipts alone until config is repaired.
+    throw error;
+  }
+};
 
 const main = async (): Promise<void> => {
   const preservedSymlinks = isCompiledEntry
@@ -84,9 +95,10 @@ const main = async (): Promise<void> => {
     return;
   }
   await runWithProcessSignalReraise(async (state) => {
-    if (existsSync(updateHandoffDir(resolveLandoRoots().userDataRoot))) {
+    const receiptRoots = deferredReceiptRoots();
+    if (receiptRoots !== undefined) {
       const { surfaceDeferredUpdateReceipts } = await import("../src/cli/update-receipts.ts");
-      if (await surfaceDeferredUpdateReceipts(argv)) return;
+      if (await surfaceDeferredUpdateReceipts(argv, receiptRoots)) return;
     }
     // Freeze host entry once: cold diagnostic gate, discovery, and runCli share this snapshot.
     // Full CliInvocation (IO) is assembled only on the dispatcher path so cold paths stay Effect-free.
