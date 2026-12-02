@@ -2472,6 +2472,9 @@ jobs:
               docker.io/library/varnish:6
               docker.io/library/varnish:7
             )
+          elif test "${{ matrix.suite }}" = engine; then
+            # The Composer package-install case builds on the stock PHP 8.3 image.
+            podman_images+=(docker.io/library/php:8.3-apache-bookworm)
           fi
           podman_images+=(
             # Every supported Node major is pre-pulled from the service-type table.
@@ -2552,6 +2555,7 @@ jobs:
               bun run test:selection providers-sqlite-borrowed-mounts 2>&1 | tee /tmp/lando-provider-test-logs/sqlite-borrowed-mounts.log || status=$?
               bun run test:selection providers-schedule 2>&1 | tee /tmp/lando-provider-test-logs/schedule.log || status=$?
               bun run test:selection setup-elevation-terminal 2>&1 | tee /tmp/lando-provider-test-logs/setup-elevation-terminal.log || status=$?
+              bun run test:selection services-lando-package-installs 2>&1 | tee /tmp/lando-provider-test-logs/service-lando-package-installs.log || status=$?
               ;;
             services)
               bun run test:selection services-lando 2>&1 | tee /tmp/lando-provider-test-logs/service-lando-integration.log || status=$?

@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pinnedAction } from "../../../scripts/action-pins.ts";
 import { CI_PLATFORMS } from "../../../scripts/ci-platforms.ts";
+import { collectTestFiles, resolveTestSelection } from "../../../scripts/test-selection-files.ts";
+import { TEST_SELECTIONS } from "../../../scripts/test-selections.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
 const appLifecycleGuidePath = resolve(repoRoot, "docs/guides/tutorial/app-lifecycle.mdx");
@@ -1313,10 +1315,17 @@ describe("ci workflow", () => {
       "          bun run test:selection providers-core-live 2>&1 | tee /tmp/lando-provider-test-logs/core-live.log",
     );
     expect(providerIntegration).not.toContain("LANDO_MVP_BINARY_PATH");
-    for (const selection of ["providers-lando", "providers-docker", "services-lando"]) {
+    for (const selection of [
+      "providers-lando",
+      "providers-docker",
+      "services-lando",
+      "services-lando-package-installs",
+    ]) {
       expect(providerIntegration).toContain(`          bun run test:selection ${selection}`);
     }
     expect(providerIntegration).toContain("      - name: Pre-pull container images");
+    expect(providerIntegration).toContain('elif test "${{ matrix.suite }}" = engine; then');
+    expect(providerIntegration).toContain("podman_images+=(docker.io/library/php:8.3-apache-bookworm)");
     expect(providerIntegration).toContain("          for attempt in 1 2 3; do");
     expect(providerIntegration).toContain(
       "            # Every supported Node major is pre-pulled from the service-type table.",
@@ -1374,6 +1383,23 @@ describe("ci workflow", () => {
     );
   });
 
+  test("runs every service integration file exactly once across the two CI selections", async () => {
+    const services = TEST_SELECTIONS.find(({ id }) => id === "services-lando");
+    const installs = TEST_SELECTIONS.find(({ id }) => id === "services-lando-package-installs");
+    if (services === undefined || installs === undefined)
+      throw new Error("Missing service integration selection");
+
+    const files = await collectTestFiles(repoRoot);
+    const formerSelection = files.filter((file) =>
+      /^plugins\/service-lando\/test\/[^/]+\.integration\.test\.ts$/.test(file),
+    );
+    const serviceFiles = resolveTestSelection(services, files);
+    const installFiles = resolveTestSelection(installs, files);
+    expect(serviceFiles).toContain("plugins/service-lando/test/tomcat-config.integration.test.ts");
+    expect(installFiles).toEqual(["plugins/service-lando/test/package-installs.integration.test.ts"]);
+    expect([...serviceFiles, ...installFiles].sort()).toEqual(formerSelection);
+  });
+
   test.skipIf(process.platform === "win32")(
     "partitions all Linux integration commands and propagates a failed suite",
     async () => {
@@ -1388,7 +1414,12 @@ describe("ci workflow", () => {
       const root = await mkdtemp(join(tmpdir(), "lando-ci-provider-suites-"));
       try {
         const script = runBlock.replace(/^ {10}/gm, "").replaceAll("/tmp/lando-provider-test-logs", root);
-        const runSuite = async (suite: string, bunExit = 0, privateNginxEvidence = true) => {
+        const runSuite = async (
+          suite: string,
+          bunExit = 0,
+          privateNginxEvidence = true,
+          failedSelection = "",
+        ) => {
           const receipt = join(root, `${suite}-${bunExit}-${privateNginxEvidence}.txt`);
           const stream = join(root, `${suite}-${bunExit}-${privateNginxEvidence}-stream.txt`);
           const stubs = [
@@ -1399,7 +1430,10 @@ describe("ci workflow", () => {
               if [[ "$*" == "run test:selection providers-core-live" && "$TEST_PRIVATE_NGINX" == true ]]; then
                 echo 'NGINX_ROUTE_CLI_EVIDENCE {"privateFiles":true}'
               fi
-              return "$TEST_BUN_EXIT_CODE"
+              if [[ -z "$TEST_FAIL_SELECTION" || "$*" == "run test:selection $TEST_FAIL_SELECTION" ]]; then
+                return "$TEST_BUN_EXIT_CODE"
+              fi
+              return 0
             }`,
           ].join("\n");
           const proc = Bun.spawn(["/bin/bash", "-e", "-o", "pipefail", "-c", `${stubs}\n${script}`], {
@@ -1410,6 +1444,7 @@ describe("ci workflow", () => {
               TEST_RECEIPT: receipt,
               TEST_STREAM: stream,
               TEST_BUN_EXIT_CODE: String(bunExit),
+              TEST_FAIL_SELECTION: failedSelection,
               TEST_PRIVATE_NGINX: String(privateNginxEvidence),
             },
             stdout: "ignore",
@@ -1447,10 +1482,16 @@ describe("ci workflow", () => {
           "run test:selection providers-sqlite-borrowed-mounts",
           "run test:selection providers-schedule",
           "run test:selection setup-elevation-terminal",
+          "run test:selection services-lando-package-installs",
         ]);
         const services = await runSuite("services");
         expect(services.status).toBe(0);
         expect(services.commands).toEqual(["run test:selection services-lando"]);
+        const failedEngine = await runSuite("engine", 19, true, "services-lando-package-installs");
+        expect(failedEngine.status).toBe(19);
+        expect(failedEngine.commands).toEqual(engine.commands);
+        const failedServices = await runSuite("services", 17);
+        expect(failedServices.status).toBe(17);
         const failed = await runSuite("providers", 23);
         expect(failed.status).toBe(23);
         expect(failed.commands).toEqual(providerCommands);
