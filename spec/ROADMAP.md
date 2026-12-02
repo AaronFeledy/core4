@@ -94,7 +94,7 @@ Built and not listed below: the Effect runtime and SDK contracts; the service-ty
 | Programmable execution | §22 | Not started | The §22 contracts are on `main`, so nothing blocks implementation. Build in dependency order: contracts and retained runtime; configuration-backed scratch and admission; environment, process, and artifact integration; public access, guides, and performance proof. Each slice includes its tests. |
 | Templates and `lando create` | §23 | Not started | Depends on programmable execution (§22) and configuration-backed scratch (§21.4.3). Tracked in #2469. Until then, the `lando-drupal-scaffold` and `lando-drupal-cms-scaffold` helpers run as the Drupal site recipes' first-start `build.app` step and produce the §8.8.10 Drupal project contract, including the chosen fresh-site webroot and optional test dependencies and directories (§8.8.16). |
 | Recipes that run nothing; one source locator for `init` | §8.8, §23.3 | Not started | Recipes still accept `postInit` actions and `init` still uses `--source` flags. |
-| `lando` whole-file blocks; interpreter-only bundled engines | §7.3 | Not started | The Handlebars engine compiles with `new Function` and fails in the compiled binary (#2381). |
+| `lando` whole-file blocks; interpreter-only bundled engines | §7.3 | Partial | The core engine and bundled Mustache run in the compiled CLI. Handlebars is no longer bundled. The project-template file consumer is tracked separately below. |
 | Project host approval | §7.9 | Not started | Tracked in #2498. |
 | Git over HTTPS without host git | §12.8 | Not started | Source acquisition spawns host `git`. |
 | Readiness scheduler extraction | §5.3, §10.5.1 | Not started | Providers still run readiness attempts inline. |

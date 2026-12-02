@@ -116,6 +116,12 @@ export const TEST_SELECTIONS = [
     needs: "LANDO_TEST_COMPILED_CLI and native terminal",
   },
   {
+    id: "compiled-template-rendering",
+    paths: ["core/test/build/template-rendering-compiled.integration.test.ts"],
+    jobs: builds,
+    needs: "LANDO_TEST_COMPILED_CLI",
+  },
+  {
     id: "provider-contract-sdk",
     paths: ["sdk/test/contract/provider.test.ts", "sdk/test/contract/service.test.ts"],
     jobs: providers,
