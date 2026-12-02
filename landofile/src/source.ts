@@ -21,7 +21,11 @@ import {
   normalizeReferencedFiles,
 } from "./provenance.ts";
 import { hostExpressionEnvironment } from "./recipe-expressions.ts";
-import { buildTemplateEngineRegistry, renderLandofileTemplate } from "./template-render.ts";
+import {
+  buildTemplateEngineRegistry,
+  detectTemplateDirective,
+  renderLandofileTemplate,
+} from "./template-render.ts";
 import { rejectUnsupportedToolingFeatures } from "./tooling-unsupported.ts";
 import { loadLandofileTs } from "./ts-loader.ts";
 import { validationErrorFromCause } from "./validation.ts";
@@ -159,8 +163,11 @@ export const resolveLandofileSourceExpressions = Effect.fn("Landofile.resolveSou
   const { file, value, content, context } = source;
   const { value: _authored, ...rest } = source;
   yield* checkDocumentData(value, { file, layer: context.layer });
+  const wholeFileLando =
+    content !== undefined && !file.endsWith(".ts") && detectTemplateDirective(content)?.engineId === "lando";
   const resolved = yield* resolveLandofileLoadExpressions({
     value,
+    wholeFileLando,
     source: { appRoot: context.appRoot, sourcePath: file, sourceRoot: dirname(file), layer: context.layer },
     policy: context.policy,
     pendingSites: context.pendingSites,
@@ -180,7 +187,12 @@ export const resolveLandofileSourceExpressions = Effect.fn("Landofile.resolveSou
         .pipe(Effect.catch(() => Effect.void)),
     );
   }
-  const prepared = yield* prepareOverlay(resolved.value, { file, layer: context.layer }, value);
+  const prepared = yield* prepareOverlay(
+    resolved.value,
+    { file, layer: context.layer },
+    value,
+    wholeFileLando,
+  );
   const documents: readonly SourceDocument[] =
     content === undefined
       ? (source.provenance?.documents ?? [])
