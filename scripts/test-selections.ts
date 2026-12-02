@@ -100,6 +100,7 @@ export const TEST_SELECTIONS = [
   {
     id: "compiled-host-execution",
     paths: [
+      "core/test/build/compiled-project-isolation.integration.test.ts",
       "core/test/build/host-execution-compiled.integration.test.ts",
       "core/test/build/host-execution-directory.test.ts",
     ],
