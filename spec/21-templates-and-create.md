@@ -187,7 +187,7 @@ Rules:
 - In a new project with a `fragment` and no `recipe`, and in `--add` mode on a project with no Landofile, Lando writes a minimal root holding `name`, `runtime`, and the include.
 - When a root Landofile already exists as the `lando` step runs in a new project, because a generator produced one, the template's `recipe` is skipped and reported, and its `fragment` is still applied.
 - When the root Landofile is TypeScript or uses a template directive, Lando writes the fragment, prints the include line for the user to add, reports `included: false`, and skips the steps that need the app.
-- The Lando part MUST NOT contain host code as defined by §7.9: `:host` execution sites, `.lando/scripts` files, or a TypeScript layer. This holds for every source and fails with `TemplatePolicyError` at planning. A template that needs host work depends on a plugin (§23.14).
+- The Lando part MUST NOT contain host code as defined by §7.9: `:host` execution sites, host-targeted readiness commands, `.lando/scripts` files, or a TypeScript layer. This holds for every source and fails with `TemplatePolicyError` at planning. A template that needs host work depends on a plugin (§23.14).
 - The Lando part MAY contain host exposure as defined by §7.9, such as a mount outside the project. Each such item is listed in the consent prompt, requires trust (§23.11), and is recorded as approved for the project when the user consents.
 - Configuration that a step produced is not template-authored. Before `apps:create` starts an app, §7.9 applies to the whole project: an interactive run asks, and a non-interactive run without `--trust` stops before the start and names the command that approves and starts it.
 
