@@ -363,13 +363,12 @@ describe("Traefik RouterService", () => {
     expect("ports" in stopped).toBe(false);
   });
 
-  test("stop durably disables routing and clears configured apps once Traefik has stopped", async () => {
+  test("stop durably disables routing and clears configured apps while Traefik is still running", async () => {
     const harness = makeHarness();
     await Effect.runPromise(Effect.scoped(harness.service.setup({ defaultDomain: "lndo.site" })));
     await Effect.runPromise(harness.service.applyRoutes(routes, app));
 
-    const stopped = harness.makePersistedService({ readTraefikState: () => Effect.succeed("stopped") });
-    await Effect.runPromise(stopped.stop);
+    await Effect.runPromise(harness.service.stop);
     const fresh = harness.makePersistedService();
 
     expect(await Effect.runPromise(fresh.status)).toEqual({
@@ -650,7 +649,7 @@ describe("watcher diagnostics", () => {
     const exit = await Effect.runPromiseExit(
       Effect.scoped(harness.service.setup({ defaultDomain: "lndo.site" })),
     );
-    // Then: doctor has a separate diagnostic; the marker still protects the running pair.
+    // Then: doctor has a separate diagnostic; the marker still names the same pair.
     expect(watcherFailure(exit).failureClass).toBe("inotify-limit");
     expect(harness.files.get(markerPath)).toBe("http://127.0.0.1:8080\nhttps://127.0.0.1:8443");
   });

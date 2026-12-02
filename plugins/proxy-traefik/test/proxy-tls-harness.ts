@@ -28,7 +28,6 @@ export const httpsRoutes: ReadonlyArray<RoutePlan> = [
 ];
 
 export const makeHarness = (issueFailure?: CaError) => {
-  let stopped = false;
   const calls: CertificateSpec[] = [];
   const operations: string[] = [];
   const files = new Map<string, string>();
@@ -56,7 +55,7 @@ export const makeHarness = (issueFailure?: CaError) => {
   const dependencies: TraefikProxyDependencies = {
     stateStore: makeAckStore([]),
     observeTlsPeer: observeFixtureTlsPeer(files),
-    readTraefikState: () => Effect.sync(() => (stopped ? "stopped" : "running")),
+    readTraefikState: () => Effect.succeed("running"),
     httpClient: runtime.httpClient,
     certificateAuthority,
     probeBind: () => Effect.succeed({ kind: "success" }),
@@ -102,17 +101,5 @@ export const makeHarness = (issueFailure?: CaError) => {
     },
   };
   const makeService = () => makeTraefikRouterService(dependencies);
-  const stopTraefik = Effect.sync(() => {
-    stopped = true;
-  });
-  return {
-    calls,
-    files,
-    operations,
-    dependencies,
-    runtime,
-    service: makeService(),
-    makeService,
-    stopTraefik,
-  };
+  return { calls, files, operations, dependencies, runtime, service: makeService(), makeService };
 };

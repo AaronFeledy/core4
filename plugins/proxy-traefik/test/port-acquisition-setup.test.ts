@@ -315,7 +315,7 @@ describe("setup routing-state", () => {
     // When: setup fails during ensureRunning.
     const exit = await Effect.runPromiseExit(Effect.scoped(service.setup({ defaultDomain: "lndo.site" })));
 
-    // Then: pin-mismatch must not see a routing-state file from a failed start.
+    // Then: a failed start must not publish ingress readiness.
     expect(exit._tag).toBe("Failure");
     expect(store.files.has(routingStateFile(paths))).toBe(false);
   });
@@ -325,6 +325,7 @@ describe("setup router pin", () => {
   test.each([
     { prior: "none", state: "running", routerPin: { httpPort: 80, httpsPort: 443 } },
     { prior: "revalidateStartup", state: "unknown", routerPin: { httpPort: 8000, httpsPort: 4443 } },
+    { prior: "stop", state: "running", routerPin: { httpPort: 8000, httpsPort: 4443 } },
     { prior: "stop", state: "unknown", routerPin: { httpPort: 8000, httpsPort: 4443 } },
   ] as const)(
     "setup refuses a differing pin when the router is $state after $prior",
@@ -340,6 +341,10 @@ describe("setup router pin", () => {
         readTraefikState: () => Effect.succeed(state),
       });
       if (prior !== "none") await Effect.runPromise(service[prior]);
+      if (prior === "stop") {
+        expect(store.files.has(routingStateFile(paths))).toBe(false);
+        expect(readJson(store.files)).toMatchObject({ httpPort: 8080, httpsPort: 8443 });
+      }
 
       const exit = await Effect.runPromiseExit(
         Effect.scoped(service.setup({ defaultDomain: "lndo.site", routerPin })),

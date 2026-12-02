@@ -482,9 +482,9 @@ export const makeTraefikRouterService = (
                 { discard: true },
               );
             }
-            // Both records are needed to refuse a pin that could move a live router's ports.
+            yield* dependencies.fileSystem.remove(routingStateFile(dependencies.paths));
+            // Withdrawing routes does not stop the container or release its port pair.
             if ((yield* observeTraefikState(dependencies)) === "stopped") {
-              yield* dependencies.fileSystem.remove(routingStateFile(dependencies.paths));
               yield* dependencies.fileSystem.remove(acquisitionStateFile(dependencies.paths));
             }
             yield* dependencies.fileSystem.remove(defaultDomainFile(dependencies.paths));
