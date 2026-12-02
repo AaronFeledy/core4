@@ -191,6 +191,7 @@ const finalizeRouterStartup = Effect.fn("TraefikRouter.finalizeRouterStartup")(f
     fallbackConfigFile(dependencies.paths),
     renderTraefikFallbackConfig(),
   );
+  if (!ready) return;
   yield* dependencies.fileSystem.writeAtomic(
     routingStateFile(dependencies.paths),
     [`http://127.0.0.1:${advertised.http}`, `https://127.0.0.1:${advertised.https}`].join("\n"),
