@@ -95,7 +95,7 @@ const composerRemediation = `Set ${Object.keys(PHP_COMPOSER_MAJORS)
 export const composerCommandFor = (release: PhpComposerRelease): string =>
   [
     "set -eux",
-    `curl -fsSL --compressed --retry 3 -o /tmp/composer.phar ${release.url}`,
+    `curl -fsSL --compressed --retry 3 --retry-max-time 90 --max-time 30 -o /tmp/composer.phar ${release.url}`,
     `{ echo "${release.sha256}  /tmp/composer.phar" | sha256sum -c - || { printf 'Composer checksum mismatch\\n' >&2; exit 1; }; }`,
     "install -m 0755 /tmp/composer.phar /usr/local/bin/composer",
     "rm -f /tmp/composer.phar",

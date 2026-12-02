@@ -150,9 +150,13 @@ describe("stock PHP prerequisite plan", () => {
 
     // Then: the download is compressed, hashed in text mode, and mismatch wording is ours.
     expect(command).toContain("--compressed");
+    expect(command).toContain("--max-time 30");
+    expect(command).toContain("--retry-max-time 90");
     expect(command).toContain("sha256sum -c");
     expect(command).toContain("Composer checksum mismatch");
-    expect(command).toContain(`curl -fsSL --compressed --retry 3 -o /tmp/composer.phar ${PHP_COMPOSER.url}`);
+    expect(command).toContain(
+      `curl -fsSL --compressed --retry 3 --retry-max-time 90 --max-time 30 -o /tmp/composer.phar ${PHP_COMPOSER.url}`,
+    );
     expect(command).toContain(`${PHP_COMPOSER.sha256}  /tmp/composer.phar`);
     expect(command).toContain("install -m 0755 /tmp/composer.phar /usr/local/bin/composer");
     expect(command).toContain("rm -f /tmp/composer.phar");
