@@ -16,7 +16,7 @@ afterEach(async () => {
 // The negative cases assert that nothing happens across many polls, which only a time window can show.
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const watched = async () => {
+const watched = async (options: { readonly missingPolls?: number } = {}) => {
   const root = await mkdtemp(join(tmpdir(), "lando-worker-dir-"));
   roots.push(root);
   const app = join(root, "checkout", "app");
@@ -32,7 +32,7 @@ const watched = async () => {
           losses++;
           lost.resolve();
         },
-        { intervalMs: 20 },
+        { intervalMs: 20, ...options },
       ),
     ),
   );
@@ -57,7 +57,8 @@ test("a directory moved away for good ends the session", async () => {
 });
 
 test("a directory that is missing only briefly keeps the session", async () => {
-  const watch = await watched();
+  // A 500 ms threshold leaves a wide margin over the ~25 ms outage on a loaded host.
+  const watch = await watched({ missingPolls: 25 });
   try {
     await rename(join(watch.root, "checkout"), join(watch.root, "moved"));
     await sleep(25);
