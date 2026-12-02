@@ -85,6 +85,7 @@ const makeLifecycleHarness = (input: {
   };
   const service = makeTraefikRouterService({
     stateStore: makeAckStore([]),
+    readTraefikState: () => Effect.succeed("stopped"),
     probeForward: () => Effect.succeed({ kind: "success" }),
     certificateAuthority: makeTestCertificateAuthority(),
     fileSystem: {

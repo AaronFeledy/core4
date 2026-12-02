@@ -228,7 +228,7 @@ describe("Traefik RouterService TLS", () => {
     // When: app routes are removed, then the proxy is stopped.
     await Effect.runPromise(harness.service.removeRoutes(app));
     expect(harness.files.has(`/lando/global/proxy-traefik/dynamic/certs/${app.ownerKey}.crt`)).toBe(false);
-    await Effect.runPromise(harness.service.stop);
+    await Effect.runPromise(harness.stopTraefik.pipe(Effect.andThen(harness.service.stop)));
 
     // Then: neither default configuration nor certificate material remains.
     expect(

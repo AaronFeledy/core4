@@ -4,10 +4,10 @@ import { Effect } from "effect";
 import { makeHarness } from "./proxy-tls-harness.ts";
 
 test("satisfies the SDK router contract including read-only observation", async () => {
-  const { service } = makeHarness();
+  const { service, stopTraefik } = makeHarness();
   const result = await Effect.runPromise(
     runRouterServiceContractSuite({
-      service,
+      service: { ...service, stop: stopTraefik.pipe(Effect.andThen(service.stop)) },
       readRoutes: service.readAppliedRoutes,
     }),
   );

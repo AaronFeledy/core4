@@ -292,35 +292,35 @@ describe("setup routing-state", () => {
 });
 
 describe("setup router pin", () => {
-  test("Given a persisted running pair, When setup receives a differing routerPin, Then _tag is RouterPortPinMismatch", async () => {
-    // Given: Traefik is running; persisted pair is 8080/8443; Landofile pins 80/443.
-    const store = memoryFiles();
-    seedAcquisition(store.files, { httpPort: 8080, httpsPort: 8443 });
-    store.files.set(
-      routingStateFile(paths),
-      `http://127.0.0.1:${TRAEFIK_HTTP_PORT}\nhttps://127.0.0.1:${TRAEFIK_HTTPS_PORT}`,
-    );
-    const service = makeTraefikRouterService({
-      ...makeDeps(store, own8080Override()),
-      readTraefikState: () => Effect.succeed("running"),
-    });
+  test.each([
+    { prior: "none", state: "running", routerPin: { httpPort: 80, httpsPort: 443 } },
+    { prior: "revalidateStartup", state: "unknown", routerPin: { httpPort: 8000, httpsPort: 4443 } },
+    { prior: "stop", state: "unknown", routerPin: { httpPort: 8000, httpsPort: 4443 } },
+  ] as const)(
+    "setup refuses a differing pin when the router is $state after $prior",
+    async ({ prior, state, routerPin }) => {
+      const store = memoryFiles();
+      seedAcquisition(store.files, { httpPort: 8080, httpsPort: 8443 });
+      store.files.set(
+        routingStateFile(paths),
+        `http://127.0.0.1:${TRAEFIK_HTTP_PORT}\nhttps://127.0.0.1:${TRAEFIK_HTTPS_PORT}`,
+      );
+      const service = makeTraefikRouterService({
+        ...makeDeps(store, own8080Override()),
+        readTraefikState: () => Effect.succeed(state),
+      });
+      if (prior !== "none") await Effect.runPromise(service[prior]);
 
-    // When: setup is given routerPin, not deps.routerPin.
-    const exit = await Effect.runPromiseExit(
-      Effect.scoped(
-        service.setup({
-          defaultDomain: "lndo.site",
-          routerPin: { httpPort: 80, httpsPort: 443 },
-        }),
-      ),
-    );
+      const exit = await Effect.runPromiseExit(
+        Effect.scoped(service.setup({ defaultDomain: "lndo.site", routerPin })),
+      );
 
-    // Then: fail closed with the running pair on the mismatch.
-    expect(exit._tag).toBe("Failure");
-    expect(failureTag(exit)).toBe("RouterPortPinMismatch");
-    expect(squashedFields(exit).runningHttp).toBe(8080);
-    expect(squashedFields(exit).runningHttps).toBe(8443);
-  });
+      expect(exit._tag).toBe("Failure");
+      expect(failureTag(exit)).toBe("RouterPortPinMismatch");
+      expect(squashedFields(exit).runningHttp).toBe(8080);
+      expect(squashedFields(exit).runningHttps).toBe(8443);
+    },
+  );
 });
 
 describe("setup exhausted lists", () => {

@@ -125,9 +125,6 @@ const observeWatcherStartup = Effect.fn("TraefikRouter.observeWatcherStartup")(f
     failureClass: hit.failureClass,
     detail,
   }).pipe(Effect.catch(() => Effect.void));
-  yield* dependencies.fileSystem
-    .remove(routingStateFile(dependencies.paths))
-    .pipe(Effect.catch(() => Effect.void));
   return yield* Effect.fail(error);
 });
 
@@ -171,19 +168,21 @@ const confirmRouterAcquisition = Effect.fnUntraced(function* (dependencies: Trae
   });
 });
 
-// observeWatcherStartup removes .lando-routing-state on failure; persistedStatus
-// reports stopped without it. Every successful observation must rewrite the
-// fallback config and routing marker together.
 const finalizeRouterStartup = Effect.fn("TraefikRouter.finalizeRouterStartup")(function* (
   dependencies: TraefikProxyDependencies,
   advertised: AuthorityPorts,
   context: "setup" | "revalidation",
 ) {
-  if (context === "revalidation" && (yield* observeTraefikState(dependencies)) !== "running") {
-    yield* dependencies.fileSystem
-      .remove(routingStateFile(dependencies.paths))
-      .pipe(Effect.catch((cause) => (cause instanceof FileNotFoundError ? Effect.void : Effect.fail(cause))));
-    return;
+  if (context === "revalidation") {
+    const state = yield* observeTraefikState(dependencies);
+    if (state === "unknown") return;
+    if (state === "stopped") {
+      return yield* dependencies.fileSystem
+        .remove(routingStateFile(dependencies.paths))
+        .pipe(
+          Effect.catch((cause) => (cause instanceof FileNotFoundError ? Effect.void : Effect.fail(cause))),
+        );
+    }
   }
   const ready = yield* assertAdvertisedForward(dependencies, advertised, context);
   yield* observeWatcherStartup(dependencies);
@@ -482,8 +481,11 @@ export const makeTraefikRouterService = (
                 { discard: true },
               );
             }
-            yield* dependencies.fileSystem.remove(routingStateFile(dependencies.paths));
-            yield* dependencies.fileSystem.remove(acquisitionStateFile(dependencies.paths));
+            // Both records are needed to refuse a pin that could move a live router's ports.
+            if ((yield* observeTraefikState(dependencies)) === "stopped") {
+              yield* dependencies.fileSystem.remove(routingStateFile(dependencies.paths));
+              yield* dependencies.fileSystem.remove(acquisitionStateFile(dependencies.paths));
+            }
             yield* dependencies.fileSystem.remove(defaultDomainFile(dependencies.paths));
             yield* dependencies.fileSystem.remove(defaultTlsFile(dependencies.paths));
             yield* dependencies.fileSystem.remove(dashboardConfigFile(dependencies.paths));
