@@ -87,6 +87,8 @@ test("serializes pending ASTs and typed references as source intent without acti
           file: "/app/.lando.yml",
           value: {
             "x-pending": "{{ app.name }}",
+            "x-foreign": "echo $${{ github.sha }} / $${HOME} / {{{{ literal",
+            "x-mixed": "echo $${{ github.sha }} from {{ app.name }}",
             services: {
               web: {
                 environment: {
@@ -119,6 +121,18 @@ test("serializes pending ASTs and typed references as source intent without acti
     expect(reloaded.pendingSites.map((site) => site.template)).toEqual(
       compiled.pendingSites.map((site) => site.template),
     );
+    const resolved = Result.getOrThrow(
+      consumeSites({
+        document: reloaded.document,
+        pendingSites: reloaded.pendingSites,
+        context: { app: { name: "demo" } },
+        scopes: ["app"],
+      }),
+    );
+    expect(resolved.document).toMatchObject({
+      "x-foreign": "echo ${{ github.sha }} / ${HOME} / {{ literal",
+      "x-mixed": "echo ${{ github.sha }} from demo",
+    });
   } finally {
     await rm(root, { recursive: true, force: true });
   }

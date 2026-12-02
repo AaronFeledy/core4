@@ -13,5 +13,6 @@ export {
   evaluateTemplate,
   evaluateTemplateEither,
 } from "./evaluator.ts";
+export { encodeExpressionLiteral } from "./literal-escapes.ts";
 export { type ParseExpressionOptions, parseExpression, parseExpressionEither } from "./parser.ts";
 export * from "./scopes.ts";

@@ -388,6 +388,8 @@ The invocation scopes `service`, `sources`, `generates`, `checksum`, and `timest
 
 Double the opener. `$${HOME}` reaches the container as `${HOME}`, and `{{{{ app.name }}` reaches it as `{{ app.name }}`. Use this for a `command:`, an `environment:` value, or a container tooling `cmd` that needs literal expression-looking text. To expand a variable, invoke a shell explicitly, as the `sh -c` commands below do. An environment value itself is not a shell command and stays literal.
 
+To keep a GitHub Actions expression as text, escape only `${`: write `$${{ github.sha }}`. This also works beside a Lando expression such as `{{ app.name }}` in [recipe configuration](../recipes/remote-sources.mdx).
+
 ```yaml
 name: escaped-literals
 services:

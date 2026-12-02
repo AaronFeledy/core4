@@ -4,6 +4,7 @@ import {
   type ExpressionNode,
   type ExpressionTemplate,
   type ShellParamSegment,
+  encodeExpressionLiteral,
   parseExpressionEither,
 } from "@lando/sdk/expressions";
 import { Result } from "effect";
@@ -20,6 +21,19 @@ const parseTemplate = (
   }
   return result.success;
 };
+
+test("round-trips literal text across overlapping expression openers", () => {
+  const check = (text: string): void => {
+    const { segments } = parseTemplate(encodeExpressionLiteral(text), { bareShellParameters: "preserve" });
+    expect(segments, JSON.stringify(text)).toEqual(text === "" ? [] : [{ kind: "LiteralSegment", text }]);
+  };
+  let strings = [""];
+  for (let length = 0; length <= 7; length++) {
+    for (const text of strings) check(text);
+    strings = strings.flatMap((text) => ["$", "{", "}", "x"].map((character) => text + character));
+  }
+  check("echo ${{ github.sha }} / ${HOME} / {{ app.name }} / $NAME");
+});
 
 const interpolationExpression = (source: string): ExpressionNode => {
   const template = parseTemplate(source);

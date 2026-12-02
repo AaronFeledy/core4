@@ -11,6 +11,7 @@ import type {
   ObjectLiteralExpressionNode,
   PathSegment,
 } from "./ast.ts";
+import { matchLiteralEscape } from "./literal-escapes.ts";
 import { scanInterpolationEnd, startsWithBlockKeyword } from "./tag-scanner.ts";
 
 export interface ParseExpressionOptions {
@@ -721,15 +722,10 @@ class TemplateParser {
   parse(literalSeparator?: ParseExpressionOptions["literalSeparator"]): ExpressionTemplate {
     let separator = literalSeparator;
     while (!this.cursor.isDone()) {
-      if (this.cursor.startsWith("{{{{")) {
-        this.literal += "{{";
-        this.cursor.advance(4);
-        continue;
-      }
-
-      if (this.cursor.startsWith("$${")) {
-        this.literal += "${";
-        this.cursor.advance(3);
+      const escapedOpener = matchLiteralEscape(this.context.source, this.cursor.offset());
+      if (escapedOpener !== undefined) {
+        this.literal += escapedOpener.opener;
+        this.cursor.advance(escapedOpener.escaped.length);
         continue;
       }
 

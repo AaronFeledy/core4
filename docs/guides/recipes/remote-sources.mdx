@@ -86,6 +86,8 @@ lando init --recipe=./tool-runner --name=demo-app --yes
 
 Init creates `demo-app/` in the current directory with `.lando.yml`, `README.md`, and `banner.txt`. Verify from inside the new app directory with `lando app:config --format=json`.
 
+Use [literal expression escapes](../landofile/expressions.mdx) to keep expressions for other tools as text. For example, `$${{ github.sha }}` in the recipe yields `${{ github.sha }}` in the app, while `{{ app.name }}` stays active.
+
 <Guide>
   <Scenario id="init-from-local-snapshot-recipe" render>
     <Step name="validate-before-init">
@@ -104,6 +106,21 @@ Init creates `demo-app/` in the current directory with `.lando.yml`, `README.md`
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"lando\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"image\":\\s*\"busybox:1\\.37\"" } }} />
+    </Step>
+    <Step name="cleanup-generated-app">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="compiled-literals-roundtrip" layer="e2e" render={false} reason="Regression: the compiled CLI preserves literal escapes, comments, and expression grouping.">
+    <Step name="init-escaped-expression-recipe">
+      <UseFixture name="escaped-expression-recipe" />
+      <Run command="lando init --recipe=./escaped-actions --name=demo-app --yes --format=json" />
+    </Step>
+    <Step name="read-generated-config">
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: '"x-ci":\\s*"echo \\$\\{\\{ github\\.sha \\}\\}"' } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: '"x-mixed":\\s*"echo \\$\\$\\{\\{ github\\.sha \\}\\} \\{\\{#  keep literal  #\\}\\}from \\{\\{ app\\.name \\}\\}"' } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: '"x-group":\\s*"\\{\\{ \\(app\\.name \\? true : false\\) \\? 1 : 2 \\}\\}"' } }} />
     </Step>
     <Step name="cleanup-generated-app">
       <Cleanup />
