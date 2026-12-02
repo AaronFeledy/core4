@@ -63,7 +63,7 @@ export const hasSymlinkParent = (parts: ReadonlyArray<string>, symlinks: Readonl
   return false;
 };
 
-/** Parse pax extended-header records, applying `path` and `linkpath` values. */
+/** Parse byte-counted PAX extended-header records. */
 export const parsePaxRecords = (
   payload: Uint8Array,
   apply: (key: string, value: string) => void,
@@ -76,10 +76,14 @@ export const parsePaxRecords = (
     if (!/^\d+$/u.test(lengthText)) return false;
     const length = Number.parseInt(lengthText, 10);
     if (!Number.isSafeInteger(length) || length <= 0 || offset + length > payload.byteLength) return false;
-    const record = decoder.decode(payload.subarray(space + 1, offset + length)).replace(/\n$/u, "");
+    const end = offset + length;
+    // BusyBox treats the last byte as a terminator even when it is not a newline.
+    if (space + 2 >= end || payload[end - 1] !== 0x0a) return false;
+    const record = decoder.decode(payload.subarray(space + 1, end - 1));
     const separator = record.indexOf("=");
-    if (separator > 0) apply(record.slice(0, separator), record.slice(separator + 1));
-    offset += length;
+    if (separator <= 0) return false;
+    apply(record.slice(0, separator), record.slice(separator + 1));
+    offset = end;
   }
   return true;
 };
