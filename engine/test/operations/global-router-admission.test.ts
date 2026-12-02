@@ -37,22 +37,17 @@ const routerPlan = (name: string): GlobalRouterStartupPlan => ({
 
 for (const name of [undefined, "mailpit"] as const) {
   test(`router outside the applied selection (${name ?? "no plan"}) skips startup revalidation`, async () => {
-    const calls: string[] = [];
     const router = {
       ...makeTestRouterService(),
       id: "traefik",
-      status: Effect.sync(() => {
-        calls.push("status");
-        return { state: "stopped" as const, authorities: [], configuredApps: [] };
-      }),
       revalidateStartup: Effect.die("unapplied router must not be probed"),
     };
-    await Effect.runPromise(
+    const exit = await Effect.runPromiseExit(
       revalidateAppliedGlobalRouterStartup(name === undefined ? undefined : routerPlan(name)).pipe(
         Effect.provide(Layer.succeed(RouterService, router)),
       ),
     );
-    expect(calls).toEqual(["status"]);
+    expect(exit._tag).toBe("Success");
   });
 }
 
@@ -106,5 +101,5 @@ test("appliedGlobalRouterStartupPlan keeps router and requires for renamed backi
       yield* revalidateAppliedGlobalRouterStartup(serviceless);
     }).pipe(Effect.provide(Layer.succeed(RouterService, router))),
   );
-  expect(calls).toEqual(["revalidate", "status"]);
+  expect(calls).toEqual(["revalidate"]);
 });

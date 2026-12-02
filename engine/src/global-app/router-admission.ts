@@ -46,11 +46,6 @@ export const revalidateAppliedGlobalRouterStartup = Effect.fn("GlobalApp.revalid
 ) {
   const router = yield* RouterService;
   const backing = plan === undefined ? [] : routerBackingServices(plan, router.id);
-  if (!Object.values(plan?.services ?? {}).some((service) => backing.includes(service.name))) {
-    // Implementations can invalidate stale readiness evidence after observing a
-    // stopped router; this does not run setup or a startup probe.
-    yield* Effect.result(router.status);
-    return;
-  }
-  yield* router.revalidateStartup;
+  if (Object.values(plan?.services ?? {}).some((service) => backing.includes(service.name)))
+    yield* router.revalidateStartup;
 });
