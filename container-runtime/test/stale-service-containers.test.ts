@@ -9,6 +9,7 @@ import {
   planAppIdentity,
 } from "@lando/sdk/schema";
 import { DateTime, Effect } from "effect";
+import { TestClock } from "effect/testing";
 import type { EngineHttpRequest, EngineHttpResponse } from "../src/engine-api.ts";
 import { DATA_HELPER_ROLE, ROLE_LABEL } from "../src/labels.ts";
 import { bringDown, stopAppContainers } from "../src/podman/bring-down.ts";
@@ -414,7 +415,10 @@ describe("stopAppContainers", () => {
             }),
           };
         if (name === "stale-web-id" || name === "db-id")
-          return { status: 200, body: JSON.stringify({ State: { Status: "exited", ExitCode: 0 } }) };
+          return {
+            status: 200,
+            body: JSON.stringify({ State: { Status: "exited", ExitCode: 0 }, Config: { StopTimeout: 10 } }),
+          };
         return { status: 404, body: "{}" };
       },
       onRequest: (request) =>
@@ -423,10 +427,17 @@ describe("stopAppContainers", () => {
           : undefined,
     });
     // When
-    const result = await Effect.runPromise(stopAppContainers(plan, { api: fake.api, ctx }));
+    const result = await Effect.runPromise(
+      stopAppContainers(plan, { api: fake.api, ctx }).pipe(Effect.provide(TestClock.layer())),
+    );
     // Then each owned container is stopped once and reported, and nothing is deleted.
     expect(result.receipts).toEqual([
-      { service: ServiceName.make("web"), containerId: "stale-web-id", action: "stopped" },
+      {
+        service: ServiceName.make("web"),
+        containerId: "stale-web-id",
+        action: "stopped",
+        stopRequest: { elapsedMs: 0, gracePeriodSeconds: 10 },
+      },
       { service: ServiceName.make("db"), containerId: "db-id", action: "already-stopped" },
     ]);
     expect(result.changed).toBe(true);
