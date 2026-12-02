@@ -140,9 +140,9 @@ Your program gets the stop signal even when `sh -c`, npm, pnpm, or Yarn started 
 
 Some wrappers trap the signal and never pass it on. When that happens, Lando signals your program directly once a quarter of the grace period is left. Your program then has only that quarter to finish, so raise `stop_grace_period` if it needs more.
 
-If your server handles the signal and runs its own worker processes, Lando leaves stopping those workers to the server.
+If your server handles the signal and runs its own worker processes, Lando leaves stopping those workers to the server. Lando counts a process as a worker when it runs the same program as a parent that handles the signal. So a wrapper that runs the same program as your server, such as a Node script that starts your Node server, has to pass the signal on itself.
 
-Lando kills anything still running when the grace period ends.
+That direct signal goes out once. A process that starts after it gets no signal before the end of the grace period, when Lando kills anything still running.
 
   <Scenario id="stop-signal-matrix" layer="e2e" render={false} reason="Stop signals and deadlines across command forms">
     <Step name="start">
