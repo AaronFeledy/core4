@@ -28,7 +28,6 @@ const EXPECTED_BUNDLED_PLUGIN_NAMES: ReadonlyArray<string> = [
   "@lando/proxy-traefik",
   "@lando/ssh-agent",
   "@lando/secret-store-1password",
-  "@lando/template-handlebars",
   "@lando/template-mustache",
   "@lando/sql",
   "@lando/schedule",

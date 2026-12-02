@@ -2428,7 +2428,12 @@
       "startChildTaskId",
       "withCurrentTaskDetail"
     ],
-    "./template": ["TemplateCompileError", "TemplateEngineUnresolvedError", "TemplateRenderError"],
+    "./template": [
+      "TemplateCompileError",
+      "TemplateEngineUnresolvedError",
+      "TemplateRenderError",
+      "landoTemplateEngine"
+    ],
     "./test": [
       "ContractFailure",
       "DoctorCheckError",

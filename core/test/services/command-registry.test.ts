@@ -532,7 +532,7 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
           await writeFile(
             join(dir, ".lando.yml"),
             [
-              "template: handlebars",
+              "template: lando",
               "name: include-warm-cache",
               "includes:",
               "  - {{env.LANDO_TEMPLATE_INCLUDE}}",
