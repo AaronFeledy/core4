@@ -1,5 +1,6 @@
 import { splitMappingEntry } from "@lando/sdk/landofile";
 import type { ValidationIssuePath } from "@lando/sdk/schema";
+import { stripYamlLineComment } from "@lando/sdk/yaml";
 import { Result } from "effect";
 
 export interface UnsupportedEdit {
@@ -87,7 +88,7 @@ export interface LocatedEdit {
   readonly emptyFlowParent?: boolean;
 }
 
-const entriesIn = (lines: readonly YamlLine[], segment: string | number) => {
+const entriesIn = (lines: readonly YamlLine[], segment: string | number, flowComments: boolean) => {
   const indent = lines.find((line) => line.code.trim() !== "")?.indent ?? 0;
   const entries: LocatedEntry[] = [];
   const keys = new Set<string>();
@@ -104,7 +105,9 @@ const entriesIn = (lines: readonly YamlLine[], segment: string | number) => {
     const keyEnd = line.start + line.indent + prefixLength;
     const afterKey = line.body.slice(prefixLength);
     const raw = afterKey.trimStart();
-    const value = raw.slice(0, commentOffset(raw)).trimEnd();
+    const value = (
+      flowComments && raw.startsWith("[") ? stripYamlLineComment(raw) : raw.slice(0, commentOffset(raw))
+    ).trimEnd();
     const valueStart = keyEnd + afterKey.length - raw.length;
     let boundary = lineIndex + 1;
     while (boundary < lines.length) {
@@ -130,13 +133,14 @@ const entriesIn = (lines: readonly YamlLine[], segment: string | number) => {
 export const locateYamlEdit = (
   lines: readonly YamlLine[],
   segments: ValidationIssuePath,
+  { flowComments = false } = {},
 ): Result.Result<LocatedEdit, UnsupportedEdit> => {
   let scope = lines;
   let parent: LocatedEntry | undefined;
   for (let i = 0; i < segments.length; i += 1) {
     const segment = segments[i];
     if (segment === undefined) return unsupported("Missing path segment.");
-    const found = entriesIn(scope, segment);
+    const found = entriesIn(scope, segment, flowComments);
     if (Result.isFailure(found)) return Result.fail(found.failure);
     const { entries, keys, indent } = found.success;
     const entry = typeof segment === "string" ? entries[keys.indexOf(segment)] : entries[segment];
