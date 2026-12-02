@@ -83,8 +83,14 @@ for (const mode of ["landofile", "config"] as const) {
       : parseLandofile({ content, file: "/fixture.yml", cwd: "/" }).pipe(
           Effect.map((tree) => (Predicate.isObject(tree) ? tree : {})),
         );
-  const prepare = async (source: string, key: string, operation: "set" | "unset", value?: unknown) => {
-    const tree = await Effect.runPromise(parse(source));
+  const prepare = async (
+    source: string,
+    key: string,
+    operation: "set" | "unset",
+    value?: unknown,
+    suppliedTree?: Record<string, unknown>,
+  ) => {
+    const tree = suppliedTree ?? (await Effect.runPromise(parse(source)));
     const path = parsePathSegments(key);
     if (path === undefined) throw new Error(`Invalid test selector: ${key}`);
     const next = operation === "set" ? setAtPath(tree, path, value) : unsetAtPath(tree, path).next;
@@ -137,8 +143,12 @@ for (const mode of ["landofile", "config"] as const) {
       // Then
       expect(result).toEqual(Result.succeed(expected));
     });
+    test("refuses ambiguous source even if the caller supplies a last-wins tree", async () => {
+      const result = await prepare("# keep\na: 1\na: 2\n", "a", "set", 3, { a: 2 });
+      expect(Result.isFailure(result)).toBe(true);
+      if (Result.isFailure(result)) expect(result.failure.remediation).toContain("lando config edit");
+    });
     test.each([
-      ["# keep\na: 1\na: 2\n", "a"],
       ["# keep\na: [1]\n", "a.b"],
       ["# keep\na: scalar\n", "a.b"],
       ["# keep\na:\n  - one\n", "a[3]"],
@@ -169,20 +179,20 @@ for (const mode of ["landofile", "config"] as const) {
   });
 }
 
-test.each([
-  ['# keep\na: 1\n"a": 2\n', "a"],
+test.each<[source: string, key: string, suppliedTree?: Record<string, unknown>]>([
+  ['# keep\na: 1\n"a": 2\n', "a", { a: 2 }],
   ["# keep\na: !reset\n", "a"],
   ["# keep\na: &base\n  b: 1\n", "a.b"],
   ["# keep\na:\n  b: &base value\n", "a"],
   ["# keep\na:\n  - key: value\n", "a[0]"],
   ["# keep\na: |\n  words\n", "a.b"],
-])("refuses unsupported Landofile syntax %s", async (source, key) => {
+])("refuses unsupported Landofile syntax %s", async (source, key, suppliedTree) => {
   // Given
   const parse = (content: string) =>
     parseLandofile({ content, file: "/fixture.yml", cwd: "/" }).pipe(
       Effect.map((tree) => (Predicate.isObject(tree) ? tree : {})),
     );
-  const tree = await Effect.runPromise(parse(source));
+  const tree = suppliedTree ?? (await Effect.runPromise(parse(source)));
   // When
   const result = await Effect.runPromise(
     Effect.result(

@@ -1,5 +1,85 @@
 [
   {
+    "fingerprint": "sha256:22cd21e37814f3e1fd41c6db43b31613d370582fd91a42033f54f70f3f41ee5d",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:app:destroy",
+        "path": "$.shutdownObservations.items.anyOf"
+      },
+      {
+        "surface": "command:app:stop",
+        "path": "$.shutdownObservations.items.anyOf"
+      },
+      {
+        "surface": "command:apps:poweroff",
+        "path": "$.apps.items.shutdownObservations.items.anyOf"
+      },
+      {
+        "surface": "command:meta:global:destroy",
+        "path": "$.shutdownObservations.items.anyOf"
+      },
+      {
+        "surface": "command:meta:global:stop",
+        "path": "$.shutdownObservations.items.anyOf"
+      },
+      {
+        "surface": "schema:DestroyAppResult",
+        "path": "$.shutdownObservations.items.anyOf"
+      },
+      {
+        "surface": "schema:FileSyncQuiesceResult",
+        "path": "$.shutdownObservations.items.anyOf"
+      },
+      {
+        "surface": "schema:ObservedBringDown",
+        "path": "$.shutdownObservations.items.anyOf"
+      },
+      {
+        "surface": "schema:ServiceShutdownObservation",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "schema:StopAppResult",
+        "path": "$.shutdownObservations.items.anyOf"
+      }
+    ],
+    "justification": "The tagged diagnostic nested in shutdown observations adds optional duplicate YAML key positions. Shutdown observation variants and existing diagnostic records remain valid."
+  },
+  {
+    "fingerprint": "sha256:a03d7596d11b5898205ab1b1a07b0e0df47cb81f098ac7c96c7f4c2a8d13f0f8",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:meta:doctor",
+        "path": "$.checks.items.details.anyOf"
+      }
+    ],
+    "justification": "The config lint finding carried by doctor adds optional duplicate YAML key positions. No existing detail variant or required field changes."
+  },
+  {
+    "fingerprint": "sha256:0d7608fdac438112d08e2cfc5953ec14250fe2bcb618ea31f0223b3b9827fc64",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "The tagged diagnostic nested in shutdown observations adds optional duplicate YAML key positions. Existing bring-down outcomes remain valid."
+  },
+  {
+    "fingerprint": "sha256:ecafba54eb4e28401667f29a7870e94556034c48a8271ac35245dd0620bc3836",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:StreamFrame",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "The terminal result's tagged diagnostic adds optional duplicate YAML key positions. Stream frame variants and existing result records remain valid."
+  },
+  {
     "fingerprint": "sha256:85b0c53a3397d7738c278dc3a077ad9ae84d30b374037e093069f2a54cf861da",
     "changeKind": "unsupported-construct",
     "locations": [
