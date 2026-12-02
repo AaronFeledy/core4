@@ -34,6 +34,8 @@ class BlockLocations {
   }
 }
 
+// The pinned template reader interpolates block scalars from raw YAML source
+// (actions/languageservices#400). Drop this reader once a pin that decodes them lands.
 class DecodedBlockReader extends YamlObjectReader {
   constructor(
     fileId: number,
