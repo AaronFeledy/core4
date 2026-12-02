@@ -198,6 +198,18 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "service-stop-signals",
+    guide: "docs/guides/services/stop-cleanly.mdx",
+    sources: [
+      "container-runtime/src/command-supervision.ts",
+      "container-runtime/src/stop-signal.ts",
+      "engine/src/planner/command-supervision.ts",
+      "core/container-helper/service_run_args_linux.go",
+      "core/container-helper/service_run_linux.go",
+      "core/container-helper/service_run_shutdown_linux.go",
+    ],
+  },
+  {
     feature: "service-opensearch",
     guide: "docs/guides/services/opensearch.mdx",
     sources: ["plugins/service-lando/src/services/opensearch.ts"],

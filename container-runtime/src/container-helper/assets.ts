@@ -14,6 +14,7 @@ import {
   CONTAINER_HELPER_FILE,
   CONTAINER_HELPER_PROFILE_HOOK,
   CONTAINER_HELPER_PROFILE_STUB,
+  CONTAINER_HELPER_SERVICE_RUN,
   containerHelperCommandEnginePath,
   containerHelperCommandMount,
   containerHelperCommandShim,
@@ -189,6 +190,8 @@ const publishContainerHelperCommand = async (helper: ContainerHelperArtifact): P
     await publishContainerHelperEngine(helper, name);
   }
   await publishContainerHelperEngine(helper, CONTAINER_HELPER_FILE);
+  // Only a helper carrying the `service-run` contract publishes this role link.
+  await publishContainerHelperEngine(helper, CONTAINER_HELPER_SERVICE_RUN);
   await publishHelperFile(containerHelperProfileStubPath(helper), {
     content: CONTAINER_HELPER_PROFILE_STUB,
     mode: 0o644,
