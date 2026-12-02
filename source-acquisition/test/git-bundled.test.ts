@@ -46,8 +46,8 @@ const http: GitHttpClient = async (signal, run) =>
     const response = await fetch(input.url, {
       method: input.method,
       headers: input.headers,
-      body: input.body,
-      signal,
+      ...(input.body === undefined ? {} : { body: input.body.slice() }),
+      ...(signal === undefined ? {} : { signal }),
     });
     return {
       url: response.url,
@@ -76,7 +76,7 @@ test.skipIf(Bun.which("git") === null)(
           aliasRequests.push(request.method);
           const target = new URL(url);
           target.pathname = url.pathname.replace("/alias.git/", "/remote.git/");
-          return Response.redirect(target, 302);
+          return Response.redirect(target.href, 302);
         }
         const body =
           request.method === "POST" ? new Uint8Array(await request.arrayBuffer()) : new Uint8Array();
@@ -176,7 +176,7 @@ test.skipIf(Bun.which("git") === null)(
       let hostCalls = 0;
       const fallbackRunner = {
         ...makeTestProcessRunner(),
-        run: (input) => {
+        run: (input: Parameters<ReturnType<typeof makeTestProcessRunner>["run"]>[0]) => {
           hostCalls += 1;
           return Effect.succeed({
             exitCode: 0,
@@ -533,14 +533,18 @@ test.skipIf(Bun.which("git") === null)(
         if (index < 0 || input.args.includes("--get-url")) return native.run({ ...input, args });
         const config = input.args.slice(0, index);
         return Effect.gen(function* () {
+          const caFile = input.env?.GIT_SSL_CAINFO;
+          const caDir = input.env?.GIT_SSL_CAPATH;
+          if (caFile === undefined || caDir === undefined) throw new Error("Missing projected Git CA");
+          const expectedSettings = [
+            ["http.proxy", "http://trusted.test"],
+            ["http.sslCAInfo", caFile],
+            ["http.sslCAPath", caDir],
+            ["http.sslVerify", "true"],
+            ["http.followRedirects", "false"],
+          ] as const;
           for (const url of [source, effective]) {
-            for (const [key, expected] of [
-              ["http.proxy", "http://trusted.test"],
-              ["http.sslCAInfo", input.env?.GIT_SSL_CAINFO],
-              ["http.sslCAPath", input.env?.GIT_SSL_CAPATH],
-              ["http.sslVerify", "true"],
-              ["http.followRedirects", "false"],
-            ]) {
+            for (const [key, expected] of expectedSettings) {
               const result = yield* native.run({
                 ...input,
                 args: [...opts, ...config, "config", "--get-urlmatch", key, url],
@@ -549,8 +553,8 @@ test.skipIf(Bun.which("git") === null)(
               expect(result.stdout.trim()).toBe(expected);
             }
           }
-          expect(input.env?.GIT_SSL_CAINFO).toContain("lando-git-trust-");
-          expect(input.env?.GIT_SSL_CAPATH).toContain("empty-ca");
+          expect(caFile).toContain("lando-git-trust-");
+          expect(caDir).toContain("empty-ca");
           expect(input.env?.GIT_SSL_NO_VERIFY).toBe("0");
           return { exitCode: 0, stdout: `${commit}\tHEAD`, stderr: "" };
         });

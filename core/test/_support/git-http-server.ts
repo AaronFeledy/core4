@@ -38,7 +38,7 @@ export const startGitHttpServer = (
       if (canonical !== undefined) {
         segments[1] = canonical;
         url.pathname = segments.join("/");
-        return Response.redirect(url, 302);
+        return Response.redirect(url.href, 302);
       }
       const proc = Bun.spawn(["git", "http-backend"], {
         env: {
