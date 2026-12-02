@@ -22,8 +22,12 @@ const GENERATED_GUIDES = "test/scenarios/generated/guides";
 export const isSmokeE2eScenario = (header: string): boolean =>
   /^\/\/ @layer: e2e$/m.test(header) && /^\/\/ @tags: (?:.*,)?@smoke(?:,.*)?$/m.test(header);
 
-// `--smoke-e2e` names the generated @smoke [e2e] files explicitly, so `bun test --shard=<i>/<n>`
-// splits exactly those files instead of every generated guide file.
+// The two CI legs use Bun's sorted-path split with a whole-file swap. Keep the
+// cost of Drupal CMS off shard 2 without moving its whole Drupal workload to shard 1.
+const smokeE2eShardOverrides: ReadonlyMap<string, number> = new Map([
+  [`./${GENERATED_GUIDES}/drupal-cms-workflow/serve-docroot.test.ts`, 1],
+  [`./${GENERATED_GUIDES}/node-nuxt/scaffold-and-serve.test.ts`, 2],
+]);
 export const expandSmokeE2e = async (
   args: ReadonlyArray<string>,
   root: string,
@@ -33,21 +37,39 @@ export const expandSmokeE2e = async (
   for await (const path of new Bun.Glob(`${GENERATED_GUIDES}/**/*.test.ts`).scan({ cwd: root })) {
     if (isSmokeE2eScenario(await Bun.file(join(root, path)).slice(0, 2048).text())) files.push(`./${path}`);
   }
+  const shardFlags = args.filter((arg) => arg === "--shard" || arg.startsWith("--shard="));
+  const shardFlag = shardFlags[0] ?? "";
+  const ciShard = /^--shard=([12])\/2$/.exec(shardFlag)?.[1];
+  const ordered = files.sort();
+  const bunArgs = args.filter((arg) => arg !== SMOKE_E2E_FLAG);
+
+  if (ciShard !== undefined) {
+    if (shardFlags.length !== 1) throw new Error("Pass only one --shard for --smoke-e2e.");
+    const missing = [...smokeE2eShardOverrides.keys()].filter((file) => !files.includes(file));
+    if (missing.length > 0) {
+      throw new Error(
+        `Pinned scenarios missing from the @smoke [e2e] inventory: ${missing.join(", ")}. Regenerate guides or update the shard overrides.`,
+      );
+    }
+    const selected = ordered.filter(
+      (file, index) => (smokeE2eShardOverrides.get(file) ?? (index % 2) + 1) === Number(ciShard),
+    );
+    return [...selected, SMOKE_E2E_TEST_NAME_PATTERN, ...bunArgs.filter((arg) => arg !== shardFlag)];
+  }
+
   if (files.length === 0) {
     throw new Error(
       `${SMOKE_E2E_FLAG} found no @smoke [e2e] scenarios under ${GENERATED_GUIDES}; run \`bun run codegen\` first`,
     );
   }
   // Bun passes a shard that receives no files, so a shard count above the file count would hide a skipped leg.
-  const shardCount = Number(
-    /^--shard=\d+\/(\d+)$/.exec(args.find((arg) => arg.startsWith("--shard=")) ?? "")?.[1] ?? 1,
-  );
+  const shardCount = Number(/^--shard=\d+\/(\d+)$/.exec(shardFlag)?.[1] ?? 1);
   if (files.length < shardCount) {
     throw new Error(
       `${SMOKE_E2E_FLAG} found ${files.length} @smoke [e2e] scenarios for ${shardCount} shards; lower the shard count`,
     );
   }
-  return [...files.sort(), SMOKE_E2E_TEST_NAME_PATTERN, ...args.filter((arg) => arg !== SMOKE_E2E_FLAG)];
+  return [...ordered, SMOKE_E2E_TEST_NAME_PATTERN, ...bunArgs];
 };
 
 // Response.text() owns the buffered read: a hand-rolled getReader() loop over a
