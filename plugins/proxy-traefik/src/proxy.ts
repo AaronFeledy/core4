@@ -67,7 +67,7 @@ import { writeSecretAtomic } from "./secret-file.ts";
 import { isSocketProxyInstalled, stopSockets } from "./socket-proxy-install.ts";
 import { planSocketHelper, socketHelperProposal } from "./socket-proxy-plan.ts";
 import { liveSocketProxy } from "./socket-proxy-setup.ts";
-import { observeTraefikState, persistedStatus } from "./status.ts";
+import { observeTraefikState, persistedStatus, traefikStateFromRun } from "./status.ts";
 import { normalizeDefaultDomain, removeAllCertificates, removeAppCertificates } from "./tls.ts";
 import { clearWatcherDiagnostic, writeWatcherDiagnostic } from "./watcher-diagnostic-state.ts";
 import {
@@ -553,7 +553,9 @@ export const layer = (stateStore: PluginStateStore) =>
                       { appRoot, dataRoot: paths.roots.userDataRoot },
                       ServiceName.make("traefik"),
                     );
-                    return owned?.observed.status === "running" ? ("running" as const) : ("stopped" as const);
+                    return owned === undefined
+                      ? ("stopped" as const)
+                      : traefikStateFromRun(owned.observed.status);
                   }),
                   readTraefikPublications: Effect.fn("TraefikRouter.readTraefikPublications")(function* () {
                     const appRoot = (yield* globalApp.paths).root;

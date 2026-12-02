@@ -18,18 +18,11 @@
  * their own error type.
  */
 
-/** Plain (Effect-free) parse failure; callers map it to a domain error. */
-export class MinimalYamlError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "MinimalYamlError";
-  }
-}
+import { MinimalYamlError, type YamlLocation, checkJsonKeys, recordKey } from "./yaml-keys.ts";
 
-export const parseScalar = (
-  value: string,
-  location?: { readonly line: number; readonly column: number },
-): unknown => {
+export { DuplicateYamlKeyError, MinimalYamlError } from "./yaml-keys.ts";
+
+export const parseScalar = (value: string, location?: YamlLocation): unknown => {
   const trimmed = value.trim();
   if (trimmed === "") return "";
   if (trimmed === "null") return null;
@@ -40,7 +33,9 @@ export const parseScalar = (
   if (trimmed === "{}") return {};
   if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
     try {
-      return JSON.parse(trimmed) as unknown;
+      const parsed: unknown = JSON.parse(trimmed);
+      if (trimmed.includes("{")) checkJsonKeys(trimmed, location ?? { line: 1, column: 1 });
+      return parsed;
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error;
       throw new MinimalYamlError(
@@ -67,9 +62,8 @@ const unescapeDoubleQuoted = (value: string): string => {
   }
 };
 
-interface ParsedLine {
+interface ParsedLine extends YamlLocation {
   readonly indent: number;
-  readonly line: number;
   readonly text: string;
 }
 
@@ -77,9 +71,9 @@ const yamlError = (category: string, line: ParsedLine): MinimalYamlError =>
   new MinimalYamlError(`${category} at line ${line.line}, column ${line.indent + 1}`);
 
 const MAPPING_KEY = String.raw`(?:[A-Za-z0-9_./-]+|"(?:[^"\\\u0000-\u001F]|\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4}))*")`;
-const VALUE_PREFIX = new RegExp(`^ *(?:- )?(?:${MAPPING_KEY}:[ \\t]*)?`);
+const VALUE_PREFIX = new RegExp(`^ *(?:- \\s*)?(?:${MAPPING_KEY}:[ \\t]*)?`);
 const MAP_ENTRY = new RegExp(`^(${MAPPING_KEY}):(.*)$`);
-const LIST_MAP_ENTRY = new RegExp(`^(${MAPPING_KEY}):(?:\\s+(.*))?$`);
+const LIST_MAP_ENTRY = new RegExp(`^(${MAPPING_KEY}):(?=\\s|$)(.*)$`);
 const decodeKey = (key: string): string =>
   key.startsWith('"') ? unescapeDoubleQuoted(key.slice(1, -1)) : key;
 
@@ -129,10 +123,21 @@ const toLines = (text: string): ReadonlyArray<ParsedLine> => {
     const withoutComment = stripInlineComment(rawLine);
     const trimmedLine = withoutComment.trim();
     if (trimmedLine === "" || trimmedLine.startsWith("#")) continue;
-    lines.push({ indent: withoutComment.match(/^ */)?.[0].length ?? 0, line: index + 1, text: trimmedLine });
+    lines.push({
+      indent: withoutComment.match(/^ */)?.[0].length ?? 0,
+      column: withoutComment.length - withoutComment.trimStart().length + 1,
+      line: index + 1,
+      text: trimmedLine,
+    });
   }
   return lines;
 };
+
+const scalarAfterKey = (at: YamlLocation, rawKey: string, rawValue: string) =>
+  parseScalar(rawValue, {
+    line: at.line,
+    column: at.column + rawKey.length + 1 + rawValue.length - rawValue.trimStart().length,
+  });
 
 const parseList = (
   lines: ReadonlyArray<ParsedLine>,
@@ -147,33 +152,35 @@ const parseList = (
     if (line.indent > indent) throw yamlError("Malformed YAML indentation", line);
     if (!line.text.startsWith("- ")) break;
 
-    const value = line.text.slice(2).trim();
+    const rawItem = line.text.slice(2);
+    const value = rawItem.trimStart();
+    const at = { line: line.line, column: line.column + 2 + rawItem.length - value.length };
     if (value === "") throw yamlError("Malformed YAML", line);
     const [, firstKey, firstRawValue] = LIST_MAP_ENTRY.exec(value) ?? [];
-    if (firstKey !== undefined) {
+    if (firstKey !== undefined && firstRawValue !== undefined) {
+      const key = decodeKey(firstKey);
+      const seen = new Map([[key, at]]);
       const item: Record<string, unknown> = {
-        [decodeKey(firstKey)]: parseScalar(firstRawValue ?? "", {
-          line: line.line,
-          column: line.indent + firstKey.length + 5,
-        }),
+        [key]: scalarAfterKey(at, firstKey, firstRawValue),
       };
       index += 1;
       while (index < lines.length) {
         const child = lines[index];
         if (child === undefined || child.indent <= indent) break;
         if (child.text.startsWith("- ")) break;
-        if (child.indent !== indent + 2) throw yamlError("Malformed YAML indentation", child);
+        // Accept both the first key's physical alignment and the legacy two-space indent.
+        if (child.indent !== at.column - 1 && child.indent !== indent + 2) {
+          throw yamlError("Malformed YAML indentation", child);
+        }
         const [, childKey, childRawValue] = MAP_ENTRY.exec(child.text) ?? [];
         if (childKey === undefined || childRawValue === undefined) throw yamlError("Malformed YAML", child);
-        Object.defineProperty(item, decodeKey(childKey), {
+        const key = decodeKey(childKey);
+        recordKey(seen, key, { line: child.line, column: child.column });
+        Object.defineProperty(item, key, {
           configurable: true,
           enumerable: true,
           writable: true,
-          value: parseScalar(childRawValue, {
-            line: child.line,
-            column:
-              child.indent + childKey.length + 2 + (childRawValue.length - childRawValue.trimStart().length),
-          }),
+          value: scalarAfterKey(child, childKey, childRawValue),
         });
         index += 1;
       }
@@ -181,7 +188,7 @@ const parseList = (
       continue;
     }
 
-    result.push(parseScalar(value, { line: line.line, column: line.indent + 3 }));
+    result.push(parseScalar(value, at));
     index += 1;
   }
   return [result, index];
@@ -193,6 +200,7 @@ const parseMap = (
   indent: number,
 ): readonly [Record<string, unknown>, number] => {
   const root: Record<string, unknown> = {};
+  const seen = new Map<string, YamlLocation>();
   let index = start;
   while (index < lines.length) {
     const line = lines[index];
@@ -211,6 +219,7 @@ const parseMap = (
     const [, rawKey, rawValue] = MAP_ENTRY.exec(line.text) ?? [];
     if (rawKey === undefined || rawValue === undefined) throw yamlError("Malformed YAML", line);
     const key = decodeKey(rawKey);
+    recordKey(seen, key, { line: line.line, column: line.column });
     const assign = (value: unknown) =>
       Object.defineProperty(root, key, { configurable: true, enumerable: true, writable: true, value });
     if (rawValue.trim() === "") {
@@ -232,12 +241,7 @@ const parseMap = (
       continue;
     }
 
-    assign(
-      parseScalar(rawValue, {
-        line: line.line,
-        column: line.indent + rawKey.length + 2 + (rawValue.length - rawValue.trimStart().length),
-      }),
-    );
+    assign(scalarAfterKey(line, rawKey, rawValue));
     index += 1;
   }
   return [root, index];

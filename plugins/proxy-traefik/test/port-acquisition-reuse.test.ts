@@ -474,26 +474,37 @@ describe("persistPortAcquisition reuse", () => {
 });
 
 describe("router pin mismatch", () => {
-  test("Given routing-state and Landofile pins that differ from the persisted pair, When persisting, Then _tag is RouterPortPinMismatch", async () => {
-    // Given: Traefik is running; persisted pair is 8080/8443; Landofile pins 80/443.
-    const store = memoryFiles();
-    seedAcquisition(store.files, { httpPort: 8080, httpsPort: 8443 });
-    store.files.set(
-      routingStateFile(paths),
-      `http://127.0.0.1:${TRAEFIK_HTTP_PORT}\nhttps://127.0.0.1:${TRAEFIK_HTTPS_PORT}`,
-    );
-    const deps = makeDeps(store, own8080Override(), {
-      routerPin: { httpPort: 80, httpsPort: 443 },
-    });
+  test.each([
+    { observed: "running", refused: true },
+    { observed: "unknown", refused: true },
+    { observed: "observation failure", refused: true },
+    { observed: "stopped", refused: false },
+  ] as const)(
+    "Given routing-state, a Landofile pin that differs from the persisted pair, and a router observed $observed, When persisting, Then the pin is refused: $refused",
+    async ({ observed, refused }) => {
+      // Given: persisted pair is 8080/8443; Landofile pins 80/443; a routing-state marker exists.
+      const store = memoryFiles();
+      seedAcquisition(store.files, { httpPort: 8080, httpsPort: 8443 });
+      store.files.set(
+        routingStateFile(paths),
+        `http://127.0.0.1:${TRAEFIK_HTTP_PORT}\nhttps://127.0.0.1:${TRAEFIK_HTTPS_PORT}`,
+      );
+      const deps = makeDeps(store, own8080Override(), {
+        routerPin: { httpPort: 80, httpsPort: 443 },
+        readTraefikState: () =>
+          observed === "observation failure"
+            ? Effect.fail(new Error("global app paths unavailable"))
+            : Effect.succeed(observed),
+      });
 
-    // When: persist evaluates the pin against the running pair.
-    const exit = await Effect.runPromiseExit(persistPortAcquisition(deps));
+      // When: persist evaluates the pin against the persisted pair.
+      const exit = await Effect.runPromiseExit(persistPortAcquisition(deps));
 
-    // Then: fail closed with RouterPortPinMismatch.
-    expect(exit._tag).toBe("Failure");
-    expect(failureTag(exit)).toBe("RouterPortPinMismatch");
-    expect(sdkErrors.RouterPortPinMismatch).toBeDefined();
-  });
+      // Then: only a router positively observed stopped lets the pin replace the pair.
+      if (refused) expect(failureTag(exit)).toBe("RouterPortPinMismatch");
+      else expect(exit._tag).toBe("Success");
+    },
+  );
 
   test("Given fallbacks-only override, When persisting, Then it is not a pin", async () => {
     // Given: no httpPort/httpsPort pin; only fallback arrays replace the rest of each list.
