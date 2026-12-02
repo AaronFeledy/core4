@@ -485,6 +485,7 @@
       "list:Effect.Effect<ReadonlyArray<ProviderId>,ProviderUnavailableError>",
       "listResourceOwnership?:(providerId:ProviderId) => Effect.Effect<ReadonlyArray<ResourceOwnership>,ProviderUnavailableError|NoProviderInstalledError>",
       "observeRuntime?:Effect.Effect<ReadonlyArray<ProviderRuntimeSnapshot>,AppResolveError|ProviderError|NoProviderInstalledError>",
+      "pruneAppliedPlan?:(providerId:ProviderId,target:PruneAppliedPlanTarget) => Effect.Effect<PruneAppliedPlanOutcome,ProviderError|StateStoreError|NoProviderInstalledError>",
       "readAppliedPlanStrict:(target:Pick<AppPlan,\"id\"|\"provider\">) => Effect.Effect<AppPlan|undefined,ProviderUnavailableError|AppliedStateVersionError|NoProviderInstalledError>",
       "resolveAppliedPlan:(root:AbsolutePath,app?:Pick<AppRef,\"kind\"|\"id\">,lookup?:AppliedPlanLookup) => Effect.Effect<AppPlan|undefined,AppResolveError|ProviderError|NoProviderInstalledError>",
       "resolveTeardownEvidence:(root:AbsolutePath,app?:Pick<AppRef,\"kind\"|\"id\">) => Effect.Effect<AppliedTeardownEvidence,AppResolveError|ProviderError|NoProviderInstalledError>",
@@ -551,9 +552,8 @@
     ],
     "UpdateService": ["id:string"],
     "UrlScanner": [
-      "detectCollisions:(appIds:ReadonlyArray<AppId>) => Effect.Effect<ReadonlyArray<PortCollision>,ScannerError|PortCollisionError>",
       "id:string",
-      "scan:(appId:AppId,options?:{ plan?:AppPlan;urls?:ReadonlyArray<{ service:ServiceName;url:string;endpoint?:EndpointRef;}>;/** Observe completed attempts without affecting probe verdicts;detail is redacted and expected is final. */ onAttempt?:(attempt:ScanAttempt) => Effect.Effect<void>;}) => Effect.Effect<ScanResult,ScannerError>"
+      "scan:(appId:AppId,options:{ plan?:AppPlan;urls:ReadonlyArray<{ service:ServiceName;url:string;endpoint?:EndpointRef;}>;/** Observe completed attempts without affecting probe verdicts;detail is redacted and expected is final. */ onAttempt?:(attempt:ScanAttempt) => Effect.Effect<void>;}) => Effect.Effect<ScanResult,ScannerError>"
     ],
     "UserAppResolver": [
       "current:Effect.Effect<LoadScopedLandofile,UserLandofileError>",
@@ -643,7 +643,18 @@
       "LANDO_DB_ENV_KEYS",
       "classifyDatabaseClientResult",
       "databaseClientEnvironment",
-      "databaseLocalCheck"
+      "databaseLocalCheck",
+      "defaultDatabaseName",
+      "isSystemDatabase",
+      "mysqlFamilyToolArgv",
+      "mysqlFamilyToolNames",
+      "mysqlFamilyToolShellWord",
+      "quoteMssqlIdentifier",
+      "quoteMssqlString",
+      "quoteMysqlIdentifier",
+      "quotePostgresIdentifier",
+      "systemDatabaseNames",
+      "systemDatabaseRefusal"
     ],
     "./digest": ["canonicalJson", "createSourceTreeDigest", "sha256Hex"],
     "./docs/components": [
@@ -727,6 +738,7 @@
       "AppFeatureSelectorMatchedNothingError",
       "AppIdReservedError",
       "AppLockTimeoutError",
+      "AppNotRunningError",
       "AppPlacementError",
       "AppResolveError",
       "AppliedStateVersionError",
@@ -742,6 +754,7 @@
       "CacheError",
       "CapabilityError",
       "CertificateAuthorityCandidate",
+      "CheckNotFoundError",
       "ChoicesUnavailableError",
       "CommandAliasConflictError",
       "CommandAliasTargetError",
@@ -873,7 +886,6 @@
       "PluginLoadError",
       "PluginManifestError",
       "PluginPackageOperationError",
-      "PortCollisionError",
       "PrivilegeAuthorizationFailedError",
       "PrivilegeCredentialsRequiredError",
       "PrivilegeUnavailableError",
@@ -1418,6 +1430,7 @@
       "CertificatePlan",
       "CertificateSpec",
       "CertsInput",
+      "CheckAppResult",
       "CheckResult",
       "ChoicesFrom",
       "CleanupProps",
@@ -2357,6 +2370,7 @@
       "FileSystem",
       "GlobalAppService",
       "HealthcheckRunner",
+      "HostEnvironment",
       "InteractionService",
       "LandofileService",
       "Logger",
@@ -2420,7 +2434,12 @@
       "startChildTaskId",
       "withCurrentTaskDetail"
     ],
-    "./template": ["TemplateCompileError", "TemplateEngineUnresolvedError", "TemplateRenderError"],
+    "./template": [
+      "TemplateCompileError",
+      "TemplateEngineUnresolvedError",
+      "TemplateRenderError",
+      "landoTemplateEngine"
+    ],
     "./test": [
       "ContractFailure",
       "DoctorCheckError",

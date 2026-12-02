@@ -174,6 +174,16 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_DATABASE_CREDENTIAL_RETRY_NOT_RECORDED: {
+    summary:
+      "Lando could not read or save its record of failed database credential checks. A failed read checks every Lando-managed database the run keeps; a failed save means an unchanged start may not retry a failed check.",
+    remediation:
+      "Restore access to credential-convergence-failures in your Lando data directory. Until then, restarting a database service checks its credentials again. A newer-format record or a held lock carries the state store's own remediation instead.",
+    context: {
+      operation: "Record operation that failed: read or write.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_DATABASE_MISSING: {
     summary: "The configured database is not accessible to the checked login on a custom image or launcher.",
     remediation: "Restore the previous database name or grant that login access in your image.",
@@ -515,6 +525,18 @@ export const COMMAND_WARNING_CODES = {
     remediation: "Run `lando app:config:lint`, fix the reported source, then retry your command.",
     context: { path: "Tooling configuration source path.", task: "Unavailable task name." },
     owner: "@lando/core",
+  },
+  LANDO_TOOLING_SHADOWED: {
+    summary:
+      "A built-in command shadows a tooling task: it owns the task's app:<name> id, or one of its top-level aliases takes the task's name.",
+    remediation:
+      "Follow the warning's remediation: rename the task (for a service type's task, set `tooling.<name>: false` and define it under another name), or, when only a built-in alias shadows it, map or disable that alias under `commandAliases`. Run `lando app:config:lint` to see every finding.",
+    context: {
+      path: "Tooling configuration source path.",
+      task: "Shadowed task name.",
+      command: "Built-in command that runs instead of the task.",
+    },
+    owner: "@lando/engine",
   },
   LANDO_URL_UNREACHABLE: {
     summary: "Lando could not reach an app URL during its post-start scan.",

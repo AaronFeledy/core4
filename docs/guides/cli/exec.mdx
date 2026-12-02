@@ -93,6 +93,14 @@ lando exec appserver -- tar -x -I zstd -f - -C /app/web/sites/default/files < fi
       <Run command="lando exec app -- echo hello world" />
       <Verify command="lando exec app -- echo hello world" expect={{ stdout: "echo hello world\n", stderr: "" }} />
     </Step>
+    <Hidden reason="Only the first -- after a service name is Lando's; a second one reaches the command">
+      <Step name="exec-positional-service-keeps-command-separator">
+        <Verify command="lando exec app -- -- -n" expect={{ stdout: "-- -n\n", stderr: "" }} />
+      </Step>
+      <Step name="exec-positional-service-flags-keep-command-separator">
+        <Verify command="lando exec app --user www-data -- -- -n" expect={{ stdout: "-- -n\n", stderr: "" }} />
+      </Step>
+    </Hidden>
     <Step name="exec-as-user">
       <Run command="lando exec --user www-data -- whoami" />
       <Verify command="lando exec --user www-data -- whoami" expect={{ stdout: "whoami\n", stderr: "" }} />

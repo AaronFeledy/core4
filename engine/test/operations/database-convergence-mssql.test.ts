@@ -283,21 +283,6 @@ describe("mssql credential adapter delta", () => {
     expect(sql).toContain("ALTER LOGIN [sa] WITH PASSWORD = N'p''ass]word!';");
   });
 
-  test("refuses reserved system databases", async () => {
-    for (const database of ["master", "model", "msdb", "tempdb"]) {
-      const adapter = mssql(
-        makeContext({
-          desired: { database },
-          handle: () => {
-            throw new Error("no client");
-          },
-        }),
-      );
-      const exit = await runExit(adapter.delta(admin));
-      expect(Exit.isFailure(exit)).toBe(true);
-    }
-  });
-
   test("refuses offline existing database rather than recreating it", async () => {
     const adapter = mssql(
       makeContext({

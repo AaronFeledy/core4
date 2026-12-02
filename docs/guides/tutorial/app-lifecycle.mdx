@@ -351,6 +351,7 @@ services:
       <Step name="stop-again">
         <Verify command="lando stop --format=json" expect={{ stdout: { regex: "\"outcome\":\\s*\"unchanged\"[\\s\\S]*\"action\":\\s*\"already-stopped\"" } }} />
         <Verify command="lando exec app -- true" expectExit={1} expect={{ stderr: { regex: "Service app is not running" } }} />
+        <Verify command="lando ssh -- true" expectExit={1} expect={{ stderr: { regex: "Service app is not running" } }} />
         <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"app\"(?:(?!\"service\")[\\s\\S])*?\"status\":\\s*\"stopped\"" } }} />
       </Step>
     </Hidden>

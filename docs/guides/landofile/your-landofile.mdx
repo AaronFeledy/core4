@@ -40,7 +40,7 @@ A task that only needs a command can be a non-empty string. It uses your tooling
 ```yaml
 tooling:
   node: node
-  check: echo checking
+  lint: echo linting
 ```
 
 Use the object form when you need `service:`, flags, args, or other task settings. An empty shorthand string is rejected; use `false` to turn a task off. The object form still accepts `cmd: ""`, but that is not a disabling shorthand.
@@ -128,7 +128,7 @@ Maps deep-merge and scalars use the later value. Collection rules come from each
 
 These are authored values: Lando merges before interpreting shorthand or adding defaults. A local `appMount: /site` replaces an inherited app-mount object, including its `excludes`. Changing `environment` or `labels` between a list and a map also replaces the earlier value. Use maps when you want individual keys to merge. Literal `false` under `healthcheck` or `readiness` discards that policy's inherited probe before later layers; disabled object spellings still participate in ordinary map merging. Disabling native health does not disable explicit or contributed readiness, while disabled readiness blocks fallback to native health.
 
-The same rule applies to tooling: `tooling.check: echo local` or `tooling.check: false` replaces an inherited task wholesale, including its `service`, `cmds`, and flags. Lando interprets those shorthands only after composing the layers. The bare string `disabled` is rejected; use `false` to disable a task.
+The same rule applies to tooling: `tooling.lint: echo local` or `tooling.lint: false` replaces an inherited task wholesale, including its `service`, `cmds`, and flags. Lando interprets those shorthands only after composing the layers. The bare string `disabled` is rejected; use `false` to disable a task.
 
 Inspect the effective result with `lando app:config --format=json`. A bad local value carries its effective `issues[].path` plus `issues[].source` with the original file, layer, and authored path. The error's `remediation` is separate from those locations. Source coordinates appear only when the parser actually recorded them.
 
@@ -298,7 +298,7 @@ lando app:config get 'services.web.environment["x.dotted"]' --format=json
 lando app:config unset 'services.web.environment["x.dotted"]'
 ```
 
-`[0]` indexes an array entry. `["0"]` names the string key `"0"`. A malformed selector fails with `LandofileWriteValidationError` before any write; its `path` field is the raw string you typed, not a parsed array.
+`[0]` indexes an array entry. `["0"]` names the string key `"0"`. A selector never changes the shape of what it meets: `[0]` on a mapping, such as an `environment` written as `KEY: value` pairs, or a key on a list, fails with `LandofileWriteValidationError` and leaves the file alone. A malformed selector fails with `LandofileWriteValidationError` before any write; its `path` field is the raw string you typed, not a parsed array.
 
 To see what a key accepts before you set it, describe it. `describe` reads the Landofile schema, not your app, so it works from any directory:
 
@@ -460,6 +460,25 @@ lando info
       <Verify command="lando app:config set 'services.web.ports[x]' 1 --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\"services\\.web\\.ports\\[x\\]\"" } }} />
     </Step>
     <Step name="cleanup-selector-app">
+      <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="index-selector-on-map-refused" render={false} reason="Regression coverage: an index selector never replaces a map with a list">
+    <Step name="scaffold-index-on-map-app">
+      <UseFixture name="selector-index-on-map" />
+    </Step>
+    <Step name="refuse-index-on-map">
+      <Run command={`lando app:config set 'services.web.environment[0]' APP_ENV=dev --format=json`} expectExit={1} />
+      <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "`services\\.web\\.environment` is a map" }} />
+      <Verify file="selector-index-on-map/.lando.yml" expect={{ regex: "^name: selector-index-on-map\\nservices:\\n  web:\\n    image: nginx\\n    environment:\\n      DB_HOST: database\\n      DB_NAME: app\\n$" }} />
+      <Run command={`lando app:config unset 'services.web.environment[0]' --format=json`} expectExit={1} />
+      <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "`services\\.web\\.environment` is a map" }} />
+    </Step>
+    <Step name="set-by-key-keeps-siblings">
+      <Run command="lando app:config set services.web.environment.APP_ENV dev --format=json" />
+      <Verify command="lando app:config get services.web.environment --format=json" expect={{ stdout: { regex: "\"DB_HOST\":\\s*\"database\",\\s*\"DB_NAME\":\\s*\"app\",\\s*\"APP_ENV\":\\s*\"dev\"" } }} />
+    </Step>
+    <Step name="cleanup-index-on-map-app">
       <Cleanup />
     </Step>
   </Scenario>

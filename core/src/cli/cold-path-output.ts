@@ -41,6 +41,7 @@ export const COMMON_COMMAND_IDS = [
   "app:rebuild",
   "app:destroy",
   "app:info",
+  "app:check",
   "app:logs",
   "app:exec",
   "app:ssh",

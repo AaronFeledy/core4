@@ -75,8 +75,7 @@ export const resolveLandoRootsFromSources = (layers: readonly ConfigLayer[]): La
 export type PathInputs = RootOverrides & Pick<Partial<ConfigSourceInputs>, "host" | "sources">;
 
 export const resolveLandoRoots = (overrides: PathInputs = {}): LandoRoots => {
-  const env = overrides.env ?? process.env;
-  const platform = normalizeHostPlatform({ platform: overrides.platform, env });
+  const platform = normalizeHostPlatform({ platform: overrides.platform, env: overrides.env });
   return resolveLandoRootsForPlatform(overrides, platform);
 };
 
@@ -166,8 +165,7 @@ export const networkTrustCaBundlePath = (
  * apps sharing a `name:` never collide.
  */
 export const makeLandoPaths = (overrides: PathInputs = {}): LandoPaths => {
-  const env = overrides.env ?? process.env;
-  const platform = normalizeHostPlatform({ platform: overrides.platform, env });
+  const platform = normalizeHostPlatform({ platform: overrides.platform, env: overrides.env });
   const roots = resolveLandoRootsForPlatform(overrides, platform);
   return makeLandoPathsFromRoots(roots, platform);
 };
