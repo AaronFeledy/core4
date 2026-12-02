@@ -813,9 +813,7 @@ describe("meta:doctor combined report", () => {
     const secret = ">=99.0.0";
     await writeFile(
       join(dir, ".lando.yml"),
-      ["template: handlebars", "name: doctor-app", "lando: {{ env.LANDO_SECRET_VERSION_RANGE }}", ""].join(
-        "\n",
-      ),
+      ["template: lando", "name: doctor-app", "lando: {{ env.LANDO_SECRET_VERSION_RANGE }}", ""].join("\n"),
     );
     try {
       const report = await withEnvVar("LANDO_SECRET_VERSION_RANGE", secret, () =>
