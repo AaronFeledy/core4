@@ -48,7 +48,7 @@ test("stop joins request timing to the exact inspected container when service na
 test.each([
   ["an id prefix", "web"],
   ["no id", undefined],
-] as const)("stop keeps timing separate from an observation with %s", (_case, containerId) => {
+] as const)("stop does not attach timing to an observation with %s", (_case, containerId) => {
   const result = {
     app: "shop",
     servicesStopped: ["web"],
@@ -67,10 +67,10 @@ test.each([
     ],
   } as const;
 
-  expect(renderStopAppResult(result)).toBe("stopped: shop - web (exit 143; web-replacement: 0.5 s)");
+  expect(renderStopAppResult(result)).toBe("stopped: shop - web (exit 143)");
 });
 
-test("destroy shows timing without an observation but leaves untimed receipts compact", () => {
+test("destroy shows timing beside exit details and leaves unobserved services bare", () => {
   const result = {
     app: "shop",
     servicesDestroyed: ["db", "web"],
@@ -81,7 +81,19 @@ test("destroy shows timing without an observation but leaves untimed receipts co
       { service: ServiceName.make("db"), containerId: "db", action: "removed" },
       { service: web, containerId: "web", action: "removed", stopRequest: { elapsedMs: 2000 } },
     ],
+    shutdownObservations: [
+      {
+        appId: AppId.make("shop"),
+        providerId: lando,
+        service: web,
+        containerId: "web",
+        status: "exited",
+        exitCode: 0,
+      },
+    ],
   } as const;
 
-  expect(renderDestroyAppResult(result)).toBe("destroyed: shop - db, web (2.0 s) (volumes preserved)");
+  expect(renderDestroyAppResult(result)).toBe(
+    "destroyed: shop - db, web (exit 0, 2.0 s) (volumes preserved)",
+  );
 });

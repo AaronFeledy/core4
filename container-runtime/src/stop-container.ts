@@ -143,16 +143,13 @@ export const stopContainer = Effect.fn("ContainerShutdown.stop")(function* (
   }).pipe(Effect.timed);
   if (response.status === 404) return absent(identity);
   const stopped = response.status === 204 || response.status === 304;
-  const inspected = observeShutdown({ ...identity, containerId: identity.containerId }, options);
+  const { observation, ...grace } = yield* observeShutdown(
+    { ...identity, containerId: identity.containerId },
+    options,
+  );
   // A failed stop that still left the container exited has done its job: Podman records a container
   // whose monitor died as exited when its stop fails, so otherwise only a retry would succeed.
-  const inspection = stopped
-    ? yield* inspected
-    : yield* inspected.pipe(
-        Effect.map((observed) => (observed.observation.status === "exited" ? observed : undefined)),
-        Effect.catch(() => Effect.succeed(undefined)),
-      );
-  if (inspection === undefined)
+  if (!stopped && observation.status !== "exited")
     return yield* Effect.fail(
       new ProviderUnavailableError({
         providerId: options.ctx.providerId,
@@ -166,7 +163,6 @@ export const stopContainer = Effect.fn("ContainerShutdown.stop")(function* (
       }),
     );
   const alreadyStopped = response.status === 304;
-  const { observation, ...grace } = inspection;
   return {
     changed: !alreadyStopped,
     action: alreadyStopped ? "already-stopped" : "stopped",

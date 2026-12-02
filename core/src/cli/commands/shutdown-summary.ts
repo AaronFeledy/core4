@@ -1,10 +1,4 @@
-/**
- * Compact, factual shutdown details for the stop/destroy summaries.
- *
- * These details report daemon exit facts and the measured stop request time.
- * Neither implies a graceful or forced shutdown: 137 may be the OOM killer,
- * an external signal, or the application's own choice, and 0 is not proof of cleanup.
- */
+/** Exit details and stop request times for the stop/destroy summaries. */
 
 import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import type {
@@ -61,56 +55,39 @@ const spansApps = (observations: ShutdownObservations): boolean =>
 /**
  * Service rows for {@link teardownLine}: the stopped names in their original
  * order, with exit facts and stop timings joined only by exact container id.
- * Timings without an observation remain separate facts, with no inferred app.
  */
 export const shutdownServiceRows = (
   names: ReadonlyArray<string>,
   observations: ShutdownObservations = [],
   containers: readonly ContainerBringDownReceipt[] = [],
 ): ReadonlyArray<string> => {
-  if (observations.length === 0 && containers.length === 0) return names;
+  if (observations.length === 0) return names;
   const attribute = spansApps(observations);
   const rendered = new Set<string>();
   const rows: string[] = [];
   for (const name of names) {
     if (rendered.has(name)) continue;
     const matches = observations.filter((observation) => observation.service === name);
-    const receipts = containers.filter((container) => container.service === name);
-    const timings = new Set(
-      receipts.flatMap(({ containerId, stopRequest }) => {
-        if (stopRequest === undefined) return [];
-        const seconds = (stopRequest.elapsedMs / 1000).toFixed(1);
-        const grace = stopRequest.gracePeriodSeconds;
-        return [
-          {
-            containerId,
-            text: `${seconds} s${grace === undefined ? "" : ` of ${grace} s grace`}`,
-          },
-        ];
-      }),
-    );
-    if (matches.length === 0 && timings.size === 0) {
+    if (matches.length === 0) {
       rows.push(name);
       continue;
     }
     rendered.add(name);
     const details = matches.map((observation) => {
+      const app = attribute ? `${observation.appId}: ` : "";
+      const detail = `${app}${shutdownDetailText(observation)}`;
       const timing =
         observation.containerId === undefined
           ? undefined
-          : timings.values().find(({ containerId }) => containerId === observation.containerId);
-      if (timing !== undefined) timings.delete(timing);
-      const app = attribute ? `${observation.appId}: ` : "";
-      return `${app}${shutdownDetailText(observation)}${timing === undefined ? "" : `, ${timing.text}`}`;
+          : containers.find(
+              (receipt) =>
+                receipt.service === observation.service && receipt.containerId === observation.containerId,
+            )?.stopRequest;
+      if (timing === undefined) return detail;
+      const seconds = (timing.elapsedMs / 1000).toFixed(1);
+      const grace = timing.gracePeriodSeconds;
+      return `${detail}, ${seconds} s${grace === undefined ? "" : ` of ${grace} s grace`}`;
     });
-    const attributeUnmatched = matches.length > 0 || receipts.length > 1;
-    for (const { containerId, text } of timings) {
-      details.push(
-        attributeUnmatched && containerId !== undefined
-          ? `${escapeDiagnosticText(containerId)}: ${text}`
-          : text,
-      );
-    }
     rows.push(`${name} (${details.join("; ")})`);
   }
   return rows;
