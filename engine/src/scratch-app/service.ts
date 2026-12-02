@@ -21,7 +21,6 @@ import {
   AbsolutePath,
   type AppPlan,
   AppPlan as AppPlanSchema,
-  type IsolateMode,
   type LandofileShape,
   type NetworkingPlan,
   type ProviderCapabilities,
@@ -73,12 +72,12 @@ import { ensureAppPlacementState, requireOwningEngine } from "../providers/app-p
 import { prepareProvider } from "../providers/prepared.ts";
 import { RuntimeCwd } from "../runtime/cwd.ts";
 import { withBuildProvider } from "../services/build-orchestrator.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { scopedLandofileRuntimeInputs } from "../services/landofile-live.ts";
 import { prepareDebuggerOverlay } from "../subsystems/start-overlay-registry.ts";
 import { withScratchAcquisition } from "./acquisition.ts";
 import { makeScratchReaper } from "./destroy.ts";
 import { copyScratchFork } from "./fork-copy.ts";
-import { scratchIsolationConflict } from "./fork-source.ts";
 import { makeScratchGc } from "./gc.ts";
 import { ownerPidIsDead } from "./gc-candidates.ts";
 import { applyScratchHostnames } from "./hostnames.ts";
@@ -90,6 +89,7 @@ import {
   scratchPathsFor,
   stampScratchExtension,
 } from "./identity.ts";
+import { type ScratchIsolation, resolveScratchIsolation } from "./isolation-options.ts";
 import {
   assertScratchForkLandofile,
   compileScratchForkRoot,
@@ -98,14 +98,14 @@ import {
   selectScratchForkSource,
 } from "./landofile.ts";
 import { makeScratchLifecycleLock } from "./lifecycle-lock.ts";
-import { applyMountCwd, isolateScratchMounts } from "./mount-isolation.ts";
+import { addScratchCwdMount, isolateScratchMounts, rebindScratchAppMounts } from "./mount-isolation.ts";
 import { openScratchPlan } from "./plan.ts";
 import { resolveScratchReference, sanitizeScratchBase, scratchAppNotFoundError } from "./reference.ts";
 import { ScratchRegistry, type ScratchRegistryEntry, makeScratchRegistry } from "./registry.ts";
 import { applyScratchStartup } from "./startup.ts";
 
 export { isUnsafeScratchId, scratchProjectRoot } from "./identity.ts";
-export { applyMountCwd, findPrimaryServiceName } from "./mount-isolation.ts";
+export { findPrimaryServiceName } from "./mount-isolation.ts";
 
 export interface ScratchInitAppInput {
   readonly cwd: string;
@@ -225,13 +225,6 @@ const scratchSourceUnresolvedError = (input: ScratchAcquireInput): ScratchSource
     remediation: scratchSourceRemediation(input),
   });
 
-export const resolveScratchAcquireIsolation = (input: ScratchAcquireInput): IsolateMode => {
-  if (input.isolate === "none") return "cwd";
-  return (
-    input.isolate ?? (input.mountCwd !== undefined ? "cwd" : input.source.kind === "fork" ? "full" : "baked")
-  );
-};
-
 const causeRecord = (cause: unknown): Record<string, unknown> | undefined =>
   typeof cause === "object" && cause !== null ? (cause as Record<string, unknown>) : undefined;
 
@@ -296,7 +289,7 @@ const applyShareGlobalStorage = (plan: AppPlan): AppPlan => {
 
 const applyScratchStartFlags = Effect.fnUntraced(function* (
   plan: AppPlan,
-  input: ScratchAcquireInput,
+  input: ScratchAcquireInput & { readonly isolation: ScratchIsolation },
   capabilities: ProviderCapabilities,
   hostCwd: string,
   sourceRoot: AbsolutePath,
@@ -305,11 +298,19 @@ const applyScratchStartFlags = Effect.fnUntraced(function* (
   const { appRoot: projectRoot } = yield* resolveAppIdentity(sourceRoot).pipe(
     mapFailures((cause) => scratchAppError("plan", cause.message, cause, cause.remediation)),
   );
-  let next = plan;
-  const isolation = resolveScratchAcquireIsolation(input);
-  const mountCwd = isolation === "cwd" ? (input.mountCwd ?? {}) : input.mountCwd;
-  if (mountCwd !== undefined) {
-    const mounted = applyMountCwd(next, mountCwd.target, hostCwd, projectRoot);
+  const { mode, cwdTarget } = input.isolation;
+  let next =
+    mode === "cwd"
+      ? rebindScratchAppMounts(plan, hostCwd, projectRoot)
+      : yield* isolateScratchMounts(plan, input.source.kind === "fork" && mode === "baked", projectRoot).pipe(
+          mapFailures((cause) =>
+            cause instanceof ScratchAppError
+              ? cause
+              : scratchAppError("acquire", "Unable to publish scratch mount isolation warnings.", cause),
+          ),
+        );
+  if (cwdTarget !== undefined) {
+    const mounted = addScratchCwdMount(next, cwdTarget, hostCwd);
     if (mounted === undefined) {
       return yield* Effect.fail(
         scratchAppError(
@@ -321,18 +322,6 @@ const applyScratchStartFlags = Effect.fnUntraced(function* (
       );
     }
     next = mounted;
-  } else {
-    next = yield* isolateScratchMounts(
-      next,
-      input.source.kind === "fork" && isolation === "baked",
-      projectRoot,
-    ).pipe(
-      mapFailures((cause) =>
-        cause instanceof ScratchAppError
-          ? cause
-          : scratchAppError("acquire", "Unable to publish scratch mount isolation warnings.", cause),
-      ),
-    );
   }
   if (input.shareGlobalStorage === true) {
     if (!capabilities.sharedCrossAppNetwork) {
@@ -668,11 +657,11 @@ const makeScratchAppService = Effect.fnUntraced(function* (
     );
 
   const acquireFork = Effect.fn("ScratchAppService.acquireFork")(function* (
-    input: ScratchAcquireInput,
+    input: ScratchAcquireInput & { readonly isolation: ScratchIsolation },
     hostCwd: string,
     source: Extract<ScratchAcquireInput["source"], { readonly kind: "fork" }>,
   ) {
-    const isolate = resolveScratchAcquireIsolation(input);
+    const isolate = input.isolation.mode;
     const provided = yield* resolution.inputs;
     const inputs = {
       ...provided,
@@ -681,13 +670,28 @@ const makeScratchAppService = Effect.fnUntraced(function* (
         ? { transactionGuard: transactionGuard.value }
         : {}),
     };
-    const { selection, admitted } = yield* selectScratchForkSource(
+    const { selection, admitted, verify } = yield* selectScratchForkSource(
       { source, cwd: hostCwd, graph: pluginGraph },
       { inputs, noLocalOverrides: input.noLocalOverrides, full: isolate === "full" },
     ).pipe(
       Effect.provideService(FileSystem, fileSystem),
       Effect.provideService(PathsService, configuredPaths),
     );
+    if (input.isolation.overridesForkDefault)
+      yield* publishCommandWarnings([
+        {
+          code: "LANDO_SCRATCH_CWD_OVERRIDES_FULL",
+          message:
+            "Bare --mount-cwd switches this fork from a full copy to writable mounts from your working directory.",
+          remediation:
+            "Use --isolate=full for a copy, or --mount-cwd=<path> to add one bind without changing isolation.",
+        },
+      ]).pipe(
+        Effect.provideService(EventService, events),
+        mapFailures((cause) =>
+          scratchAppError("acquire", "Unable to report the scratch isolation change.", cause),
+        ),
+      );
     const atSource = <A, E>(effect: Effect.Effect<A, E>) =>
       admitted === undefined
         ? effect
@@ -702,7 +706,7 @@ const makeScratchAppService = Effect.fnUntraced(function* (
           )
         : sourceConfig.document.name) ??
       "app";
-    if (admitted !== undefined) yield* admitted.verify;
+    yield* verify;
     const scratchId = yield* synthesizeId(base);
     const scratchPaths = yield* paths(scratchId);
     const registryEntry = yield* makeRegistryEntry({
@@ -726,7 +730,7 @@ const makeScratchAppService = Effect.fnUntraced(function* (
           const omitLocalOverrides = input.noLocalOverrides === true;
           yield* copyScratchFork(
             selection,
-            { root: scratchPaths.root, excludes: input.excludes ?? [], omitLocalOverrides, admitted },
+            { root: scratchPaths.root, excludes: input.excludes ?? [], omitLocalOverrides, admitted, verify },
             dataMover,
           );
           const copied = yield* selectCopiedScratchRoot({
@@ -760,7 +764,7 @@ const makeScratchAppService = Effect.fnUntraced(function* (
               : scratchAppError("start", `Unable to plan scratch app ${scratchId}.`, cause),
           ),
         );
-        if (admitted !== undefined && isolate !== "full") yield* admitted.verify;
+        if (isolate !== "full") yield* verify;
         const startPlan = yield* applyScratchStartFlags(
           forkPlan,
           input,
@@ -779,7 +783,7 @@ const makeScratchAppService = Effect.fnUntraced(function* (
   });
 
   const acquireRecipe = Effect.fn("ScratchAppService.acquireRecipe")(function* (
-    input: ScratchAcquireInput,
+    input: ScratchAcquireInput & { readonly isolation: ScratchIsolation },
     recipeRef: string,
     hostCwd: string,
   ) {
@@ -792,7 +796,7 @@ const makeScratchAppService = Effect.fnUntraced(function* (
     const registryEntry = yield* makeRegistryEntry({
       id: scratchId,
       source: { kind: "recipe", ref: recipeRef },
-      isolate: resolveScratchAcquireIsolation(input),
+      isolate: input.isolation.mode,
       detached: input.detached,
       shareGlobalStorage: input.shareGlobalStorage ?? false,
       rootPath: String(scratchPaths.root),
@@ -867,21 +871,19 @@ const makeScratchAppService = Effect.fnUntraced(function* (
     );
   });
 
-  const acquire = (input: ScratchAcquireInput) => {
-    const conflict = scratchIsolationConflict(input);
-    if (conflict !== undefined) return Effect.fail(conflict);
+  const acquire = Effect.fn("ScratchAppService.acquire")(function* (input: ScratchAcquireInput) {
+    const isolation = yield* Effect.fromResult(resolveScratchIsolation(input.source, input));
+    const request = { ...input, isolation };
     // The runtime's cwd is authoritative; an engine caller without one falls back to discovery.
-    return Effect.gen(function* () {
-      const runtimeCwd = yield* Effect.serviceOption(RuntimeCwd);
-      const hostCwd = Option.isSome(runtimeCwd) ? runtimeCwd.value : yield* discoveryCwd();
-      return yield* withDiscoveryCwd(
-        hostCwd,
-        input.source.kind === "fork"
-          ? acquireFork(input, hostCwd, input.source)
-          : acquireRecipe(input, input.source.ref, hostCwd),
-      );
-    });
-  };
+    const runtimeCwd = yield* Effect.serviceOption(RuntimeCwd);
+    const hostCwd = Option.isSome(runtimeCwd) ? runtimeCwd.value : yield* discoveryCwd();
+    return yield* withDiscoveryCwd(
+      hostCwd,
+      input.source.kind === "fork"
+        ? acquireFork(request, hostCwd, input.source)
+        : acquireRecipe(request, input.source.ref, hostCwd),
+    );
+  });
   const handleFromEntry = (entry: ScratchRegistryEntry): ScratchHandle => ({
     id: entry.id,
     app: { kind: "scratch", id: entry.id, root: AbsolutePath.make(entry.rootPath) },

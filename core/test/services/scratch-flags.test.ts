@@ -377,22 +377,6 @@ describe("ScratchAppServiceLayer.layer --mount-cwd transform", () => {
       }
     });
   });
-
-  test("mount-cwd combined with --isolate=full fails with ScratchIsolationConflictError", async () => {
-    await withScratchEnv(forkLandofile, async () => {
-      const appliedPlans: AppPlan[] = [];
-      const outcome = await Effect.runPromise(
-        Effect.flatMap(ScratchAppService, (service) =>
-          Effect.scoped(
-            service.acquire({ source: { kind: "fork" }, detached: true, isolate: "full", mountCwd: {} }),
-          ),
-        ).pipe(Effect.provide(makeLayer(appliedPlans)), Effect.result),
-      );
-      expect(outcome._tag).toBe("Failure");
-      if (outcome._tag === "Failure") expect(outcome.failure._tag).toBe("ScratchIsolationConflictError");
-      expect(appliedPlans).toHaveLength(0);
-    });
-  });
 });
 
 describe("ScratchAppServiceLayer.layer --share-global-storage transform", () => {

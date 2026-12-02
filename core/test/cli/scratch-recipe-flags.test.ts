@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import type { ScratchAppService } from "@lando/core/services";
-import { resolveScratchAcquireIsolation } from "@lando/engine/scratch-app/service";
 import { MalformedCliFlagValueError } from "@lando/sdk/errors";
 import { Effect } from "effect";
 import {
@@ -143,20 +142,5 @@ describe("apps:scratch:start --mount-cwd / --share-global-storage flag mapping",
       "--fork",
       "--share-global-storage",
     ]);
-  });
-
-  test("mount-cwd defaults fork acquisition to cwd isolation", () => {
-    expect(resolveScratchAcquireIsolation({ source: { kind: "fork" }, detached: false })).toBe("full");
-    expect(resolveScratchAcquireIsolation({ source: { kind: "fork" }, detached: false, mountCwd: {} })).toBe(
-      "cwd",
-    );
-    expect(
-      resolveScratchAcquireIsolation({
-        source: { kind: "fork" },
-        detached: false,
-        isolate: "baked",
-        mountCwd: {},
-      }),
-    ).toBe("baked");
   });
 });

@@ -7,7 +7,9 @@ import {
   ServiceName,
   serviceAppMount,
 } from "@lando/sdk/schema";
-import { applyMountCwd } from "../../src/scratch-app/service.ts";
+import { Result } from "effect";
+import { resolveScratchIsolation } from "../../src/scratch-app/isolation-options.ts";
+import { addScratchCwdMount, rebindScratchAppMounts } from "../../src/scratch-app/mount-isolation.ts";
 import { plan, web } from "../operations/start-progress-topology-support.ts";
 
 const appBind: BindMountPlan = {
@@ -22,9 +24,13 @@ const appBind: BindMountPlan = {
   mountKey: "custom-app-key",
 };
 
-test.each(["/app", "/config"])(
-  "explicit mount cwd at %s replaces only its primary bind and session",
-  (target) => {
+test.each([
+  ["/app", "/app"],
+  ["/config", "/config"],
+  ["/app/", "/app"],
+] as const)(
+  "explicit mount cwd at %s replaces only the matching primary bind and file-sync session",
+  (requested, target) => {
     // Given two services sharing a mount key and an independent primary session.
     const worker = ServiceName.make("worker");
     const replaced = { ...appBind, target: PortablePath.make(target) };
@@ -51,9 +57,14 @@ test.each(["/app", "/config"])(
       ],
     };
     // When an explicit target replaces the primary app bind.
-    const result = applyMountCwd(input, target, "/cwd");
+    const { cwdTarget } = Result.getOrThrow(
+      resolveScratchIsolation({ kind: "fork" }, { mountCwd: { target: requested } }),
+    );
+    if (cwdTarget === undefined) throw new Error("Expected an explicit mount destination.");
+    const result = addScratchCwdMount(input, cwdTarget, "/cwd");
     // Then only that bind and its session change, and app-role discovery still works.
     const primary = result?.services[web.name];
+    expect(primary?.mounts).toHaveLength(1);
     expect(primary === undefined ? undefined : serviceAppMount(primary)).toEqual({
       type: "bind",
       origin: "authored",
@@ -89,10 +100,10 @@ test("mount cwd removes only the rebound app bind's file-sync session", async ()
     ],
   };
   // When the cwd replaces the app source.
-  const result = applyMountCwd(input, undefined, "/cwd");
+  const result = rebindScratchAppMounts(input, "/cwd");
   // Then only the app session disappears and its bind becomes ordinary.
-  expect(result?.fileSync.map(({ session }) => session.mountKey)).toEqual(["other-key"]);
-  const service = result?.services[web.name];
+  expect(result.fileSync.map(({ session }) => session.mountKey)).toEqual(["other-key"]);
+  const service = result.services[web.name];
   expect(service === undefined ? undefined : serviceAppMount(service)).toEqual({
     type: "bind",
     role: "app",
@@ -120,7 +131,7 @@ test("mount cwd replaces an occupied target when no app bind exists", async () =
     },
   };
   // When cwd is mounted over the occupied target.
-  const result = applyMountCwd(input, "/work/app", "/cwd");
+  const result = addScratchCwdMount(input, PortablePath.make("/work/app"), "/cwd");
   // Then the replacement is unique and sorted after its parent.
   expect(result?.services[web.name]?.mounts).toEqual([
     { type: "tmpfs", target: PortablePath.make("/work"), readOnly: false },
@@ -161,7 +172,7 @@ test("mount cwd at another target adds a bind there and leaves the app mount alo
     ],
   };
   // When cwd requests that destination.
-  const result = applyMountCwd(input, "/occupied", "/cwd");
+  const result = addScratchCwdMount(input, PortablePath.make("/occupied"), "/cwd");
   // Then the app bind and its session stay, and the cwd bind replaces the occupant.
   expect(result?.services[web.name]?.mounts).toEqual([
     appBind,
@@ -202,9 +213,9 @@ test("mount cwd moves app-relative binds and keeps absolute binds", async () => 
     fileSync: [],
   };
   // When the cwd replaces the app source at the same target.
-  const result = applyMountCwd(input, undefined, "/cwd");
+  const result = rebindScratchAppMounts(input, "/cwd");
   // Then the mirrored bind follows the cwd and the unrelated bind is untouched.
-  const binds = result?.services[web.name]?.mounts.flatMap((mount) =>
+  const binds = result.services[web.name]?.mounts.flatMap((mount) =>
     mount.type === "bind" ? [{ source: mount.source, target: mount.target }] : [],
   );
   expect(binds).toEqual([

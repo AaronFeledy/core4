@@ -31,10 +31,8 @@ export type ScratchAcquireSource =
   | Extract<ScratchSource, { readonly kind: "recipe" }>;
 
 /**
- * Opt-in to mounting the host current working directory ($PWD) into the
- * scratch app's primary service. Presence of this object enables the mount;
- * `target` overrides the container mount point (defaults to the primary
- * service's appMount destination, or `/app`).
+ * An empty object selects cwd isolation. A target instead adds one bind of
+ * the runtime's working directory to the primary service without changing isolation.
  */
 export interface ScratchMountCwd {
   readonly target?: string;
@@ -51,7 +49,7 @@ export interface ScratchAcquireInput {
   readonly nonInteractive?: boolean;
   /** Isolation mode; legacy `none` is accepted as an input alias for `cwd`. */
   readonly isolate?: ScratchAcquireIsolationMode;
-  /** Mount $PWD into the scratch app's primary service (`--mount-cwd`). */
+  /** Select cwd isolation or add one targeted cwd bind (`--mount-cwd`). */
   readonly mountCwd?: ScratchMountCwd;
   /**
    * Join the shared cross-app network and expose the global app's storage

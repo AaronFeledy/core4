@@ -27,7 +27,7 @@ lando scratch:start --from lamp --yes --detach --mount-cwd
 lando scratch:start --from lamp --yes --detach --mount-cwd=/srv/site
 ```
 
-An explicit path binds `$PWD` at that container path in the primary service and replaces whatever was planned exactly there. Every other mount stays as planned. Pass the app mount's own path (`--mount-cwd=/app`) to replace only that mount, so other services keep their app-relative mounts.
+An explicit path binds `$PWD` only in the primary service, without changing [isolation](#isolation). It replaces any mount at that path and removes that mount's file-sync session.
 
 The same mount controls apply to recipe scratches and forks. `lando run` defaults to mounting `$PWD`; pass `--no-mount` to skip it. See [Run a command in a disposable scratch](./disposable-tool-runner.mdx).
 
@@ -55,9 +55,20 @@ lando scratch:start --from lamp --yes --detach --mount-cwd --share-global-storag
 lando scratch:start --fork --detach --isolate=full
 ```
 
-Do not combine `--mount-cwd` with `--isolate=full`. That pair fails with `ScratchIsolationConflictError` and creates nothing.
+A bare `--mount-cwd` selects `cwd`. With `--isolate=full` or `--isolate=baked`, it fails with `ScratchIsolationConflictError` and creates nothing.
 
-On a fork, `--mount-cwd` defaults isolation to `cwd` unless you set `--isolate`. The scratch still owns its own volumes and networks. Destroying it leaves the source app's `info` and `start` working, even if you never started that app.
+On a fork, the bare flag replaces the default copy, so edits affect your host files. Lando warns on stderr and reports `LANDO_SCRATCH_CWD_OVERRIDES_FULL` in the top-level `warnings` with `--format=json`. Add `--isolate=cwd` to choose sharing without a warning.
+
+Use `--mount-cwd=<path>` with any mode:
+
+```sh
+lando scratch:start --fork --detach --mount-cwd=/srv/site
+lando scratch:start --fork --detach --isolate=cwd --mount-cwd=/srv/site
+```
+
+The first fork keeps its copy at the app mount. The second shares `$PWD` at both mounts. `--source` picks the app to fork, not the directory to bind.
+
+In every mode the scratch owns its own volumes and networks. Destroying it leaves the source app's `info` and `start` working, even if you never started that app.
 
 Isolation decides where the app mount and every mount with a relative source, such as `source: ./assets`, point:
 
@@ -150,6 +161,47 @@ Recipe scratches skip post-init hooks by default. Add `--run-post-init` when the
       <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
+  <Scenario id="bare-mount-cwd-warns-on-fork" render={false} reason="A bare mount on a fork reports the lost full copy once as a coded warning and on stderr">
+    <Step name="warn">
+      <UseFixture name="cwd-destroy-source" />
+      <Verify command="lando scratch:start --fork --mount-cwd --name bare-json --detach --format=json" expect={{ stdout: { regex: "^(?![\\s\\S]*LANDO_SCRATCH_CWD_OVERRIDES_FULL[\\s\\S]*LANDO_SCRATCH_CWD_OVERRIDES_FULL)[\\s\\S]*\"ok\":\\s*true[\\s\\S]*\"warnings\":\\s*\\[[\\s\\S]*\"code\":\\s*\"LANDO_SCRATCH_CWD_OVERRIDES_FULL\"" } }} />
+      <Verify command="lando scratch:start --fork --mount-cwd --name bare-human --detach --renderer=plain" expect={{ stderr: { regex: "--isolate=full[^\\r\\n]*--mount-cwd=<path>" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando scratch:destroy bare-json" />
+      <Run command="lando scratch:destroy bare-human" />
+    </Step>
+  </Scenario>
+  <Scenario id="mount-cwd-without-isolation-warning" render={false} reason="An explicit cwd fork and a targeted mount on a full fork keep their isolation and report no downgrade">
+    <Step name="fork">
+      <UseFixture name="cwd-destroy-source" />
+      <Verify command="lando scratch:start --fork --mount-cwd --isolate=cwd --name explicit-cwd --detach --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true", not: { regex: "LANDO_SCRATCH_CWD_OVERRIDES_FULL" } } }} />
+      <Verify command="lando scratch:start --fork --mount-cwd=/caller --name target-default --detach --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true", not: { regex: "LANDO_SCRATCH_CWD_OVERRIDES_FULL" } } }} />
+      <Verify command="lando scratch:info target-default --format=json" expect={{ stdout: { regex: "\"target\":\\s*\"/caller\",\\s*\"source\":\\s*\"[^\"]*[\\\\/]cwd-destroy-source\"" } }} />
+      <Verify command="lando scratch:start --fork --mount-cwd=/caller --isolate=full --name target-full --detach --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true", not: { regex: "LANDO_SCRATCH_CWD_OVERRIDES_FULL" } } }} />
+      <Verify command="lando scratch:info target-full --format=json" expect={{ stdout: { regex: "\"target\":\\s*\"/caller\",\\s*\"source\":\\s*\"[^\"]*[\\\\/]cwd-destroy-source\"" } }} />
+      <Verify command="lando scratch:start --fork --mount-cwd=/caller --name target-human --detach --renderer=plain" expect={{ stderr: { not: { regex: "--isolate=full[^\\r\\n]*--mount-cwd=<path>" } } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando scratch:destroy explicit-cwd" />
+      <Run command="lando scratch:destroy target-default" />
+      <Run command="lando scratch:destroy target-full" />
+      <Run command="lando scratch:destroy target-human" />
+    </Step>
+  </Scenario>
+  <Scenario id="bare-mount-cwd-rejects-full-and-baked" render={false} reason="A bare mount conflicts with full and baked isolation and leaves no scratch behind">
+    <Step name="reject">
+      <UseFixture name="cwd-destroy-source" />
+      <Run command="lando scratch:start --fork --mount-cwd --isolate=full --detach --format=json" expectExit={1} />
+      <Verify errorTag="ScratchIsolationConflictError" expect={{ regex: "\"flags\":\\s*\\[\\s*\"--mount-cwd\",\\s*\"--isolate=full\"\\s*\\]" }} />
+      <Verify command="lando scratch:list --format=json" expect={{ stdout: { regex: "\"result\":\\s*\\[\\s*\\]" } }} />
+      <Run command="lando scratch:start --fork --mount-cwd --isolate=baked --detach --format=json" expectExit={1} />
+      <Verify errorTag="ScratchIsolationConflictError" expect={{ regex: "\"flags\":\\s*\\[\\s*\"--mount-cwd\",\\s*\"--isolate=baked\"\\s*\\]" }} />
+      <Verify command="lando scratch:list --format=json" expect={{ stdout: { regex: "\"result\":\\s*\\[\\s*\\]" } }} />
+    </Step>
+  </Scenario>
   <Scenario id="full-fork-drops-escaping-mount" render={false} reason="A full fork drops a relative mount that leaves the scratch directory and reports it as a coded warning">
     <Step name="fork">
       <UseFixture name="cwd-destroy-source" />
@@ -159,6 +211,29 @@ Recipe scratches skip post-init hooks by default. Add `--run-post-init` when the
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando scratch:destroy dropped-mount" />
+    </Step>
+  </Scenario>
+  <Scenario id="invalid-targeted-mount-precedes-missing-source" render={false} reason="A relative or root target is refused before a missing --source is resolved and creates no scratch">
+    <Step name="reject-invalid-targets">
+      <UseFixture name="cwd-destroy-source" />
+      <Run runtime="library" displayCode={'lando scratch --fork --source missing-source --mount-cwd=/ --detach'} code={`
+const errorOf = (stdout: string): Record<string, unknown> => JSON.parse(stdout).error;
+for (const target of ["relative", "/"]) {
+  const validSource = yield* context.runCli(["lando", "scratch", "--fork", "--mount-cwd=" + target, "--detach", "--format=json"]);
+  expect(validSource.exitCode).toBe(1);
+  const destination = errorOf(validSource.stdout);
+  expect(destination).toMatchObject({ _tag: "ScratchAppError", operation: "acquire" });
+  expect(destination).not.toHaveProperty("cause");
+  const missingSource = yield* context.runCli(["lando", "scratch", "--fork", "--source", "missing-source", "--mount-cwd=" + target, "--detach", "--format=json"]);
+  expect(missingSource.exitCode).toBe(1);
+  expect(errorOf(missingSource.stdout)).toEqual(destination);
+}
+const unresolved = yield* context.runCli(["lando", "scratch", "--fork", "--source", "missing-source", "--detach", "--format=json"]);
+expect(unresolved.exitCode).toBe(1);
+expect(errorOf(unresolved.stdout)).toMatchObject({ _tag: "ScratchAppError", operation: "acquire", cause: { _tag: "FileNotFoundError" } });
+const listed = yield* context.runCli(["lando", "scratch:list", "--format=json"]);
+expect(JSON.parse(listed.stdout)).toMatchObject({ ok: true, result: [] });
+`} />
     </Step>
   </Scenario>
 </Guide>

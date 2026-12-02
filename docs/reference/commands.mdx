@@ -813,7 +813,7 @@ Flags:
 | `--interactive` | Force interactive prompting even when stdin or stderr is not a terminal. |
 | `--isolate` | Scratch isolation mode; 'none' is a legacy alias for 'cwd'. (one of `none`, `full`, `baked`, `cwd`) |
 | `--keep-on-failure` | Keep the scratch root and registry entry when startup fails. |
-| `--mount-cwd` | Mount the current working directory into the scratch app's primary service. |
+| `--mount-cwd` | Select cwd isolation when bare, or bind the current directory at one primary-service path. |
 | `--name` | Base name for the generated scratch id. |
 | `--no-hostname-suffix` | Keep every planned route hostname unchanged. |
 | `--no-interactive` | Never prompt; recipe prompts must be satisfied by defaults or --answer. |

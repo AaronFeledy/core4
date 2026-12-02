@@ -58,12 +58,13 @@ An explicit source, `source: { kind: "fork", path }` in the library, MUST be an 
 
 A top-level native `apps:scratch:start --fork --source <path>` MUST validate the parsed source and isolation flags, then resolve the existing directory and discover the canonical app root with the runtime's configured discovery exclusions, before importing app-local plugins. That root supplies the app-local portion of the command's only plugin graph, under ordinary plugin trust and precedence (§9.3, §9.7). The invocation cwd, including the cwd used for mounts, does not change. A refused target MUST NOT select app-local plugins from the source, caller, or a fallback root. Acquisition MUST use the admitted root without a new upward search, and refuse observed directory or root replacement rather than acquire a different app.
 
-For a full copy, recheck the admitted source after `pre-data-transfer` subscribers finish, before opening the source tree, and after the transfer before planning or activation. Observed replacement fails acquisition and follows normal scratch cleanup. These checks do not make filesystem operations atomic.
+For a full copy, pin the selected source root even when `--source` is omitted. Recheck it after `pre-data-transfer` subscribers finish, before opening the source tree, before reporting transfer success, and after the transfer before planning or activation. Observed replacement fails acquisition and follows normal scratch cleanup. These checks do not make filesystem operations atomic.
 
 Retained runtimes and calls dispatched through SDK, event, nested command, or MCP surfaces do not retarget for a scratch source. When app-local plugin discovery is enabled, Lando MUST verify that an explicit source would select the same effective plugins under the acquiring runtime's policy (§16.10). Compare manifests without importing source plugins. A mismatch fails with `ScratchAppError` and operation `acquire` before source Landofile evaluation, planning, provider actions, copying, or scratch registration.
 
 - Materialization is a content copy, not a hardlink or CoW overlay (§21.15).
-- `--exclude` and `scratch.fork.excludes:` add bounded ignore patterns. Generated and dependency-heavy paths are excluded by default.
+- `--exclude` and `scratch.fork.excludes:` add bounded ignore patterns. Generated and dependency-heavy paths are excluded by default. Skip excluded directories before traversing them. Skip a symlink without resolving it when the name alone excludes it; otherwise also match its app-relative physical target, when it has one.
+- A full copy MUST skip sockets, FIFOs, and device nodes and preserve the mode and modification time of copied regular files and directories.
 - All selected Landofile layers and an existing lockfile survive copy exclusions. Merge and include resolution run at the exact copied root without upward discovery or fallback to the source. If copy exclusions remove a required Landofile input, acquisition fails before provider actions.
 - A full fork evaluates the Landofile in the copy; imported package dependencies present only in excluded directories such as `node_modules` do not carry over.
 - The selected Landofile's authored identity and version constraint are checked before its resolved app name is rewritten to the scratch id. The id base defaults to the source's resolved name, or `app` if unnamed.
@@ -145,9 +146,15 @@ Acquisition wraps materialization and start; scratch start wraps the standard Ap
 | `baked` | Recipe mode (the default there): resolve against the Lando-owned materialized recipe root. Fork mode: suppressed, with the exclude shadows, nested includes, and file-sync sessions that belonged to them. | Pass through unchanged. |
 | `cwd` | Resolve against the cwd captured at start, in every service. | Pass through unchanged. |
 
-"Relative mounts" are the bind entries planning marked `relativeTo: app` (§6.4). Under `full` and recipe `baked`, a relative mount whose source leaves the scratch root, lexically or through a symlink on an existing ancestor, is not mounted, and acquisition publishes a warning naming the service and target; the scratch root is Lando-owned, so mounting inside it exposes no host files. `--mount-cwd` without a target rebinds those mounts to the cwd; `--mount-cwd=<path>` instead adds one plain bind of the cwd at `<path>`, replacing whatever was planned exactly there, and leaves app mounts and sessions untouched.
+"Relative mounts" are the bind entries planning marked `relativeTo: app` (§6.4). Under `full` and recipe `baked`, a relative mount whose source leaves the scratch root, lexically or through a symlink on an existing ancestor, is not mounted, and acquisition publishes a warning naming the service and target; the scratch root is Lando-owned, so mounting inside it exposes no host files.
 
-`--mount-cwd` is sugar for `--isolate=cwd`; in fork mode it MUST warn that it overrides the safer `full` default. Combining it with an explicit incompatible isolation mode fails with `ScratchIsolationConflictError`. `--isolate=passthrough` is reserved and unsupported; the CLI rejects it as a malformed `--isolate` value (`MalformedCliFlagValueError`). Copy exclusions apply only to fork materialization.
+Bare `--mount-cwd` selects `cwd` and accepts explicit `cwd` (including `none`). With `full` or `baked`, it MUST fail with `ScratchIsolationConflictError` naming both flags, before registration or provider work.
+
+A fork with bare `--mount-cwd` and no explicit mode MUST publish `LANDO_SCRATCH_CWD_OVERRIDES_FULL` once after admission and before provider work. Other starts MUST NOT publish it. Warn that the scratch writes to the caller's files. Suggest `--isolate=full` for a copy or `--mount-cwd=<path>` for one bind that keeps the copy.
+
+`--mount-cwd=<path>` does not change the mode. Validate and canonicalize the destination (§6.4) before source admission; reject invalid targets with `ScratchAppError` (`acquire`) before registration. Apply the mode, then bind the captured cwd at that target in the primary service, replacing any mount there and dropping only its file-sync session. `--source` never changes the captured cwd.
+
+`--isolate=passthrough` is reserved and unsupported; the CLI rejects it as a malformed `--isolate` value (`MalformedCliFlagValueError`). Copy exclusions apply only to fork materialization.
 
 Scratch planning MUST skip dependency-environment materialization before deriving mount isolation: no generated store, activation defaults, or prepare job. This applies to all isolation modes, including passthrough (§6.5.1).
 

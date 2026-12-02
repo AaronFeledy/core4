@@ -170,8 +170,13 @@ await Effect.runPromise(
 runtime. A fork discovers the Landofile from the runtime's `cwd` by default.
 To [fork an app from another directory](../scratch/fork-existing-app.mdx#fork-an-app-from-another-directory),
 pass `source: { kind: "fork", path }`. Relative paths resolve against the
-runtime's `cwd`, not the process working directory. `mountCwd` still binds
-the runtime's `cwd` into the primary service.
+runtime's `cwd`, not the process working directory.
+
+`mountCwd: { target }` adds a bind in the primary service without changing
+isolation, so a fork keeps its copy by default. `mountCwd: {}` selects writable
+`cwd` isolation and fails with `ScratchIsolationConflictError` if you also set
+`isolate: "full"` or `isolate: "baked"`. Both forms mount the runtime's `cwd`,
+not `source.path`.
 
 ```ts
 import { Effect } from "effect";
@@ -389,6 +394,10 @@ const [fork, explicitFork, recipe] = yield* Effect.scoped(Effect.gen(function* (
   const forkInput = { source: { kind: "fork" }, detached: true, isolate: "none", mountCwd: { target: "/cwd" } } as const;
   const destroy = (id: string) =>
     runtime.run(ScratchAppService.pipe(Effect.flatMap((scratch) => scratch.destroy(id))));
+  for (const isolate of ["full", "baked"] as const) {
+    const conflict = yield* Effect.flip(runtime.scratch({ source: { kind: "fork" }, detached: true, isolate, mountCwd: {} }));
+    expect(conflict).toMatchObject({ _tag: "ScratchIsolationConflictError" });
+  }
   const fork = yield* runtime.scratch(forkInput);
   expect(prepared).toBe(1);
   expect(setups).toBe(1);
@@ -437,6 +446,12 @@ expect(String(appliedPlans.get(fork.id)?.root)).toBe(join(realpathSync.native(jo
 expect(appliedPlans.get(fork.id)?.requires?.globalServices).toEqual(["traefik"]);
 expect(canonical(cwdBindSource(fork.id))).toBe(canonical(nested));
 expect(canonical(cwdBindSource(explicitFork.id))).toBe(canonical(nested));
+const bindSources = (id: string) =>
+  Object.values(appliedPlans.get(id)?.services ?? {})
+    .flatMap((service) => service.mounts)
+    .flatMap((mount) => (mount.type === "bind" && mount.target !== "/cwd" ? [mount.source] : []));
+expect(bindSources(explicitFork.id)).toContain(String(appliedPlans.get(explicitFork.id)?.root));
+expect(bindSources(fork.id)).not.toContain(String(appliedPlans.get(fork.id)?.root));
 expect(canonical(cwdBindSource(recipe.id))).toBe(canonical(nested));
 
 const scratchLayer = LandoCore.makeLandoRuntime({ ...options, bootstrap: "scratch" });

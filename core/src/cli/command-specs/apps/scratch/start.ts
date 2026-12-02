@@ -49,7 +49,8 @@ export const appsScratchStartSpec: LandoCommandSpec<ScratchStartResult> = {
     }),
     "mount-cwd": Flags.string({
       helpValue: "container-path",
-      description: "Mount the current working directory into the scratch app's primary service.",
+      description:
+        "Select cwd isolation when bare, or bind the current directory at one primary-service path.",
     }),
     "share-global-storage": Flags.boolean({
       default: false,

@@ -6,7 +6,7 @@ import {
   logsForPlan,
   validateSince,
 } from "@lando/engine/operations/logs";
-import { scratchIsolationConflict } from "@lando/engine/scratch-app/fork-source";
+import { resolveScratchIsolation } from "@lando/engine/scratch-app/isolation-options";
 import { emitOptionalStdout } from "@lando/renderer/output";
 import { type SummaryDocument, formatSummary, worstSummaryTone } from "@lando/renderer/summary";
 import type {
@@ -266,7 +266,7 @@ export const classifyScratchStart = (
   options: ScratchStartOptions,
 ): Result.Result<
   ScratchAcquireInput["source"],
-  ScratchSourceUnresolvedError | ScratchIsolationConflictError
+  ScratchSourceUnresolvedError | ScratchIsolationConflictError | ScratchAppError
 > => {
   const hasFork = options.fork === true;
   const from = options.from?.trim();
@@ -297,8 +297,7 @@ export const classifyScratchStart = (
         hasFork ? `fork+recipe:${from}` : "none",
       ),
     );
-  const conflict = scratchIsolationConflict(options);
-  return conflict === undefined ? Result.succeed(source) : Result.fail(conflict);
+  return Result.map(resolveScratchIsolation(source, options), () => source);
 };
 
 export const scratchStart = (
