@@ -249,7 +249,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | GitHub Actions CI install and drive | `docs/guides/install/ci-github-actions.mdx` | Shipped |
 | - | - | optional `github-actions:list` offline workflow inspection via linked plugin | `docs/guides/plugins/github-actions-inspection.mdx` | Shipped |
 | - | - | external access to app services | `docs/guides/subsystems/external-access.mdx` | Shipped |
-| - | - | Traefik host-port fallback when 80/443 are taken | `docs/guides/subsystems/proxy-traefik.mdx` | Shipped |
+| - | - | Traefik host-port fallback when 80/443 are unavailable | `docs/guides/subsystems/proxy-traefik.mdx` | Shipped |
 | - | - | how services find each other (service keys, .internal, *.lndo.site) | `docs/guides/subsystems/service-dns.mdx` | Shipped |
 | - | - | reach host services and sibling Compose stacks from containers | `docs/guides/subsystems/host-services.mdx` | Shipped |
 | - | - | reach another project's services: fold a compose file in with `include:`, join external and app-owned networks with `networks:` | `docs/guides/config/networks.mdx` | Shipped |

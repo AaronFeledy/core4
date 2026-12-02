@@ -24,7 +24,7 @@ lando create-project statamic/statamic "^6"
 
 `lando create-project` installs the latest Statamic 6 release in the app root and leaves `.lando.yml` alone. `lando start` already wrote `.env` with Lando's settings block, so `create-project` puts Statamic's `.env.example` above that block. Statamic's Composer hooks then generate the app key, publish the control panel assets to `public/vendor/statamic`, and create an empty `database/database.sqlite`. The starter keeps content, users, sessions, and cache in files, so nothing writes to that database until you add a feature that does.
 
-Open the HTTPS URL `lando info` prints. The starter home page says "Your blank canvas is ready." If something else owns ports 80 or 443, that URL carries a fallback port such as `:8443`.
+Open the HTTPS URL `lando info` prints. The starter home page says "Your blank canvas is ready." If Lando can't use ports 80 and 443, on macOS or when another program holds them, that URL carries a fallback port such as `:8443`.
 
 ## Create a control panel user
 

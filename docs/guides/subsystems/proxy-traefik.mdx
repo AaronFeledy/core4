@@ -49,7 +49,23 @@ lando doctor
 
 The Traefik dashboard is at `traefik.lndo.site/dashboard/` over HTTP and HTTPS, and global Mailpit is at `https://mailpit.lndo.site`. Both follow global `proxy.defaultDomain`. Add the selected port when it is not 80 or 443.
 
-When Lando serves HTTP on 80 and HTTPS on 443, those URLs omit the port. When Lando picks a fallback pair because another process holds a preferred port, it names the occupied ports, any identifiable holders, and both chosen ports. With `--format=json`, look for `LANDO_ROUTER_PORT_OCCUPIED`; `context.httpPort` and `context.httpsPort` are the chosen ports. Run `lando info` to see the bound URLs, such as `http://app.myapp.lndo.site:8080` and `https://app.myapp.lndo.site:8443`.
+When Lando serves HTTP on 80 and HTTPS on 443, those URLs omit the port. Lando finds out by binding each port on `router.bindAddress` itself. When it cannot bind a preferred port, it falls back to the next free port in the list under [Set router ports](#set-router-ports) and tells you why:
+
+- Another program holds the port. Lando warns with the occupied ports, any holder it can identify, and the chosen ports, for example `Port 80 is in use by nginx; using 8080.` With `--format=json`, look for `LANDO_ROUTER_PORT_OCCUPIED` in `warnings`; `context.httpPort` and `context.httpsPort` are the chosen ports.
+- The host refused the bind. Nothing else holds the port; your account is not allowed to bind it. Lando reports this as information, not a warning: `The host refused to let Lando bind HTTP port 80 on 127.0.0.1; using 8080.` If the other preferred port is occupied, the one occupied-port warning carries this line too.
+- Lando could not tell why. It reports only the ports it chose.
+
+Run `lando info` to see the bound URLs, such as `http://app.myapp.lndo.site:8080` and `https://app.myapp.lndo.site:8443`.
+
+## Router ports on macOS
+
+On macOS with the default `router.bindAddress` of `127.0.0.1`, the router serves HTTP on 8080 and HTTPS on 8443, or the next free fallback ports, and every routed URL carries the port. macOS lets only an administrator bind a port below 1024 on a specific address such as `127.0.0.1`, and Lando runs as you. This is the same for the managed `lando` provider, `podman`, and `docker`, because Lando decides by binding the port on the host, not by asking the container engine.
+
+You don't need to fix anything. `lando start` reports the refused bind when it first picks the pair, not on later starts, and `lando doctor` passes the `router` check while the router is running. Use the URLs from `lando info`.
+
+Linux and WSL reach 80 and 443 on loopback through a helper that `lando setup` offers, described next. macOS has no such helper.
+
+## Serve ports 80 and 443 on Linux and WSL
 
 On Linux and WSL, when `router.bindAddress` is `127.0.0.1` and binding ports 80 and 443 needs elevated permissions, `lando setup` offers to install a systemd socket proxy. It lists the helper with the other host changes it plans and asks once; `--yes` approves it, and `lando setup --dry-run --format=json` shows the exact install script; the text view summarizes the script by its size and digest. Its public listeners and Traefik's backend ports stay on `127.0.0.1`. It forwards HTTP and HTTPS traffic without changing DNS. Declining keeps the unprivileged fallback-port path. `lando start` never installs or changes the helper: while it is missing, start keeps the fallback ports and warns on every routed start that `lando setup` or `lando doctor --fix` installs it. If the helper forwards to ports this installation cannot use, start leaves it running, keeps the fallback ports, and says that `lando setup` or `lando doctor --fix` points it here. Start never asks for sudo: it starts an installed helper only through the access the helper grants your account, and if that fails it keeps the fallback ports and says that `lando doctor --fix` repairs it. Setup and `lando doctor --fix` list that repair with their other host changes; it runs as root only if starting the helper without sudo still fails.
 
@@ -86,7 +102,18 @@ lando info
 lando doctor --format=json
 ```
 
-`lando doctor --format=json` lists every check in `result.checks`. The `preferred-host-ports` check has `section: provider`. It is `warn` with `runtimeStatus: preferred-port-occupied` when something else owns 80 or 443. The `router` check has `section: subsystems`. It sets `context.acquisitionMode` to `occupied-hop` and reports the selected `httpPort` and `httpsPort`. Use the URL from `lando info`. To move back to your preferred ports, free them, then run `lando setup`.
+`lando doctor --format=json` lists every check in `result.checks`. The `preferred-host-ports` check has `section: provider`. It is `warn` with `runtimeStatus: preferred-port-occupied` when something else owns 80 or 443.
+
+The `router` check has `section: subsystems`. When the router serves a fallback port, it sets `context.acquisitionMode` to `fallback` and reports the selected `context.httpPort` and `context.httpsPort`. For each protocol that fell back, `context.httpFallbackReason` or `context.httpsFallbackReason` says why:
+
+| Reason | Meaning | `router` check |
+| --- | --- | --- |
+| `occupied` | Another program holds the preferred port. | `warn`. Free the port, then run `lando setup`. |
+| `permission-denied` | The host refused the bind, as on macOS. | `pass` when it is the only reason and the router is running. `context.urlHint` points you to `lando info`. |
+| `unknown` | Lando could not tell why the preferred port was unavailable. | `warn`. Check whether the port can be bound, then run `lando setup`. |
+| `retained` | The preferred port is free again, but Lando kept the pair it already owned. | `warn`. Run `lando setup` to move back. |
+
+`lando start` keeps a fallback pair it already owns, so only `lando setup` moves the router back to the preferred ports. Either way, use the URL from `lando info`.
 
 In doctor JSON, `preferred-host-ports`, `proxy-loopback-ports`, and `proxy-advertised-ports` report `context.ports` as an array of strings, such as `["80", "443"]`. The `legacy-route-files` check lists paths in `context.generatedFiles` and `context.unrecognizedFiles` when present. Check their counts and truncation flags for files omitted from large lists.
 
@@ -184,8 +211,6 @@ The default `router.bindAddress` is `127.0.0.1`. To share the proxy on your LAN,
 
 `0.0.0.0` and `::` bind on every interface, subject to the host firewall. `lando doctor` warns about those wildcard binds. A specific non-loopback IP is reported as intentional LAN sharing.
 
-On a rootless Podman machine on macOS, ports 80 and 443 also need this wildcard bind, plus a sysctl inside the machine. See [Use ports 80 and 443](../setup/provider-podman-macos.mdx#use-ports-80-and-443). That path does not apply to Linux rootless Podman or to Docker Desktop.
-
 On Linux and WSL, any bind other than `127.0.0.1` bypasses the loopback socket helper. Lando publishes Traefik directly on the selected address and tries the configured fallback ports if it cannot bind the preferred ports. An installed helper does not provide LAN-facing ports 80 and 443.
 
 After changing the global bind, run these commands from an app directory that uses the router:
@@ -229,9 +254,9 @@ lando doctor
 lando info
 ```
 
-After setup, the `router` check should pass when Traefik holds 80 and 443. If it fails, rerun `lando setup`, then start the app again.
+After setup, the `router` check should pass when Traefik holds 80 and 443. It also passes when the only reason for the fallback ports is that the host refused the bind, as on macOS. If it fails, rerun `lando setup`, then start the app again.
 
-A `preferred-host-ports` warn means something else owns 80 or 443. Read the selected URLs with `lando info`. If a URL is empty, inspect the `router` check.
+A `router` warn names why Lando left a preferred port and what moves it back. A `preferred-host-ports` warn means something else owns 80 or 443. Either way, read the selected URLs with `lando info`. If a URL is empty, inspect the `router` check.
 
 Lando starts the proxy. Do not launch Traefik yourself.
 

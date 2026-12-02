@@ -36,7 +36,7 @@ lando app:config:lint
 lando start
 ```
 
-If something else owns 80 or 443, `lando info` shows the fallback port it picked, usually `:8080` / `:8443`. `TYPO3_SETUP_CREATE_SITE` carries that port too:
+If Lando can't use ports 80 and 443, on macOS or when another program holds them, `lando info` shows the fallback port it picked, usually `:8080` / `:8443`. `TYPO3_SETUP_CREATE_SITE` carries that port too:
 
 ```sh
 lando exec appserver -- printenv TYPO3_SETUP_CREATE_SITE

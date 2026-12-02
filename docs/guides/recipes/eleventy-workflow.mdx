@@ -15,7 +15,7 @@ cd eleventy-demo
 lando start
 ```
 
-`--yes` skips prompts. Eleventy declares no recipe options, so the only prompt is the app name. First start builds `builder` and `web`. If host ports 80 or 443 are already taken, `lando info` URLs may use fallback ports such as `:8080` and `:8443`.
+`--yes` skips prompts. Eleventy declares no recipe options, so the only prompt is the app name. First start builds `builder` and `web`. If Lando can't use ports 80 and 443, on macOS or when another program holds them, `lando info` URLs use fallback ports such as `:8080` and `:8443`.
 
 Init writes a `package.json` that lists `@11ty/eleventy` as a dev dependency. When `builder` starts, it installs the project's dependencies and then runs the `start` script, `eleventy --serve --port 8080`. You don't install Eleventy yourself, and nothing is fetched through `npx`. The `builder` URL answers once that install finishes. Follow it with `lando logs --service builder`.
 

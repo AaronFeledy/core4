@@ -28,41 +28,7 @@ LANDO_PODMAN_MACHINE=podman-machine-default-root
 
 Bind mounts are VM-mediated on macOS Podman Desktop, so `bindMountPerformance` reports `slow`.
 
-## Use ports 80 and 443
-
-On macOS, the process that publishes Podman machine ports runs unprivileged. Since macOS 10.14 it can bind ports 80 and 443 on `0.0.0.0`, but not on `127.0.0.1`. The default `router.bindAddress` is `127.0.0.1`, so those ports are not available on this path.
-
-Set the shared router to the wildcard address:
-
-```sh
-lando config set router.bindAddress 0.0.0.0
-```
-
-`0.0.0.0` listens on every interface, subject to the host firewall. `lando doctor` warns about that LAN exposure. You can also set `LANDO_ROUTER_BIND_ADDRESS=0.0.0.0` for one invocation. A Landofile value is ignored. See [Set the shared router bind](../subsystems/proxy-traefik.mdx#set-the-shared-router-bind).
-
-Inside a rootless machine, Podman still refuses to publish a port below `net.ipv4.ip_unprivileged_port_start`, which defaults to 1024. Lower it to 80 in the machine and write it so it survives `podman machine stop` and `start`. If you target a different machine with `LANDO_PODMAN_MACHINE`, pass that name instead of `podman-machine-default`:
-
-```sh
-podman machine ssh podman-machine-default "echo 'net.ipv4.ip_unprivileged_port_start=80' | sudo tee /etc/sysctl.d/99-unprivileged-ports.conf && sudo sysctl --system"
-podman machine ssh podman-machine-default sysctl net.ipv4.ip_unprivileged_port_start
-```
-
-The second command should print `net.ipv4.ip_unprivileged_port_start = 80`. Recreate the file if you remove and recreate the machine. Setting the value to `0` opens every port; `80` is enough for 80 and 443.
-
-A rootful machine is the alternative to the sysctl, not to the wildcard bind. Point Lando at that machine with `LANDO_PODMAN_MACHINE` as shown above, and still set `router.bindAddress` to `0.0.0.0`.
-
-Then, from an app that uses the router, run `lando setup` so the router rescans host ports, and check the URLs with `lando info`:
-
-```sh
-lando setup
-lando info
-```
-
-`lando start` is not enough when only the sysctl changed. Start keeps the fallback ports it already owns unless the bind address or the preferred ports changed.
-
-If `lando info` still shows `:8080` or `:8443`, the router could not take 80 and 443. Check the doctor warning and the sysctl output, then see [Set the shared router bind](../subsystems/proxy-traefik.mdx#set-the-shared-router-bind).
-
-This path is for a rootless Podman machine on macOS. It does not apply to Linux rootless Podman or to Docker Desktop. On Linux and WSL, `lando setup` can install a loopback socket helper instead; see that same bind page.
+When macOS won't let Lando bind ports 80 and 443 on the default address, `127.0.0.1`, Lando falls back to the next free ports, usually 8080 for HTTP and 8443 for HTTPS. Run `lando info` from the app directory and use the URLs it prints, such as `https://web.myapp.lndo.site:8443`. See [Router ports on macOS](../subsystems/proxy-traefik.mdx#router-ports-on-macos) for details.
 
 If the machine socket is unreachable, Lando raises `PodmanMachineNotRunningError`. Start the machine from the CLI:
 
@@ -72,21 +38,3 @@ podman machine start podman-machine-default
 
 Or open Podman Desktop and start `podman-machine-default`.
 See [Pick a container provider](./provider-selection.mdx) for provider selection, persistence, and the Docker Desktop path required for managed-provider setup on Intel Macs.
-
-
-<Guide>
-  <Scenario id="router-bind-wildcard" render={false} reason="Asserts the planned wildcard router bind and the doctor LAN-exposure warning. The macOS host bind and machine sysctl cannot run in Linux CI." platforms={[]}>
-    <Step name="set-wildcard-bind">
-      <Run command="lando config set router.bindAddress 0.0.0.0" />
-      <Verify command="lando config get router.bindAddress --format=json" expect={{ stdout: { regex: "\"0\\.0\\.0\\.0\"" } }} />
-    </Step>
-    <Step name="doctor-lan-warning">
-      <Run command="lando doctor --format=json" />
-      <Verify command="lando doctor --format=json" expect={{ stdout: { regex: "Your proxy is reachable from your local network; unset router\\.bindAddress or set 127\\.0\\.0\\.1" } }} />
-    </Step>
-    <Step name="restore-bind">
-      <Cleanup />
-      <Run command="lando config unset router.bindAddress" />
-    </Step>
-  </Scenario>
-</Guide>

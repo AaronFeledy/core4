@@ -59,7 +59,7 @@ lando exec node -- printenv DEV_SERVER_ORIGIN DEV_SERVER_HOST DEV_SERVER_PORT DE
 lando exec appserver -- printenv VITE_DEV_SERVER_URL
 ```
 
-When something else owns 443, each URL carries the port the router took, such as `:8443`, `DEV_SERVER_PORT` is that port, and the curl commands below need it too. If the router later moves to another port, the next `lando start` recreates both services with the new values.
+When Lando can't use port 443, on macOS or when another program holds it, each URL carries the port the router took, such as `:8443`, `DEV_SERVER_PORT` is that port, and the curl commands below need it too. If the router later moves to another port, the next `lando start` recreates both services with the new values.
 
 ## Scaffold a Vite theme
 

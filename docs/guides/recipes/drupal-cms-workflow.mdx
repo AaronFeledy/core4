@@ -17,7 +17,7 @@ lando start
 
 Init writes `.lando.yml` and `.lando/php/drupal-cms.ini` in `drupal-cms-demo/`. `--yes` keeps PHP 8.4, Apache, MariaDB 11.4, Composer 2, and webroot `web`.
 
-If something else owns 80 or 443, Lando falls back to the next free port, starting with `:8080` / `:8443`. `lando info` shows the URL it picked.
+If Lando can't use ports 80 and 443, on macOS or when another program holds them, it falls back to the next free port, starting with `:8080` / `:8443`. `lando info` shows the URL it picked.
 
 ## Install Drupal CMS
 

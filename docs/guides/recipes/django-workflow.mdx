@@ -17,7 +17,7 @@ lando start
 
 `--yes` keeps Celery off. The named init creates `django-demo/` and writes only `.lando.yml` there. Change into that directory before app commands. Start brings up Python, Postgres, and Redis. The web container stays up without starting Django. Drop a Django project in so `manage.py` exists, then serve it.
 
-If something else owns 80 or 443, `lando info` shows `:8080` / `:8443`.
+If Lando can't use ports 80 and 443, on macOS or when another program holds them, `lando info` shows `:8080` / `:8443`.
 
 ## Scaffold Django with pip and django-admin
 

@@ -17,7 +17,7 @@ lando start
 
 The named init creates `node-api-demo/` and writes only `.lando.yml` there. Change into it before app commands. `--yes` keeps Node `lts`, Express, and Postgres. First start brings `api` and `database` up. Until something listens on port `3000`, proxy URLs return HTTP 502. That is expected.
 
-If something else owns 80 or 443, `lando info` shows `:8080` / `:8443`.
+If Lando can't use ports 80 and 443, on macOS or when another program holds them, `lando info` shows `:8080` / `:8443`.
 
 ## Install the framework and serve it
 

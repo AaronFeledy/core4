@@ -15,7 +15,7 @@ cd nextjs-demo
 lando start
 ```
 
-`--yes` skips prompts. Defaults are Node lts, Postgres, and `NEXTAUTH_PROVIDER: none`. First start builds `web` and `database`. If host ports 80 or 443 are already taken, `lando info` URLs may use fallback ports such as `:8080` and `:8443`.
+`--yes` skips prompts. Defaults are Node lts, Postgres, and `NEXTAUTH_PROVIDER: none`. First start builds `web` and `database`. If Lando can't use ports 80 and 443, on macOS or when another program holds them, `lando info` URLs use fallback ports such as `:8080` and `:8443`.
 
 ## Scaffold Next.js, then run it
 
