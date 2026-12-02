@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { makeSourceGitHttp } from "@lando/engine/runtime/source-git-http";
 import { BuildSourceStore } from "@lando/engine/services/build-source-store";
 import { layer as downloaderLayer } from "@lando/http-client/downloader";
 import { layerWith } from "@lando/http-client/live";
@@ -10,7 +11,6 @@ import { Effect, Layer } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import { retainedSourceTransports } from "../../src/recipes/runtime-sources.ts";
 import { baseEngineCompositionInputs, buildSourceStoreLayer } from "../../src/runtime/engine-composition.ts";
-import { makeSourceGitHttp } from "../../src/runtime/source-git-http.ts";
 
 const commit = "a".repeat(40);
 const proxy = "http://resolved-proxy.test:3128";

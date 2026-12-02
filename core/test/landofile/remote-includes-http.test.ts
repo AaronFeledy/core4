@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { makeSourceGitHttp } from "@lando/engine/runtime/source-git-http";
 import { service as processRunner } from "@lando/engine/services/process-runner";
 import { resolveLandofileIncludes } from "@lando/landofile/includes";
 import { buildLandofileLoadScope } from "@lando/landofile/pipeline/materialize";
@@ -12,7 +13,6 @@ import type { GitTransport } from "@lando/source-acquisition";
 import { makeGitTransport } from "@lando/source-acquisition/git";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Schema } from "effect";
-import { makeSourceGitHttp } from "../../src/runtime/source-git-http.ts";
 import { startGitHttpServer } from "../_support/git-http-server.ts";
 import { createGitRepository, runFixtureGit } from "../_support/git-repository.ts";
 

@@ -1,6 +1,7 @@
 import { resolveContainerHelper } from "@lando/container-runtime/container-helper/assets";
 import { resolveUserCacheRoot, resolveUserIncludesDir } from "@lando/engine/cache/paths";
 import { type EngineCompositionInputs, installEngineCompositionIfAbsent } from "@lando/engine/composition";
+import { makeSourceGitHttp } from "@lando/engine/runtime/source-git-http";
 import { BuildSourceStore } from "@lando/engine/services/build-source-store";
 import { httpJsonFetch } from "@lando/engine/services/json-fetch";
 import { service as processRunner } from "@lando/engine/services/process-runner";
@@ -14,7 +15,6 @@ import { makeArchiveTransport } from "../recipes/archive-transport";
 import { defaultNpmRegistryClient } from "../recipes/npm-registry-client";
 import { npmRegistryConfigSnapshot } from "../recipes/npm-registry-config";
 import { retainedSourceTransports } from "../recipes/runtime-sources";
-import { makeSourceGitHttp } from "./source-git-http";
 
 export const buildSourceStoreLayer = Layer.effect(
   BuildSourceStore,

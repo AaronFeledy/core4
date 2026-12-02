@@ -4,6 +4,8 @@
  * Keep one scoped SourceSession alive through acquisition, preparation, and
  * publication so acquired trees remain leased while recipes use them.
  */
+
+import { makeSourceGitHttp } from "@lando/engine/runtime/source-git-http";
 import { hostConfigReadPolicy } from "@lando/engine/services/config";
 import { httpJsonFetch } from "@lando/engine/services/json-fetch";
 import { service as processRunnerService } from "@lando/engine/services/process-runner";
@@ -14,7 +16,6 @@ import { type SourceStore, type SourceTransports, makeSourceStore } from "@lando
 import { makeGitTransport } from "@lando/source-acquisition/git";
 import { Context, Effect, Option } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
-import { makeSourceGitHttp } from "../runtime/source-git-http";
 import { makeArchiveTransport } from "./archive-transport";
 import { defaultNpmRegistryClient } from "./npm-registry-client";
 import { npmRegistryConfigSnapshot } from "./npm-registry-config";

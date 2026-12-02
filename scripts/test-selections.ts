@@ -117,8 +117,7 @@ export const TEST_SELECTIONS = [
   },
   {
     id: "compiled-git-sources",
-    paths: ["core/test/recipes/git-source-http.test.ts"],
-    args: ["--test-name-pattern", "compiled CLI"],
+    paths: ["core/test/build/git-sources-compiled.integration.test.ts"],
     jobs: [{ workflow: "ci.yml", job: "build-linux-x64" }],
     needs: "LANDO_TEST_COMPILED_CLI and Git only for the fixture server",
   },
