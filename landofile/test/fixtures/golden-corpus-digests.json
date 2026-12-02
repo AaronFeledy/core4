@@ -1671,6 +1671,10 @@
       "digest": "6ea875a0995c6032c56cfcfadceba76682f2de5945bbec9afe5ba70b27f022a5"
     },
     {
+      "fixture": "docs/guides/service-stop-signals/fixtures/node-stop-handler",
+      "digest": "ac8c65922e2a8166e7d2f9aba3130e40f1227e1fafbedefef8f322435cf8b886"
+    },
+    {
       "fixture": "docs/guides/service-stop-signals/fixtures/node-stop-install",
       "digest": "53f39d5d7bf80c4d3391a9e9a264c65751a1d6703042671a722d259aeb9ac73c"
     },
