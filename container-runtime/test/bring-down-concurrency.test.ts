@@ -189,6 +189,24 @@ const runStop = (
 const runRemove = (plan: AppPlan, api: EngineHttpApi) => bringDown(plan, { api, ctx, volumes: false });
 
 describe("bring-down concurrency", () => {
+  test("requests store's stop after app finishes without waiting for an unrelated worker", async () => {
+    const plan = planOf([service("app", [dependsOn("store")]), service("store"), service("worker")]);
+    const fake = makeFake(plan);
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const fiber = yield* Effect.forkChild(runStop(plan, fake.api));
+        yield* within(Deferred.await(gate(fake.begun, "id-app")), "app stop never issued");
+        yield* within(Deferred.await(gate(fake.begun, "id-worker")), "worker stop never issued");
+        expect(fake.stopsBeganFor("store")).toBe(false);
+        yield* Deferred.succeed(gate(fake.release, "id-app"), undefined);
+        yield* within(Deferred.await(gate(fake.begun, "id-store")), "store stop waited for unrelated worker");
+        yield* Deferred.succeed(gate(fake.release, "id-store"), undefined);
+        yield* Deferred.succeed(gate(fake.release, "id-worker"), undefined);
+        yield* Fiber.join(fiber);
+      }),
+    );
+  }, 10000);
+
   test("independent services issue their stop requests before either is answered", async () => {
     const plan = planOf([service("alpha"), service("beta")]);
     const fake = makeFake(plan);
