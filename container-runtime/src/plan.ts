@@ -6,6 +6,7 @@ import type {
   PublishedEndpoint,
   ServicePlan,
 } from "@lando/sdk/schema";
+import { serviceProcessLowering } from "./command-supervision.ts";
 import { containerMountIntent } from "./container-mounts.ts";
 import { serviceContainerName } from "./container-name.ts";
 import { ContainerPlanError } from "./container-plan-error.ts";
@@ -274,6 +275,11 @@ export interface ContainerCreateBodyOptions {
    * instead of the image's own user.
    */
   readonly createUser?: string;
+  /**
+   * The final image's own ENTRYPOINT, read at create only when a supervised
+   * service wraps it. Absent and null both mean the image has none.
+   */
+  readonly imageEntrypoint?: ReadonlyArray<string> | null;
 }
 
 const missingArtifact = (artifact: ServicePlan["artifact"]): never => {
@@ -292,14 +298,15 @@ export const containerCreateBodyFragment = (
   }
   const healthcheck = containerHealthcheck(service.healthcheck, plan, service);
   const exposedPorts = containerExposedPorts(service.endpoints);
+  const process = serviceProcessLowering(service, options.imageEntrypoint);
 
   return {
     ...(options.name === undefined ? {} : { name: options.name }),
     Image: artifact.ref,
     Hostname: serviceContainerName(plan, service.name),
     Env: envArrayFromRecord(options.environment ?? literalServiceEnvironment(service)),
-    Cmd: normalizeCommand(service.command),
-    Entrypoint: normalizeEntrypoint(service.entrypoint),
+    Cmd: process.cmd,
+    Entrypoint: process.entrypoint,
     WorkingDir: service.workingDirectory,
     ...((options.createUser ?? service.user) ? { User: options.createUser ?? service.user } : {}),
     ...(healthcheck === undefined ? {} : { Healthcheck: healthcheck }),

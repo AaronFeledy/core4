@@ -10,6 +10,7 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { Cause, DateTime, Effect, Exit, Schema } from "effect";
+import { COMMAND_SUPERVISION_EXTENSION_KEY } from "../src/command-supervision.ts";
 import { CREATE_CONFIG_LABEL } from "../src/create-fingerprint.ts";
 import type { EngineHttpRequest, EngineHttpResponse, PodmanApiClient } from "../src/engine-api.ts";
 import { HOST_PROXY_TRANSPORT_EXTENSION_KEY, VOLUME_INSTANCE_LABEL } from "../src/labels.ts";
@@ -1109,6 +1110,38 @@ test("reports a host-port recovery replacement of a container that existed befor
   });
   const result = await Effect.runPromise(bringUp(base, { api: fake.api, ctx, reconcile: false }));
   expect(result.services).toEqual({ web: { action: "replaced", reason: "host-port" } });
+});
+
+test("host-port recovery of a supervised service keeps the container when the image cannot be read", async () => {
+  const assigned = assignedHostPortPlan();
+  const service = assigned.services[serviceName];
+  if (service === undefined) throw new Error("Test service is missing.");
+  const plan: AppPlan = {
+    ...assigned,
+    services: {
+      [serviceName]: {
+        ...service,
+        command: "nginx -g 'daemon off;'",
+        extensions: { [COMMAND_SUPERVISION_EXTENSION_KEY]: "service-run" },
+      },
+    },
+  };
+  // The fake engine answers image inspection with HTTP 500.
+  const fake = makeFakeApi({
+    deleteStatus: 204,
+    running: false,
+    failStartWithBindRejection: true,
+    existingPlan: plan,
+    networkExists: true,
+    existingNetworks: ["recreate-ports-network"],
+  });
+  const exit = await Effect.runPromiseExit(bringUp(plan, { api: fake.api, ctx, reconcile: false }));
+  expect(Exit.isFailure(exit)).toBe(true);
+  expect(fake.calls.some((call) => call.path.startsWith("/images/"))).toBe(true);
+  expect(fake.calls.some((call) => call.method === "DELETE" && call.path.startsWith("/containers/"))).toBe(
+    false,
+  );
+  expect(createCalls(fake.calls)).toEqual([]);
 });
 
 test("reports uncovered engine-named volumes only if inspect finds no Lando creation labels", async () => {

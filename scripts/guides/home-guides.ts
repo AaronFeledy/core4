@@ -198,6 +198,18 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "service-stop-signals",
+    guide: "docs/guides/services/stop-cleanly.mdx",
+    sources: [
+      "container-runtime/src/command-supervision.ts",
+      "container-runtime/src/stop-signal.ts",
+      "engine/src/planner/command-supervision.ts",
+      "core/container-helper/service_run_args_linux.go",
+      "core/container-helper/service_run_linux.go",
+      "core/container-helper/service_run_shutdown_linux.go",
+    ],
+  },
+  {
     feature: "service-opensearch",
     guide: "docs/guides/services/opensearch.mdx",
     sources: ["plugins/service-lando/src/services/opensearch.ts"],
@@ -424,6 +436,16 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "cli-config-lint",
     guide: "docs/guides/landofile/config-lint.mdx",
     sources: ["core/src/cli/command-specs/app/config/lint.ts"],
+  },
+  {
+    feature: "landofile-duplicate-keys",
+    guide: "docs/guides/landofile/your-landofile.mdx",
+    sources: ["sdk/src/landofile/mapping-entry.ts", "sdk/src/landofile/parse-diagnostic.ts"],
+  },
+  {
+    feature: "bun-shell-front-matter",
+    guide: "docs/guides/tooling/bun-shell-scripts.mdx",
+    sources: ["engine/src/operations/app-config-lint-scripts.ts", "landofile/src/bun-sh-frontmatter.ts"],
   },
   {
     feature: "cli-config-translate",

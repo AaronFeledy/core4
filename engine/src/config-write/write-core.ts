@@ -53,13 +53,15 @@ const mismatchRefusal = (
         expected: "Expected a map key.",
         remediation: `Address map entries by key, for example \`${formatValidationIssuePath([...parent, "NAME"])}\`.`,
       };
-    case "scalar":
+    case "scalar": {
+      const container = mismatch.by === "key" ? "map" : "list";
       return {
         met: `a ${mismatch.scalar}`,
-        by: "index",
-        expected: "Expected a list.",
-        remediation: `Set \`${formatValidationIssuePath(parent)}\` itself to replace the ${mismatch.scalar} with a list.`,
+        by: mismatch.by,
+        expected: `Expected a ${container}.`,
+        remediation: `Set \`${formatValidationIssuePath(parent)}\` itself to replace the ${mismatch.scalar} with a ${container}.`,
       };
+    }
   }
 };
 

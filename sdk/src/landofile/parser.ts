@@ -24,7 +24,15 @@ import type { LandofileParseError } from "../errors/index.ts";
 import { LandofileParseError as LandofileParseErrorClass } from "../errors/index.ts";
 import { stripYamlLineComment } from "../yaml/line-comment.ts";
 import { flowMappingRemediation } from "./flow-mapping-remediation.ts";
+import {
+  type MappingEntry,
+  assignKeyedValue,
+  claimMappingKey,
+  splitMappingEntry,
+  unescapeDoubleQuotedScalar,
+} from "./mapping-entry.ts";
 import { isLandofileOverride, isMergeDirective, override, reset } from "./merge-directives.ts";
+import { type KeyPosition, type ParseCoordinates, parseError, yamlParseFailure } from "./parse-diagnostic.ts";
 import {
   YAML_REFERENCE_NAME_PATTERN,
   type YamlReferenceState,
@@ -32,7 +40,6 @@ import {
   makeYamlAlias,
   makeYamlReferenceState,
   parseYamlReferenceSyntax,
-  registerYamlMerge,
   reserveYamlAnchor,
   resolveYamlReferences,
 } from "./yaml-references.ts";
@@ -43,6 +50,8 @@ export interface ParseOptions {
   readonly file: string;
   readonly content: string;
   readonly cwd: string;
+  /** Omit for source text. Extracted YAML must preserve lines and may adjust columns. */
+  readonly coordinates?: ParseCoordinates;
   readonly limits?: {
     readonly maxContentBytes?: number;
     readonly maxDepth?: number;
@@ -64,93 +73,17 @@ interface ParsedLine {
   readonly sourceLines: ReadonlyArray<string>;
 }
 
-const syntaxRemediation = (filePath: string, line?: number): string =>
-  line === undefined
-    ? `Correct the YAML syntax in ${filePath}.`
-    : `Correct the YAML syntax in ${filePath} at line ${line}.`;
-
-const parseError = (
-  filePath: string,
-  message: string,
-  line?: number,
-  column?: number,
-  remediation?: string,
-): LandofileParseError =>
-  new LandofileParseErrorClass({
-    message,
-    filePath,
-    line,
-    column,
-    remediation: remediation ?? syntaxRemediation(filePath, line),
-  });
+const sequenceItem = (line: ParsedLine) => {
+  const raw = line.text.slice(2);
+  const value = raw.trimStart();
+  return { value, column: line.indent + 3 + raw.length - value.length };
+};
 
 const DEFAULT_MAX_CONTENT_BYTES = 1024 * 1024;
 const DEFAULT_MAX_DEPTH = 64;
 
 const ANCHOR_PREFIX_PATTERN = new RegExp(`^&${YAML_REFERENCE_NAME_PATTERN.source}\\s+`);
 const ALIAS_PREFIX_PATTERN = new RegExp(`^\\*${YAML_REFERENCE_NAME_PATTERN.source}`);
-
-// A double-quoted key carries the JSON escape subset the emitter writes, so any
-// string key round-trips even when YAML cannot hold it plain.
-const QUOTED_KEY = String.raw`"(?:[^"\\\u0000-\u001F]|\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4}))*"`;
-const MAPPING_ENTRY_PATTERN = new RegExp(
-  `^(${QUOTED_KEY}|<<|[A-Za-z0-9_.@/-]+(?::[A-Za-z0-9_.@/-]+)*):((?:\\s+.*)?)$`,
-);
-const MAPPING_ENTRY_FALLBACK_PATTERN = new RegExp(`^(${QUOTED_KEY}|<<|[A-Za-z0-9_.@/-]+):(.*)$`);
-
-/**
- * A mapping entry keeps its raw source token beside the decoded key. Source
- * columns, comment reconstruction, and merge-key detection are lexical
- * questions a decoded key can no longer answer once quotes and escapes are gone.
- */
-interface MappingEntry {
-  readonly key: string;
-  readonly rawKey: string;
-  readonly rawValue: string;
-  readonly isMergeKey: boolean;
-}
-
-export const splitMappingEntry = (
-  text: string,
-  options: { readonly compactValue?: boolean } = {},
-): MappingEntry | undefined => {
-  const match =
-    text.match(MAPPING_ENTRY_PATTERN) ??
-    (options.compactValue === true ? text.match(MAPPING_ENTRY_FALLBACK_PATTERN) : null);
-  if (match === null) return undefined;
-  const rawKey = match[1];
-  const rawValue = match[2];
-  if (rawKey === undefined || rawValue === undefined) return undefined;
-  const quoted = rawKey.startsWith('"');
-  return {
-    key: quoted ? unescapeDoubleQuotedScalar(rawKey.slice(1, -1)) : rawKey,
-    rawKey,
-    rawValue,
-    isMergeKey: !quoted && rawKey === "<<",
-  };
-};
-
-const assignKeyedValue = (
-  references: YamlReferenceState,
-  target: Record<string, unknown>,
-  entry: { readonly key: string; readonly isMergeKey: boolean },
-  value: unknown,
-  location: { readonly line: number; readonly column: number },
-  blockAnchorName: string | undefined,
-): void => {
-  if (blockAnchorName !== undefined) bindYamlAnchor(references, blockAnchorName, value);
-  if (entry.isMergeKey) registerYamlMerge(references, target, value, location);
-  // `__proto__` is an ordinary document key, so define the property instead of
-  // assigning through a setter that would mutate the prototype.
-  else {
-    Object.defineProperty(target, entry.key, {
-      value,
-      writable: true,
-      enumerable: true,
-      configurable: true,
-    });
-  }
-};
 
 const assertContentSize = (content: string, filePath: string, maxContentBytes: number): void => {
   const actualContentBytes = Buffer.byteLength(content, "utf8");
@@ -318,19 +251,6 @@ const parseInlineArray = (
     return parseScalar(part, filePath, line, column + 1 + offset, depth, maxDepth, references);
   });
 };
-
-const unescapeDoubleQuotedScalar = (value: string): string =>
-  value.replace(/\\(u[0-9a-fA-F]{4}|[\\"/nrtbf])/g, (_, escaped: string) => {
-    if (escaped.startsWith("u") && escaped.length === 5) {
-      return String.fromCharCode(Number.parseInt(escaped.slice(1), 16));
-    }
-    if (escaped === "n") return "\n";
-    if (escaped === "r") return "\r";
-    if (escaped === "t") return "\t";
-    if (escaped === "b") return "\b";
-    if (escaped === "f") return "\f";
-    return escaped;
-  });
 
 const parseScalar = (
   value: string,
@@ -523,8 +443,7 @@ export const detectLandofileTags: (options: {
     const line = lines[index];
     if (line === undefined) continue;
     if (line.text.startsWith("- ")) {
-      const sequenceValue = line.text.slice(2);
-      const sequenceColumn = line.indent + 3;
+      const { value: sequenceValue, column: sequenceColumn } = sequenceItem(line);
       occurrences.push(...detectTagsInValue(sequenceValue, { line: line.line, column: sequenceColumn }));
 
       const sequenceEntry = splitMappingEntry(sequenceValue);
@@ -544,7 +463,7 @@ export const detectLandofileTags: (options: {
             lines,
             file,
             index,
-            { ...line, indent: line.indent + 2 },
+            { ...line, indent: sequenceColumn - 1 },
             indicator,
           );
           index = nextIndex - 1;
@@ -675,7 +594,7 @@ const parseMap = (
   const startLine = lines[start];
   if (startLine !== undefined) assertDepth(filePath, startLine.line, depth, maxDepth);
 
-  const result: Record<string, unknown> = {};
+  const mapping: ParsedMapping = { values: {}, keyPositions: new Map() };
   let index = start;
 
   while (index < lines.length) {
@@ -696,22 +615,14 @@ const parseMap = (
       throw parseError(filePath, `Malformed YAML at line ${line.line}`, line.line, 1);
     }
 
-    const [value, nextIndex] = parseMember(
+    index = parseMember(
       { lines, filePath, index, indent: line.indent, depth, maxDepth, references },
       entry,
+      mapping,
     );
-    assignKeyedValue(
-      references,
-      result,
-      entry,
-      value,
-      { line: line.line, column: line.indent + entry.rawKey.length + 2 },
-      undefined,
-    );
-    index = nextIndex;
   }
 
-  return [result, index];
+  return [mapping.values, index];
 };
 
 const parseList = (
@@ -742,9 +653,7 @@ const parseList = (
     }
     if (!line.text.startsWith("- ")) break;
 
-    const rawItem = line.text.slice(2);
-    const value = rawItem.trim();
-    const valueColumn = line.indent + 3 + (rawItem.length - rawItem.trimStart().length);
+    const { value, column: valueColumn } = sequenceItem(line);
     const reference = parseYamlReferenceSyntax(value, { line: line.line, column: valueColumn });
     const blockAnchor = reference.kind === "anchor" && reference.value === "" ? reference : undefined;
     if (blockAnchor !== undefined) {
@@ -785,7 +694,7 @@ const parseList = (
         filePath,
         index,
         line,
-        indent + 2,
+        valueColumn - 1,
         mapEntry,
         depth + 1,
         maxDepth,
@@ -816,26 +725,9 @@ const parseListItemMap = (
 ): readonly [Record<string, unknown>, number] => {
   assertDepth(filePath, startLine.line, depth, maxDepth);
 
-  const item: Record<string, unknown> = {};
-  let index = startIndex + 1;
-
-  const consumeKey = (entry: MappingEntry, keyLine: number, keyIndent: number): void => {
-    const [value, nextIndex] = parseMember(
-      { lines, filePath, index: index - 1, indent: keyIndent, depth, maxDepth, references },
-      entry,
-    );
-    assignKeyedValue(
-      references,
-      item,
-      entry,
-      value,
-      { line: keyLine, column: keyIndent + entry.rawKey.length + 2 },
-      undefined,
-    );
-    index = nextIndex;
-  };
-
-  consumeKey(firstEntry, startLine.line, childIndent);
+  const mapping: ParsedMapping = { values: {}, keyPositions: new Map() };
+  const member = { lines, filePath, indent: childIndent, depth, maxDepth, references };
+  let index = parseMember({ ...member, index: startIndex }, firstEntry, mapping);
 
   while (index < lines.length) {
     const line = lines[index];
@@ -854,11 +746,10 @@ const parseListItemMap = (
     if (entry === undefined) {
       throw parseError(filePath, `Malformed YAML at line ${line.line}`, line.line, 1);
     }
-    index += 1;
-    consumeKey(entry, line.line, childIndent);
+    index = parseMember({ ...member, index }, entry, mapping);
   }
 
-  return [item, index];
+  return [mapping.values, index];
 };
 
 const parseChildNode = (
@@ -902,10 +793,16 @@ interface MemberContext {
   readonly references: YamlReferenceState;
 }
 
-const parseMember = (context: MemberContext, entry: MappingEntry): readonly [unknown, number] => {
+interface ParsedMapping {
+  readonly values: Record<string, unknown>;
+  readonly keyPositions: Map<string, KeyPosition>;
+}
+
+const parseMember = (context: MemberContext, entry: MappingEntry, mapping: ParsedMapping): number => {
   const { lines, filePath, index, indent, depth, maxDepth, references } = context;
   const line = lines[index];
   if (line === undefined) throw parseError(filePath, "Missing mapping member.");
+  claimMappingKey(mapping.keyPositions, entry, { line: line.line, column: indent + 1 });
   const location = { line: line.line, column: indent + entry.rawKey.length + 2 };
   const { anchor, tag, raw } = parseMemberPrefix(entry.rawValue, location);
   if (anchor !== undefined) reserveYamlAnchor(references, anchor);
@@ -956,7 +853,8 @@ const parseMember = (context: MemberContext, entry: MappingEntry): readonly [unk
   if (tag === "override" && isMergeDirective(value)) fail("Merge directives cannot be nested directly.");
   const result = tag === "override" ? override(value) : tag === "reset" ? reset() : value;
   if (anchor !== undefined) bindYamlAnchor(references, anchor.name, result);
-  return [result, nextIndex];
+  assignKeyedValue(references, mapping.values, entry, result, location);
+  return nextIndex;
 };
 
 const parseYaml = ({ content, file, limits }: ParseOptions): unknown => {
@@ -1007,15 +905,5 @@ const parseYaml = ({ content, file, limits }: ParseOptions): unknown => {
 export const parseLandofile = (options: ParseOptions): Effect.Effect<unknown, LandofileParseError> =>
   Effect.try({
     try: () => parseYaml(options),
-    catch: (cause) =>
-      cause instanceof LandofileParseErrorClass
-        ? cause
-        : new LandofileParseErrorClass({
-            message: cause instanceof Error ? cause.message : "Failed to parse Landofile.",
-            filePath: options.file,
-            line: undefined,
-            column: undefined,
-            remediation: `Inspect ${options.file} and correct the Landofile so it parses as valid YAML.`,
-            cause,
-          }),
+    catch: (cause) => yamlParseFailure(cause, options.file, options.coordinates),
   });
