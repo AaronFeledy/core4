@@ -71,7 +71,7 @@ const yamlError = (category: string, line: ParsedLine): MinimalYamlError =>
   new MinimalYamlError(`${category} at line ${line.line}, column ${line.indent + 1}`);
 
 const MAPPING_KEY = String.raw`(?:[A-Za-z0-9_./-]+|"(?:[^"\\\u0000-\u001F]|\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4}))*")`;
-const VALUE_PREFIX = new RegExp(`^ *(?:- )?(?:${MAPPING_KEY}:[ \\t]*)?`);
+const VALUE_PREFIX = new RegExp(`^ *(?:- \\s*)?(?:${MAPPING_KEY}:[ \\t]*)?`);
 const MAP_ENTRY = new RegExp(`^(${MAPPING_KEY}):(.*)$`);
 const LIST_MAP_ENTRY = new RegExp(`^(${MAPPING_KEY}):(?=\\s|$)(.*)$`);
 const decodeKey = (key: string): string =>
@@ -168,7 +168,10 @@ const parseList = (
         const child = lines[index];
         if (child === undefined || child.indent <= indent) break;
         if (child.text.startsWith("- ")) break;
-        if (child.indent !== indent + 2) throw yamlError("Malformed YAML indentation", child);
+        // Accept both the first key's physical alignment and the legacy two-space indent.
+        if (child.indent !== at.column - 1 && child.indent !== indent + 2) {
+          throw yamlError("Malformed YAML indentation", child);
+        }
         const [, childKey, childRawValue] = MAP_ENTRY.exec(child.text) ?? [];
         if (childKey === undefined || childRawValue === undefined) throw yamlError("Malformed YAML", child);
         const key = decodeKey(childKey);

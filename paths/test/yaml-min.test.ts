@@ -26,6 +26,12 @@ describe("parseMinimalYaml", () => {
   test.each([
     ['# settings\r\n\r\na:\r\n  role: secret-first\r\n  "role": secret-last', "role", [4, 3], [5, 3]],
     ["steps:\n  -   cmd: secret-first\n    cmd: secret-last", "cmd", [2, 7], [3, 5]],
+    [
+      'userDataRoot: /chosen\nhostEvents:\n  before-start:\n    -   cmd: {"value":"secret-first # literal"} # comment\n        cmd: secret-last',
+      "cmd",
+      [4, 9],
+      [5, 9],
+    ],
     ["steps:\n  - cmd: ok\n    x: secret-first\n    x: secret-last", "x", [3, 5], [4, 5]],
     ['steps:\n  -   cmd:   [{"x":1,"\\u0078":2}]', "x", [2, 16], [2, 22]],
     ['steps:\n  -   [{"x":1,"x":2}]', "x", [2, 9], [2, 15]],
@@ -38,6 +44,18 @@ describe("parseMinimalYaml", () => {
         repeated: { line: repeated[0], column: repeated[1] },
         message: expect.not.stringContaining("secret-"),
       }),
+    );
+  });
+
+  test("parses distinct list item keys aligned with a padded first key", () => {
+    expect(parseMinimalYaml("steps:\n  -   cmd: echo hi\n      shell: bash")).toEqual({
+      steps: [{ cmd: "echo hi", shell: "bash" }],
+    });
+  });
+
+  test("rejects list item keys at an unrelated indentation", () => {
+    expect(() => parseMinimalYaml("steps:\n  -   cmd: echo hi\n     cmd: echo there")).toThrow(
+      expect.objectContaining({ constructor: MinimalYamlError }),
     );
   });
 
