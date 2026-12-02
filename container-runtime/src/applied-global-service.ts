@@ -1,4 +1,5 @@
 import { sameRealpath } from "@lando/paths";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { type AbsolutePath, AppId, type AppPlan, type ServiceName, planAppIdentity } from "@lando/sdk/schema";
 import type { RuntimeProviderRegistry, ServiceRuntimeInfo } from "@lando/sdk/services";
 import { Effect } from "effect";
@@ -34,12 +35,17 @@ export const resolveAppliedGlobalService = Effect.fn("GlobalApp.resolveExactAppl
   const plan = yield* resolveAppliedGlobalPlan(registry, roots);
   if (plan === undefined || !Object.hasOwn(plan.services, service)) return undefined;
   const provider = yield* registry.select(plan);
-  if (
-    provider.id !== plan.provider ||
-    !(yield* provider.isAvailable) ||
-    (yield* provider.getStatus).state === "idle"
-  )
-    return undefined;
+  if (provider.id !== plan.provider || !(yield* provider.isAvailable)) {
+    return yield* Effect.fail(
+      new ProviderUnavailableError({
+        providerId: plan.provider,
+        operation: "list",
+        message: "The provider for the applied global service is unavailable.",
+        remediation: "Restore access to the applied global service's provider and retry.",
+      }),
+    );
+  }
+  if ((yield* provider.getStatus).state === "idle") return undefined;
   const observed = (yield* provider.list({ app: plan.id })).find(
     (row) => row.service === service && ownsAppliedGlobalService(plan, row),
   );
