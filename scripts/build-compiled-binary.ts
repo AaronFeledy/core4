@@ -160,8 +160,10 @@ export const buildCompiledBinary = async (
       compile: {
         target: bunTargetFor(platform),
         outfile: options.outfile,
-        // External author imports need package manifests. Keep dotenv autoload off so Bun
-        // does not open the cwd's package.json at startup, and keep project preloads off.
+        // External author imports need package manifests, read on demand at import time.
+        // With dotenv autoload on, Bun 1.4 also reads the cwd's package.json at startup and
+        // prints parse errors for a malformed one, so these flags must change together;
+        // compiled-project-isolation.integration.test.ts fails if that coupling returns.
         autoloadPackageJson: true,
         autoloadDotenv: false,
         autoloadBunfig: false,
