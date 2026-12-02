@@ -327,6 +327,10 @@ Events are `pre-config-refresh`, `post-config-refresh`, and `config-source-drift
 
 Global config is one ordered source stack: built-in defaults, `<userConfRoot>/config.yml`, `<userConfRoot>/config.d/*.yml` (lexical order, `.yml` only), §7.6 environment overrides, then the §16.5 host `config` option. Later layers win; maps deep-merge except `serviceDefaults.environment` and `serviceDefaults.labels`, which each replace as whole maps; arrays and scalars replace. Root defaults are platform-conventional and resolved by `@lando/core/paths` and `PathsService`, never re-derived by consumers.
 
+Within each file, a mapping MUST NOT contain the same decoded key twice, including sequence-item mappings and objects inside inline JSON. Raw reads, resolved loads and writes that parse that file reject the first repeated key with `ConfigError`: `path` identifies the file and `cause` is a `DuplicateYamlKeyError` with `key` and one-based `{ line, column }` positions `first` and `repeated`. Neither value is reported. `set` and `unset` MUST NOT rewrite such a document. `edit` validates the edited bytes, permitting a repair. Independent mappings and separate files retain their ordinary semantics.
+
+For a file rejected for duplicate keys, maintenance commands MUST NOT treat that file as absent when selecting state: `shellenv` emits no shell code unless a higher-precedence source fixes the data root, and uninstall requires both data and cache roots to be unambiguous. Explicit root overrides still apply. Full runtime config decoding rejects the file regardless of higher layers; the fixed configuration discovery root remains available for repair.
+
 | Root | Purpose |
 |---|---|
 | `userConfRoot` | User-edited configuration |

@@ -83,8 +83,14 @@ for (const mode of ["landofile", "config"] as const) {
       : parseLandofile({ content, file: "/fixture.yml", cwd: "/" }).pipe(
           Effect.map((tree) => (Predicate.isObject(tree) ? tree : {})),
         );
-  const prepare = async (source: string, key: string, operation: "set" | "unset", value?: unknown) => {
-    const tree = await Effect.runPromise(parse(source));
+  const prepare = async (
+    source: string,
+    key: string,
+    operation: "set" | "unset",
+    value?: unknown,
+    suppliedTree?: Record<string, unknown>,
+  ) => {
+    const tree = suppliedTree ?? (await Effect.runPromise(parse(source)));
     const path = parsePathSegments(key);
     if (path === undefined) throw new Error(`Invalid test selector: ${key}`);
     const next = operation === "set" ? setAtPath(tree, path, value) : unsetAtPath(tree, path).next;
@@ -137,8 +143,12 @@ for (const mode of ["landofile", "config"] as const) {
       // Then
       expect(result).toEqual(Result.succeed(expected));
     });
+    test("refuses ambiguous source even if the caller supplies a last-wins tree", async () => {
+      const result = await prepare("# keep\na: 1\na: 2\n", "a", "set", 3, { a: 2 });
+      expect(Result.isFailure(result)).toBe(true);
+      if (Result.isFailure(result)) expect(result.failure.remediation).toContain("lando config edit");
+    });
     test.each([
-      ["# keep\na: 1\na: 2\n", "a"],
       ["# keep\na: [1]\n", "a.b"],
       ["# keep\na: scalar\n", "a.b"],
       ["# keep\na:\n  - one\n", "a[3]"],

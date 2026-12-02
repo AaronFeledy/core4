@@ -42,6 +42,8 @@ serviceDefaults:
     team: platform
 ```
 
+Put `environment` and `labels` under **one** `serviceDefaults:` key, as shown. Repeating a key in the same mapping is an error, even if its values match. You can use the same key in different mappings or override it in a separate `config.d/*.yml` file.
+
 The view exposes public settings, not internal bookkeeping. Secret-bearing environment values and proxy credentials are redacted before output, including single-key lookups and JSON or YAML output. Redaction does not change the values stored in `config.yml`.
 
   <Scenario id="app-default-maps" render>
@@ -554,6 +556,43 @@ await Effect.runPromise(config({ subcommand: "unset", key: "router.httpPort" }).
   </Scenario>
 
 Broken YAML syntax is the one case `set` and `unset` cannot repair, since there is no tree to write into. Both `--source raw` and the resolved views fail with the same `Invalid YAML in config file <path>: ...` message, and the error carries no `issues`. The detail is a location, never the rejected text: `Unsupported YAML value at line 2, column 13`, `Malformed YAML at line 1, column 1`, or `Malformed YAML indentation at line N, column M`. Fix the syntax with `lando config edit` or your own editor.
+
+A duplicate key is also a parse error. Lando names the file and both declarations, without printing either value. In JSON, `error.cause.key` names the key and `error.cause.first` and `.repeated` each carry a one-based `line` and `column`. Use `lando config edit` for `config.yml`, or open the named drop-in directly. Keep the settings you need under one key, then run `lando config validate`. Until you fix a duplicate in `config.yml`, `set` and `unset` leave the file untouched.
+
+`lando shellenv` won't print shell code if skipping a file with a duplicate could select the wrong data root. A valid root from a later drop-in or `LANDO_USER_DATA_ROOT` still wins for `shellenv`. That override doesn't make the file valid for commands that need the full config. Likewise, `lando uninstall` needs an unambiguous data root and cache root before it can act.
+
+  <Scenario id="reject-duplicate-config-key" render={false} reason="A repeated section is neither a layer override nor a safe target for a rewrite">
+    <Step name="protect-both-sections">
+      <Run runtime="library" code={`const fs = yield* Effect.promise(() => import("node:fs/promises"));
+const { join } = yield* Effect.promise(() => import("node:path"));
+const conf = join(context.testDir, "duplicate-config");
+const file = join(conf, "config.yml");
+const env = { LANDO_USER_CONF_ROOT: conf };
+const first = "serviceDefaults:\n  environment:\n    TEAM: private-first\n";
+const second = "serviceDefaults:\n  labels:\n    role: private-last\n";
+yield* Effect.promise(() => fs.mkdir(join(conf, "config.d"), { recursive: true }));
+yield* Effect.promise(() => fs.writeFile(file, first + second));
+for (const verb of ["get serviceDefaults", "get serviceDefaults --source=raw", "set logLevel debug", "unset serviceDefaults", "validate"]) {
+  const run = yield* context.runCli("lando config " + verb + " --format=json", { env });
+  expect(run.exitCode).toBe(1);
+  expect(JSON.parse(run.stdout).error).toMatchObject({
+    _tag: "ConfigError", path: file,
+    cause: { key: "serviceDefaults", first: { line: 1, column: 1 }, repeated: { line: 4, column: 1 } },
+  });
+  expect(run.stdout + run.stderr).not.toContain("private-");
+}
+expect(yield* Effect.promise(() => fs.readFile(file, "utf8"))).toBe(first + second);
+const uninstall = yield* context.runCli("lando uninstall --dry-run --format=json", { env: { ...env, LANDO_USER_DATA_ROOT: "", LANDO_USER_CACHE_ROOT: "" } });
+expect(uninstall.exitCode).toBe(1);
+expect(JSON.parse(uninstall.stdout).error).toMatchObject({ _tag: "ConfigError", path: file });
+yield* Effect.promise(() => fs.writeFile(file, first));
+yield* Effect.promise(() => fs.writeFile(join(conf, "config.d", "labels.yml"), second));
+const repaired = yield* context.runCli("lando config get serviceDefaults --format=json", { env });
+expect(repaired.exitCode).toBe(0);
+expect(JSON.parse(repaired.stdout).result.value).toMatchObject({ environment: { TEAM: "private-first" }, labels: { role: "private-last" } });`}
+        displayCode="lando config get serviceDefaults --format=json" />
+    </Step>
+  </Scenario>
 
 An invalid `renderer` or `logLevel` in `config.yml`, a drop-in, or `LANDO_CONFIG__RENDERER` does not change how the error is printed: Lando falls back to the default renderer and log level, then reports the key as a `ConfigError` issue like any other (`renderer: Expected one of lando, json, plain, verbose.`). An invalid `--renderer` flag or `LANDO_RENDERER` value still fails before the command runs, with `RendererSelectionError`.
 
