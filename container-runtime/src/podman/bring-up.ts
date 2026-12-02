@@ -42,6 +42,7 @@ import {
 } from "@lando/sdk/schema";
 import type { ApplyOptions, ApplyResult, EventService, ProviderError } from "@lando/sdk/services";
 import { Cause, Context, DateTime, Duration, Effect, Exit, Option, Schema, Stream } from "effect";
+import { commandSupervisionStop, usesCommandSupervision } from "../command-supervision.ts";
 import { prepareContainerHelperMounts } from "../container-helper-mount.ts";
 import { removeRuntimeContainer } from "../container-removal.ts";
 import { nativeStartIntervalNs } from "../create-values.ts";
@@ -71,7 +72,8 @@ import {
   unsupportedHealthcheckTarget,
   validateHealthcheckExecution,
 } from "../healthcheck-attempt.ts";
-import { inspectImageUser } from "../image-build-user.ts";
+import { validateDockerfileUser } from "../image-build-user.ts";
+import { type ImageConfig, inspectImageConfig } from "../image-config.ts";
 import { isProducedArtifact, producedImageMissing } from "../image-ensure.ts";
 import { PROVIDER_LABEL, VOLUME_INSTANCE_LABEL } from "../labels.ts";
 import { listenerAuthorityAction, listenerDiagnostic } from "../listener-diagnostic.ts";
@@ -446,7 +448,8 @@ const createContainerRequest = (
   service: ServicePlan,
   name: string,
   endpoints: ReadonlyArray<EndpointPlan>,
-  createUser?: string,
+  createUser: string | undefined,
+  imageEntrypoint: ReadonlyArray<string> | null | undefined,
 ) => {
   const knobs = realizePodmanComposeKnobs(service, {
     dialect: (deps.options.dialect ?? libpodLifecycleDialect).engine,
@@ -459,6 +462,7 @@ const createContainerRequest = (
   const gatewayPriority =
     (deps.options.dialect ?? libpodLifecycleDialect).sharedNetworkAttachment === "connect-after-create" &&
     attachments.length > 0;
+  const stop = usesCommandSupervision(service) ? commandSupervisionStop(service) : undefined;
   const body = {
     ...containerCreateBodyFragment(plan, service, {
       name,
@@ -488,8 +492,10 @@ const createContainerRequest = (
       },
       environment: deps.creationEnvironments.get(service.name) ?? literalServiceEnvironment(service),
       ...(createUser === undefined ? {} : { createUser }),
+      ...(imageEntrypoint === undefined ? {} : { imageEntrypoint }),
     }),
     ...knobs.topLevel,
+    ...(stop === undefined ? {} : { StopSignal: stop.signal.name, StopTimeout: stop.timeoutSeconds }),
   };
   const searchParams = new URLSearchParams({ name, ...knobs.query });
   const path: EngineHttpRequest["path"] = `/containers/create?${searchParams.toString()}`;
@@ -693,26 +699,64 @@ export const isMissingImageCreateResponse = (response: EngineHttpResponse): bool
  * numeric user. Otherwise an authored `user:` wins, and without one the image's
  * own user is read without running anything.
  */
+const needsInheritedImageUser = (service: ServicePlan): boolean =>
+  service.projectUser !== undefined &&
+  projectUserNumericCreateUser(service) === undefined &&
+  !(service.user !== undefined && service.user.length > 0);
+
 const resolvedCreateUser = (
   deps: BringUpDeps,
   service: ServicePlan,
+  imageUser: string | undefined,
 ): Effect.Effect<string | undefined, ProviderError> => {
   if (service.projectUser === undefined) return Effect.succeed(undefined);
   // A renumbered custom image replaces its authored numeric user with the host ids.
   const numeric = projectUserNumericCreateUser(service);
   if (numeric !== undefined) return Effect.succeed(numeric);
   if (service.user !== undefined && service.user.length > 0) return Effect.succeed(service.user);
-  const artifact = service.artifact;
-  const request = deps.api.request;
-  if (artifact?.kind !== "ref" || request === undefined) return Effect.succeed("root");
-  return inspectImageUser({
-    baseRef: artifact.ref,
+  if (imageUser === undefined) return Effect.succeed("root");
+  return validateDockerfileUser(
+    imageUser === "" ? "root" : imageUser,
+    "service image user",
+    deps.options.ctx.providerId,
+    "bringUp.create",
+  );
+};
+
+const inheritsImageEntrypoint = (service: ServicePlan): boolean =>
+  usesCommandSupervision(service) && service.entrypoint === undefined;
+
+/** Image facts the create request needs, read once per attempt. */
+interface PreparedCreateImage {
+  readonly config: ImageConfig | undefined;
+}
+
+const createImageConfig = (
+  deps: BringUpDeps,
+  service: ServicePlan,
+): Effect.Effect<ImageConfig | undefined, ProviderError> => {
+  if (!needsInheritedImageUser(service) && !inheritsImageEntrypoint(service))
+    return Effect.succeed(undefined);
+  if (service.artifact?.kind !== "ref" || deps.api.request === undefined) return Effect.succeed(undefined);
+  return inspectImageConfig({
+    baseRef: service.artifact.ref,
     providerId: deps.options.ctx.providerId,
-    request,
+    request: deps.api.request,
     operation: "bringUp.create",
     subject: "service image",
   });
 };
+
+const prepareCreateImage = (
+  deps: BringUpDeps,
+  service: ServicePlan,
+): Effect.Effect<PreparedCreateImage, ProviderError> =>
+  Effect.gen(function* () {
+    if (service.artifact?.kind === "ref" && deps.options.ensureImage !== undefined) {
+      yield* deps.options.ensureImage({ service, ref: service.artifact.ref, force: false });
+    }
+    return { config: yield* createImageConfig(deps, service) };
+  });
 
 const buildCreateRequest = Effect.fn("RuntimeProvider.buildCreateRequest")(function* (
   deps: BringUpDeps,
@@ -720,10 +764,25 @@ const buildCreateRequest = Effect.fn("RuntimeProvider.buildCreateRequest")(funct
   service: ServicePlan,
   name: string,
   endpoints: ReadonlyArray<EndpointPlan>,
+  prepared: PreparedCreateImage,
 ) {
-  const createUser = yield* resolvedCreateUser(deps, service);
+  const image = prepared.config;
+  const createUser = yield* resolvedCreateUser(
+    deps,
+    service,
+    needsInheritedImageUser(service) ? image?.user : undefined,
+  );
   return yield* Effect.try({
-    try: () => createContainerRequest(deps, plan, service, name, endpoints, createUser),
+    try: () =>
+      createContainerRequest(
+        deps,
+        plan,
+        service,
+        name,
+        endpoints,
+        createUser,
+        inheritsImageEntrypoint(service) ? image?.entrypoint : undefined,
+      ),
     catch: (cause) =>
       cause instanceof ServiceStartError
         ? cause
@@ -812,6 +871,8 @@ const identityFromCreateResponse = (
 interface CreateContainerResult {
   readonly endpoints: ReadonlyArray<EndpointPlan>;
   readonly identity?: string;
+  /** The image facts the successful create used, after any forced pull. */
+  readonly prepared: PreparedCreateImage;
 }
 
 const createContainer = Effect.fnUntraced(function* (
@@ -821,16 +882,15 @@ const createContainer = Effect.fnUntraced(function* (
   name: string,
   endpoints: ReadonlyArray<EndpointPlan>,
   reassign: (exclude: ReadonlySet<number>) => Effect.Effect<ReadonlyArray<EndpointPlan>, BringUpError>,
+  prepared?: PreparedCreateImage,
 ): Effect.fn.Return<CreateContainerResult, BringUpError> {
   yield* prepareCreationEnvironment(deps, plan, service);
-  if (service.artifact?.kind === "ref" && deps.options.ensureImage !== undefined) {
-    yield* deps.options.ensureImage({ service, ref: service.artifact.ref, force: false });
-  }
-  let createRequest = yield* buildCreateRequest(deps, plan, service, name, endpoints);
+  let preparedImage = prepared ?? (yield* prepareCreateImage(deps, service));
+  let createRequest = yield* buildCreateRequest(deps, plan, service, name, endpoints, preparedImage);
   const response = yield* request(deps, { method: "POST", ...createRequest });
   if (response.status === 201 || response.status === 200 || response.status === 409) {
     const identity = yield* identityFromCreateResponse(deps, plan, service, name, response);
-    return { endpoints, ...(identity === undefined ? {} : { identity }) };
+    return { endpoints, prepared: preparedImage, ...(identity === undefined ? {} : { identity }) };
   }
   if (
     deps.options.retryCreateOnMissingImage === true &&
@@ -846,10 +906,15 @@ const createContainer = Effect.fnUntraced(function* (
       );
     }
     yield* deps.options.ensureImage({ service, ref: service.artifact.ref, force: true });
-    const retry = yield* request(deps, { method: "POST", ...createRequest });
+    // A forced pull can replace the image configuration.
+    preparedImage = { config: yield* createImageConfig(deps, service) };
+    const retry = yield* request(deps, {
+      method: "POST",
+      ...(yield* buildCreateRequest(deps, plan, service, name, endpoints, preparedImage)),
+    });
     if (retry.status === 201 || retry.status === 200 || retry.status === 409) {
       const identity = yield* identityFromCreateResponse(deps, plan, service, name, retry);
-      return { endpoints, ...(identity === undefined ? {} : { identity }) };
+      return { endpoints, prepared: preparedImage, ...(identity === undefined ? {} : { identity }) };
     }
     if (!isHostPortBindRejection(retry)) {
       return yield* Effect.fail(
@@ -877,11 +942,11 @@ const createContainer = Effect.fnUntraced(function* (
     );
   }
   const rebound = yield* reassign(createAssignedHostPorts(endpoints));
-  createRequest = yield* buildCreateRequest(deps, plan, service, name, rebound);
+  createRequest = yield* buildCreateRequest(deps, plan, service, name, rebound, preparedImage);
   const bindRetry = yield* request(deps, { method: "POST", ...createRequest });
   if (bindRetry.status === 201 || bindRetry.status === 200 || bindRetry.status === 409) {
     const identity = yield* identityFromCreateResponse(deps, plan, service, name, bindRetry);
-    return { endpoints: rebound, ...(identity === undefined ? {} : { identity }) };
+    return { endpoints: rebound, prepared: preparedImage, ...(identity === undefined ? {} : { identity }) };
   }
   return yield* Effect.fail(
     podmanFailure(deps, {
@@ -1126,8 +1191,11 @@ const startService = Effect.fnUntraced(function* (
   let anonymousVolumes: readonly string[] = [];
   let before = inspected;
   let startedIdentity: string | undefined = before.exists ? existingId : undefined;
+  let preparedCreateImage: PreparedCreateImage | undefined;
   if (replacing) {
     yield* prepareCreationEnvironment(deps, plan, service);
+    // Keep the predecessor if image inspection fails.
+    preparedCreateImage = yield* prepareCreateImage(deps, service);
     if (existingId !== undefined) {
       yield* stopContainerSilent(deps, existingId);
       anonymousVolumes = yield* anonymousVolumePaths(deps, service, inspected.body);
@@ -1167,9 +1235,18 @@ const startService = Effect.fnUntraced(function* (
       : service.endpoints;
   if (!before.exists) {
     createEndpoints = yield* prepareEndpoints();
-    const created = yield* createContainer(deps, plan, service, name, createEndpoints, prepareEndpoints);
+    const created = yield* createContainer(
+      deps,
+      plan,
+      service,
+      name,
+      createEndpoints,
+      prepareEndpoints,
+      preparedCreateImage,
+    );
     createEndpoints = created.endpoints;
     startedIdentity = created.identity;
+    preparedCreateImage = created.prepared;
     changed = true;
   }
   if (needsIdentity && startedIdentity === undefined) {
@@ -1197,6 +1274,8 @@ const startService = Effect.fnUntraced(function* (
       let retry: EngineHttpResponse | undefined;
       if (isHostPortBindRejection(response) && assigned.size > 0) {
         yield* prepareCreationEnvironment(deps, plan, service);
+        // Keep the container this recovery replaces if image inspection fails.
+        preparedCreateImage ??= yield* prepareCreateImage(deps, service);
         const recoveryId =
           startedIdentity ??
           (yield* inspectOwnedNativeId(
@@ -1226,6 +1305,7 @@ const startService = Effect.fnUntraced(function* (
           name,
           createEndpoints,
           prepareEndpoints,
+          preparedCreateImage,
         );
         createEndpoints = recovered.endpoints;
         // Bind recovery swaps the proof to the replacement container.
@@ -1582,6 +1662,28 @@ const captureStartFailure = (
   );
 };
 
+// Reject invalid stop knobs before removing any stale containers.
+const validateCommandSupervision = (deps: BringUpDeps, plan: AppPlan): Effect.Effect<void, BringUpError> =>
+  Effect.forEach(
+    Object.values(plan.services),
+    (service) =>
+      !usesCommandSupervision(service)
+        ? Effect.void
+        : Effect.try({
+            try: () => {
+              commandSupervisionStop(service);
+            },
+            catch: (cause) =>
+              podmanFailure(deps, {
+                service,
+                operation: "bringUp.create",
+                message: `Service ${service.name} declares a graceful-stop value Lando cannot apply.`,
+                cause,
+              }),
+          }),
+    { discard: true },
+  );
+
 export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
   logicalPlan: AppPlan,
   options: BringUpOptions,
@@ -1603,6 +1705,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
     startExits: new Map(),
     redactor: redactorFor(options.ctx),
   };
+  yield* validateCommandSupervision(deps, plan);
 
   const networkNames = new Set(
     Object.values(plan.services).flatMap((service) =>

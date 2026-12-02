@@ -59,6 +59,8 @@ Custom images, `build.context`, and authored `command:` or `entrypoint:` values 
 configuration, including module setup. After upgrading Lando, run `lando start`
 to apply the updated default build key to existing apps.
 
+If you replace Apache with your own `command:`, see [which stop signal your command receives](./stop-cleanly.mdx#set-the-signal-and-grace-period).
+
 When Lando generates the web server configuration, PHP runs only for lowercase
 `.php` names. A request for `.PHP`, `.Php`, or any other case variant gets
 Lando's 403 page instead. App mounts on macOS and Windows can be
