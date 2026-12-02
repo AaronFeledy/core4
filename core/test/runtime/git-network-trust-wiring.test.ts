@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { makeSourceGitHttp } from "@lando/engine/runtime/source-git-http";
 import { BuildSourceStore } from "@lando/engine/services/build-source-store";
 import { layer as downloaderLayer } from "@lando/http-client/downloader";
@@ -105,6 +108,92 @@ for (const owner of ["landofile", "recipe"]) {
     });
   }
 }
+
+test("HTTPS Git discovery refuses a redirect to plain HTTP even with host credentials opted in", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "lando-git-redirect-"));
+  const cert = join(directory, "cert.pem");
+  const key = join(directory, "key.pem");
+  let cleartextCalls = 0;
+  let discoveryCalls = 0;
+  let hostCalls = 0;
+  const plaintext = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => {
+      cleartextCalls += 1;
+      return new Response("Credentials required", { status: 401 });
+    },
+  });
+  try {
+    const generated = Bun.spawnSync([
+      "openssl",
+      "req",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-days",
+      "2",
+      "-subj",
+      "/CN=localhost",
+      "-addext",
+      "subjectAltName=IP:127.0.0.1",
+      "-keyout",
+      key,
+      "-out",
+      cert,
+    ]);
+    expect(generated.exitCode, generated.stderr.toString()).toBe(0);
+    const origin = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      tls: { cert: Bun.file(cert), key: Bun.file(key) },
+      fetch: ({ url }) => {
+        discoveryCalls += 1;
+        const target = new URL(url);
+        target.protocol = "http:";
+        target.port = String(plaintext.port);
+        return new Response(null, { status: 302, headers: { location: target.href } });
+      },
+    });
+    try {
+      const runner = {
+        ...makeTestProcessRunner(),
+        run: () => {
+          hostCalls += 1;
+          return Effect.die("Git must not run after an HTTPS downgrade");
+        },
+      };
+      const transports = await Effect.runPromise(
+        retainedSourceTransports().pipe(
+          Effect.provideService(ProcessRunner, runner),
+          Effect.provide(layerWith({ env: {}, systemCaPems: () => [] })),
+          Effect.provideService(NetworkTrust, {
+            proxy: { noProxy: [] },
+            caPems: [await Bun.file(cert).text()],
+            trustHost: false,
+          }),
+        ),
+      );
+      const resolve = transports.transports.git?.resolve;
+      if (resolve === undefined) throw new Error("composition must supply Git discovery");
+      const error = await resolve({
+        url: new URL("repo.git", origin.url).href,
+        hostCredentialOrigin: origin.url.origin,
+      }).catch((cause: unknown) => cause);
+      expect(error).toMatchObject({ kind: "fetch-failed" });
+      expect(error).not.toHaveProperty("transient");
+      expect(discoveryCalls).toBe(1);
+      expect(cleartextCalls).toBe(0);
+      expect(hostCalls).toBe(0);
+    } finally {
+      await origin.stop(true);
+    }
+  } finally {
+    await plaintext.stop(true);
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 test("cold build source metadata and tarballs use invocation network trust", async () => {
   const packageName = "lando-build-trust-fixture";

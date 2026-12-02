@@ -82,9 +82,9 @@ describe("family command builders", () => {
   test("loadCommand runs the family's client and mysql runs mysql directly", () => {
     const flags = ["-h", "127.0.0.1", "-P", "43210", "-u", "alice"];
     expect(loadCommand("mariadb", creds)).toEqual(
-      mysqlFamilyToolArgv("mariadb", "client", [...flags, "--skip-ssl-verify-server-cert", "appdb"]),
+      mysqlFamilyToolArgv("mariadb", "client", [...flags, "--skip-ssl-verify-server-cert", "--", "appdb"]),
     );
-    expect(loadCommand("mysql", creds)).toEqual(["mysql", ...flags, "appdb"]);
+    expect(loadCommand("mysql", creds)).toEqual(["mysql", ...flags, "--", "appdb"]);
   });
 
   test("loadCommand never puts the password on argv", () => {
@@ -118,6 +118,7 @@ describe("family command builders", () => {
       "--quick",
       "--set-gtid-purged=OFF",
       "--no-tablespaces",
+      "--",
       "appdb",
     ]);
   });
@@ -135,6 +136,7 @@ describe("family command builders", () => {
         "--single-transaction",
         "--quick",
         "--no-tablespaces",
+        "--",
         "appdb",
       ]),
     );
@@ -183,6 +185,7 @@ describe("family command builders", () => {
       "43210",
       "-u",
       "alice",
+      "--",
       "appdb",
     ]);
   });
@@ -286,6 +289,7 @@ describe("family command builders", () => {
       "-C",
       "-b",
       "-r1",
+      "-x",
       "-d",
       "appdb",
       "-Q",
@@ -319,7 +323,7 @@ describe("family command builders", () => {
       "-d",
       "appdb",
       "-c",
-      "DROP SCHEMA public CASCADE; CREATE SCHEMA public; GRANT ALL ON SCHEMA public TO alice;",
+      'DROP SCHEMA public CASCADE; CREATE SCHEMA public; GRANT ALL ON SCHEMA public TO "alice";',
     ]);
     const mongoReset = resetCommand("mongodb", creds);
     expect(mongoReset).toEqual([

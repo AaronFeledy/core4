@@ -1947,6 +1947,10 @@
       "digest": "4c084b4b9d168141c77cf669e80c2ee93bf0990725783b5d481bf6c12adfc937"
     },
     {
+      "fixture": "docs/guides/your-landofile/fixtures/selector-index-on-map",
+      "digest": "8b37f9bfdb35474c882506acd35171c3f5e22bb27f0170043cb0693567f0f3af"
+    },
+    {
       "fixture": "docs/guides/your-landofile/fixtures/selector-quoted-key",
       "digest": "1887a31a9d151f844d7f465feed81ade5fd89c46449c74301f158331036719d9"
     },
