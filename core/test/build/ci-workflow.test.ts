@@ -1160,13 +1160,20 @@ describe("ci workflow", () => {
       expect(guideScenarios).toContain("        run: bun run check:guide-coverage");
       expect(guideScenarios).toContain("        run: bun run check:public-transcripts");
       expect(guideScenarios).toContain("      - name: Check guide drift");
-      expect(guideScenarios).toContain(guideScenarioRunLine);
-      expect(guideScenarios).toContain(guideScenarioStepWithLiveOutput);
+      if (jobId === "guide-scenarios-darwin-x64") {
+        expect(guideScenarios).toContain(
+          guideScenarioStepWithLiveOutput.replace("test/scenarios/generated/guides/**", "--non-live"),
+        );
+        expect(guideScenarios).not.toContain(guideScenarioRunLine);
+      } else {
+        expect(guideScenarios).toContain(guideScenarioStepWithLiveOutput);
+      }
       expect(guideScenarios.split(guideScenarioLiveOutputEnvLine).length - 1).toBe(1);
       expect(guideScenarios).not.toContain("      - name: Run e2e smoke guide scenarios");
       expect(guideScenarios).not.toContain("      - name: Install Podman");
       expect(guideScenarios).not.toContain("      - name: Download Linux x64 binary artifact");
     }
+    expect(workflow.split("run-guide-scenarios.ts --non-live").length - 1).toBe(1);
   });
 
   test("runs startup and tooling perf budgets as a branch-protectable Linux x64 gate", async () => {
