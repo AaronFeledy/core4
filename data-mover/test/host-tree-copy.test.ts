@@ -105,9 +105,17 @@ test.each(["above source", "below source"] as const)(
       await fs.writeFile(join(source, "file"), "payload");
       const destination = direction === "above source" ? root : join(alias, "new", "child");
 
-      const result = await Effect.runPromise(Effect.result(copy({ source, destination, overwrite: true })));
+      const result = await Effect.runPromise(
+        Effect.result(copy({ source: alias, destination, overwrite: true })),
+      );
 
-      expect(Result.isFailure(result)).toBe(true);
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          _tag: "DataTransferError",
+          message: "The source and destination directory trees overlap.",
+        },
+      });
       expect((await fs.readdir(root)).sort()).toEqual(["alias", "source"]);
       expect(await fs.readdir(source)).toEqual(["file"]);
     }),

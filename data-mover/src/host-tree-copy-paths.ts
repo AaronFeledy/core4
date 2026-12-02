@@ -93,9 +93,9 @@ const hasPhysicalAncestor = (path: string, ancestor: BigIntStats) => {
 };
 
 export const admitCopyRoots = (paths: CopyPaths, overwrite: boolean, signal: AbortSignal) => {
-  const sourceInfo = readSource(paths, () => lstatSync(paths.source, { bigint: true }));
-  if (!sourceInfo.isDirectory()) throw copyPathError(paths, "The copy source must be a directory.");
   const source = readSource(paths, () => realpathSync.native(paths.source));
+  const sourceInfo = readSource(paths, () => lstatSync(source, { bigint: true }));
+  if (!sourceInfo.isDirectory()) throw copyPathError(paths, "The copy source must be a directory.");
   const existing = lstatSync(paths.destination, { bigint: true, throwIfNoEntry: false });
   if (existing !== undefined && !existing.isDirectory()) {
     throw copyPathError(paths, "The copy destination must be a directory, not a link or file.");
@@ -164,8 +164,8 @@ export const physicalLinkTarget = (source: string, root: string) => {
       directory: statSync(target).isDirectory(),
     };
   } catch (cause) {
-    const code = errnoCode(cause);
-    if (code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP") return undefined;
+    // Target metadata only informs filtering; copying reads the link itself.
+    if (errnoCode(cause) !== undefined) return undefined;
     throw cause;
   }
 };

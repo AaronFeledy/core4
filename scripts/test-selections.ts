@@ -65,7 +65,11 @@ export const TEST_SELECTIONS = [
   },
   {
     id: "host-tree-copy-portable",
-    paths: ["data-mover/test/host-tree-copy.test.ts", "data-mover/test/local-provider-free.test.ts"],
+    paths: [
+      "data-mover/test/host-tree-copy.test.ts",
+      "data-mover/test/host-tree-copy-links.test.ts",
+      "data-mover/test/local-provider-free.test.ts",
+    ],
     jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
   },
   {

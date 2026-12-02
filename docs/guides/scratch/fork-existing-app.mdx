@@ -195,6 +195,29 @@ yield* Effect.gen(function* () {
       <Run command="lando scratch:destroy {{capture:scratchId}}" />
     </Step>
   </Scenario>
+  <Scenario id="fork-from-linked-source-path" render={false} reason="An explicit source may be a directory link to the app being copied">
+    <Step name="fork-the-linked-site">
+      <UseFixture name="fork-source-workspace" />
+      <Run runtime="library" displayCode={'lando scratch --fork --source linked-site --detach --format=json'} code={`
+const { readFile, symlink } = yield* Effect.promise(() => import("node:fs/promises"));
+const { join } = yield* Effect.promise(() => import("node:path"));
+const workspace = join(context.testDir, "fork-source-workspace");
+yield* Effect.promise(async () => {
+  await Bun.write(join(workspace, "site", "marker.txt"), "linked app");
+  await symlink(join(workspace, "site"), join(workspace, "linked-site"), "junction");
+});
+const started = yield* context.runCli(["lando", "scratch", "--fork", "--source", "linked-site", "--detach", "--format=json"]);
+expect(started.exitCode, started.stderr).toBe(0);
+const { id, app } = JSON.parse(started.stdout).result.handle;
+yield* Effect.gen(function* () {
+  expect(yield* Effect.promise(() => readFile(join(app.root, "marker.txt"), "utf8"))).toBe("linked app");
+}).pipe(Effect.ensuring(Effect.gen(function* () {
+  const cleanup = yield* context.runCli(["lando", "scratch:destroy", id, "--yes"]).pipe(Effect.orDie);
+  expect(cleanup.exitCode).toBe(0);
+})));
+`} />
+    </Step>
+  </Scenario>
   <Scenario id="fork-source-mounts-working-directory" render={false} reason="Check that a targeted mount binds the caller directory, not the selected source, and keeps the full copy">
     <Step name="fork-with-working-directory-mount">
       <UseFixture name="fork-source-workspace" />
