@@ -1,7 +1,7 @@
 ---
 id: django-workflow
 provider: test
-timeout: 90000
+timeout: 150000
 tags: [docs, recipes, django, python, postgres, redis]
 ---
 
@@ -252,7 +252,10 @@ expect(JSON.parse(config.stdout).result.landofile.services.web.environment.DJANG
       <Verify command={`lando exec worker --format=json -- python -c 'import django; print(django.__file__)'`} expect={{ stdout: { regex: "/app/\\.venv/[^\"]*/django/__init__\\.py" } }} />
     </Step>
     <Step name="stop-drains-celery">
+      <Run command={`lando exec web -- python -c 'from config.celery import drain; drain.delay("in-flight")'`} />
+      <Run command={`lando exec worker -- sh -c 'for i in $(seq 1 150); do [ -f /app/in-flight.started ] && exit 0; sleep 0.2; done; exit 1'`} />
       <Run command="lando stop --format=json" />
+      <Verify file="celery-project/in-flight.done" expect={{ regex: "done" }} />
       <Verify command="lando logs -s worker" expect={{ stdout: { regex: "Warm shutdown" } }} />
     </Step>
     <Step name="cleanup">
