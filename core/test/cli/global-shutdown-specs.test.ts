@@ -87,11 +87,29 @@ for (const spec of [metaGlobalStopSpec, metaGlobalDestroySpec]) {
         expect(envelope.ok).toBe(true);
         expect(envelope.result.shutdownObservations).toEqual(observations);
         expect(envelope.warnings).toEqual([
-          { code: "LANDO_MESSAGE_WARN", message: "ssh-agent: runtime reported OOMKilled (exit 137)." },
           {
-            code: "LANDO_MESSAGE_WARN",
+            code: "LANDO_SERVICE_OOM_KILLED",
+            message: "ssh-agent: runtime reported OOMKilled (exit 137).",
+            remediation: "Check the service's memory usage and container memory limit.",
+            context: {
+              app: "global",
+              provider: "lando",
+              service: "ssh-agent",
+              containerId: "agent-current",
+            },
+          },
+          {
+            code: "LANDO_SHUTDOWN_STATE_UNKNOWN",
             message:
-              "ssh-agent: shutdown state could not be inspected (ProviderRequestError): inspect timed out Retry inspect.",
+              "ssh-agent: shutdown state could not be inspected (ProviderRequestError): inspect timed out",
+            remediation: "Retry inspect.",
+            context: {
+              app: "global",
+              provider: "lando",
+              service: "ssh-agent",
+              containerId: "agent-old",
+              error: "ProviderRequestError",
+            },
           },
         ]);
         expect(io.stderr()).toBe("");

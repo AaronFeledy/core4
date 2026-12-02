@@ -1,7 +1,6 @@
-import { Clock, DateTime, Effect, Graph } from "effect";
+import { Clock, DateTime, Effect } from "effect";
 import {
   HealthcheckTargetUnsupportedError,
-  ProviderInternalError,
   ProviderUnavailableError,
   ServiceNotFoundError,
   ServiceStartError,
@@ -13,7 +12,7 @@ import {
   LANDO_DATA_ROOT_LABEL,
   type ObservedBringDown,
   type ServiceName,
-  type ServicePlan,
+  type VolumeCreationFact,
   effectiveReadiness,
   planDataId,
 } from "../schema/index.ts";
@@ -24,7 +23,8 @@ import type {
   ServiceSelector,
 } from "../services/index.ts";
 import { TEST_PROVIDER_ID } from "./_shared.ts";
-import { makeTestProviderVolumes } from "./provider-volumes.ts";
+import { orderedServices } from "./provider-service-graph.ts";
+import { type TestProviderVolumesOptions, makeTestProviderVolumes } from "./provider-volumes.ts";
 
 type ApplyTestProviderContainers = (
   plan: AppPlan,
@@ -32,8 +32,8 @@ type ApplyTestProviderContainers = (
   environments: ReadonlyMap<string, Readonly<Record<string, string>>>,
 ) => ReturnType<RuntimeProviderShape["apply"]>;
 
-export const makeTestProviderContainers = () => {
-  const volumes = makeTestProviderVolumes();
+export const makeTestProviderContainers = (options: TestProviderVolumesOptions = {}) => {
+  const volumes = makeTestProviderVolumes(options);
   const containers = new Map<
     string,
     ServiceRuntimeFields & {
@@ -98,28 +98,18 @@ export const makeTestProviderContainers = () => {
         ),
       );
       let changed = false;
-      const graph = Graph.directed<ServicePlan, null>((graph) => {
-        const contents = Object.values(plan.services);
-        const indices = new Map(contents.map((service) => [service.name, Graph.addNode(graph, service)]));
-        for (const service of contents) {
-          const consumer = indices.get(service.name);
-          if (consumer === undefined) continue;
-          for (const edge of service.dependsOn) {
-            const dependency = indices.get(edge.service);
-            if (dependency !== undefined) Graph.addEdge(graph, dependency, consumer, null);
-          }
-        }
-      });
-      if (!Graph.isAcyclic(graph)) {
-        return yield* new ProviderInternalError({
-          providerId: TEST_PROVIDER_ID,
-          operation: "apply",
-          message: "Service dependencies contain a cycle.",
-          remediation: "Remove the cyclic dependency and retry.",
-        });
+      const services = yield* orderedServices(plan);
+      const createdVolumes: VolumeCreationFact[] = [];
+      // Bring-up creates one store and awaits its creation recorder before the next, so a failing
+      // recorder leaves the later stores uncreated.
+      for (const store of plan.stores) {
+        const { fact } = volumes.ensurePlanStore(plan, store, environments);
+        if (fact === undefined) continue;
+        if (options.onVolumeCreated !== undefined) yield* options.onVolumeCreated(fact);
+        createdVolumes.push(fact);
       }
       const green = new Map<ServiceName, string>();
-      for (const service of Graph.values(Graph.topo(graph))) {
+      for (const service of services) {
         if (options.signal?.aborted) return yield* Effect.interrupt;
         const target = { app: plan.id, service: service.name };
         const current = containers.get(key(target));
@@ -132,7 +122,7 @@ export const makeTestProviderContainers = () => {
               consumer: service.name,
               dependency: edge.service,
               containerId,
-              createdVolumes: [],
+              createdVolumes,
             });
             if (options.signal?.aborted) return yield* Effect.interrupt;
             if (failure !== undefined && edge.required) return yield* failure;
@@ -141,7 +131,9 @@ export const makeTestProviderContainers = () => {
         const now = yield* Clock.currentTimeMillis;
         if (current === undefined) generation += 1;
         const containerId = current?.containerId ?? `test-container-${generation}`;
-        volumes.attach({ plan, service, containerId, environment: environments.get(service.name) });
+        createdVolumes.push(
+          ...volumes.attach({ plan, service, containerId, environment: environments.get(service.name) }),
+        );
         const completesOnStart = completes.has(service.name);
         changed ||= current?.status !== "running";
         containers.set(key(target), {
@@ -183,7 +175,7 @@ export const makeTestProviderContainers = () => {
           if (!completesOnStart) green.set(service.name, containerId);
         }
       }
-      return { changed };
+      return { changed: changed || createdVolumes.length > 0, createdVolumes };
     },
   );
   const bringDown: RuntimeProviderShape["bringDown"] = (target, options) =>
@@ -201,11 +193,14 @@ export const makeTestProviderContainers = () => {
           receipts.push({ ...receipt, action: "stopped" });
         } else receipts.push({ ...receipt, action: "already-stopped" });
       }
-      if (options.volumes) volumes.purge(target.plan === undefined ? target.app : planDataId(target.plan));
-      if (receipts.length === 0 && target.plan === undefined)
+      const data =
+        options.containers === "remove" && options.volumes === true
+          ? volumes.purge(target.plan === undefined ? target.app : planDataId(target.plan))
+          : 0;
+      if (receipts.length === 0 && target.plan === undefined && data === 0)
         return { kind: "no-op", reason: "no-applied-plan" };
       return options.containers === "remove"
-        ? { kind: "removed", containers: receipts, volumesRemoved: { data: 0, cache: 0 } }
+        ? { kind: "removed", containers: receipts, volumesRemoved: { data, cache: 0 } }
         : { kind: "stopped", containers: receipts };
     });
   // The observation only addresses a container: ownership is proven by what the double stored.

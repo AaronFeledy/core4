@@ -120,6 +120,23 @@ test("drops the selected service's removed route and keeps unselected applied ro
   expect(hostnames(merged, db.name)).toEqual([]);
 });
 
+test("keeps an applied route hostname planning now refuses, so a selected start never strands it", () => {
+  // Given an applied record that still holds web.123 from before the hostname rule existed.
+  const previous = appWith("old.js", [routeTo(web, "web.123"), routeTo(db, "db.test")], [web, db]);
+  // And a desired plan that selects only db and declares no numeric hostname.
+  const desired = appWith("new.js", [routeTo(db, "db-new.test")], [web, db]);
+  const runtime: AppPlan = { ...desired, services: { [db.name]: desired.services[db.name] ?? db } };
+
+  // When db is relaunched.
+  const record = selectedAppliedRecord(desired, runtime, previous);
+  const merged = mergeAppliedPlan(previous, record);
+
+  // Then the applied route stays published and referenced; only the desired plan is policy-checked.
+  expect(record.routes.map((route) => route.hostname)).toEqual(["web.123", "db-new.test"]);
+  expect(hostnames(merged, web.name)).toEqual(["web.123"]);
+  expect(hostnames(merged, db.name)).toEqual(["db-new.test"]);
+});
+
 test("records the selected services' desired routes when no applied plan exists", () => {
   // Given a selected rebuild of an app that was never started, with an unselected service.
   const desired = appWith("new.js", [routeTo(web, "web.test"), routeTo(db, "db.test")], [web, db]);

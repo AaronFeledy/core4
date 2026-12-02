@@ -55,6 +55,8 @@ tooling:
 
 The `django` preset sets `DJANGO_SETTINGS_MODULE=config.settings`, and `flask` sets `FLASK_APP=app`. Without a framework, the service stays plain Python.
 
+If a Python worker needs to finish its current job before exiting, [handle the stop signal](./stop-cleanly.mdx#handle-the-stop-signal).
+
 ## Pass `port:` to your Python server
 
 Lando derives the port variables from the internal HTTP endpoint, and an explicit `port:` replaces the framework default. See the [Python listener reference](../../reference/service-listeners.mdx#python) for each framework's variables, default port, and host defaults.
@@ -153,7 +155,17 @@ A custom image, replacement `build.context`, `appMount: false`, an app mount tar
 
 Login shells keep the service's `PATH` (see [Keep the service `PATH`](../cli/ssh.mdx#keep-the-service-path)), so the venv stays first, and an authored `environment.PATH` that leaves the venv off stays that way. The prepare job uses a shared uv download cache; `uv` commands you run yourself use uv's normal cache in the service home.
 
-Without a project manifest, `:python-local` uses the app-root `.venv` if it has an executable interpreter, and otherwise runs the command directly. An unreadable manifest or a broken interpreter link fails rather than falling back. Lando has no command to reset just the dependency environment. `lando destroy --volumes` also deletes other app volumes, such as databases.
+Without a project manifest, `:python-local` uses the app-root `.venv` if it has an executable interpreter, and otherwise runs the command directly. An unreadable manifest or a broken interpreter link fails rather than falling back.
+
+To start the dependency environment over, name a Python service that uses it and reset the volume at its path. This deletes packages you installed by hand:
+
+```sh
+lando storage:reset -s app --path /app/.venv
+```
+
+Lando lists the volume before asking for confirmation. It recreates each service that mounts the volume and reruns `python-env` to install `requirements.txt`. The reset keeps other named volumes, including database volumes.
+
+If only the named service uses the environment, `lando storage:reset -s app` resets it along with that service's other resettable volumes. To reset only the environment, or to reset a shared environment, name the path. See [Reset the volume at one path](../cli/storage.mdx#reset-the-volume-at-one-path).
 
 ## Serve FastAPI
 
@@ -235,7 +247,7 @@ services:
       <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
-  <Scenario id="project-environment-live" layer="e2e" render={false} reason="Check venv activation, package persistence, and both login PATH choices">
+  <Scenario id="project-environment-live" layer="e2e" timeout={600000} render={false} reason="Check venv activation, package persistence, both login PATH choices, and a reset of the environment">
     <Step name="start-and-install">
       <UseFixture name="project-environment" />
       <Run command="lando start --format=json" />
@@ -257,6 +269,12 @@ services:
       <Verify command={`lando exec app --format=json -- python -c 'import six; print(six.__file__)'`} expect={{ stdout: { regex: "/app/\\.venv/[^\"]*/six\\.py" } }} />
       <Verify command={`lando exec app --format=json -- bash -lc 'command -v python'`} expect={{ stdout: { regex: "/app/\\.venv/bin/python" } }} />
       <Verify command={`lando exec custom-path --format=json -- bash -lc 'command -v python; printenv PATH'`} expect={{ stdout: { regex: "/usr/local/bin/python[\\s\\S]*/usr/local/bin:/usr/bin:/bin" } }} />
+    </Step>
+    <Step name="reset-environment">
+      <Verify command="lando storage:reset -s app --path /app/.venv -y --format=json" expect={{ stdout: { regex: "\"role\":\\s*\"dependency-environment\"(?:(?!\"store\")[\\s\\S])*?\"target\":\\s*\"/app/\\.venv\"(?:(?!\"store\")[\\s\\S])*?\"previous\":\\s*\"removed\",\\s*\"fresh\":\\s*\"created\"" } }} />
+      <Verify command={`lando exec app --format=json -- python -c 'import importlib.util; print("six", importlib.util.find_spec("six"))'`} expect={{ stdout: { regex: "six None" } }} />
+      <Verify command={`lando exec app --format=json -- python -c 'import idna; print(idna.__file__)'`} expect={{ stdout: { regex: "/app/\\.venv/[^\"]*/idna/__init__\\.py" } }} />
+      <Verify command={`lando exec custom-path --format=json -- /app/.venv/bin/python -c 'import idna; print(idna.__file__)'`} expect={{ stdout: { regex: "/app/\\.venv/[^\"]*/idna/__init__\\.py" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />

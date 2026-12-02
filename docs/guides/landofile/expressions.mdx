@@ -12,7 +12,7 @@ Load-time `{{ recipe.<option> }}` and `{{ env.* }}` sites resolve when Lando rea
 A whole-file template, includes, and env overlays still exist for the jobs expressions don't cover.
 
 ```yaml
-template: handlebars
+template: lando
 ```
 
 Use the documented `{{ ... }}` expressions rather than shell-style `${VARS}` interpolation; Lando rejects the latter anywhere in a Landofile. To read a host variable into the Landofile, write `{{ env.VAR }}`. To hand `${VAR}` to a container shell untouched, see [Keep `${VAR}` and `{{` as text](#keep-var-and--as-text).
@@ -136,7 +136,7 @@ For the Landofile above, the database name comes back as `expressions-demo`.
 
 ## Plan-time service credentials
 
-`{{ services.<name>.creds.* }}` reads another service's resolved database credentials: `.user`, `.password`, `.database`, and `.rootPassword`. `{{ services.<name>.port }}` reads the port the database listens on, `port:` when you set it and the type's default otherwise. Use them wherever plan-time sites already work: `environment:` values, service config, tooling `cmd` / `cmds`, and `x-` values.
+`{{ services.<name>.creds.* }}` reads another service's resolved database credentials: `.user`, `.password`, `.database`, and `.rootPassword`. `{{ services.<name>.port }}` reads the port the database listens on, `port:` when you set it and the type's default otherwise. Use them wherever plan-time sites already work: `environment:` values, `dotenv.values`, service config, tooling `cmd` / `cmds`, and `x-` values. A [`dotenv` value](../services/dotenv-files.mdx) is written to a file in your app, so it can't read a password that comes from a secret store.
 
 ```yaml
 name: Creds Demo
@@ -832,7 +832,7 @@ expect(JSON.parse(result.stdout).result.stdout).toBe("4321\n");
 
 ## When expressions are not enough
 
-Need to template the whole file, not single values? Use `template: handlebars` or `template: mustache`, then write ordinary YAML. See [Template engines](./template-engines.mdx).
+Need to template the whole file, not single values? Use `template: lando` to render blocks before YAML parsing, or `template: mustache` for Mustache templates. See [Template engines](./template-engines.mdx).
 
 Share fragments across apps with `includes:`. See [Includes and the lockfile](./includes-and-lockfile.mdx).
 

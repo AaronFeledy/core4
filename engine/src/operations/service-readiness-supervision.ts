@@ -1,9 +1,9 @@
 import { restartVerdict } from "@lando/container-runtime/supervision";
 import type { HealthcheckTargetUnsupportedError, ServiceNotReadyError } from "@lando/sdk/errors";
-import { MessageWarnEvent } from "@lando/sdk/events";
-import { EventService, type ServiceRuntimeInfo } from "@lando/sdk/services";
-import { DateTime, Deferred, Effect, Option } from "effect";
-import { commandWarningsUseMachineOutput, recordCommandWarning } from "../landofile/command-warnings.ts";
+import type { LandoCommandWarning } from "@lando/sdk/schema";
+import type { ServiceRuntimeInfo } from "@lando/sdk/services";
+import { Deferred, Effect } from "effect";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import type { ObservedService } from "./connection-collector.ts";
 import { reconcileReadinessState } from "./connection-state.ts";
 import {
@@ -13,6 +13,7 @@ import {
   inspectServiceRunning,
   isSupervisedTarget,
   readinessCommands,
+  readinessFailureNotice,
   readinessFailureRuntime,
   readinessIncarnation,
   redactorForReadiness,
@@ -28,6 +29,7 @@ const inspectSameIncarnation = (target: ReadinessTarget, initial: ServiceRuntime
   );
 
 type ReadinessRow = ObservedService & { readonly initial: ServiceRuntimeInfo };
+type RestartContext = Extract<LandoCommandWarning, { code: "LANDO_SERVICE_RESTARTING" }>["context"];
 interface SupervisedActor {
   readonly target: ReadinessTarget;
   readonly initial: ServiceRuntimeInfo;
@@ -42,27 +44,25 @@ const warnRestarting = Effect.fn("ServiceReadiness.warnRestarting")(function* (
 ) {
   const redactor = yield* redactorForReadiness;
   const remediation = readinessCommands(target).logs;
-  const tail = redactor.redactString(error.logTail?.lines.slice(-5).join("\n") ?? "").slice(-600);
+  const tail = readinessFailureNotice(error)?.lines.join("\n") ?? "";
   const message = redactor.redactString(
-    `Supervised service ${error.service} is restarting (${error.reason})${error.exitCode === undefined ? "" : `; exit code ${error.exitCode}`}.${error.lastStatus === undefined ? "" : ` ${error.lastStatus}`}${tail.length === 0 ? "" : `\n${tail}`}\nRun \`${remediation}\`.`,
+    `Supervised service ${error.service} is restarting (${error.reason})${error.exitCode === undefined ? "" : `; exit code ${error.exitCode}`}.${error.lastStatus === undefined ? "" : ` ${error.lastStatus}`}${tail.length === 0 ? "" : `\n${tail}`}`,
   );
-  yield* recordCommandWarning({
-    code: "LANDO_SERVICE_RESTARTING",
-    message,
-    remediation,
-    context: {
-      service: error.service,
-      reason: error.reason,
-      ...(error.exitCode === undefined ? {} : { exitCode: String(error.exitCode) }),
-      ...(tail.length === 0 ? {} : { logTail: tail }),
+  yield* publishCommandWarnings([
+    {
+      code: "LANDO_SERVICE_RESTARTING",
+      message,
+      remediation: `Run \`${remediation}\`.`,
+      context: {
+        service: error.service,
+        reason: error.reason,
+        ...(error.exitCode === undefined
+          ? {}
+          : ({ exitCode: String(error.exitCode) } satisfies Partial<RestartContext>)),
+        ...(tail.length === 0 ? {} : ({ logTail: tail } satisfies Partial<RestartContext>)),
+      },
     },
-  });
-  if (yield* commandWarningsUseMachineOutput) return;
-  const events = yield* Effect.serviceOption(EventService);
-  if (Option.isSome(events))
-    yield* events.value
-      .publish(MessageWarnEvent.make({ body: message, timestamp: yield* DateTime.now }))
-      .pipe(Effect.catch(() => Effect.void));
+  ]);
 });
 
 export const makeServiceSupervision = Effect.fnUntraced(function* (

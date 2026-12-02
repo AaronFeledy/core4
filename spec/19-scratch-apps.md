@@ -1,6 +1,6 @@
 # Lando v4: Scratch Apps
 
-> **Part 19 of 21** · [Index](./README.md)
+> **Part 19 of 22** · [Index](./README.md)
 > **Read next:** [20 Programmable Execution](./20-programmable-execution.md)
 
 **Scratch apps** are short-lived Lando apps whose resources and materialized state are owned by an Effect `Scope`. They support isolated forks of existing apps, recipe-backed temporary stacks, and library-hosted test environments.
@@ -260,7 +260,7 @@ Every error is tagged and includes remediation:
 - `ScratchRunTargetError`
 - `RouteUrlBindingError` with `no-route`, `router-unsupported`, or `authority-changed` for public route-fact binding failures. `retained-consumer` is specific to selected user-app start and selected relaunch. An unavailable router is still a `ProxySetupError` wrapped in `ScratchAppError`, not a binding error.
 
-A recipe prompt failure (`RecipeMissingAnswerError`, `RecipePromptValidationError`, `InteractionRequiredError`, or `PromptValidationError`) is wrapped in `ScratchAppError` with the scratch source, naming the prompt to answer when the failure identifies it; a recipe that cannot be resolved or is unsupported (`RecipeManifestNotFoundError`, `RecipeManifestParseError`, `RecipeManifestValidationError`, or `NotImplementedError`) is reported as `ScratchSourceUnresolvedError`. This surface also uses the shared `CommandAliasConflictError` tag (§8.1.2). Corrupt registries are quarantined and recovery invokes label-driven GC. A scope-close finalizer failure MUST publish a `message.warn` event naming the scratch id and how to retry destroy if the scratch is still listed.
+A recipe prompt failure (`RecipeMissingAnswerError`, `RecipePromptValidationError`, `InteractionRequiredError`, or `PromptValidationError`) is wrapped in `ScratchAppError` with the scratch source, naming the prompt to answer when the failure identifies it; a recipe that cannot be resolved or is unsupported (`RecipeManifestNotFoundError`, `RecipeManifestParseError`, `RecipeManifestValidationError`, or `NotImplementedError`) is reported as `ScratchSourceUnresolvedError`. This surface also uses the shared `CommandAliasConflictError` tag (§8.1.2). Corrupt registries are quarantined and recovery invokes label-driven GC. A scope-close finalizer failure MUST publish a `message.warn` event with code `LANDO_SCRATCH_CLEANUP_FAILED`, the scratch id in `context.scratch`, and remediation explaining how to retry destroy if the scratch is still listed.
 
 ### 21.15 Non-goals
 

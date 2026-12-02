@@ -1,5 +1,5 @@
 import { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
-import { MessageWarnEvent } from "@lando/sdk/events";
+import { commandWarningEvent } from "@lando/sdk/events";
 import { DateTime, Effect, Exit } from "effect";
 import type { SqlCommandDeps } from "./command-types.ts";
 import { type SqlRuntimeObservation, resumeSqlRuntime } from "./runtime-observation.ts";
@@ -42,10 +42,15 @@ export const withSuspendedSqlite = Effect.fnUntraced(function* <A, E, R>(
               Exit.isFailure(exit)
                 ? deps
                     .publish(
-                      MessageWarnEvent.make({
-                        body: `Service ${target.name} did not resume after the failed SQLite operation. Run lando start to bring it back.`,
-                        timestamp: DateTime.nowUnsafe(),
-                      }),
+                      commandWarningEvent(
+                        {
+                          message: `Lando could not confirm that service ${target.name} resumed and became ready after the failed SQLite operation.`,
+                          code: "LANDO_SERVICE_NOT_RESUMED",
+                          remediation: "Run `lando start` to bring it back.",
+                          context: { service: target.name },
+                        },
+                        DateTime.nowUnsafe(),
+                      ),
                     )
                     .pipe(Effect.catch(() => Effect.logWarning(`Could not resume ${target.name}.`)))
                 : Effect.failCause(cause),

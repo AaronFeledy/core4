@@ -29,8 +29,11 @@ const elicitConfirmation = Effect.fn("McpService.elicitConfirmation")(
         return "declined" as const;
     }
   },
-  Effect.timeoutOrElse({ duration: ELICITATION_TIMEOUT, orElse: () => Effect.succeed("declined" as const) }),
-  Effect.catch(() => Effect.succeed("declined" as const)),
+  Effect.timeoutOrElse({
+    duration: ELICITATION_TIMEOUT,
+    orElse: () => Effect.succeed("declined" as const),
+  }),
+  Effect.catch(() => Effect.succeed("unavailable" as const)),
   Effect.scoped,
 );
 
@@ -46,15 +49,23 @@ export const confirmationPrompt = Effect.fnUntraced(function* (
   redactor: Redactor,
 ) {
   const capabilities = yield* McpServer.clientCapabilities;
-  if (capabilities.elicitation === undefined) return Option.none<ConfirmationPrompt["Service"]>();
   const session = yield* Effect.serviceOption(McpServerClient);
-  if (Option.isNone(session)) return Option.none<ConfirmationPrompt["Service"]>();
-  return Option.some(
-    ConfirmationPrompt.of({
-      confirm: ({ message }) =>
-        elicitConfirmation(
-          redactor.redactString(`${target.toolId} on the app at ${target.app}: ${message}`),
-        ).pipe(Effect.provideService(McpServerClient, session.value)),
-    }),
-  );
+  if (capabilities.elicitation === undefined || Option.isNone(session)) {
+    return ConfirmationPrompt.of({ confirm: () => Effect.succeed("unavailable") });
+  }
+  const prefix = Array.from(
+    redactor.redactString(`${target.toolId} on the app at ${target.app}: `),
+    (char) => {
+      const code = char.charCodeAt(0);
+      return code < 0x20 || (code >= 0x7f && code <= 0x9f)
+        ? `\\u${code.toString(16).padStart(4, "0")}`
+        : char;
+    },
+  ).join("");
+  return ConfirmationPrompt.of({
+    confirm: ({ message }) =>
+      elicitConfirmation(`${prefix}${redactor.redactString(message)}`).pipe(
+        Effect.provideService(McpServerClient, session.value),
+      ),
+  });
 });

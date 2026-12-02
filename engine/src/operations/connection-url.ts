@@ -83,8 +83,8 @@ export interface RouteFacts extends Readonly<Record<PublicRouteFact, string>> {}
 
 /**
  * Project a route's public facts by hand rather than through `new URL()`, which rewrites or rejects
- * hostnames routes admit, such as `127.1` and `web.123`. The port is omitted only for http on 80
- * and https on 443.
+ * some hostnames, so a hostname recorded in applied state before planning refused it is still
+ * reported verbatim. The port is omitted only for http on 80 and https on 443.
  */
 export const routeFacts = ({ url, host, protocol, port }: ExactRouteAddress): RouteFacts => ({
   url,

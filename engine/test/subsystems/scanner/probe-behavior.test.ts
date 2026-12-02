@@ -1,17 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { AppId as AppIdSchema, PortNumber, ServiceName } from "@lando/sdk/schema";
+import { HttpTrustError, type HttpTrustErrorKind } from "@lando/sdk/errors";
+import { PortNumber, ServiceName } from "@lando/sdk/schema";
 import { runScannerContract } from "@lando/sdk/test";
 import { Effect, Exit, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 
 import { makeUrlScanner } from "../../../src/subsystems/scanner/live.ts";
 import * as scanModule from "../../../src/subsystems/scanner/scan-target.ts";
-import { web as servicePlan } from "../../operations/start-progress-topology-support.ts";
+import { plan, web as servicePlan } from "../../operations/start-progress-topology-support.ts";
 import {
   appId,
   drive,
   driveExit,
-  endpointsOf,
   failureOf,
   httpFailure,
   httpSleep,
@@ -22,28 +22,37 @@ import {
   runExitUnderClock,
   secret,
   successOf,
+  urlsOf,
   withFakeRedaction,
 } from "./support.ts";
 
 const web = ServiceName.make("web");
-const worker = ServiceName.make("worker");
-const db = ServiceName.make("db");
+const webUrls = { urls: urlsOf([publishedEndpoint(web, "http", 8080)]) };
+
+const errno = (code: string): Error => Object.assign(new Error(`connect ${code} 127.0.0.1:8080`), { code });
+const trustError = (kind: HttpTrustErrorKind): HttpTrustError =>
+  new HttpTrustError({
+    message: `trust verification failed: ${kind}`,
+    urlOrigin: "http://localhost:8080",
+    kind,
+    remediation: "Trust the served certificate.",
+  });
 
 describe("makeUrlScanner probe behavior", () => {
   test("overall deadline stops retrying before maxAttempts", async () => {
     // Given a retry delay that crosses the overall deadline.
     const http = requestSequence([httpStatus(502)]);
-    const source = endpointsOf([publishedEndpoint(web, "http", 8080)]);
-    const scanner = makeUrlScanner(
-      { http: http.http, listEndpoints: source.listEndpoints },
-      { retry: 5, delaySeconds: 1, deadlineMs: 1500 },
-    );
+    const scanner = makeUrlScanner({ http: http.http }, { retry: 5, delaySeconds: 1, deadlineMs: 1500 });
     // When the virtual clock advances beyond all possible attempts.
-    const timed = await runExitUnderClock(scanner.scan(appId), "10 seconds");
-    // Then the last verdict is retained and only two attempts ran.
+    const timed = await runExitUnderClock(scanner.scan(appId, webUrls), "10 seconds");
+    // Then the deadline stops retrying and the last completed response is retained.
     expect(http.requests).toHaveLength(2);
     expect(timed.elapsedMs).toBe(1500);
-    expect(successOf(timed.exit).endpoints[0]?.verdict).toBe("lando-error");
+    expect(successOf(timed.exit).endpoints[0]).toMatchObject({
+      verdict: "service-error",
+      statusCode: 502,
+      detail: "HTTP 502",
+    });
   });
 
   test.each([
@@ -58,7 +67,6 @@ describe("makeUrlScanner probe behavior", () => {
     expect(config).toEqual({
       ...scanModule.defaultUrlScanConfig,
       enabled: false,
-      path: "/ready",
       okCodes: [418],
       retry: attempts,
       deadlineMs: 1234,
@@ -68,13 +76,9 @@ describe("makeUrlScanner probe behavior", () => {
   test("per-attempt timeout is capped by a smaller overall deadline", async () => {
     // Given an HTTP response slower than the overall budget.
     const http = requestSequence([httpSleep("30 seconds", 200)]);
-    const source = endpointsOf([publishedEndpoint(web, "http", 8080)]);
-    const scanner = makeUrlScanner(
-      { http: http.http, listEndpoints: source.listEndpoints },
-      { retry: 1, timeoutSeconds: 5, deadlineMs: 250 },
-    );
+    const scanner = makeUrlScanner({ http: http.http }, { retry: 1, timeoutSeconds: 5, deadlineMs: 250 });
     // When scanning under a virtual clock.
-    const timed = await runExitUnderClock(scanner.scan(appId), "10 seconds");
+    const timed = await runExitUnderClock(scanner.scan(appId, webUrls), "10 seconds");
     // Then neither the request budget nor completion exceeds the deadline.
     expect(timed.elapsedMs).toBe(250);
     expect(successOf(timed.exit).endpoints[0]?.outcome).toBe("red");
@@ -82,13 +86,9 @@ describe("makeUrlScanner probe behavior", () => {
 
   test("green on the third attempt after two fixed delays", async () => {
     const http = requestSequence([httpStatus(502), httpFailure("connection refused"), httpStatus(200)]);
-    const source = endpointsOf([publishedEndpoint(web, "http", 8080)]);
-    const scanner = makeUrlScanner(
-      { http: http.http, listEndpoints: source.listEndpoints },
-      { retry: 3, delaySeconds: 10, deadlineMs: 30000 },
-    );
+    const scanner = makeUrlScanner({ http: http.http }, { retry: 3, delaySeconds: 10, deadlineMs: 30000 });
 
-    const timed = await runExitUnderClock(scanner.scan(appId), "20 seconds");
+    const timed = await runExitUnderClock(scanner.scan(appId, webUrls), "20 seconds");
     const result = successOf(timed.exit);
 
     expect(timed.elapsedMs).toBe(20_000);
@@ -105,15 +105,11 @@ describe("makeUrlScanner probe behavior", () => {
 
   test("fixed backoff waits only between attempts", async () => {
     const http = requestSequence([httpFailure("connection refused")]);
-    const source = endpointsOf([publishedEndpoint(web, "http", 8080)]);
-    const scanner = makeUrlScanner(
-      { http: http.http, listEndpoints: source.listEndpoints },
-      { retry: 3, delaySeconds: 10, deadlineMs: 30000 },
-    );
+    const scanner = makeUrlScanner({ http: http.http }, { retry: 3, delaySeconds: 10, deadlineMs: 30000 });
 
     await Effect.runPromise(
       Effect.gen(function* () {
-        const fiber = yield* Effect.forkChild(scanner.scan(appId));
+        const fiber = yield* Effect.forkChild(scanner.scan(appId, webUrls));
         yield* TestClock.adjust("19 seconds");
         const early = fiber.pollUnsafe();
         expect(early).toBeUndefined();
@@ -128,13 +124,9 @@ describe("makeUrlScanner probe behavior", () => {
 
   test("per-attempt timeout resolves red with a timeout detail", async () => {
     const http = requestSequence([httpSleep("30 seconds", 200)]);
-    const source = endpointsOf([publishedEndpoint(web, "http", 8080)]);
-    const scanner = makeUrlScanner(
-      { http: http.http, listEndpoints: source.listEndpoints },
-      { retry: 2, delaySeconds: 10, timeoutSeconds: 5 },
-    );
+    const scanner = makeUrlScanner({ http: http.http }, { retry: 2, delaySeconds: 10, timeoutSeconds: 5 });
 
-    const timed = await runExitUnderClock(scanner.scan(appId), "20 seconds");
+    const timed = await runExitUnderClock(scanner.scan(appId, webUrls), "20 seconds");
     const result = successOf(timed.exit);
 
     expect(timed.elapsedMs).toBe(20_000);
@@ -145,16 +137,16 @@ describe("makeUrlScanner probe behavior", () => {
       reachable: false,
       outcome: "red",
       verdict: "lando-error",
+      cause: "timeout",
       detail: "deadline exceeded after 20000ms",
     });
   });
 
   test("responses outside 2xx and okCodes classify yellow with statusCode detail", async () => {
     const http = requestSequence([httpStatus(500)]);
-    const source = endpointsOf([publishedEndpoint(web, "http", 8080)]);
-    const scanner = makeUrlScanner({ http: http.http, listEndpoints: source.listEndpoints }, { retry: 1 });
+    const scanner = makeUrlScanner({ http: http.http }, { retry: 1 });
 
-    const result = await drive(scanner.scan(appId));
+    const result = await drive(scanner.scan(appId, webUrls));
 
     expect(result.endpoints[0]).toEqual({
       service: web,
@@ -180,10 +172,7 @@ describe("makeUrlScanner probe behavior", () => {
     "classifies Location %s with okCodes %j as %s without following",
     async (location, okCodes, verdict) => {
       const http = requestSequence([httpStatus(302, location === undefined ? {} : { location })]);
-      const scanner = makeUrlScanner(
-        { http: http.http, listEndpoints: () => Effect.succeed([]) },
-        { okCodes },
-      );
+      const scanner = makeUrlScanner({ http: http.http }, { okCodes });
       const url = "https://localhost:8443/";
       const result = await drive(scanner.scan(appId, { urls: [{ service: web, url }] }));
       expect(result.endpoints[0]).toMatchObject({ statusCode: 302, verdict });
@@ -195,7 +184,7 @@ describe("makeUrlScanner probe behavior", () => {
     "redacts Location %s in attempts and results",
     async (target) => {
       const http = requestSequence([httpStatus(302, { location: `${target}?token=query-secret` })]);
-      const scanner = makeUrlScanner({ http: http.http, listEndpoints: () => Effect.succeed([]) });
+      const scanner = makeUrlScanner({ http: http.http });
       const attempts: string[] = [];
       const result = await drive(
         scanner.scan(appId, {
@@ -238,18 +227,12 @@ describe("makeUrlScanner probe behavior", () => {
           ...(keepAlive ? { keepAlive } : {}),
         },
       } as const;
-      const { service: _, ...connection } = publishedEndpoint(web, "http", port);
-      const scanner = makeUrlScanner(
-        {
-          http: http.http,
-          listEndpoints: () =>
-            Effect.succeed([{ service: web, connections: [connection], routes: [], servicePlan: service }]),
-        },
-        { okCodes },
-      );
+      const scanner = makeUrlScanner({ http: http.http }, { okCodes });
       const retries: boolean[] = [];
       const run = await runExitUnderClock(
         scanner.scan(appId, {
+          plan: { ...plan, services: { [web]: service } },
+          urls: urlsOf([publishedEndpoint(web, "http", port)]),
           onAttempt: (attempt) =>
             Effect.sync(() => {
               retries.push(attempt.willRetry ?? false);
@@ -263,87 +246,131 @@ describe("makeUrlScanner probe behavior", () => {
     },
   );
 
+  test.each([
+    { label: "ENOTFOUND", result: httpFailure(errno("ENOTFOUND")), cause: "dns" },
+    { label: "EAI_AGAIN", result: httpFailure(errno("EAI_AGAIN")), cause: "dns" },
+    { label: "ECONNREFUSED", result: httpFailure(errno("ECONNREFUSED")), cause: "connection" },
+    { label: "ECONNRESET", result: httpFailure(errno("ECONNRESET")), cause: "connection" },
+    { label: "EPROTO", result: httpFailure(errno("EPROTO")), cause: "tls" },
+    { label: "an uncoded message", result: httpFailure("connection refused"), cause: undefined },
+    {
+      label: "a missing custom CA",
+      result: httpFailure(trustError("missing-custom-ca")),
+      cause: "tls",
+      trustKind: "missing-custom-ca",
+    },
+    {
+      label: "an invalid certificate",
+      result: httpFailure(trustError("certificate-invalid")),
+      cause: "tls",
+      trustKind: "certificate-invalid",
+    },
+    {
+      label: "TLS interception",
+      result: httpFailure(trustError("tls-interception")),
+      cause: "tls",
+      trustKind: "tls-interception",
+    },
+    {
+      label: "a proxy tunnel refusal",
+      result: httpFailure(trustError("proxy-tunnel-refused")),
+      cause: "proxy",
+      trustKind: "proxy-tunnel-refused",
+    },
+    {
+      label: "proxy authentication",
+      result: httpFailure(trustError("proxy-authentication")),
+      cause: "proxy",
+      trustKind: "proxy-authentication",
+    },
+    {
+      label: "a blocked endpoint",
+      result: httpFailure(trustError("blocked-endpoint")),
+      cause: undefined,
+      trustKind: "blocked-endpoint",
+    },
+  ] as const)("reports cause $cause for $label", async ({ result, cause, ...row }) => {
+    // Given a transport failure the scanner can classify.
+    const http = requestSequence([result]);
+    const scanner = makeUrlScanner({ http: http.http }, { retry: 1 });
+    // When the scan finishes.
+    const scanned = await drive(scanner.scan(appId, webUrls));
+    // Then the endpoint carries the cause, and the trust kind only for a certificate problem.
+    expect(scanned.endpoints[0]?.verdict).toBe("lando-error");
+    expect(scanned.endpoints[0]?.cause).toBe(cause);
+    expect(scanned.endpoints[0]?.trustKind).toBe("trustKind" in row ? row.trustKind : undefined);
+  });
+
+  test.each([
+    { marker: "no-route", status: 404, cause: "no-route" },
+    { marker: "upstream-unreachable", status: 502, cause: "upstream" },
+    { marker: "other", status: 418, cause: undefined },
+    { marker: undefined, status: 502, cause: undefined },
+  ] as const)("reports marker $marker as cause $cause", async ({ marker, status, cause }) => {
+    // Given a router-marked response on a service with no idle listener.
+    const http = requestSequence([
+      httpStatus(status, marker === undefined ? {} : { "x-lando-router": marker }),
+    ]);
+    const scanner = makeUrlScanner({ http: http.http }, { retry: 1 });
+    // When the scan finishes.
+    const scanned = await drive(scanner.scan(appId, webUrls));
+    // Then only a marker that identifies a Lando failure supplies a cause.
+    expect(scanned.endpoints[0]?.cause).toBe(cause);
+  });
+
+  test.each([
+    { label: "a refused connection", result: httpFailure(errno("ECONNREFUSED")), verdict: "expected" },
+    { label: "an unresolved host", result: httpFailure(errno("ENOTFOUND")), verdict: "lando-error" },
+  ] as const)("applies the idle rule to $label on a loopback URL", async ({ result, verdict }) => {
+    // Given an idle Node service and a transport failure on its expected listener.
+    const service = {
+      ...servicePlan,
+      listenerAuthority: {
+        owner: "application",
+        port: PortNumber.make(8080),
+        daemon: "Node.js",
+        variables: ["PORT"],
+        keepAlive: true,
+      },
+    } as const;
+    const http = requestSequence([result]);
+    const scanner = makeUrlScanner({ http: http.http }, { retry: 1 });
+    // When the scan finishes.
+    const scanned = await drive(
+      scanner.scan(appId, { plan: { ...plan, services: { [web]: service } }, ...webUrls }),
+    );
+    // Then only a refused loopback connection is idle, with its own next step and no cause.
+    expect(scanned.endpoints[0]?.verdict).toBe(verdict);
+    if (verdict === "expected") {
+      expect(scanned.endpoints[0]?.detail).toBe("nothing is listening on port 8080 yet");
+      expect(scanned.endpoints[0]?.next).toBe("Start your server or set `command:` in your Landofile.");
+      expect(scanned.endpoints[0]?.cause).toBeUndefined();
+    } else {
+      expect(scanned.endpoints[0]?.detail).toContain("ENOTFOUND");
+      expect(scanned.endpoints[0]?.next).toBeUndefined();
+      expect(scanned.endpoints[0]?.cause).toBe("dns");
+    }
+  });
+
   test("redacts transport failures before they leave the scanner", async () => {
     const http = requestSequence([httpFailure(`proxy saw ${secret}`)]);
-    const source = endpointsOf([publishedEndpoint(web, "http", 8080)]);
-    const scanner = makeUrlScanner({ http: http.http, listEndpoints: source.listEndpoints }, { retry: 1 });
+    const scanner = makeUrlScanner({ http: http.http }, { retry: 1 });
 
-    const redacted = await drive(withFakeRedaction(scanner.scan(appId)));
+    const redacted = await drive(withFakeRedaction(scanner.scan(appId, webUrls)));
     expect(redacted.endpoints[0]?.outcome).toBe("red");
     expect(redacted.endpoints[0]?.detail).not.toContain(secret);
     expect(redacted.endpoints[0]?.detail).toContain(marker);
 
     const fallbackHttp = requestSequence([httpFailure("proxy saw MY_TOKEN=abc123")]);
-    const fallbackSource = endpointsOf([publishedEndpoint(web, "http", 8080)]);
     const fallback = await drive(
-      makeUrlScanner(
-        { http: fallbackHttp.http, listEndpoints: fallbackSource.listEndpoints },
-        { retry: 1 },
-      ).scan(appId),
+      makeUrlScanner({ http: fallbackHttp.http }, { retry: 1 }).scan(appId, webUrls),
     );
     expect(fallback.endpoints[0]?.detail).not.toContain("abc123");
     expect(fallback.endpoints[0]?.detail).toContain("[redacted]");
   });
 
-  test("detectCollisions reports ports claimed by two or more distinct apps", async () => {
-    const appOne = AppIdSchema.make("app-one");
-    const appTwo = AppIdSchema.make("app-two");
-    const { service: _, ...publication } = publishedEndpoint(web, "http", 8080);
-    const perApp = new Map([
-      [
-        appOne,
-        endpointsOf([
-          publishedEndpoint(web, "http", 8080),
-          publishedEndpoint(worker, "tcp", 9000),
-          publishedEndpoint(db, "tcp", 9000),
-        ]).listEndpoints(appOne),
-      ],
-      [
-        appTwo,
-        Effect.succeed([
-          {
-            service: web,
-            connections: [publication],
-            routes: [
-              {
-                host: "web.test",
-                hostMatch: "exact",
-                protocol: "https",
-                port: 9000,
-                pathPrefix: "",
-                url: "https://web.test:9000",
-                endpoint: publication.endpoint,
-                binding: "assigned",
-                state: "active",
-              },
-            ],
-          },
-        ] as const),
-      ],
-    ]);
-    const scanner = makeUrlScanner({
-      http: requestSequence([httpStatus(200)]).http,
-      listEndpoints: (app) => perApp.get(app) ?? Effect.succeed([]),
-    });
-
-    const collisions = await drive(scanner.detectCollisions([appOne, appTwo]));
-
-    expect(collisions).toEqual([
-      {
-        port: 8080,
-        apps: [
-          { appId: appOne, service: web },
-          { appId: appTwo, service: web },
-        ],
-      },
-    ]);
-  });
-
   test("satisfies the SDK scanner contract", async () => {
-    const scanner = makeUrlScanner({
-      http: requestSequence([httpStatus(200)]).http,
-      listEndpoints: () => Effect.succeed([]),
-    });
+    const scanner = makeUrlScanner({ http: requestSequence([httpStatus(200)]).http });
 
     const exit = await driveExit(runScannerContract(scanner));
 

@@ -174,6 +174,11 @@ describe("automatic SQL recovery retention", () => {
     expect(result.service).toBe("database");
     expect(fixture.warnings).toHaveLength(1);
     expect(Schema.is(MessageWarnEvent)(fixture.warnings[0])).toBe(true);
+    expect(fixture.warnings[0]).toMatchObject({
+      code: "LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED",
+      remediation: expect.stringContaining("`lando db:snapshots`"),
+      context: { service: "database" },
+    });
     expect(fixture.harness.published()).toContain("task.tree.complete");
     expect(fixture.removed).toEqual([]);
   });
@@ -219,6 +224,42 @@ describe("automatic SQL recovery retention", () => {
     // Then: the automatic bucket is untouched.
     expect(fixture.removed).toEqual([]);
   });
+});
+
+test("confirmed prune removes only the confirmed snapshots when one is saved during the prompt", async () => {
+  // Given: two manual snapshots, and a third saved by another process while the prompt is open.
+  const fixture = await makeRetentionTestDeps();
+  const outcome = await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* TestClock.setTime(1000);
+      const older = yield* fixture.snapshot("manual");
+      yield* TestClock.setTime(2000);
+      const newer = yield* fixture.snapshot("manual");
+      let savedDuringPrompt: string | undefined;
+      const deps = {
+        ...fixture.deps,
+        confirm: () =>
+          Effect.gen(function* () {
+            yield* TestClock.setTime(3000);
+            savedDuringPrompt = (yield* fixture.snapshot("manual")).id;
+            return true;
+          }),
+      };
+
+      // When: the user confirms keeping the newest manual snapshot.
+      const result = yield* executeDbCommand(deps, { action: "prune", yes: false, keepLatest: 1 });
+      const listed = yield* fixture.mover.listSnapshots({});
+      if (savedDuringPrompt === undefined) throw new Error("the prompt did not open");
+      return { older, newer, savedDuringPrompt, result, listed };
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+  );
+
+  // Then: exactly the confirmed candidate is deleted, and both newer snapshots survive.
+  expect(outcome.result.pruneCandidates).toEqual([outcome.older.id]);
+  expect(outcome.result.prunedSnapshotIds).toEqual([outcome.older.id]);
+  expect(outcome.listed.map((snapshot) => snapshot.id).sort()).toEqual(
+    [outcome.newer.id, outcome.savedDuringPrompt].sort(),
+  );
 });
 
 test("explicit recovery prune can preview and remove an upgrade restore point", async () => {

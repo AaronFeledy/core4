@@ -1,0 +1,14 @@
+name: dotenv-disagree
+services:
+  appserver:
+    type: "php:8.4"
+    primary: true
+    dotenv:
+      values:
+        QUEUE_CONNECTION: sync
+  worker:
+    type: "php:8.4"
+    via: cli
+    dotenv:
+      values:
+        QUEUE_CONNECTION: redis

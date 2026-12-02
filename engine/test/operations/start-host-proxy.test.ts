@@ -140,6 +140,7 @@ beforeEach(() => {
   const composition = {
     bundledPluginModules: [],
     builtInCommandIds: [],
+    builtInCommandAliases: [],
     landofileRuntimeInputs,
     landofileSourcePorts: () => landofileRuntimeInputs.ports,
     hostProxyWorkerEntry: () => ({

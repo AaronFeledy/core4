@@ -1,15 +1,19 @@
 import { expect } from "bun:test";
 import { RequestPolicy } from "@lando/http-client/live";
 import { RedactionService, type RedactionServiceShape, makeRedactionService } from "@lando/redaction/service";
-import type { ScannerError } from "@lando/sdk/errors";
-import { AppId, type PublishedEndpoint, type ServiceConnection, type ServiceName } from "@lando/sdk/schema";
+import {
+  AppId,
+  type EndpointRef,
+  type PublishedEndpoint,
+  type ServiceConnection,
+  type ServiceName,
+} from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
 import { Cause, Clock, Duration, Effect, Exit, Fiber, Layer, Option } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { TestClock } from "effect/testing";
-import type { ScanSourceService } from "../../../src/subsystems/scanner/connection-targets.ts";
 
 export const drive = <A, E>(effect: Effect.Effect<A, E, never>): Promise<A> =>
   Effect.runPromise(effect.pipe(Effect.provide(TestClock.layer())));
@@ -72,31 +76,16 @@ export const publishedEndpoint = (
   port,
 });
 
-export const endpointsOf = (
+/** The complete URLs a caller hands the scanner for these publications, each with its endpoint ref. */
+export const urlsOf = (
   endpoints: readonly ReturnType<typeof publishedEndpoint>[],
-): {
-  readonly calls: AppId[];
-  readonly listEndpoints: (app: AppId) => Effect.Effect<readonly ScanSourceService[], ScannerError>;
-} => {
-  const calls: AppId[] = [];
-  return {
-    calls,
-    listEndpoints: (app) =>
-      Effect.sync(() => {
-        calls.push(app);
-        const grouped = Map.groupBy(endpoints, ({ service }) => service);
-        return Array.from(grouped, ([service, entries]) => ({
-          service,
-          connections: entries.map(({ service: _, ...connection }) => connection),
-          routes: [],
-        }));
-      }),
-  };
-};
+  path = "/",
+): ReadonlyArray<{ readonly service: ServiceName; readonly url: string; readonly endpoint: EndpointRef }> =>
+  endpoints.map(({ service, url, endpoint }) => ({ service, url: `${url}${path}`, endpoint }));
 
 export type ScriptedRequestResult =
   | { readonly kind: "status"; readonly status: number; readonly headers?: Readonly<Record<string, string>> }
-  | { readonly kind: "failure"; readonly message: string }
+  | { readonly kind: "failure"; readonly message: string; readonly cause?: unknown }
   | { readonly kind: "sleep"; readonly duration: Duration.Input; readonly status: number };
 
 export const httpStatus = (
@@ -104,7 +93,10 @@ export const httpStatus = (
   headers?: Readonly<Record<string, string>>,
 ): ScriptedRequestResult => ({ kind: "status", status, ...(headers === undefined ? {} : { headers }) });
 
-export const httpFailure = (message: string): ScriptedRequestResult => ({ kind: "failure", message });
+export const httpFailure = (cause: string | Error): ScriptedRequestResult =>
+  typeof cause === "string"
+    ? { kind: "failure", message: cause }
+    : { kind: "failure", message: cause.message, cause };
 
 export const httpSleep = (duration: Duration.Input, status: number): ScriptedRequestResult => ({
   kind: "sleep",
@@ -155,7 +147,7 @@ export const requestSequence = (
           new HttpClientError.HttpClientError({
             reason: new HttpClientError.TransportError({
               request,
-              cause: scripted.message,
+              cause: scripted.cause ?? scripted.message,
               description: scripted.message,
             }),
           }),

@@ -9,7 +9,7 @@ import { buildLandofileLoadScope } from "@lando/landofile/pipeline/materialize";
 import { provenanceOf } from "@lando/landofile/provenance";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { LandofileShape } from "@lando/sdk/schema";
-import { LandofileService, Renderer } from "@lando/sdk/services";
+import { LandofileService } from "@lando/sdk/services";
 import { type Context, Effect, Layer, Schema } from "effect";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
@@ -19,35 +19,6 @@ const landofile = (lando?: string): LandofileShape => (lando === undefined ? {} 
 const fakeLandofileService = (shape: LandofileShape): Context.Service.Shape<typeof LandofileService> => ({
   discover: Effect.succeed(literalLandofile(shape, process.cwd())),
 });
-
-const capturingRendererLayer = (
-  sink: { warnings: string[]; stderr?: string[] },
-  id = "test",
-): Layer.Layer<Renderer> =>
-  Layer.succeed(
-    Renderer,
-    Renderer.of({
-      id,
-      capabilities: {
-        color: false,
-        interactive: false,
-        animation: false,
-        notifications: false,
-      },
-      message: {
-        info: () => Effect.void,
-        warn: (body: string) =>
-          Effect.sync(() => {
-            sink.warnings.push(body);
-          }),
-        error: () => Effect.void,
-      },
-      output: {
-        stdout: () => Effect.void,
-        stderr: (chunk: string) => Effect.sync(() => sink.stderr?.push(chunk)),
-      },
-    } as Context.Service.Shape<typeof Renderer>),
-  );
 
 describe("assertLandoVersionConstraint", () => {
   test("passes when the running version satisfies the constraint", async () => {
@@ -95,21 +66,34 @@ describe("assertLandoVersionConstraint", () => {
     expect(error.message.toLowerCase()).toContain("semver range");
   });
 
-  test("LANDO_SKIP_VERSION_CONSTRAINT=1 downgrades the failure to a renderer warning", async () => {
-    const sink = { warnings: [] as string[] };
+  test("LANDO_SKIP_VERSION_CONSTRAINT=1 downgrades the failure to one warning notice", async () => {
+    const io = createBufferedRendererIO();
 
-    await Effect.runPromise(
+    await runWithRendererHandling(
       assertLandoVersionConstraint(landofile(">=4.1"), undefined, {
         runningVersion: "4.0.0",
         env: { LANDO_SKIP_VERSION_CONSTRAINT: "1" },
-      }).pipe(Effect.provide(capturingRendererLayer(sink))),
+      }).pipe(Effect.as({ checked: true })),
+      {
+        runtime: Layer.empty,
+        rendererMode: "plain",
+        resultFormat: "text",
+        command: "test:version-constraint",
+        resultSchema: Schema.Struct({ checked: Schema.Boolean }),
+        io,
+        render: () => "",
+        formatError: ({ error }) => String(error),
+      },
     );
 
-    expect(sink.warnings).toHaveLength(1);
-    expect(sink.warnings[0]).toContain(">=4.1");
+    // One notice, naming the unsatisfied range, the file that set it, and what to do about it.
+    expect(io.stderr().split("⚠")).toHaveLength(2);
+    expect(io.stderr()).toContain(">=4.1");
+    expect(io.stderr()).toContain("from .lando.yml");
+    expect(io.stderr()).toContain("lando update");
   });
 
-  test("skip path is a no-op when no Renderer is provided", async () => {
+  test("skipping a constraint succeeds without an event service", async () => {
     await Effect.runPromise(
       assertLandoVersionConstraint(landofile(">=4.1"), undefined, {
         runningVersion: "4.0.0",

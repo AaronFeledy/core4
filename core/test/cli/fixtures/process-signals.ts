@@ -1,9 +1,9 @@
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { CommandWarnings } from "@lando/engine/services/command-warnings";
 import { createBufferedRendererIO, createStdioRendererIO } from "@lando/renderer/io";
 import { prepareImportDump } from "@lando/sql/dump-file";
 import { Effect, Layer, Schema } from "effect";
-import { CommandWarnings } from "../../../src/cli/command-warnings";
 import { runWithProcessAbortSignal } from "../../../src/cli/compiled-runtime";
 import { runWithProcessSignalReraise } from "../../../src/cli/process-signals";
 import { runWithRendererHandling } from "../../../src/cli/renderer-boundary";
@@ -47,13 +47,12 @@ try {
       const io = createBufferedRendererIO();
       const operation = Effect.scoped(
         Effect.gen(function* () {
-          const warnings = yield* Effect.serviceOption(CommandWarnings);
+          const warnings = yield* CommandWarnings;
           yield* Effect.addFinalizer(() =>
             Effect.gen(function* () {
               record("finalizing");
               yield* Effect.sleep(180);
-              if (warnings._tag === "Some")
-                yield* warnings.value.addFailureNotice("Cleanup receipt retained");
+              if (warnings !== undefined) yield* warnings.addFailureNotice("Cleanup receipt retained");
               record("finalized");
               if (mode === "cleanup-error") {
                 return yield* Effect.die(

@@ -141,18 +141,20 @@ describe("config.yml userDataRoot layer", () => {
     expect(resolveUserDataRoot()).toBe("/xdg/data/lando");
   });
 
-  test("a later top-level scalar wins over an earlier nested block (matches ConfigService last-wins)", () => {
+  test("a scalar cannot replace a block under the same key in one file", () => {
     setEnv({ HOME: "/home/test", XDG_DATA_HOME: "/xdg/data", LANDO_USER_CONF_ROOT: withConfRoot() });
     writeConfig("userDataRoot:\n  nested: value\nuserDataRoot: /from/config\n");
 
-    expect(resolveUserDataRoot()).toBe("/from/config");
+    expect(() => resolveUserDataRoot()).toThrow(/line 3, column 1.*line 1, column 1/);
   });
 
-  test("duplicate top-level userDataRoot keys keep the last value (matches ConfigService)", () => {
+  test("neither a duplicate root nor a platform fallback selects the data directory", () => {
     setEnv({ HOME: "/home/test", XDG_DATA_HOME: "/xdg/data", LANDO_USER_CONF_ROOT: withConfRoot() });
     writeConfig("userDataRoot: /first\nuserDataRoot: /second\n");
 
-    expect(resolveUserDataRoot()).toBe("/second");
+    expect(() => resolveUserDataRoot()).toThrow(/line 2, column 1.*line 1, column 1/);
+    process.env.LANDO_USER_DATA_ROOT = "/explicit";
+    expect(resolveUserDataRoot()).toBe("/explicit");
   });
 
   test("an indented userDataRoot recorded on the root object is honored (matches ConfigService)", () => {

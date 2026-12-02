@@ -1,7 +1,8 @@
 import { LandofileWriteValidationError } from "@lando/sdk/errors";
 import { type CommandWarning, type ValidationIssue, validationIssue } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
-import { recordConfigWarning, recordPreexistingConfigIssues } from "../config/config-warnings.ts";
+import { preexistingConfigIssuesWarning } from "../config/config-warnings.ts";
+import { republishCommandWarnings } from "../services/republish-command-warnings.ts";
 import type { ConfigSchemaName } from "./key-schema.ts";
 
 export interface ConfigDocument<
@@ -47,15 +48,22 @@ export const persistMutation = Effect.fnUntraced(function* <
     readonly shouldWrite: boolean;
     readonly decoded: D;
     readonly warnings?: readonly CommandWarning[];
+    /** What the winning evaluation's own bound dropped, added to the invocation's count. */
+    readonly omitted: number;
   },
 ): Effect.fn.Return<void, EAfter | EWrite, R> {
   const afterError = input.afterDecode?.(mutation.decoded);
   if (afterError !== undefined) return yield* Effect.fail(afterError);
   if (mutation.shouldWrite) yield* input.writeText(input.file, mutation.text);
-  for (const warning of mutation.warnings ?? []) yield* recordConfigWarning(warning);
-  if (Result.isFailure(mutation.decoded)) {
-    yield* recordPreexistingConfigIssues(input.file, mutation.decoded.failure);
-  }
+  yield* republishCommandWarnings(
+    [
+      ...(mutation.warnings ?? []),
+      ...(Result.isFailure(mutation.decoded)
+        ? [preexistingConfigIssuesWarning(input.file, mutation.decoded.failure)]
+        : []),
+    ],
+    { omitted: mutation.omitted },
+  );
 });
 
 export const noEditorError = (file: string): LandofileWriteValidationError =>

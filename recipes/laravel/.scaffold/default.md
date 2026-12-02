@@ -87,12 +87,16 @@ See [Run scheduled jobs](/guides/services/schedule/) for users, timezones, and l
 | --- | --- | --- |
 | `database` | `mariadb:11.4`, `postgres:16`, `sqlite` | `mariadb:11.4` |
 
-The appserver and optional worker receive `DB_CONNECTION` for the chosen database.
-MariaDB and PostgreSQL also supply host, port, database, user, and password from the database
-service. These environment variables take precedence over Laravel's `.env`.
+Lando keeps a block in `.env` with `DB_CONNECTION` for the chosen database. Each start
+appends the block if `.env` has none, updates it in place if its values changed, and
+leaves the file untouched otherwise. MariaDB and PostgreSQL also get host, port, database, and user
+from the database service. The values live in `.env`, not in the container's environment,
+so `phpunit.xml` can still send tests to another database. Add your own line below the
+block to override one. The database password is the exception: Lando sets `DB_PASSWORD` in the
+environment of `appserver` and the worker and never writes it to `.env`. See [Write service settings to a dotenv file](https://aaronfeledy.github.io/core4/guides/services/dotenv-files/).
 Composer creates and migrates `database/database.sqlite` for SQLite.
 Lando declares that file on `appserver` and omits the
-database service. See [Use SQLite](../../docs/guides/recipes/laravel-workflow.mdx#use-sqlite).
+database service. See [Use SQLite](https://aaronfeledy.github.io/core4/guides/recipes/laravel-workflow/#use-sqlite).
 
 To choose a different stack, use this initialization command instead of the
 default one above. Run it from the parent directory, not inside the app:

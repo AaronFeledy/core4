@@ -1,7 +1,8 @@
 import { Cause, Context, type Duration, Effect, Exit, Fiber, Stream } from "effect";
 import { dual } from "effect/Function";
+import { LandoInternalError } from "../errors/internal.ts";
 import type { FailureRole } from "../schema/failure-role.ts";
-import { isDiagnosticError, normalizeDefect } from "./diagnostic.ts";
+import { internalErrorReportGuidance, isDiagnosticError, normalizeDefect } from "./diagnostic.ts";
 
 /** Reason-local metadata, never inferred from cause ordering. */
 export class FailureRoleAnnotation extends Context.Service<FailureRoleAnnotation, FailureRole>()(
@@ -17,6 +18,30 @@ export class ConvertedDefectAnnotation extends Context.Service<ConvertedDefectAn
 ) {}
 
 type FailureContext = Readonly<Record<string, string | readonly string[]>>;
+
+/** Failure-context keys a storage reset writes once it deleted, created, or may have deleted a store. */
+export const STORAGE_RESET_CONTEXT_KEYS = [
+  "storageDeleted",
+  "storageCreated",
+  "storageDeleteUnconfirmed",
+] as const;
+
+/** Recovery once `storage:reset` changed or may have changed storage. */
+export const storageResetStartRemediation =
+  "Do not repeat the storage reset. Run `lando start` to recreate the services from your Landofile after resolving the reported error.";
+
+/**
+ * Whether a failure context records storage work a rerun would repeat: a store was deleted, created,
+ * or its delete was attempted without an answer.
+ */
+export const failureContextHasStorageWork = (
+  context: Readonly<Record<string, unknown>> | undefined,
+): boolean =>
+  context !== undefined &&
+  STORAGE_RESET_CONTEXT_KEYS.some((key) => {
+    const value = context[key];
+    return Array.isArray(value) ? value.length > 0 : typeof value === "string" && value.length > 0;
+  });
 
 const FailureContextAnnotation = Context.Service<FailureContext>("@lando/sdk/FailureContextAnnotation");
 
@@ -189,28 +214,50 @@ export const failureOutcomeFromCause = <E>(
   switch (reason._tag) {
     case "Fail":
       return { _tag: "failure", kind: "typed", source: "fail", error: reason.error, ...extras };
-    case "Die":
-      return typed === "elected"
-        ? { _tag: "failure", kind: "typed", source: "elected", error: reason.defect, ...extras }
-        : { _tag: "failure", kind: "defect", error: projectDefect(reason.defect), ...extras };
+    case "Die": {
+      if (typed === "elected")
+        return { _tag: "failure", kind: "typed", source: "elected", error: reason.defect, ...extras };
+      const error = projectDefect(reason.defect);
+      const presentation =
+        failureContextHasStorageWork(context) &&
+        error !== reason.defect &&
+        error instanceof LandoInternalError
+          ? new LandoInternalError({
+              message: error.message,
+              remediation: `${storageResetStartRemediation} To collect diagnostics during recovery, use \`lando start --debug --trace\`. ${internalErrorReportGuidance}`,
+            })
+          : error;
+      return { _tag: "failure", kind: "defect", error: presentation, ...extras };
+    }
     default:
       return reason satisfies never;
   }
 };
 
-/** Add structured context to the primary reason without replacing the error. */
-export const annotateFailureContext = <E>(cause: Cause.Cause<E>, context: FailureContext): Cause.Cause<E> => {
+/** Add structured context to the primary reason, optionally updating only its diagnostic. */
+export const annotateFailureContext = <E>(
+  cause: Cause.Cause<E>,
+  context: FailureContext,
+  updatePrimary?: <A>(error: A) => A,
+): Cause.Cause<E> => {
   const primary = primaryFailureReason(cause) ?? cause.reasons[0];
   if (primary === undefined) return cause;
   const previous = Context.getOrUndefined(Cause.reasonAnnotations(primary), FailureContextAnnotation);
   return Cause.fromReasons(
-    cause.reasons.map((reason) =>
-      reason === primary
-        ? reason.annotate(Context.make(FailureContextAnnotation, { ...previous, ...context }), {
-            overwrite: true,
-          })
-        : reason,
-    ),
+    cause.reasons.map((reason) => {
+      if (reason !== primary) return reason;
+      const updated =
+        updatePrimary === undefined
+          ? reason
+          : Cause.isFailReason(reason)
+            ? Cause.makeFailReason(updatePrimary(reason.error)).annotate(Cause.reasonAnnotations(reason))
+            : Cause.isDieReason(reason)
+              ? Cause.makeDieReason(updatePrimary(reason.defect)).annotate(Cause.reasonAnnotations(reason))
+              : reason;
+      return updated.annotate(Context.make(FailureContextAnnotation, { ...previous, ...context }), {
+        overwrite: true,
+      });
+    }),
   );
 };
 

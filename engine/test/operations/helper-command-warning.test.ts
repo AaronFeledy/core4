@@ -19,7 +19,7 @@ const cases: ReadonlyArray<{
   readonly name: string;
   readonly mounts: ReadonlyArray<MountPlan>;
   readonly extensions: Readonly<Record<string, unknown>>;
-  readonly expected: ReadonlyArray<Readonly<Record<string, string>>>;
+  readonly expected: ReadonlyArray<Readonly<Record<"service" | "mount" | "commands", string>>>;
 }> = [
   { name: "no covering mount", mounts: [bind("/usr/local/bin/tool")], extensions: {}, expected: [] },
   // An exact target is a collision the provider refuses, not a skipped command.

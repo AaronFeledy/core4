@@ -321,13 +321,16 @@ const resolveSegments = (
   target: ResolvedValue,
   segments: ReadonlyArray<PathSegment>,
   state: EvaluationState,
+  environmentRoot = false,
 ): ResolvedValue => {
   let current = target;
+  let atEnvironmentRoot = environmentRoot;
   for (const segment of segments) {
     if (isMissing(current)) return MISSING;
-    if (isEnvironmentBinding(current))
+    if (!atEnvironmentRoot && isEnvironmentBinding(current))
       throw bindingExpressionError("Member and index access cannot consume a binding.", state.options);
     current = readDynamicSegment(current, segment, state);
+    atEnvironmentRoot = false;
   }
   return current;
 };
@@ -338,6 +341,7 @@ const resolvePath = (
 ): ResolvedValue => {
   const head = readOwnEnumerable(state.context, node.head, state);
   if (
+    node.head !== "env" &&
     node.head !== "service" &&
     node.head !== "services" &&
     node.head !== "secrets" &&
@@ -347,7 +351,15 @@ const resolvePath = (
       "Untrusted expression scopes cannot supply reserved binding tags.",
       state.options,
     );
-  return resolveSegments(head, node.segments, state);
+  const resolved = resolveSegments(head, node.segments, state, node.head === "env");
+  // Environment values are strings; inspect only the selected member rather
+  // than enumerating the dependency-recording environment proxy.
+  if (node.head === "env" && containsReservedBinding(resolved))
+    throw bindingExpressionError(
+      "Untrusted expression scopes cannot supply reserved binding tags.",
+      state.options,
+    );
+  return resolved;
 };
 
 const resolveObjectLiteral = (
@@ -1446,6 +1458,28 @@ const evaluateTemplateSync = (
     }
   }
   return checkOutput(output, state);
+};
+
+/** The whole-file engine uses one counter even as lexical bindings change. */
+export const makeWholeFileExpressionEvaluator = (limits: EvaluationBudget, filePath: string) => {
+  const budget: BudgetState = { limits, steps: 0, depth: 0 };
+  const options: EvaluateExpressionOptions = { filePath, budget: limits };
+  return (
+    node: ExpressionNode,
+    context: ExpressionContext,
+    mode: "text" | "condition" | "collection",
+  ): Result.Result<unknown, LandofileExpressionEvaluationError> => {
+    const state: EvaluationState = { context, options, budget };
+    try {
+      const value = requireResolved(resolveNode(node, state), state);
+      if (mode === "text") return Result.succeed(checkOutput(stringifyForTemplate(value, state), state));
+      if (containsReservedBinding(value))
+        throw bindingExpressionError("Template blocks cannot consume bindings.", options);
+      return Result.succeed(mode === "condition" ? isTruthy(value) : checkOutput(value, state));
+    } catch (cause) {
+      return Result.fail(wrapUnknownEvaluationError(options, cause));
+    }
+  };
 };
 
 const renderShellParam = (segment: ShellParamSegment, state: EvaluationState): string => {

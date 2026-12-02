@@ -134,6 +134,7 @@ export const assessDataVersions = Effect.fn("AppActivation.assessDataVersions")(
   desired: AppPlan,
   appliedPlans: readonly AppPlan[],
   provider: Effect.Effect<PreparedRuntimeProvider, ProviderError>,
+  discardedStores: ReadonlySet<string>,
 ) {
   const dataUpgrades: DataUpgrade[] = [];
   const stoppedChecks: DataUpgrade[] = [];
@@ -148,6 +149,8 @@ export const assessDataVersions = Effect.fn("AppActivation.assessDataVersions")(
       !desired.stores.some(({ name, kind }) => name === mount.store && kind === "data")
     )
       continue;
+    // This store's data is discarded by the reset, so there is no version to compare or preserve.
+    if (discardedStores.has(mount.store)) continue;
     let upgrade: DataUpgrade | undefined;
     for (const appliedPlan of appliedPlans) {
       const applied = appliedPlan.services[service.name];

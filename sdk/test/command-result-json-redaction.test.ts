@@ -6,6 +6,7 @@ import {
   encodeStreamStderrFrame,
   encodeStreamStdoutFrame,
   identityRedactor,
+  internalErrorRemediation,
 } from "@lando/sdk/command-result";
 import { SecretNotFoundError } from "@lando/sdk/errors";
 import {
@@ -127,6 +128,56 @@ test("redacts literal escape values in encoded string tokens", () => {
   });
 });
 
+// #2888: the escaped pass unescaped its own masked text and restored `Ax`.
+const escapeRepro = { value: "Q\\\\u0041x" };
+const escapeReproValues = ["Q\\\\\\", "Ax"];
+const DOUBLE_REDACTED = `${REDACTED}${REDACTED}`;
+
+test("redacts an escape-reconstructed secret in the JSON and YAML envelope", () => {
+  const redactor = createRedactor("secrets", { values: escapeReproValues });
+  const input = options(escapeRepro, redactor);
+  const json = envelope(Effect.runSync(encodeCommandResult(input)));
+  expect(json.result).toEqual({ value: DOUBLE_REDACTED });
+  expect(Bun.YAML.parse(Effect.runSync(encodeCommandResult({ ...input, format: "yaml" })))).toEqual(json);
+});
+
+test("redacts an escape-reconstructed secret in an event frame", () => {
+  const redactor = createRedactor("secrets", { values: escapeReproValues });
+  expect(
+    frame(Effect.runSync(encodeStreamEventFrame({ event: "task.detail", payload: escapeRepro, redactor }))),
+  ).toEqual({ _tag: "event", event: "task.detail", payload: { value: DOUBLE_REDACTED } });
+});
+
+test("redacts an escape-reconstructed secret in a result frame", () => {
+  const redactor = createRedactor("secrets", { values: escapeReproValues });
+  const input = options(escapeRepro, redactor);
+  expect(frame(Effect.runSync(encodeStreamResultFrame(input)))).toMatchObject({
+    _tag: "result",
+    envelope: { result: { value: DOUBLE_REDACTED } },
+  });
+});
+
+test("redacts an escape-reconstructed secret in a failure message", () => {
+  const redactor = createRedactor("secrets", { values: escapeReproValues });
+  const line = Effect.runSync(
+    encodeCommandResult({
+      command: "cli:unknown-command",
+      resultSchema: Schema.Void,
+      outcome: {
+        _tag: "failure" as const,
+        error: {
+          _tag: "UnknownCommandError",
+          message: escapeRepro.value,
+          remediation: "Run lando help.",
+        },
+        additionalErrors: [],
+      },
+      redactor,
+    }),
+  );
+  expect(envelope(line).error?.message).toBe(DOUBLE_REDACTED);
+});
+
 test("uses the last serialized property when redacted keys collide", () => {
   const redactor = createRedactor("secrets", { values: ["first-canary", "second-canary"] });
   const input = options({ "first-canary": "first", "second-canary": "second" }, redactor);
@@ -233,13 +284,27 @@ test("uses redacted frame and envelope fallbacks when JSON serialization fails",
   const event = frame(
     Effect.runSync(encodeStreamEventFrame({ event: "task.detail", payload: 1n, redactor })),
   );
+  // One frame that could not be encoded is reported and the stream continues after it.
   expect(event).toEqual({
     _tag: "event",
-    event: `${REDACTED}-encode-error`,
-    payload: { message: `${REDACTED} to encode stream frame.` },
+    event: "stream-frame-encode-error",
+    payload: {
+      _tag: "StreamFrameEncodeError",
+      message: `${REDACTED} to encode stream frame.`,
+      remediation: internalErrorRemediation,
+    },
   });
   const input = options(1n, redactor);
-  expect(frame(Effect.runSync(encodeStreamResultFrame(input)))).toEqual(event);
+  // A terminal result frame that cannot be serialized ends the stream with its own event.
+  expect(frame(Effect.runSync(encodeStreamResultFrame(input)))).toEqual({
+    _tag: "event",
+    event: "stream-result-encode-error",
+    payload: {
+      _tag: "StreamResultEncodeError",
+      message: `${REDACTED} to encode the terminal result frame.`,
+      remediation: internalErrorRemediation,
+    },
+  });
   const fallback = envelope(Effect.runSync(encodeCommandResult(input)));
   expect(fallback.ok).toBe(false);
   expect(fallback.error?.message).toBe(`${REDACTED} to encode command result.`);

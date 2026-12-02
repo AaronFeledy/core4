@@ -6,7 +6,7 @@ import {
 } from "@lando/paths";
 import * as ConfigSources from "@lando/paths/config-sources";
 import { ConfigError } from "@lando/sdk/errors";
-import type { GlobalConfig } from "@lando/sdk/schema";
+import type { GlobalConfig, LandoCommandWarning } from "@lando/sdk/schema";
 import { ConfigService, type LandoPaths, PathsService } from "@lando/sdk/services";
 import { Context, Effect, Layer, Option, Result } from "effect";
 import { type ConfigDecoderInputs, configCommandIds } from "../config/config-command-ids.ts";
@@ -22,8 +22,8 @@ export class GlobalConfigSnapshot extends Context.Service<
     readonly config: GlobalConfig;
     readonly inputs: ConfigDecoderInputs;
     readonly paths: LandoPaths;
-    readonly warnings: readonly string[];
-    readonly takeWarnings: Effect.Effect<readonly string[]>;
+    readonly warnings: readonly LandoCommandWarning[];
+    readonly takeWarnings: Effect.Effect<readonly LandoCommandWarning[]>;
   }
 >()("@lando/engine/GlobalConfigSnapshot") {}
 
@@ -80,7 +80,10 @@ export const layerFromSources = Layer.effectContext(
     const { config: loaded, warnings } = decoded.success;
     const platform =
       captured.platform ??
-      normalizeHostPlatform({ platform: captured.rootOverrides?.platform, env: captured.env });
+      normalizeHostPlatform({
+        platform: captured.rootOverrides?.platform,
+        env: captured.rootOverrides?.platform === undefined ? captured.env : captured.rootOverrides.env,
+      });
     let warningsPending = true;
     const snapshot = GlobalConfigSnapshot.of({
       config: loaded,

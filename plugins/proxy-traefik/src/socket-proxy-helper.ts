@@ -1,6 +1,7 @@
 import { dataRootRefusal } from "@lando/container-runtime/native-ownership";
 import { LANDO_DATA_ROOT_LABEL } from "@lando/sdk/schema";
 import { absurd } from "effect";
+import { type HelperNotice, noticeText } from "./port-acquisition-notices.ts";
 
 export const SOCKET_PROXY_UNIT_PATHS = [
   "/etc/systemd/system/lando-proxy-http.socket",
@@ -119,49 +120,76 @@ type SocketProxyNoticeStyle = "brief" | "commands";
  * User-facing notice for a foreign/unmarked helper.
  * `brief` is for start/ensure (no removal recipe). `commands` is for configure/doctor.
  */
-export const foreignSocketProxyNotice = (
-  classification: SocketProxyArtifactClassification,
-  style: SocketProxyNoticeStyle = "commands",
-): string => {
-  switch (classification.kind) {
-    case "foreign":
-      switch (classification.reason) {
-        case "other-root": {
-          const { message, remediation } = dataRootRefusal({
-            kind: "router",
-            nativeName: "socket proxy on ports 80 and 443",
-            labels:
-              classification.ownerRoot === undefined
-                ? undefined
-                : { [LANDO_DATA_ROOT_LABEL]: classification.ownerRoot },
-          });
-          return style === "brief"
-            ? message
-            : `${message} This installation uses fallback ports. ${remediation}`;
-        }
-        case "missing-root":
-          return style === "brief"
-            ? `Ports 80 and 443 are held by a socket proxy left by a removed Lando install (${classification.ownerRoot}); run \`lando setup\` to take it over.`
-            : `Ports 80 and 443 are held by a socket proxy left by a Lando install that no longer exists (${classification.ownerRoot}). Run \`lando setup\` to replace it, or remove it yourself:\n${SOCKET_PROXY_MANUAL_REMOVAL_COMMANDS}`;
-        case "unattributed":
-          return style === "brief"
-            ? "Ports 80 and 443 are held by a socket proxy from an older Lando build; run `lando setup` to take it over."
-            : `Ports 80 and 443 are held by a socket proxy from an older Lando build that did not record which install owns it. If no other Lando install on this host uses it, run \`lando setup\` interactively to replace it, or remove it yourself:\n${SOCKET_PROXY_MANUAL_REMOVAL_COMMANDS}`;
-        case "mixed":
-          return style === "brief"
-            ? "The socket proxy on ports 80 and 443 needs a manual check; run `lando doctor` for details."
-            : `The socket proxy files on this host disagree about which Lando install owns them, or could not be read. Lando will not change them. Check them, then remove them yourself if no install uses them:\n${SOCKET_PROXY_MANUAL_REMOVAL_COMMANDS}`;
-      }
+export const foreignHelperNotice = (
+  classification: Extract<SocketProxyArtifactClassification, { kind: "foreign" | "unmarked" }>,
+  style: SocketProxyNoticeStyle,
+): HelperNotice => {
+  const brief = style === "brief";
+  if (classification.kind === "unmarked")
+    return {
+      kind: "helper",
+      reason: "unmarked",
+      message:
+        "Lando cannot use the port helper on this host because its systemd unit files were not created by Lando." +
+        (brief ? "" : " Lando leaves them alone and uses fallback ports."),
+    };
+  const base = { kind: "helper", reason: classification.reason } as const;
+  switch (classification.reason) {
+    case "other-root": {
+      const { message, remediation } = dataRootRefusal({
+        kind: "router",
+        nativeName: "socket proxy on ports 80 and 443",
+        labels:
+          classification.ownerRoot === undefined
+            ? undefined
+            : { [LANDO_DATA_ROOT_LABEL]: classification.ownerRoot },
+      });
+      return brief
+        ? { ...base, message }
+        : { ...base, message: `${message} This installation uses fallback ports.`, remediation };
+    }
+    case "missing-root":
+      return {
+        ...base,
+        message: brief
+          ? `Lando cannot use the port helper left by a removed Lando install (${classification.ownerRoot}).`
+          : `Lando cannot use the port helper left by a Lando install that no longer exists (${classification.ownerRoot}).`,
+        remediation: brief
+          ? "Run `lando setup` to take it over."
+          : `Run \`lando setup\` to replace it, or remove it yourself:\n${SOCKET_PROXY_MANUAL_REMOVAL_COMMANDS}`,
+      };
+    case "unattributed":
+      return {
+        ...base,
+        message: brief
+          ? "Lando cannot use the port helper from an older Lando build."
+          : "Lando cannot use the port helper from an older Lando build that did not record which install owns it.",
+        remediation: brief
+          ? "Run `lando setup` to take it over."
+          : `If no other Lando install on this host uses it, run \`lando setup\` interactively to replace it, or remove it yourself:\n${SOCKET_PROXY_MANUAL_REMOVAL_COMMANDS}`,
+      };
+    case "mixed":
+      return {
+        ...base,
+        message: brief
+          ? "The socket proxy on ports 80 and 443 needs a manual check."
+          : "The socket proxy files on this host disagree about which Lando install owns them, or could not be read. Lando will not change them.",
+        remediation: brief
+          ? "Run `lando doctor` for details."
+          : `Check them, then remove them yourself if no install uses them:\n${SOCKET_PROXY_MANUAL_REMOVAL_COMMANDS}`,
+      };
+    default:
       return absurd(classification.reason);
-    case "unmarked":
-      return style === "brief"
-        ? "Ports 80 and 443 are held by systemd units Lando did not create."
-        : "Ports 80 and 443 are held by systemd units Lando did not create. Lando leaves them alone and uses fallback ports.";
-    case "absent":
-    case "owned":
-      return "";
   }
 };
+
+export const foreignSocketProxyNotice = (
+  classification: SocketProxyArtifactClassification,
+  style: SocketProxyNoticeStyle,
+): string =>
+  classification.kind === "foreign" || classification.kind === "unmarked"
+    ? noticeText(foreignHelperNotice(classification, style))
+    : "";
 
 /** SHA-256 hex of UTF-8 content; used to pin classified prior state into elevated scripts. */
 export const socketProxyContentDigest = (content: string): string => {

@@ -458,6 +458,7 @@ describe("SDK plan-carrying error channels", () => {
         | DebuggerHostUnavailableError
         | import("@lando/sdk/errors").AppPlacementError
         | import("@lando/sdk/errors").AppResolveError
+        | import("@lando/sdk/errors").ManagedFileError
         | ServiceNotFoundError
       >
     >(true);

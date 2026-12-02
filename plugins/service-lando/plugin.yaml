@@ -76,12 +76,15 @@ contributes:
   serviceFeatures:
     - "lando.boot"
     - "lando.user-id"
+    - "lando.gpg-agent"
     - "lando.storage"
     - "lando.env"
     - "lando.app-mount"
     - "lando.healthcheck"
     - "lando.certs"
     - "lando.security"
+    - "lando.ssh-agent"
+    - "lando.host-proxy"
     - "lando.user"
     - "service-lando.apache"
     - "service-lando.compose"
@@ -101,6 +104,7 @@ contributes:
     - "service-lando.mysql"
     - "service-lando.nginx"
     - "service-lando.node"
+    - "service-lando.node-package-cache"
     - "service-lando.opensearch"
     - "service-lando.php"
     - "service-lando.adminer"
@@ -116,9 +120,19 @@ contributes:
     - "service-lando.valkey"
     - "service-lando.varnish"
   appFeatures:
+    - "service-lando.mailpit.wire"
+    - "service-lando.php.db-client"
     - "service-lando.adminer.wire"
     - "service-lando.phpmyadmin.wire"
     - "service-lando.nginx.php-fpm.wire"
+  globalServices:
+    - id: "mailpit"
+      module: "./src/global-services/mailpit.ts"
+      enabledByDefault: true
+      requires:
+        providerCapabilities:
+          - "sharedCrossAppNetwork"
+      summary: "Global Mailpit SMTP capture server with web UI"
 
 requires:
   "@lando/core": "^4.0.0"

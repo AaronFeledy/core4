@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as sdkErrors from "@lando/sdk/errors";
 import type { ServiceName } from "@lando/sdk/schema";
+import type { LandoEvent } from "@lando/sdk/services";
 import { makeTestCertificateAuthority, makeTestPrivilegeService } from "@lando/sdk/test";
 import { Cause, Effect, type Exit } from "effect";
 import { buildTraefikServiceConfig } from "../src/global-services/traefik.ts";
@@ -375,9 +376,13 @@ describe("persistPortAcquisition reuse", () => {
     // Then: reuse still warns that preferred ports are not advertised.
     expect(decision.httpPort).toBe(8080);
     expect(decision.httpsPort).toBe(8443);
-    expect(decision.notices.length).toBeGreaterThan(0);
-    expect(decision.notices.join(" ")).toContain("8080");
-    expect(decision.notices.join(" ")).toContain("lando info");
+    expect(decision.notices).toMatchObject([
+      {
+        kind: "occupied",
+        message: expect.stringContaining("8080"),
+        remediation: expect.stringContaining("lando info"),
+      },
+    ]);
   });
 
   test("rewrites a stale 0.0.0.0 fingerprint before Traefik publishes a narrowed bind", async () => {
@@ -469,26 +474,37 @@ describe("persistPortAcquisition reuse", () => {
 });
 
 describe("router pin mismatch", () => {
-  test("Given routing-state and Landofile pins that differ from the persisted pair, When persisting, Then _tag is RouterPortPinMismatch", async () => {
-    // Given: Traefik is running; persisted pair is 8080/8443; Landofile pins 80/443.
-    const store = memoryFiles();
-    seedAcquisition(store.files, { httpPort: 8080, httpsPort: 8443 });
-    store.files.set(
-      routingStateFile(paths),
-      `http://127.0.0.1:${TRAEFIK_HTTP_PORT}\nhttps://127.0.0.1:${TRAEFIK_HTTPS_PORT}`,
-    );
-    const deps = makeDeps(store, own8080Override(), {
-      routerPin: { httpPort: 80, httpsPort: 443 },
-    });
+  test.each([
+    { observed: "running", refused: true },
+    { observed: "unknown", refused: true },
+    { observed: "observation failure", refused: true },
+    { observed: "stopped", refused: false },
+  ] as const)(
+    "Given routing-state, a Landofile pin that differs from the persisted pair, and a router observed $observed, When persisting, Then the pin is refused: $refused",
+    async ({ observed, refused }) => {
+      // Given: persisted pair is 8080/8443; Landofile pins 80/443; a routing-state marker exists.
+      const store = memoryFiles();
+      seedAcquisition(store.files, { httpPort: 8080, httpsPort: 8443 });
+      store.files.set(
+        routingStateFile(paths),
+        `http://127.0.0.1:${TRAEFIK_HTTP_PORT}\nhttps://127.0.0.1:${TRAEFIK_HTTPS_PORT}`,
+      );
+      const deps = makeDeps(store, own8080Override(), {
+        routerPin: { httpPort: 80, httpsPort: 443 },
+        readTraefikState: () =>
+          observed === "observation failure"
+            ? Effect.fail(new Error("global app paths unavailable"))
+            : Effect.succeed(observed),
+      });
 
-    // When: persist evaluates the pin against the running pair.
-    const exit = await Effect.runPromiseExit(persistPortAcquisition(deps));
+      // When: persist evaluates the pin against the persisted pair.
+      const exit = await Effect.runPromiseExit(persistPortAcquisition(deps));
 
-    // Then: fail closed with RouterPortPinMismatch.
-    expect(exit._tag).toBe("Failure");
-    expect(failureTag(exit)).toBe("RouterPortPinMismatch");
-    expect(sdkErrors.RouterPortPinMismatch).toBeDefined();
-  });
+      // Then: only a router positively observed stopped lets the pin replace the pair.
+      if (refused) expect(failureTag(exit)).toBe("RouterPortPinMismatch");
+      else expect(exit._tag).toBe("Success");
+    },
+  );
 
   test("Given fallbacks-only override, When persisting, Then it is not a pin", async () => {
     // Given: no httpPort/httpsPort pin; only fallback arrays replace the rest of each list.
@@ -623,14 +639,13 @@ describe("fallback notice", () => {
     const decision = await Effect.runPromise(persistPortAcquisition(deps));
 
     // Then: notice body carries occupied preferred, chosen fallback, holder, and restart.
-    expect(decision.notices).toHaveLength(2);
-    expect(decision.notices[0]).toContain("80");
-    expect(decision.notices[0]).toContain("8080");
-    expect(decision.notices[0]).toContain("nginx");
-    expect(decision.notices.join("\n").match(/alternate URL is available/gu)).toHaveLength(1);
-    expect(decision.notices[1]).toContain("lando info");
-    expect(decision.notices[1]).toContain("443");
-    expect(decision.notices[1]).toContain("8443");
+    expect(decision.notices).toMatchObject([
+      {
+        kind: "occupied",
+        message: expect.stringMatching(/80.*nginx.*8080[\s\S]*443.*nginx.*8443/),
+        remediation: expect.stringContaining("lando info"),
+      },
+    ]);
   });
 
   test("Given occupied preferred, When setup runs, Then message.warn names occupied, chosen, holder, and lando info", async () => {
@@ -642,14 +657,14 @@ describe("fallback notice", () => {
       httpHolder: "nginx",
       httpsHolder: "nginx",
     });
-    const bodies: string[] = [];
+    const warnings: LandoEvent[] = [];
     const service = makeTraefikRouterService(
       makeDeps(store, classifyOverride, {
         events: {
-          publish: (event: { readonly _tag: string; readonly body?: string }) =>
+          publish: (event: LandoEvent) =>
             Effect.sync(() => {
-              if (event._tag === "message.warn" && event.body !== undefined) {
-                bodies.push(event.body);
+              if (event._tag === "message.warn") {
+                warnings.push(event);
               }
             }),
         },
@@ -660,12 +675,45 @@ describe("fallback notice", () => {
     await Effect.runPromise(Effect.scoped(service.setup({ defaultDomain: "lndo.site" })));
 
     // Then: the warn body is the user-visible notice, not only decision.notices.
-    const joined = bodies.join(" ");
-    expect(joined).toContain("80");
-    expect(joined).toContain("8080");
-    expect(joined).toContain("nginx");
-    expect(joined).toContain("lando info");
-    expect(joined.match(/alternate URL is available/gu)).toHaveLength(1);
+    expect(warnings).toMatchObject([
+      {
+        code: "LANDO_ROUTER_PORT_OCCUPIED",
+        context: { httpPort: "8080", httpsPort: "8443" },
+        body: expect.stringMatching(/80.*nginx.*8080[\s\S]*443.*nginx.*8443/),
+        remediation: expect.stringContaining("lando info"),
+      },
+    ]);
+  });
+
+  test("an occupied HTTP port and a permission-denied HTTPS port report both chosen ports", async () => {
+    const store = memoryFiles();
+    const classifyOverride = {
+      http: { bind: bind("EADDRINUSE"), forward: forward("failure"), holder: "nginx" },
+      https: { bind: bind("EACCES"), forward: forward("failure") },
+      httpBinds: { 80: bind("EADDRINUSE"), 8080: bind("success") },
+      httpsBinds: { 443: bind("EACCES"), 8443: bind("success") },
+    };
+    const events: LandoEvent[] = [];
+    const service = makeTraefikRouterService(
+      makeDeps(store, classifyOverride, {
+        events: {
+          publish: (event: LandoEvent) =>
+            Effect.sync(() => {
+              events.push(event);
+            }),
+        },
+      }),
+    );
+
+    await Effect.runPromise(Effect.scoped(service.setup({ defaultDomain: "lndo.site" })));
+
+    expect(events.filter((event) => event._tag === "message.warn")).toMatchObject([
+      {
+        code: "LANDO_ROUTER_PORT_OCCUPIED",
+        body: expect.stringMatching(/80.*nginx.*8080[\s\S]*8443/u),
+        remediation: expect.stringContaining("lando info"),
+      },
+    ]);
   });
 
   test("Given unchanged persisted occupied-hop pair, When ensure setup runs, Then message.warn is suppressed and notices stay persisted", async () => {
@@ -678,7 +726,7 @@ describe("fallback notice", () => {
       mode: "occupied-hop",
       notices: [persistedNotice],
     });
-    const bodies: string[] = [];
+    const warnings: LandoEvent[] = [];
     const service = makeTraefikRouterService(
       makeDeps(store, own8080Override(), {
         globalApp: {
@@ -686,10 +734,10 @@ describe("fallback notice", () => {
           ownedPublishPorts: ownedPublishPorts([8080, 8443]),
         },
         events: {
-          publish: (event: { readonly _tag: string; readonly body?: string }) =>
+          publish: (event: LandoEvent) =>
             Effect.sync(() => {
-              if (event._tag === "message.warn" && event.body !== undefined) {
-                bodies.push(event.body);
+              if (event._tag === "message.warn") {
+                warnings.push(event);
               }
             }),
         },
@@ -698,7 +746,7 @@ describe("fallback notice", () => {
 
     await Effect.runPromise(Effect.scoped(service.setup({ defaultDomain: "lndo.site" })));
 
-    expect(bodies).toEqual([]);
+    expect(warnings).toEqual([]);
     const persisted = readJson(store.files);
     expect(persisted.mode).toBe("occupied-hop");
     expect(persisted.httpPort).toBe(8080);
@@ -715,7 +763,7 @@ describe("fallback notice", () => {
       mode: "occupied-hop",
       notices: ["stale pair"],
     });
-    const bodies: string[] = [];
+    const warnings: LandoEvent[] = [];
     const service = makeTraefikRouterService(
       makeDeps(
         store,
@@ -727,10 +775,10 @@ describe("fallback notice", () => {
         }),
         {
           events: {
-            publish: (event: { readonly _tag: string; readonly body?: string }) =>
+            publish: (event: LandoEvent) =>
               Effect.sync(() => {
-                if (event._tag === "message.warn" && event.body !== undefined) {
-                  bodies.push(event.body);
+                if (event._tag === "message.warn") {
+                  warnings.push(event);
                 }
               }),
           },
@@ -744,9 +792,14 @@ describe("fallback notice", () => {
     expect(persisted.httpPort).toBe(8000);
     expect(persisted.httpsPort).toBe(4443);
     expect(persisted.mode).toBe("occupied-hop");
-    expect(bodies.length).toBe(1);
-    expect(bodies[0]).toContain("8000");
-    expect(bodies[0]).toContain("lando info");
+    expect(warnings).toMatchObject([
+      {
+        code: "LANDO_ROUTER_PORT_OCCUPIED",
+        context: { httpPort: "8000", httpsPort: "4443" },
+        body: expect.stringContaining("8000"),
+        remediation: expect.stringContaining("lando info"),
+      },
+    ]);
     expect(JSON.stringify(persisted.notices)).toContain("8000");
   });
 
@@ -758,7 +811,7 @@ describe("fallback notice", () => {
       mode: "occupied-hop",
       notices: ["prior occupancy notice with lando info"],
     });
-    const bodies: string[] = [];
+    const warnings: LandoEvent[] = [];
     const service = makeTraefikRouterService(
       makeDeps(store, own8080Override(), {
         globalApp: {
@@ -766,10 +819,10 @@ describe("fallback notice", () => {
           ownedPublishPorts: ownedPublishPorts([8080, 8443]),
         },
         events: {
-          publish: (event: { readonly _tag: string; readonly body?: string }) =>
+          publish: (event: LandoEvent) =>
             Effect.sync(() => {
-              if (event._tag === "message.warn" && event.body !== undefined) {
-                bodies.push(event.body);
+              if (event._tag === "message.warn") {
+                warnings.push(event);
               }
             }),
         },
@@ -780,9 +833,14 @@ describe("fallback notice", () => {
       Effect.scoped(service.setup({ defaultDomain: "lndo.site" }, { intent: "configure" })),
     );
 
-    expect(bodies.length).toBe(1);
-    expect(bodies[0]).toContain("8080");
-    expect(bodies[0]).toContain("lando info");
+    expect(warnings).toMatchObject([
+      {
+        code: "LANDO_ROUTER_PORT_OCCUPIED",
+        context: { httpPort: "8080", httpsPort: "8443" },
+        body: expect.stringContaining("8080"),
+        remediation: expect.stringContaining("lando info"),
+      },
+    ]);
     expect(JSON.stringify(readJson(store.files).notices)).toContain("8080");
   });
 });
@@ -1306,7 +1364,78 @@ describe("persistPortAcquisition helper-owned preferred ports", () => {
     expect(controlled.flatMap(socketProxyControlCommands)).toEqual([]);
     expect(new Map([...store.files].filter(([path]) => path.startsWith("/etc/")))).toEqual(units);
     expect(decision.mode).not.toBe("socket-helper");
-    expect(decision.notices.join(" ")).toContain("Lando leaves it running and keeps its fallback ports");
+    expect(decision.notices).toContainEqual(
+      expect.objectContaining({
+        kind: "helper",
+        reason: "wrong-hops",
+        message: expect.stringContaining("Lando leaves it running and keeps its fallback ports"),
+        remediation: expect.stringContaining("doctor --fix"),
+      }),
+    );
+  });
+
+  test("each routed start repeats the unresolved helper warning without repeating port selection", async () => {
+    // Given an owned helper on other hops while Traefik already publishes the fallback pair.
+    const store = memoryFiles();
+    seedAcquisition(store.files, { httpPort: 8080, httpsPort: 8443 });
+    seedOwnedHelperUnits(store.files, { http: 60900, https: 60943 });
+    const override = overrideFor({
+      httpFirstFree: 8080,
+      httpsFirstFree: 8443,
+      httpHolder: "systemd-socket-",
+      httpsHolder: "systemd-socket-",
+      httpUnit: "lando-proxy-http",
+      httpsUnit: "lando-proxy-https",
+    });
+    const ownFallbackPair = {
+      ...override,
+      httpBinds: { ...override.httpBinds, 8080: bind("EADDRINUSE") },
+      httpsBinds: { ...override.httpsBinds, 8443: bind("EADDRINUSE") },
+    };
+    const warnings: LandoEvent[] = [];
+    const service = makeTraefikRouterService(
+      makeDeps(store, ownFallbackPair, {
+        // The helper's hops look held by something else, so its own pair cannot be reused.
+        probeBind: () => Effect.succeed(bind("EADDRINUSE")),
+        events: {
+          publish: (event: LandoEvent) =>
+            Effect.sync(() => {
+              if (event._tag === "message.warn") warnings.push(event);
+            }),
+        },
+        globalApp: {
+          ensureRunning: () => Effect.succeed([{ name: "traefik", state: "running", endpoints: [] }]),
+          ownedPublishPorts: ownedPublishPorts([8080, 8443]),
+        },
+        socketProxy: {
+          user: "test",
+          userDataRoot: USER_DATA_ROOT,
+          hasHostSystemd: () => true,
+          exists: (path: string) => Effect.succeed(store.files.has(path)),
+          readText: (path: string) =>
+            store.files.has(path)
+              ? Effect.succeed(store.files.get(path) ?? "")
+              : Effect.fail(new Error(path)),
+          processRunner: unusedRunner,
+          classifyOverride: ownFallbackPair,
+          probeForward: () => Effect.succeed({ kind: "success" as const }),
+        },
+      }),
+    );
+
+    // When two routed starts reuse that pair while the helper stays unresolved.
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      warnings.length = 0;
+      await Effect.runPromise(Effect.scoped(service.setup({ defaultDomain: "lndo.site" })));
+
+      // Then each start warns once about the helper and repeats no port-selection notice.
+      expect(warnings).toEqual([
+        expect.objectContaining({
+          code: "LANDO_ROUTER_HELPER_UNAVAILABLE",
+          context: { reason: "wrong-hops", httpPort: "8080", httpsPort: "8443" },
+        }),
+      ]);
+    }
   });
 
   test("Given truncated systemd-socket- comm with lando-proxy units on 80/443, When persisting, Then advertised ports are 80/443", async () => {
@@ -1387,6 +1516,42 @@ describe("persistPortAcquisition helperOwnsPreferred", () => {
     expect(decision.mode).not.toBe("socket-helper");
     expect(readJson(store.files).helperInstalled).toBe(false);
   });
+
+  test("Given an installed helper and preferred ports that bind directly, When persisting, Then do not claim socket-helper", async () => {
+    // Given: this root's helper units are installed, but 80 and 443 bind without it, so no
+    // bind evidence says the helper holds them.
+    const store = memoryFiles();
+    seedOwnedHelperUnits(store.files, { http: 8080, https: 8443 });
+    const classifyOverride = overrideFor({
+      httpFirstFree: 80,
+      httpsFirstFree: 443,
+      httpHolder: "systemd-socket-",
+      httpsHolder: "systemd-socket-",
+      httpUnit: "lando-proxy-http",
+      httpsUnit: "lando-proxy-https",
+    });
+    const deps = makeDeps(store, classifyOverride, {
+      socketProxy: {
+        user: "test",
+        userDataRoot: USER_DATA_ROOT,
+        hasHostSystemd: () => true,
+        exists: (path: string) => Effect.succeed(store.files.has(path)),
+        readText: (path: string) =>
+          store.files.has(path) ? Effect.succeed(store.files.get(path) ?? "") : Effect.fail(new Error(path)),
+        processRunner: unusedRunner,
+        classifyOverride,
+        probeForward: () => Effect.succeed({ kind: "success" as const }),
+      },
+    });
+
+    // When: persist acquires ports.
+    const decision = await Effect.runPromise(persistPortAcquisition(deps));
+
+    // Then: it serves the preferred pair directly instead of trusting the helper units.
+    expect(decision.mode).toBe("direct");
+    expect(decision.httpPort).toBe(80);
+    expect(decision.httpsPort).toBe(443);
+  });
 });
 
 describe("persistPortAcquisition EACCES helper install", () => {
@@ -1433,9 +1598,15 @@ describe("persistPortAcquisition EACCES helper install", () => {
     expect(readJson(store.files).bindHttpsPort).toBe(38443);
   });
 
-  test.each(["other-root", "missing-root", "unattributed", "mixed"] as const)(
-    "foreign helper %s falls back without host mutations",
-    async (reason) => {
+  test.each([
+    ["other-root", "EACCES"],
+    ["missing-root", "EACCES"],
+    ["unattributed", "EACCES"],
+    ["mixed", "EACCES"],
+    ["missing-root", "success"],
+  ] as const)(
+    "foreign helper %s reports a warning only when preferred ports cannot bind (%s)",
+    async (reason, preferred) => {
       const store = memoryFiles();
       const otherRoot = "/other/lando-root";
       const foreignHeader = socketProxyUnitHeader(otherRoot);
@@ -1452,19 +1623,26 @@ describe("persistPortAcquisition EACCES helper install", () => {
       if (reason === "mixed") store.files.set(OWNED_UNIT_PATHS[0], `${UNIT_HEADER}\n`);
       store.files.set("/usr/lib/systemd/systemd-socket-proxyd", "ok");
       const classifyOverride = {
-        http: { bind: bind("EACCES"), forward: forward("failure") },
-        https: { bind: bind("EACCES"), forward: forward("failure") },
+        http: { bind: bind(preferred), forward: forward("failure") },
+        https: { bind: bind(preferred), forward: forward("failure") },
         httpBinds: {
-          80: bind("EACCES"),
+          80: bind(preferred),
           8080: bind("success"),
         },
         httpsBinds: {
-          443: bind("EACCES"),
+          443: bind(preferred),
           8443: bind("success"),
         },
       };
       const mutations: string[] = [];
+      const warnings: LandoEvent[] = [];
       const deps = makeDeps(store, classifyOverride, {
+        events: {
+          publish: (event: LandoEvent) =>
+            Effect.sync(() => {
+              if (event._tag === "message.warn") warnings.push(event);
+            }),
+        },
         socketProxy: {
           user: "test",
           userDataRoot: USER_DATA_ROOT,
@@ -1487,17 +1665,108 @@ describe("persistPortAcquisition EACCES helper install", () => {
         },
       });
 
-      const decision = await Effect.runPromise(persistPortAcquisition(deps));
-
-      expect(decision.mode).toBe("occupied-hop");
-      expect(decision.notices.join(" ")).not.toContain("sudo systemctl");
-      if (reason === "other-root") {
-        expect(decision.notices.join(" ")).toContain(otherRoot);
-      } else {
-        expect(decision.notices.join(" ").length).toBeGreaterThan(0);
+      const service = makeTraefikRouterService(deps);
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        warnings.length = 0;
+        await Effect.runPromise(Effect.scoped(service.setup({ defaultDomain: "lndo.site" })));
+        // A plain copy: `toMatchObject` rewrites the values it compared.
+        const published = warnings.flatMap((event) =>
+          event._tag === "message.warn"
+            ? [{ code: event.code, body: event.body, context: event.context, remediation: event.remediation }]
+            : [],
+        );
+        const rendered = JSON.stringify(published);
+        expect(published).toMatchObject(
+          preferred === "success"
+            ? []
+            : [
+                {
+                  code: "LANDO_ROUTER_HELPER_UNAVAILABLE",
+                  context: { reason, httpPort: "8080", httpsPort: "8443" },
+                  body: reason === "other-root" ? expect.stringContaining(otherRoot) : expect.any(String),
+                },
+              ],
+        );
+        // Neither the helper reason nor a removal recipe may claim what the bind never proved.
+        if (preferred === "EACCES") expect(rendered).not.toMatch(/held by|sudo systemctl/u);
+        expect(readJson(store.files).mode).toBe(preferred === "success" ? "direct" : "occupied-hop");
       }
       expect(readJson(store.files).helperInstalled).toBe(false);
       expect(mutations).toEqual([]);
+    },
+  );
+
+  test.each([
+    ["80 and 443", [80, 443] as const, [8080, 8443] as const, true],
+    ["81 and 444", [81, 444] as const, [8080, 8443] as const, false],
+  ])(
+    "a denied preferred port the helper cannot serve never blames the helper (%s)",
+    async (_label, preferred, fallbacks, warns) => {
+      // Given a foreign helper's unit files and denied preferred ports.
+      const store = memoryFiles();
+      const otherRoot = "/other/lando-root";
+      for (const path of OWNED_UNIT_PATHS) store.files.set(path, `${socketProxyUnitHeader(otherRoot)}\n`);
+      store.files.set(POLKIT_PATH, `${socketProxyPolkitHeader(otherRoot)}\n`);
+      store.files.set(otherRoot, "dir");
+      store.files.set("/usr/lib/systemd/systemd-socket-proxyd", "ok");
+      const [preferredHttp, preferredHttps] = preferred;
+      const [httpPort, httpsPort] = fallbacks;
+      const classifyOverride = {
+        http: { bind: bind("EACCES"), forward: forward("failure") },
+        https: { bind: bind("EACCES"), forward: forward("failure") },
+        httpBinds: { [preferredHttp]: bind("EACCES"), [httpPort]: bind("success") },
+        httpsBinds: { [preferredHttps]: bind("EACCES"), [httpsPort]: bind("success") },
+      };
+      const warnings: LandoEvent[] = [];
+      const service = makeTraefikRouterService(
+        makeDeps(store, classifyOverride, {
+          fingerprint: {
+            http: [preferredHttp, httpPort],
+            https: [preferredHttps, httpsPort],
+            bindAddress: LOOPBACK,
+          },
+          events: {
+            publish: (event: LandoEvent) =>
+              Effect.sync(() => {
+                if (event._tag === "message.warn") warnings.push(event);
+              }),
+          },
+          socketProxy: {
+            user: "test",
+            userDataRoot: USER_DATA_ROOT,
+            hasHostSystemd: () => true,
+            exists: (path: string) => Effect.succeed(store.files.has(path)),
+            readText: (path: string) =>
+              store.files.has(path)
+                ? Effect.succeed(store.files.get(path) ?? "")
+                : Effect.fail(new Error(path)),
+            processRunner: unusedRunner,
+            classifyOverride,
+            probeForward: () => Effect.succeed({ kind: "success" as const }),
+          },
+        }),
+      );
+
+      // When the router acquires its ports.
+      await Effect.runPromise(Effect.scoped(service.setup({ defaultDomain: "lndo.site" })));
+
+      // Then the helper warning appears only for a port the helper's units actually listen on.
+      expect(warnings).toMatchObject(
+        warns
+          ? [
+              {
+                code: "LANDO_ROUTER_HELPER_UNAVAILABLE",
+                context: {
+                  reason: "other-root",
+                  httpPort: String(httpPort),
+                  httpsPort: String(httpsPort),
+                },
+              },
+            ]
+          : [],
+      );
+      expect(readJson(store.files).httpPort).toBe(httpPort);
+      expect(readJson(store.files).httpsPort).toBe(httpsPort);
     },
   );
 });
@@ -1534,6 +1803,11 @@ describe("fresh acquisition holder labeling", () => {
 
     const decision = await Effect.runPromise(persistPortAcquisition(deps));
 
-    expect(decision.notices.join("\n")).toContain(LANDO_SOCKET_PROXY_HOLDER_LABEL);
+    expect(decision.notices).toContainEqual(
+      expect.objectContaining({
+        kind: "occupied",
+        message: expect.stringContaining(LANDO_SOCKET_PROXY_HOLDER_LABEL),
+      }),
+    );
   });
 });

@@ -1,9 +1,7 @@
-import { MessageWarnEvent } from "@lando/sdk/events";
 import { isPlainRecord } from "@lando/sdk/landofile";
-import type { ServicePlan } from "@lando/sdk/schema";
-import { EventService } from "@lando/sdk/services";
-import { DateTime, Effect, Option } from "effect";
-import { commandWarningsUseMachineOutput, recordCommandWarning } from "../landofile/command-warnings.ts";
+import type { LandoCommandWarning, ServicePlan } from "@lando/sdk/schema";
+import { Effect } from "effect";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 
 const pin = (service: ServicePlan) => {
   const node = isPlainRecord(service.provenance) ? service.provenance.node : undefined;
@@ -53,17 +51,6 @@ export const publishNodePackageManagerWarning = Effect.fnUntraced(function* (
         : `Service ${desired.name} was built with ${built}, but package.json now selects ${declared}.`,
     remediation: "Run `lando start` to rebuild it.",
     context: { service: desired.name, built, declared },
-  };
-  yield* recordCommandWarning(warning);
-  if (yield* commandWarningsUseMachineOutput) return;
-  const events = Option.getOrUndefined(yield* Effect.serviceOption(EventService));
-  if (events !== undefined)
-    yield* events
-      .publish(
-        MessageWarnEvent.make({
-          body: `${warning.message} ${warning.remediation}`,
-          timestamp: yield* DateTime.now,
-        }),
-      )
-      .pipe(Effect.catchTag("EventError", () => Effect.void));
+  } satisfies LandoCommandWarning;
+  yield* publishCommandWarnings([warning]);
 });

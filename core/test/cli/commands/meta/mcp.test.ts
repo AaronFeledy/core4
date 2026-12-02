@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { normalizeToolingInput } from "@lando/landofile/tooling-input-normalize";
 import { APP_CONFIG_MCP_UNSAFE_IDS } from "@lando/mcp/allowlist";
 import type { McpCommandEntry } from "@lando/mcp/registry";
+import { McpRuntimeConfig, McpService } from "@lando/mcp/service";
+import { startStdioClient, testAppGenerations } from "@lando/mcp/testing";
+import { RedactionService } from "@lando/redaction/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 
 import { McpToolInputError } from "@lando/sdk/errors";
@@ -25,6 +28,9 @@ import {
   validateMcpAllowlistIds,
 } from "../../../../src/cli/commands/meta/mcp.ts";
 import { runCli } from "../../../../src/cli/index.ts";
+import { serviceLayer } from "../../../../src/mcp-command-executor";
+import { CliInvocation } from "../../../../src/runtime/invocation-context";
+import { storageTestApp } from "../../../_support/storage-reset-cli";
 
 const entry = (id: string, summary: string): Extract<McpCommandEntry, { readonly kind: "command" }> => ({
   kind: "command" as const,
@@ -47,6 +53,104 @@ const registry: McpCommandRegistry = {
 const appConfigUnsafeIds = APP_CONFIG_MCP_UNSAFE_IDS;
 
 const fullRegistry = (): McpCommandRegistry => mcpRegistryFromBuiltIns(builtInCommandEntries);
+
+const resetId = "app:storage:reset";
+
+test.each([
+  { config: {}, exposes: false },
+  { config: { allow: [resetId] }, exposes: true },
+  { config: { allow: [resetId], deny: [resetId] }, exposes: false },
+])("storage reset is opt-in and deny wins ($config)", async ({ config, exposes }) => {
+  const result = await Effect.runPromise(
+    mcpListResult(fullRegistry(), {}).pipe(Effect.provide(configLayer(config))),
+  );
+  expect(result.tools.find(({ id }) => id === resetId)?.source).toBe(exposes ? "allow" : undefined);
+});
+
+test.each(["missing", "empty", "blank", "decline"] as const)(
+  "storage reset validates structured service input and discloses the reset in elicitation (%s)",
+  (mode) =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const app = yield* storageTestApp;
+          const invocation = { ...app.host, io: createBufferedRendererIO(), setExitCode: () => {} };
+          const runtime = app
+            .runtime()
+            .pipe(Layer.provide(Layer.succeed(CliInvocation, invocation)), Layer.orDie);
+          const commands = fullRegistry().commandEntries.filter(({ spec }) => spec.id === resetId);
+          const layer = serviceLayer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                RedactionService.layer,
+                Layer.succeed(McpRuntimeConfig, {
+                  cwd: app.root,
+                  env: app.host.env,
+                  commandEntries: commands,
+                  defaultAllowlist: [],
+                  apps: testAppGenerations(runtime),
+                }),
+              ),
+            ),
+          );
+          yield* Effect.gen(function* () {
+            const service = yield* McpService;
+            const client = yield* startStdioClient(service.serve({ transport: "stdio", allow: [resetId] }), {
+              elicitation: {},
+            });
+            const flags =
+              mode === "missing"
+                ? {}
+                : { service: mode === "empty" ? [] : mode === "blank" ? [" "] : ["db"] };
+            const call = yield* client.sendRequest("tools/call", { name: resetId, arguments: { flags } });
+            if (mode === "decline") {
+              const reverse = yield* Effect.raceFirst(
+                Effect.gen(function* () {
+                  let message = yield* client.next;
+                  while (message.method !== "elicitation/create") message = yield* client.next;
+                  return message;
+                }),
+                call.response.pipe(
+                  Effect.flatMap((response) =>
+                    Effect.die(new Error("Call returned before elicitation.", { cause: response })),
+                  ),
+                ),
+              );
+              if (typeof reverse.id !== "string" && typeof reverse.id !== "number")
+                throw new TypeError("Missing elicitation id.");
+              const message =
+                reverse.params && typeof reverse.params === "object" && !Array.isArray(reverse.params)
+                  ? Reflect.get(reverse.params, "message")
+                  : undefined;
+              if (typeof message !== "string") throw new TypeError("Missing elicitation message.");
+              expect(message).toContain("storage-fixture");
+              expect(message).toMatch(/db: \/var\/lib\/mysql \(mysql data\), volume \S+/u);
+              expect(message).toMatch(/explicitly remove: db\./u);
+              expect(message).toMatch(/Start scope: base, db\.|Start scope: db, base\./u);
+              expect(message).toMatch(/drifted containers.*anonymous volumes/u);
+              expect(message).toContain("lando db:export <file> --service db");
+              expect(message).toMatch(/no snapshot.*Other named volumes are kept/u);
+              yield* client.send({ jsonrpc: "2.0", id: reverse.id, result: { action: "decline" } });
+            }
+            expect(yield* call.response).toMatchObject({
+              result: {
+                isError: true,
+                structuredContent: {
+                  error:
+                    mode === "decline"
+                      ? { _tag: "CommandConfirmationError", reason: "declined" }
+                      : mode === "missing"
+                        ? { _tag: "McpToolInputError", path: "flags.service" }
+                        : { _tag: "CommandInputValidationError", field: "service" },
+                },
+              },
+            });
+          }).pipe(Effect.provide(layer));
+          expect(yield* app.provider.appliedPlans).toEqual([]);
+        }),
+      ),
+    ),
+);
 
 describe("native meta:mcp dispatch", () => {
   test.each([true, false])("routes the native MCP command with list=%s", async (list) => {

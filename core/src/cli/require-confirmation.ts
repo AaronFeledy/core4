@@ -11,6 +11,21 @@ export class CommandConfirmationError extends Schema.TaggedError<CommandConfirma
   },
 ) {}
 
+const unavailable = () =>
+  new CommandConfirmationError({
+    reason: "non-interactive",
+    message:
+      "This command requires confirmation before changing the app, but Lando could not present the prompt.",
+    remediation: "Re-run where the prompt can be displayed, or pass --yes to skip it.",
+  });
+
+const declined = () =>
+  new CommandConfirmationError({
+    reason: "declined",
+    message: "Command cancelled. The app was not changed.",
+    remediation: "Re-run and confirm, or pass --yes.",
+  });
+
 export const requireConfirmation = Effect.fnUntraced(function* (options: {
   readonly yes: boolean;
   readonly message: string;
@@ -19,29 +34,35 @@ export const requireConfirmation = Effect.fnUntraced(function* (options: {
   const prompt = yield* Effect.serviceOption(ConfirmationPrompt);
   if (Option.isSome(prompt)) {
     const answer = yield* prompt.value.confirm({ message: options.message });
-    if (answer === "accepted") return;
-    return yield* new CommandConfirmationError({
-      reason: "declined",
-      message: "Command cancelled. The app was not changed.",
-      remediation: "Re-run and confirm, or pass --yes.",
-    });
+    switch (answer) {
+      case "accepted":
+        return;
+      case "declined":
+        return yield* declined();
+      case "unavailable":
+        return yield* unavailable();
+      default:
+        return answer satisfies never;
+    }
   }
   const interaction = yield* Effect.serviceOption(InteractionService);
   if (Option.isNone(interaction) || !(yield* interaction.value.isInteractive)) {
-    return yield* new CommandConfirmationError({
-      reason: "non-interactive",
-      message: "This command requires confirmation before changing the app.",
-      remediation: "Re-run with --yes in non-interactive mode.",
-    });
+    return yield* unavailable();
   }
-  const confirmed = yield* interaction.value
-    .confirm({ message: options.message, default: false })
-    .pipe(Effect.catch(() => Effect.succeed(false)));
-  if (!confirmed) {
-    return yield* new CommandConfirmationError({
-      reason: "declined",
-      message: "Command cancelled. The app was not changed.",
-      remediation: "Re-run and confirm, or pass --yes.",
-    });
-  }
+  const confirmed = yield* interaction.value.confirm({ message: options.message, default: false }).pipe(
+    Effect.catch((error) => {
+      switch (error._tag) {
+        case "InteractionRequiredError":
+        case "InteractionUnavailableError":
+          return Effect.fail(unavailable());
+        case "InteractionCancelledError":
+        case "PromptValidationError":
+        case "ChoicesUnavailableError":
+          return Effect.succeed(false);
+        default:
+          return error satisfies never;
+      }
+    }),
+  );
+  if (!confirmed) return yield* declined();
 }, Effect.scoped);

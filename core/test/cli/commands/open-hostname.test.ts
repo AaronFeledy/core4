@@ -296,7 +296,7 @@ test.each([
   ],
   [
     "a browser rewrites a numeric host",
-    [{ ...exact, hostname: "127.1" }],
+    [route({ hostname: "127.*", scheme: "http", service: "admin" })],
     "127.1",
     {},
     ["Browsers cannot open 127.1"],
@@ -306,7 +306,7 @@ test.each([
   ],
   [
     "a browser rejects a numeric TLD",
-    [{ ...wildcard, hostname: "*.123", scheme: "http" }],
+    [{ ...wildcard, hostname: "web.*", scheme: "http" }],
     "web.123",
     {},
     ["Browsers cannot open web.123"],

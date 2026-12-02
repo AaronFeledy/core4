@@ -48,6 +48,11 @@ const derivedTypeScriptPolicies = [
     trackingPath: "docs/reference/config-lint-rules.mdx",
   },
   {
+    ids: ["warning-code-reference"],
+    ignoreProbe: "docs/reference/warning-codes.mdx",
+    trackingPath: "docs/reference/warning-codes.mdx",
+  },
+  {
     ids: ["command-registry-manifest", "setup-plugin-flags"],
     ignoreProbe: "core/src/cli/generated/command-ids.ts",
     trackingPath: "core/src/cli/generated",

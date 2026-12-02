@@ -2,7 +2,8 @@ import { realpath } from "node:fs/promises";
 import { isAbsolute, relative } from "node:path";
 import { makeAppliedPlanCache } from "@lando/container-runtime/applied-plan-cache";
 import { makeAppliedPlanStore } from "@lando/container-runtime/applied-state";
-import { scratchLabelsForPlan } from "@lando/container-runtime/labels";
+import { volumeCreationLabels } from "@lando/container-runtime/data-plane";
+import { VOLUME_INSTANCE_LABEL, scratchLabelsForPlan } from "@lando/container-runtime/labels";
 import { forgetAppliedPlanUnlessKept, rememberAppliedPlan } from "@lando/container-runtime/provider-assembly";
 import { CertificateAuthorityResolver } from "@lando/engine/plugins/certificate-authority-resolver";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
@@ -50,7 +51,14 @@ const appliedPlanStateRoot = AbsolutePath.make("/lando-scenario-provider-state")
  * so later commands read the encoded, hook-free record rather than the object that was applied.
  */
 export const makeScenarioProvider = (faults: ScenarioProps["faults"] = []) => {
-  const testProvider = makeTestRuntimeProvider();
+  const testProvider = makeTestRuntimeProvider({
+    // Default-layer scenarios must carry the same provable volume labels a real provider stamps,
+    // with the instance label equal to the double's own generation.
+    volumeLabels: (plan, store, generation) => ({
+      ...volumeCreationLabels(plan, store),
+      [VOLUME_INSTANCE_LABEL]: generation,
+    }),
+  });
   const stateStore = makeTestStateStore().service;
   const appliedState: PluginStateStore = {
     open: (spec) => stateStore.open({ ...spec, root: { path: appliedPlanStateRoot } }),
@@ -105,11 +113,14 @@ export const makeScenarioProvider = (faults: ScenarioProps["faults"] = []) => {
   const registry = makeTestRuntimeProviderRegistry({
     readAppliedPlanStrict: ({ id }) => store.loadAppliedPlanStrict(appliedState, id),
     appliedStateInventory: () => store.listAppliedPlans(appliedState),
-    observeRuntime: Effect.all({ appliedPlans, services: provider.list({}) }).pipe(
+    observeRuntime: Effect.all({
+      appliedPlans,
+      services: provider.list({ includeUnplanned: true, includeScratch: true }),
+    }).pipe(
       Effect.map(({ appliedPlans, services }) => [
         {
           providerId: ProviderId.make(provider.id),
-          runtimeObserved: true,
+          runtimeObservation: { state: "running" as const },
           appliedPlans,
           services: services.map((service) => {
             const plan = appliedPlans.find(

@@ -68,6 +68,8 @@ export const sidebar = [
           { label: "Run Laravel Reverb websockets", slug: "guides/recipes/laravel-reverb" },
           { label: "Run Laravel Horizon queues", slug: "guides/recipes/laravel-horizon" },
           { label: "Run Vite HMR with Laravel", slug: "guides/recipes/laravel-vite" },
+          { label: "Run Laravel tests", slug: "guides/recipes/laravel-testing" },
+          { label: "Run a Statamic site on Laravel", slug: "guides/recipes/statamic-workflow" },
           { label: "Run the SvelteKit recipe", slug: "guides/recipes/sveltekit-workflow" },
           { label: "Run the Next.js recipe", slug: "guides/recipes/nextjs-workflow" },
           { label: "Run the Node API recipe", slug: "guides/recipes/node-api-workflow" },
@@ -114,6 +116,7 @@ export const sidebar = [
         collapsed: true,
         items: [
           { label: "Everyday commands", slug: "guides/cli/everyday-commands" },
+          { label: "Reset service storage", slug: "guides/cli/storage" },
           { label: "Check an app plan", slug: "guides/cli/cache-refresh" },
           { label: "Clean up the remote source cache", slug: "guides/cli/sources-gc" },
           { label: "See more CLI output", slug: "guides/cli/verbosity-and-debug" },

@@ -209,7 +209,7 @@ Restore the original connection to keep using that copy. If the old engine is go
 
 If a data volume the record names is gone when an app starts, Lando creates it again and says so in one warning instead of treating the new volume as data to upgrade. The warning carries code `LANDO_DATA_VOLUME_RECREATED` with the app, service, volume, and mount target, so machine output and people see the same reason.
 
-For a database service, list snapshots with `lando db:snapshots`, then restore one with `lando db:restore <snapshot> --service <service>` if a snapshot exists. Otherwise re-import the data. Lando cannot recover the contents of a removed volume.
+Lando cannot recover the contents of a removed volume, and `lando db:restore` can't load a snapshot into a recreated one. For a database service, run `lando db:snapshots --service <service>`. If it lists a snapshot taken on the same database version and image, run `lando db:seed --snapshot <id> --service <service>` before anything writes to the new database. Otherwise re-import an export with `lando db:import <file> --service <service>`.
 
 ## Resolve a provider conflict
 

@@ -1,8 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
-import { mergeGlobalConfigSources } from "@lando/paths/config-sources";
-import { MinimalYamlError, parseMinimalYaml } from "@lando/paths/yaml-min";
+import { AmbiguousConfigFile, mergeGlobalConfigSources } from "@lando/paths/config-sources";
+import { DuplicateYamlKeyError, MinimalYamlError, parseMinimalYaml } from "@lando/paths/yaml-min";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
   ConfigError,
@@ -14,7 +14,6 @@ import { GlobalConfigView, validationIssue } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
 import { writeFileAtomicViaRename } from "../cache/atomic";
 import { configSourceStack, decodeConfigStack, validateConfigCandidate } from "../config/config-repair.ts";
-import { recordConfigWarning } from "../config/config-warnings.ts";
 import { getAtPath } from "../config-write/dot-path";
 import type { EditorRunner } from "../config-write/editor.ts";
 import {
@@ -24,6 +23,7 @@ import {
 } from "../config-write/key-schema.ts";
 import { runEditVerb, runSetVerb, runUnsetVerb } from "../config-write/verbs";
 import type { ValueType } from "../config-write/write-core";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { GlobalConfigSources } from "../services/config.ts";
 import { shellArg } from "../services/shell-quote.ts";
 
@@ -120,18 +120,18 @@ export type ConfigResult = typeof ConfigResultSchema.Type;
 const translateRemediation =
   "`lando config translate` is app-scoped. Use `lando app config translate` inside an app.";
 
-const configReadError = (path: string, cause: unknown): ConfigError =>
-  cause instanceof ConfigError
-    ? cause
-    : new ConfigError({
-        message: `${cause instanceof MinimalYamlError ? "Invalid YAML in config file" : "Failed to read global config"} ${path}: ${cause instanceof Error ? cause.message : String(cause)}`,
-        path,
-        cause,
-        remediation:
-          cause instanceof MinimalYamlError
-            ? "Fix the YAML syntax with `lando config edit` or edit config.yml directly."
-            : `Fix permissions on ${path} or restore it, then retry the config command.`,
-      });
+const configReadError = (path: string, cause: unknown): ConfigError => {
+  if (cause instanceof DuplicateYamlKeyError) return new ConfigError(new AmbiguousConfigFile(path, cause));
+  return new ConfigError({
+    message: `${cause instanceof MinimalYamlError ? "Invalid YAML in config file" : "Failed to read global config"} ${path}: ${cause instanceof Error ? cause.message : String(cause)}`,
+    path,
+    cause,
+    remediation:
+      cause instanceof MinimalYamlError
+        ? "Fix the YAML syntax with `lando config edit` or edit config.yml directly."
+        : `Fix permissions on ${path} or restore it, then retry the config command.`,
+  });
+};
 
 const configWriteError = (path: string, cause: unknown): ConfigError =>
   new ConfigError({
@@ -141,19 +141,7 @@ const configWriteError = (path: string, cause: unknown): ConfigError =>
     remediation: `Make ${path} writable, then retry \`lando config set\` or \`lando config edit\`.`,
   });
 
-const readConfigObject = (path: string): Record<string, unknown> => {
-  if (!existsSync(path)) return {};
-  try {
-    return parseMinimalYaml(readFileSync(path, "utf8"));
-  } catch (cause) {
-    throw configReadError(path, cause);
-  }
-};
-
 const resolveConfigWritePath = (options: ConfigOptions): string => options.configPath ?? "";
-
-const readConfigTree = (path: string): Effect.Effect<Record<string, unknown>, ConfigError> =>
-  Effect.try({ try: () => readConfigObject(path), catch: (cause) => configReadError(path, cause) });
 
 const readConfigText = (path: string): Effect.Effect<string, ConfigError> =>
   Effect.try({
@@ -320,12 +308,14 @@ const metaConfigEdit = Effect.fnUntraced(function* (
       Effect.try({
         try: () => parseMinimalYaml(content),
         catch: (cause) =>
-          new LandofileWriteValidationError({
-            message: `The edited config is not valid YAML: ${cause instanceof Error ? cause.message : String(cause)}`,
-            file: path,
-            issues: [validationIssue([], cause instanceof Error ? cause.message : String(cause))],
-            remediation: "Fix the YAML syntax so it parses, then retry. The file was left unchanged.",
-          }),
+          cause instanceof DuplicateYamlKeyError
+            ? new ConfigError(new AmbiguousConfigFile(path, cause))
+            : new LandofileWriteValidationError({
+                message: `The edited config is not valid YAML: ${cause instanceof Error ? cause.message : String(cause)}`,
+                file: path,
+                issues: [validationIssue([], cause instanceof Error ? cause.message : String(cause))],
+                remediation: "Fix the YAML syntax so it parses, then retry. The file was left unchanged.",
+              }),
       }),
   });
   return {
@@ -398,8 +388,7 @@ export const config = Effect.fn("AppOperation.config")(function* (
     const stack = yield* configSourceStack(options.configPath);
     const decoded = yield* decodeConfigStack(stack, "warn");
     if (Result.isFailure(decoded)) return yield* Effect.fail(decoded.failure);
-    for (const message of decoded.success.warnings)
-      yield* recordConfigWarning({ code: "LANDO_MESSAGE_WARN", message });
+    yield* publishCommandWarnings(decoded.success.warnings);
     const origin = mergeGlobalConfigSources(stack).originAt(["telemetry", "enabled"]).layer.layer;
     const source = origin === "env" ? "env" : origin === "default" ? "default" : "config";
     return {
@@ -428,7 +417,7 @@ export const config = Effect.fn("AppOperation.config")(function* (
   const key = options.key ?? options.path;
   if (options.source === "raw") {
     const raw = yield* inputs.sources.user
-      ? readConfigTree(resolveConfigWritePath(options))
+      ? readConfigText(options.configPath).pipe(Effect.flatMap(parseConfigText(options.configPath)))
       : Effect.succeed({});
     const value = key === undefined ? undefined : getAtPath(raw, key);
     if (key !== undefined)
@@ -446,8 +435,7 @@ export const config = Effect.fn("AppOperation.config")(function* (
   const stack = yield* configSourceStack(options.configPath);
   const decoded = yield* decodeConfigStack(stack, "warn");
   if (Result.isFailure(decoded)) return yield* Effect.fail(decoded.failure);
-  for (const message of decoded.success.warnings)
-    yield* recordConfigWarning({ code: "LANDO_MESSAGE_WARN", message });
+  yield* publishCommandWarnings(decoded.success.warnings);
   const merged = yield* Schema.encodeEffect(GlobalConfigView)(decoded.success.config).pipe(
     mapFailures(
       (cause) =>

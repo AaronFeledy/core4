@@ -75,6 +75,7 @@ import {
 } from "./compose-capabilities.ts";
 import { loadComposeConfigFiles } from "./config-files.ts";
 import { validateConnectionValues } from "./connection-values.ts";
+import { adoptDotenvFiles } from "./dotenv.ts";
 import { compileEffectiveEvents } from "./effective-events.ts";
 import { attachResolutionTooling } from "./effective-tooling.ts";
 import { finalizeServices } from "./endpoints.ts";
@@ -519,13 +520,11 @@ function* assemblePlan(
     clones: cloned,
   });
   const hostProxyExtension = hostProxyExtensionForCapabilities(providerCapabilities);
-  const authoredProjectExtensions = Object.entries(landofile).filter(([key]) => key.startsWith("x-"));
   const composeProjectExtension = {
     ...(landofile.configs === undefined ? {} : { configs: landofile.configs }),
     ...(landofile.secrets === undefined ? {} : { secrets: landofile.secrets }),
-    ...Object.fromEntries(authoredProjectExtensions),
+    ...Object.fromEntries(Object.entries(landofile).filter(([key]) => key.startsWith("x-"))),
   };
-  const hasComposeProjectExtension = Object.keys(composeProjectExtension).length > 0;
   const requiredGlobalServices = [
     ...router.globalServices(finalized.routes.length),
     ...appFeatureResult.requires.globalServices,
@@ -554,7 +553,7 @@ function* assemblePlan(
           ...(hostProxyExtension === undefined
             ? {}
             : { [HOST_PROXY_PLAN_EXTENSION_KEY]: hostProxyExtension }),
-          ...(hasComposeProjectExtension ? { compose: composeProjectExtension } : {}),
+          ...(Object.keys(composeProjectExtension).length === 0 ? {} : { compose: composeProjectExtension }),
         },
         ...(requiredGlobalServices.length === 0
           ? {}
@@ -563,6 +562,7 @@ function* assemblePlan(
         Effect.tap((decoded) => validateConnectionValues(appRoot, decoded.services)),
         Effect.map((decoded) => attachScanPlans(decoded, globalConfig?.scanner, resolvedServices)),
         Effect.map((decoded) => withCommittedLiteralDigests(decoded, authoredLandofile)),
+        Effect.flatMap((decoded) => adoptDotenvFiles(decoded, landofileProvenance)),
       ),
       toolingResolution,
     ),

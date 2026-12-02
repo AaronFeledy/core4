@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 
 import { LockWaitEvent, type LockWaitHolder } from "../events/lock.ts";
+import type { MessageWarnEvent } from "../events/message.ts";
 import type { LandoEvent as KnownLandoEvent } from "../events/union.ts";
 import type { LandoEvent } from "../services/index.ts";
 
@@ -99,12 +100,27 @@ export const formatLockWaitNotice = (event: LockWaitEvent): string =>
     ? `Still waiting for ${formatLockWaitPhrase(event)}; giving up in ${formatWaitDuration(event.remainingMs)}.`
     : `Waiting for ${formatLockWaitPhrase(event)}.`;
 
+/** Keep remediation on its own line when the body spans lines. */
+export const formatWarningNotice = (event: Pick<MessageWarnEvent, "body" | "remediation">): string =>
+  event.remediation === undefined
+    ? event.body
+    : `${event.body}${/[\r\n]/u.test(event.body) ? "\n" : " "}${event.remediation}`;
+
+/** Formats warnings from the event bus's loose event shape. */
+export const warningNoticeText = (event: LandoEvent): string | undefined => {
+  if (event._tag !== "message.warn") return undefined;
+  return formatWarningNotice({
+    body: asString(event.body) ?? "",
+    remediation: asString(event.remediation),
+  });
+};
+
 export const formatPlainEvent = (event: RenderableEvent): string | null => {
   switch (event._tag) {
     case "message.info":
       return `ℹ ${event.body}`;
     case "message.warn":
-      return `⚠ ${event.body}`;
+      return `⚠ ${formatWarningNotice(event)}`;
     case "message.error": {
       const main = `✗ ${event.body}`;
       return event.remediation === undefined ? main : `${main}\n  ↳ ${event.remediation}`;
