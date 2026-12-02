@@ -107,11 +107,11 @@ test("--smoke-e2e expands to the sorted smoke e2e files and keeps the caller's o
       await writeFile(join(root, path), source);
     }
 
-    expect(await expandGuideSelection(["--smoke-e2e", "--shard=2/2"], root)).toEqual([
+    expect(await expandGuideSelection(["--smoke-e2e", "--shard=1/1"], root)).toEqual([
       "./test/scenarios/generated/guides/adminer/browse.test.ts",
       "./test/scenarios/generated/guides/node/dev-engines.test.ts",
       "--test-name-pattern=@smoke.*\\[e2e\\]",
-      "--shard=2/2",
+      "--shard=1/1",
     ]);
     expect(await expandGuideSelection(["generated.test.ts"], root)).toEqual(["generated.test.ts"]);
     await expect(expandGuideSelection(["--smoke-e2e", "--shard=1/3"], root)).rejects.toThrow(
@@ -165,6 +165,65 @@ test("--non-live keeps the full generated inventory except files with an explici
       "found no non-live scenarios",
     );
     await expect(expandGuideSelection(["--non-live"], join(root, "absent"), {})).rejects.toThrow();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("the two CI smoke shards partition the eligible files with only the measured swap", async () => {
+  const root = await mkdtemp(join(tmpdir(), "guide-smoke-shards-"));
+  const prefix = "./test/scenarios/generated/guides/";
+  const adminer = "adminer/browse.test.ts";
+  const cms = "drupal-cms-workflow/serve-docroot.test.ts";
+  const nuxt = "node-nuxt/scaffold-and-serve.test.ts";
+  const storage = "storage/reset.test.ts";
+  try {
+    for (const path of [storage, cms, adminer, nuxt]) {
+      const file = join(root, prefix, path);
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, header("docs,@smoke", "// @layer: e2e"));
+    }
+    const excluded = join(root, prefix, "node-nuxt/non-smoke.test.ts");
+    await writeFile(excluded, header("docs", "// @layer: e2e"));
+
+    for (const [shard, paths] of [
+      [1, [adminer, cms]],
+      [2, [nuxt, storage]],
+    ] as const) {
+      expect(await expandGuideSelection(["--smoke-e2e", `--shard=${shard}/2`, "--bail"], root)).toEqual([
+        ...paths.map((path) => prefix + path),
+        "--test-name-pattern=@smoke.*\\[e2e\\]",
+        "--bail",
+      ]);
+    }
+    await expect(expandGuideSelection(["--smoke-e2e", "--shard=1/2", "--shard=2/2"], root)).rejects.toThrow(
+      "Pass only one --shard",
+    );
+
+    await rm(join(root, prefix, storage));
+    const extra = "node-a/ordinary.test.ts";
+    await mkdir(dirname(join(root, prefix, extra)), { recursive: true });
+    await writeFile(join(root, prefix, extra), header("@smoke", "// @layer: e2e"));
+    expect(await expandGuideSelection(["--smoke-e2e", "--shard=1/2"], root)).toEqual([
+      prefix + adminer,
+      prefix + cms,
+      prefix + extra,
+      "--test-name-pattern=@smoke.*\\[e2e\\]",
+    ]);
+    expect(await expandGuideSelection(["--smoke-e2e", "--shard=2/2"], root)).toEqual([
+      prefix + nuxt,
+      "--test-name-pattern=@smoke.*\\[e2e\\]",
+    ]);
+
+    await rm(join(root, prefix, nuxt));
+    await expect(expandGuideSelection(["--smoke-e2e", "--shard=1/2"], root)).rejects.toThrow(
+      `Pinned scenarios missing from the @smoke [e2e] inventory: ${prefix + nuxt}.`,
+    );
+    await writeFile(join(root, prefix, nuxt), header("@smoke", "// @layer: e2e"));
+    await writeFile(join(root, prefix, cms), header("docs", "// @layer: e2e"));
+    await expect(expandGuideSelection(["--smoke-e2e", "--shard=2/2"], root)).rejects.toThrow(
+      `Pinned scenarios missing from the @smoke [e2e] inventory: ${prefix + cms}.`,
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
