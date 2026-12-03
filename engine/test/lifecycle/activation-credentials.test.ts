@@ -229,9 +229,10 @@ const activation = (
     return Effect.runPromise(
       withServices(
         makeWorker(previousPlan, execStream).pipe(
-          Effect.flatMap(
-            (worker) =>
-              worker?.finish({
+          Effect.flatMap((worker) => {
+            if (worker === undefined) return Effect.succeed([]);
+            return worker
+              .finish({
                 changed: action !== "kept",
                 services: { [db.name]: { action } },
                 ...(fresh
@@ -241,9 +242,9 @@ const activation = (
                       ],
                     }
                   : {}),
-              }) ?? Effect.succeed({ credentialChanges: [], credentialUnready: new Set<ServiceName>() }),
-          ),
-          Effect.map(({ credentialChanges }) => credentialChanges),
+              })
+              .pipe(Effect.map(({ credentialChanges }) => credentialChanges));
+          }),
         ),
       ),
     );
