@@ -12,6 +12,7 @@ import type { LandoCommandWarning } from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
 import { DateTime, Duration, Effect } from "effect";
 import { type AcquisitionDecision, probeForward } from "./port-acquisition.ts";
+import type { AcquisitionState } from "./port-acquisition-record.ts";
 import { readAcquisitionState } from "./port-acquisition-state.ts";
 import type { TraefikProxyDependencies } from "./proxy-types.ts";
 import { advertisedRouterBindAddress, routerProbeHost } from "./router-bind-address.ts";
@@ -52,14 +53,30 @@ export const advertisedPorts = (decision: AcquisitionDecision): AuthorityPorts =
 
 export const publishAcquisitionNotices = Effect.fnUntraced(function* (
   dependencies: TraefikProxyDependencies,
-  decision: AcquisitionDecision,
+  input: {
+    readonly previous: AcquisitionState | undefined;
+    readonly decision: AcquisitionDecision;
+    readonly intent: "ensure" | "configure";
+  },
 ) {
-  if (decision.notices.length === 0) return;
+  const { previous, decision, intent } = input;
+  const pairChanged =
+    previous === undefined ||
+    previous.mode !== decision.mode ||
+    previous.httpPort !== decision.httpPort ||
+    previous.httpsPort !== decision.httpsPort;
+  // The event service admits an identical warning only once per command, even if
+  // both prepare and setup discover it.
+  const notices =
+    intent === "configure" || pairChanged
+      ? decision.notices
+      : decision.notices.filter((notice) => notice.kind === "helper");
+  if (notices.length === 0) return;
   const fromContext = yield* Effect.serviceOption(EventService);
   const events = dependencies.events ?? (fromContext._tag === "Some" ? fromContext.value : undefined);
   if (events === undefined) return;
   const context = { httpPort: String(decision.httpPort), httpsPort: String(decision.httpsPort) };
-  for (const notice of decision.notices) {
+  for (const notice of notices) {
     const timestamp = yield* DateTime.now;
     switch (notice.kind) {
       case "info":

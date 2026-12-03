@@ -221,7 +221,7 @@ test.each(["192.0.2.24", "0.0.0.0"])(
         ),
     };
     const decision = await Effect.runPromise(persistPortAcquisition(dependencies));
-    expect(decision.mode).toBe("occupied-hop");
+    expect(decision.mode).toBe("fallback");
     expect(decision.httpPort).toBe(8080);
     expect(decision.httpsPort).toBe(8443);
     expect(decision.fingerprint.bindAddress).toBe(bindAddress);
@@ -232,7 +232,8 @@ test("helper unit forwarding retains a private backend", () => {
   const config = buildTraefikServiceConfig(
     resolveTraefikPublication(
       {
-        ...acquisition,
+        httpPort: acquisition.httpPort,
+        httpsPort: acquisition.httpsPort,
         mode: "socket-helper",
         helperInstalled: true,
         socketsActive: true,

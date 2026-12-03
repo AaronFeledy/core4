@@ -49,7 +49,7 @@ test.each([
 });
 
 test.each([
-  { name: "advertised occupied-hop pair", input: { mode: "occupied-hop", httpPort: 8080, httpsPort: 8443 } },
+  { name: "advertised fallback pair", input: { mode: "fallback", httpPort: 8080, httpsPort: 8443 } },
   {
     name: "bind pair before advertised pair",
     input: { bindHttpPort: 8080, bindHttpsPort: 8443, httpPort: 80, httpsPort: 443 },

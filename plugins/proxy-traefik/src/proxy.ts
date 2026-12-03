@@ -40,6 +40,7 @@ import {
   readAcquisitionState,
   writeAcquisitionState,
 } from "./port-acquisition-state.ts";
+import { portSelectionFromState } from "./port-selection.ts";
 import {
   ROUTE_FILE_PREFIX,
   ROUTE_FILE_SUFFIX,
@@ -303,6 +304,10 @@ export const makeTraefikRouterService = (
   return {
     ...RouterService.of({
       ...ROUTER_IDENTITY,
+      portSelection: Effect.map(
+        Effect.suspend(() => readAcquisitionState(dependencies.fileSystem, dependencies.paths)),
+        portSelectionFromState,
+      ),
       observeRoutes: makeRouteObserver(dependencies, pendingReload),
       // Only a recorded acquisition proves the ports; a guessed default could name the wrong port.
       routeAuthorities: Effect.fn("RouterService.routeAuthorities")(function* (routes) {
@@ -315,6 +320,7 @@ export const makeTraefikRouterService = (
         (config) =>
           guardRouterMutation(
             Effect.gen(function* () {
+              const previous = yield* readAcquisitionState(dependencies.fileSystem, dependencies.paths);
               const decision = yield* acquire(config);
               yield* migrateLegacyRoutes(dependencies);
               defaultDomain = normalizeDefaultDomain(config.defaultDomain);
@@ -324,6 +330,7 @@ export const makeTraefikRouterService = (
               );
               authorityPorts = advertisedPorts(decision);
               yield* ensureDashboardFile(dependencies, defaultDomain);
+              yield* publishAcquisitionNotices(dependencies, { previous, decision, intent: "ensure" });
             }),
           ),
         mapFailures((cause) => {
@@ -392,17 +399,10 @@ export const makeTraefikRouterService = (
               );
               const advertised = advertisedPorts(decision);
               authorityPorts = advertised;
-              const acquisitionPairChanged =
-                previousAcquisition === undefined ||
-                previousAcquisition.mode !== decision.mode ||
-                previousAcquisition.httpPort !== decision.httpPort ||
-                previousAcquisition.httpsPort !== decision.httpsPort;
               yield* publishAcquisitionNotices(dependencies, {
-                ...decision,
-                notices:
-                  intent === "configure" || acquisitionPairChanged
-                    ? decision.notices
-                    : decision.notices.filter((notice) => notice.kind === "helper"),
+                previous: previousAcquisition,
+                decision,
+                intent,
               });
               yield* ensureDashboardFile(dependencies, defaultDomain);
               yield* dependencies.globalApp.ensureRunning([TRAEFIK_PROXY_ID, TRAEFIK_DIAGNOSTICS_ID]);

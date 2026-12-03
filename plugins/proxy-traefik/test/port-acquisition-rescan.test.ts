@@ -15,6 +15,26 @@ const router = {
   httpsFallbacks: [46444, 46445],
 } as const;
 const config = { defaultDomain: "lndo.site", router };
+const common = {
+  fingerprint: {
+    http: [router.httpPort, ...router.httpFallbacks],
+    https: [router.httpsPort, ...router.httpsFallbacks],
+    bindAddress: "127.0.0.1",
+  },
+} as const;
+const direct = {
+  ...common,
+  mode: "direct",
+  httpPort: 46080,
+  httpsPort: 46443,
+} as const satisfies AcquisitionState;
+const fallback = {
+  ...common,
+  mode: "fallback",
+  httpPort: 46081,
+  httpsPort: 46444,
+  fallbackReasons: { http: "occupied", https: "occupied" },
+} as const satisfies AcquisitionState;
 
 const fixture = (platform: ProxyPaths["platform"] = "linux") => {
   const paths = { platform, globalAppRoot: "/lando/global" };
@@ -74,23 +94,10 @@ const fixture = (platform: ProxyPaths["platform"] = "linux") => {
     failOwnership: () => {
       ownershipFails = true;
     },
-    seed: (mode: AcquisitionState["mode"], httpPort: number, httpsPort: number) => {
-      files.set(
-        acquisitionStateFile(paths),
-        JSON.stringify({
-          mode,
-          httpPort,
-          httpsPort,
-          notices: [],
-          fingerprint: {
-            http: [router.httpPort, ...router.httpFallbacks],
-            https: [router.httpsPort, ...router.httpsFallbacks],
-            bindAddress: "127.0.0.1",
-          },
-        }),
-      );
-      own.add(httpPort);
-      own.add(httpsPort);
+    seed: <Persisted extends Pick<AcquisitionState, "httpPort" | "httpsPort">>(record: Persisted) => {
+      files.set(acquisitionStateFile(paths), JSON.stringify(record));
+      own.add(record.httpPort);
+      own.add(record.httpsPort);
     },
     state: () => Effect.runPromise(readAcquisitionState(fileSystem, paths)),
   };
@@ -101,7 +108,7 @@ describe("router ownership-aware rescans", () => {
     test(`setup keeps owned HTTPS when HTTP preference changes on ${platform}`, async () => {
       // Given
       const f = fixture(platform);
-      f.seed("direct", 46080, 46443);
+      f.seed(direct);
       // When
       await Effect.runPromise(
         Effect.scoped(
@@ -119,7 +126,6 @@ describe("router ownership-aware rescans", () => {
         mode: "direct",
         httpPort: 46090,
         httpsPort: 46443,
-        notices: [],
       });
       expect(f.applied).toMatchObject([{ httpPort: 46090, httpsPort: 46443 }]);
     });
@@ -127,7 +133,7 @@ describe("router ownership-aware rescans", () => {
     test(`setup keeps the same direct pair when its own router holds both ports on ${platform}`, async () => {
       // Given
       const f = fixture(platform);
-      f.seed("direct", 46080, 46443);
+      f.seed(direct);
       // When
       await Effect.runPromise(Effect.scoped(f.service.setup(config, { reacquirePorts: true })));
       // Then
@@ -135,33 +141,57 @@ describe("router ownership-aware rescans", () => {
         mode: "direct",
         httpPort: 46080,
         httpsPort: 46443,
-        notices: [],
       });
     });
   }
 
-  test("setup reclaims preferred ports when an owned occupied-hop pair is still running", async () => {
+  test("explicit setup reclaims freed preferred ports when an owned fallback pair is still running", async () => {
     // Given
     const f = fixture("win32");
-    f.seed("occupied-hop", 46081, 46444);
+    f.seed(fallback);
     // When
     await Effect.runPromise(Effect.scoped(f.service.setup(config, { reacquirePorts: true })));
     // Then
-    expect(await f.state()).toMatchObject({ mode: "direct", httpPort: 46080, httpsPort: 46443, notices: [] });
+    expect(await f.state()).toMatchObject(direct);
+    expect(f.applied).toMatchObject([direct]);
+  });
+
+  test("setup ignores a legacy record and reclaims the owned first fallback pair when preferred ports remain occupied", async () => {
+    const f = fixture();
+    f.seed({ ...common, mode: "occupied-hop", httpPort: 46081, httpsPort: 46444 });
+    f.foreign.add(46080);
+    f.foreign.add(46443);
+    expect(await f.state()).toBeUndefined();
+
+    await Effect.runPromise(Effect.scoped(f.service.setup(config, { reacquirePorts: true })));
+
+    const expected = {
+      mode: "fallback",
+      httpPort: 46081,
+      httpsPort: 46444,
+      fallbackReasons: { http: "occupied", https: "occupied" },
+    };
+    expect(await f.state()).toMatchObject(expected);
+    expect(f.applied).toMatchObject([expected]);
   });
 
   test("setup reclaims an earlier fallback when the preferred port stays occupied", async () => {
     // Given
     const f = fixture("win32");
-    f.seed("occupied-hop", 46082, 46445);
+    f.seed({ ...fallback, httpPort: 46082, httpsPort: 46445 });
     f.foreign.add(46080);
     // When
     await Effect.runPromise(Effect.scoped(f.service.setup(config, { reacquirePorts: true })));
     // Then
-    expect(await f.state()).toMatchObject({ mode: "occupied-hop", httpPort: 46081, httpsPort: 46443 });
+    expect(await f.state()).toMatchObject({
+      mode: "fallback",
+      httpPort: 46081,
+      httpsPort: 46443,
+      fallbackReasons: { http: "occupied" },
+    });
   });
 
-  test("a foreign preferred-port holder still produces occupied-hop notices", async () => {
+  test("a foreign HTTP port holder records an HTTP-only fallback reason", async () => {
     // Given
     const f = fixture();
     f.foreign.add(46080);
@@ -169,26 +199,35 @@ describe("router ownership-aware rescans", () => {
     await Effect.runPromise(Effect.scoped(f.service.setup(config, { reacquirePorts: true })));
     // Then
     const state = await f.state();
-    expect(state).toMatchObject({ mode: "occupied-hop", httpPort: 46081, httpsPort: 46443 });
-    expect(state?.notices.length).toBeGreaterThan(0);
+    expect(state).toMatchObject({
+      mode: "fallback",
+      httpPort: 46081,
+      httpsPort: 46443,
+      fallbackReasons: { http: "occupied" },
+    });
   });
 
-  test("prepare retains an owned occupied-hop pair even after preferred ports become free", async () => {
+  test("prepare keeps the owned fallback pair and refreshes reasons when preferred ports become free", async () => {
     // Given
     const f = fixture("win32");
-    f.seed("occupied-hop", 46081, 46444);
+    f.seed(fallback);
     if (f.service.prepare === undefined) throw new Error("prepare is unavailable");
     // When
     await Effect.runPromise(f.service.prepare(config));
     // Then
-    expect(await f.state()).toMatchObject({ mode: "occupied-hop", httpPort: 46081, httpsPort: 46444 });
+    expect(await f.state()).toMatchObject({
+      mode: "fallback",
+      httpPort: 46081,
+      httpsPort: 46444,
+      fallbackReasons: { http: "retained", https: "retained" },
+    });
     expect(f.applied).toEqual([]);
   });
 
   test("prepare rescans changed preferences without discarding the owned HTTPS port", async () => {
     // Given
     const f = fixture();
-    f.seed("direct", 46080, 46443);
+    f.seed(direct);
     if (f.service.prepare === undefined) throw new Error("prepare is unavailable");
     // When
     await Effect.runPromise(f.service.prepare({ ...config, router: { ...router, httpPort: 46090 } }));
@@ -196,27 +235,38 @@ describe("router ownership-aware rescans", () => {
     expect(await f.state()).toMatchObject({ mode: "direct", httpPort: 46090, httpsPort: 46443 });
   });
 
-  test("app-start router setup keeps an owned occupied-hop pair when preferences are unchanged", async () => {
+  test("app-start router setup keeps an owned fallback pair when preferences are unchanged", async () => {
     // Given
     const f = fixture("win32");
-    f.seed("occupied-hop", 46081, 46444);
+    f.seed(fallback);
     // When
     await Effect.runPromise(Effect.scoped(f.service.setup(config)));
     // Then
-    expect(await f.state()).toMatchObject({ mode: "occupied-hop", httpPort: 46081, httpsPort: 46444 });
-    expect(f.applied).toMatchObject([{ httpPort: 46081, httpsPort: 46444 }]);
+    const expected = {
+      mode: "fallback",
+      httpPort: 46081,
+      httpsPort: 46444,
+      fallbackReasons: { http: "retained", https: "retained" },
+    };
+    expect(await f.state()).toMatchObject(expected);
+    expect(f.applied).toMatchObject([expected]);
   });
 
   for (const platform of ["linux", "win32"] as const) {
     test(`ownership query failure keeps conservative fallback classification on ${platform}`, async () => {
       // Given
       const f = fixture(platform);
-      f.seed("direct", 46080, 46443);
+      f.seed(direct);
       f.failOwnership();
       // When
       await Effect.runPromise(Effect.scoped(f.service.setup(config, { reacquirePorts: true })));
       // Then
-      expect(await f.state()).toMatchObject({ mode: "occupied-hop", httpPort: 46081, httpsPort: 46444 });
+      expect(await f.state()).toMatchObject({
+        mode: "fallback",
+        httpPort: 46081,
+        httpsPort: 46444,
+        fallbackReasons: { http: "occupied", https: "occupied" },
+      });
     });
   }
 

@@ -1,4 +1,4 @@
-import { PortNumber } from "@lando/sdk/schema";
+import { PortNumber, RouterFallbackReason } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { acquisitionStateFile } from "./proxy-paths.ts";
 import type { ProxyFileSystem, ProxyPaths } from "./proxy-types.ts";
@@ -9,10 +9,13 @@ const AcquisitionFingerprintSchema = Schema.Struct({
   bindAddress: Schema.String,
 });
 
+const FallbackReasons = Schema.Union([
+  Schema.Struct({ http: RouterFallbackReason, https: Schema.optionalKey(RouterFallbackReason) }),
+  Schema.Struct({ http: Schema.optionalKey(RouterFallbackReason), https: RouterFallbackReason }),
+]);
 const commonFields = {
   httpPort: PortNumber,
   httpsPort: PortNumber,
-  notices: Schema.Array(Schema.String),
   fingerprint: AcquisitionFingerprintSchema,
   appliedFingerprint: Schema.optionalKey(AcquisitionFingerprintSchema),
 };
@@ -24,12 +27,26 @@ const inactiveFields = {
   bindHttpsPort: Schema.optionalKey(Schema.Never),
 };
 
+const noFallbackReasons = { fallbackReasons: Schema.optionalKey(Schema.Never) };
+
 export const AcquisitionState = Schema.Union([
-  Schema.Struct({ ...inactiveFields, mode: Schema.Literal("direct") }),
-  Schema.Struct({ ...inactiveFields, mode: Schema.Literal("occupied-hop") }),
-  Schema.Struct({ ...inactiveFields, mode: Schema.Literal("needs-helper") }),
+  Schema.Struct({ ...inactiveFields, ...noFallbackReasons, mode: Schema.Literal("direct") }),
+  Schema.Struct({
+    ...inactiveFields,
+    mode: Schema.Literal("fallback"),
+    fallbackReasons: FallbackReasons,
+  }).check(
+    Schema.makeFilter(
+      ({ httpPort, httpsPort, fallbackReasons, fingerprint }) =>
+        (fallbackReasons.http !== undefined) === (httpPort !== fingerprint.http[0]) &&
+        (fallbackReasons.https !== undefined) === (httpsPort !== fingerprint.https[0]),
+      { description: "Reasons must name exactly the schemes that did not select their preferred ports." },
+    ),
+  ),
+  Schema.Struct({ ...inactiveFields, ...noFallbackReasons, mode: Schema.Literal("needs-helper") }),
   Schema.Struct({
     ...commonFields,
+    ...noFallbackReasons,
     mode: Schema.Literal("socket-helper"),
     helperInstalled: Schema.Literal(true),
     socketsActive: Schema.Literal(true),
@@ -38,13 +55,16 @@ export const AcquisitionState = Schema.Union([
   }),
 ]);
 export type AcquisitionState = typeof AcquisitionState.Type;
+const encodeAcquisitionState = Schema.encodeEffect(Schema.fromJsonString(AcquisitionState));
 
 export const writeAcquisitionState = (
   fileSystem: ProxyFileSystem,
   paths: ProxyPaths,
   decision: AcquisitionState,
 ): Effect.Effect<void, unknown> =>
-  fileSystem.writeAtomic(acquisitionStateFile(paths), `${JSON.stringify(decision)}\n`);
+  encodeAcquisitionState(decision).pipe(
+    Effect.flatMap((text) => fileSystem.writeAtomic(acquisitionStateFile(paths), `${text}\n`)),
+  );
 
 export const readAcquisitionState = (
   fileSystem: ProxyFileSystem,
