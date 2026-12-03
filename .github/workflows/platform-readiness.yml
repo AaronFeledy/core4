@@ -56,7 +56,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   platform-readiness-linux-x64:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    if: (github.event_name == 'schedule' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch')
     needs: [container-helper]
     runs-on: ubuntu-26.04
     timeout-minutes: 45
@@ -163,7 +163,7 @@ jobs:
           retention-days: 14
 
   platform-readiness-linux-arm64:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    if: (github.event_name == 'schedule' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch')
     needs: [container-helper]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
@@ -270,7 +270,7 @@ jobs:
           retention-days: 14
 
   platform-readiness-darwin-arm64:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    if: (github.event_name == 'schedule' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch')
     needs: [container-helper]
     runs-on: [self-hosted, lando-virt, macOS, ARM64]
     timeout-minutes: 45
@@ -335,7 +335,7 @@ jobs:
           retention-days: 14
 
   platform-readiness-darwin-x64:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    if: (github.event_name == 'schedule' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch')
     needs: [container-helper]
     runs-on: [self-hosted, lando-virt, macOS, X64]
     timeout-minutes: 45
@@ -400,7 +400,7 @@ jobs:
           retention-days: 14
 
   platform-readiness-windows-x64:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    if: (github.event_name == 'schedule' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch')
     needs: [container-helper]
     runs-on: [self-hosted, lando-virt, Windows, X64]
     timeout-minutes: 45
@@ -473,7 +473,7 @@ jobs:
           retention-days: 14
 
   platform-readiness-windows-arm64:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    if: (github.event_name == 'schedule' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch')
     needs: [container-helper]
     runs-on: [self-hosted, lando-virt, Windows, ARM64]
     timeout-minutes: 45

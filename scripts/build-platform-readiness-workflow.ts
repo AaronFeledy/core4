@@ -20,7 +20,7 @@ const {
   renderBundleSteps,
   renderLinuxLandoPrereqs,
   renderSetupStep,
-} = createJourneyWorkflowBuilder("platform-readiness");
+} = createJourneyWorkflowBuilder("platform-readiness", { dispatchOnBranches: true });
 
 const renderJob = (cell: PlatformReadinessCell): string => {
   const platform = ciPlatformFor(cell.id);
