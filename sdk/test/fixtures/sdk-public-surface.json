@@ -494,7 +494,7 @@
     ],
     "SchemaValidator": ["id:string"],
     "ScratchAppService": [
-      "acquire:(input:ScratchAcquireInput) => Effect.Effect<ScratchHandle,ScratchSourceUnresolvedError|ScratchIsolationConflictError|ScratchAppError|RouteUrlBindingError|AppPlacementError|DebuggerHostUnavailableError|LandofileVersionConstraintError,Scope.Scope>",
+      "acquire:(input:ScratchAcquireInput) => Effect.Effect<ScratchHandle,ScratchSourceUnresolvedError|ScratchAppError|RouteUrlBindingError|AppPlacementError|DebuggerHostUnavailableError|LandofileVersionConstraintError,Scope.Scope>",
       "destroy:(id:string,options?:ScratchDestroyOptions) => Effect.Effect<ScratchHandle,ScratchAppNotFoundError|ScratchAppError>",
       "ensureRoot:Effect.Effect<AbsolutePath,ScratchAppError,Scope.Scope>",
       "gc:(options?:ScratchGcOptions) => Effect.Effect<ScratchGcReport,ScratchAppError>",
@@ -939,7 +939,6 @@
       "ScratchAppError",
       "ScratchAppIdInvalidError",
       "ScratchAppNotFoundError",
-      "ScratchIsolationConflictError",
       "ScratchRunTargetError",
       "ScratchSourceUnresolvedError",
       "SecretNotFoundError",

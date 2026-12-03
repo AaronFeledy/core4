@@ -1,0 +1,72 @@
+import { ScratchAppError } from "@lando/sdk/errors";
+import {
+  IsolateMode,
+  type PortablePath,
+  containerDestinationRefusalMessage,
+  parseContainerDestination,
+} from "@lando/sdk/schema";
+import type { ScratchAcquireInput } from "@lando/sdk/services";
+import { Result, Schema } from "effect";
+
+export interface ScratchIsolation {
+  readonly mode: IsolateMode;
+  readonly cwdTarget: PortablePath | undefined;
+}
+
+const isIsolationMode = Schema.is(IsolateMode);
+
+export const resolveScratchIsolation = (
+  source: ScratchAcquireInput["source"],
+  options: Pick<ScratchAcquireInput, "isolate" | "cwdMountTarget">,
+): Result.Result<ScratchIsolation, ScratchAppError> => {
+  if ("mountCwd" in options) {
+    return Result.fail(
+      new ScratchAppError({
+        operation: "acquire",
+        message: "Scratch input contains the obsolete mountCwd field.",
+        remediation:
+          'Use isolate: "cwd" to share app-relative mounts, or cwdMountTarget to add a single bind.',
+      }),
+    );
+  }
+  const explicit = options.isolate;
+  if (explicit !== undefined && !isIsolationMode(explicit)) {
+    return Result.fail(
+      new ScratchAppError({
+        operation: "acquire",
+        message: "Invalid scratch isolation mode.",
+        remediation: 'Set isolate to "full", "baked", or "cwd", or omit it to use the source default.',
+      }),
+    );
+  }
+  const requestedTarget = options.cwdMountTarget;
+  let cwdTarget: PortablePath | undefined;
+  if (requestedTarget !== undefined) {
+    if (typeof requestedTarget !== "string") {
+      return Result.fail(
+        new ScratchAppError({
+          operation: "acquire",
+          message: "The scratch cwd mount target must be a string.",
+          remediation: 'Set cwdMountTarget to an absolute container path, for example "/app".',
+        }),
+      );
+    }
+    const destination = parseContainerDestination(requestedTarget);
+    if (!destination.ok) {
+      return Result.fail(
+        new ScratchAppError({
+          operation: "acquire",
+          message: `Invalid scratch cwd mount target. ${containerDestinationRefusalMessage(destination.reason, requestedTarget)}`,
+          remediation:
+            'Use an absolute container path other than /, such as cwdMountTarget: "/app" or --mount-cwd=/app.',
+        }),
+      );
+    }
+    cwdTarget = destination.value;
+  }
+  const defaultMode = source.kind === "fork" ? "full" : "baked";
+  return Result.succeed({
+    mode: explicit ?? defaultMode,
+    cwdTarget,
+  });
+};

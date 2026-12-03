@@ -9,8 +9,6 @@ import { rejectCommandCliArgValues } from "./arg-value-validation";
 import { notImplementedErrorForCommand, resolveBuiltInCommand } from "./built-in-command-registry";
 import { runMetaVersion } from "./cli-adapters/meta-plugin";
 import { isHelpTopic } from "./cold-path-output";
-import type { ScratchStartOptions } from "./commands/scratch";
-import { normalizeScratchStartArgv, scratchStartOptionsFromInput } from "./commands/scratch";
 import { flagDefinitionsForCommand } from "./compiled-argv";
 import { COMPILED_DECODER_ASTS } from "./compiled-decoder-targets";
 import { printToolingHelp } from "./compiled-help";
@@ -85,9 +83,6 @@ import { unknownCommandError } from "./unknown-command-error";
 
 export { normalizeCompiledCommandArgv } from "./compiled-normalize";
 export { compiledCommandInputFromArgv };
-
-export const parseScratchStartArgv = (argv: ReadonlyArray<string>): ScratchStartOptions =>
-  scratchStartOptionsFromInput(compiledCommandInputFromArgv("apps:scratch:start", argv));
 
 const failUnknownCommand = async (
   argv: ReadonlyArray<string>,
@@ -306,18 +301,14 @@ const runCompiledCli = async (
   const runBuiltInOwner = async (
     entry: Extract<InvocationOwner, { kind: "built-in" }>["entry"],
   ): Promise<void> => {
-    const command =
-      entry.spec.id === "apps:scratch:start"
-        ? { argv: normalizeScratchStartArgv(tokens.argv), tailStart: tokens.tailStart }
-        : tokens;
     if (entry.spec.id === "meta:mcp") {
-      const terminator = command.argv.indexOf("--");
-      const beforeTerminator = terminator === -1 ? command.argv : command.argv.slice(0, terminator);
+      const terminator = tokens.argv.indexOf("--");
+      const beforeTerminator = terminator === -1 ? tokens.argv : tokens.argv.slice(0, terminator);
       if (!beforeTerminator.includes("--list")) setActiveLogLevel("none");
     }
     // `bun` and `x` own their tail, so a lone help spelling there is Lando's.
     if (policy.tail === "all") {
-      const tail = command.argv.slice(command.tailStart);
+      const tail = tokens.argv.slice(tokens.tailStart);
       const separator = tail.indexOf("--");
       const beforeSeparator = separator === -1 ? tail : tail.slice(0, separator);
       if (beforeSeparator.length > 0 && beforeSeparator.every((arg) => arg === "-h" || arg === "--help")) {
@@ -334,13 +325,12 @@ const runCompiledCli = async (
       return;
     }
     setActiveCommandId(entry.spec.id);
-    resetActiveCommandInvocation(entry.spec.id, command.argv, { context });
+    resetActiveCommandInvocation(entry.spec.id, tokens.argv, { context });
     // Before flag validation and before --json key listing: an unsupported
     // format must not be laundered into a successful listing.
     if (await rejectUnsupportedResultFormat(entry.spec.id, entry.spec, { context })) return;
     const flagError = validateCommandCliFlags({
-      commandId: entry.spec.id,
-      argv: command.argv.slice(0, command.tailStart),
+      argv: tokens.argv.slice(0, tokens.tailStart),
       definitions: flagDefinitionsForCommand(entry.spec),
       allowUnknownFlags: entry.spec.strict === false,
       ...(policy.tail === "command"
@@ -362,7 +352,7 @@ const runCompiledCli = async (
       });
       return;
     }
-    if (await rejectCommandCliArgValues(entry.spec.id, command, context)) return;
+    if (await rejectCommandCliArgValues(entry.spec.id, tokens, context)) return;
     if (await emitJsonListModeIfRequested(entry.spec.resultSchema, context)) return;
     if (entry.status.kind === "deferred") {
       const error = notImplementedErrorForCommand(entry.spec.id);
@@ -379,10 +369,10 @@ const runCompiledCli = async (
     }
     await registerBundledPlugins();
     if (entry.status.kind === "embedding-exempt") {
-      await runNativeOnlyBuiltIn(entry, command, signal, context);
+      await runNativeOnlyBuiltIn(entry, tokens, signal, context);
       return;
     }
-    await runBuiltInCommand(entry, command, signal, hostProxy, context);
+    await runBuiltInCommand(entry, tokens, signal, hostProxy, context);
   };
 
   switch (owner.kind) {

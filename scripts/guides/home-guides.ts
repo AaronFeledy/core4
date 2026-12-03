@@ -94,7 +94,12 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "scratch-mounts-hostnames",
     guide: "docs/guides/scratch/mount-and-share-flags.mdx",
-    sources: ["engine/src/scratch-app/mount-isolation.ts", "engine/src/scratch-app/hostnames.ts"],
+    sources: [
+      "core/src/cli/command-specs/apps/scratch/start.ts",
+      "engine/src/scratch-app/hostnames.ts",
+      "engine/src/scratch-app/isolation-options.ts",
+      "engine/src/scratch-app/mount-isolation.ts",
+    ],
   },
   {
     feature: "scratch-run",

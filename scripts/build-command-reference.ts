@@ -12,6 +12,7 @@ import { Effect } from "effect";
 import { argStdioDescription } from "../core/src/cli/arg-stdio.ts";
 import { buildCommandCatalog, commandDescriptorAliases } from "../core/src/cli/command-catalog.ts";
 import { loadPluginSpec } from "../core/src/cli/event-command-target.ts";
+import { type AdvertisedFlagDefinition, attachedValueSuffix } from "../core/src/cli/format-flags.ts";
 import { BUNDLED_COMMAND_DESCRIPTORS } from "../core/src/cli/generated/bundled-command-descriptors.ts";
 import { COMMAND_REGISTRY_MANIFEST } from "../core/src/cli/generated/command-registry-manifest.ts";
 import { pluginFlagDefinitions } from "../core/src/cli/plugin-flag-definitions.ts";
@@ -30,22 +31,18 @@ interface ManifestArg {
   readonly stdio?: "stdin" | "stdout";
 }
 
-interface ManifestFlag {
-  readonly name?: string;
-  readonly char?: string;
-  readonly description?: string;
-  readonly type?: string;
-  readonly options?: ReadonlyArray<string>;
-}
-
 interface ManifestCommand {
   readonly plugin?: string;
   readonly description?: string;
   readonly hidden?: boolean;
   readonly aliases?: ReadonlyArray<string>;
   readonly args?: Readonly<Record<string, ManifestArg>>;
-  readonly flags?: Readonly<Record<string, ManifestFlag>>;
-  readonly spec: { readonly id: string; readonly summary?: string };
+  readonly flags?: Readonly<Record<string, AdvertisedFlagDefinition>>;
+  readonly spec: {
+    readonly id: string;
+    readonly summary?: string;
+    readonly examples?: readonly string[];
+  };
 }
 
 const manifestCommands = (): ReadonlyArray<ManifestCommand> =>
@@ -118,9 +115,10 @@ const renderArgs = (command: ManifestCommand): ReadonlyArray<string> => {
   return lines;
 };
 
-const flagToken = (flag: ManifestFlag): string => {
-  const long = `--${flag.name ?? ""}`;
-  const short = flag.char !== undefined ? `, -${flag.char}` : "";
+const flagToken = (flag: AdvertisedFlagDefinition): string => {
+  const attached = attachedValueSuffix(flag);
+  const long = `--${flag.name ?? ""}${attached}`;
+  const short = flag.char !== undefined ? `, -${flag.char}${attached}` : "";
   return `${long}${short}`;
 };
 
@@ -154,6 +152,8 @@ const renderCommand = (command: ManifestCommand): string => {
   }
   lines.push(...renderArgs(command));
   lines.push(...renderFlags(command));
+  const examples = command.spec.examples ?? [];
+  if (examples.length > 0) lines.push("", "Examples:", "", ...examples.map((example) => `- \`${example}\``));
   return `${lines.join("\n").trimEnd()}\n`;
 };
 

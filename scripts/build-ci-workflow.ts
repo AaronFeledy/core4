@@ -94,6 +94,10 @@ ${setupBunSteps}
       - name: Host Bun Shell dialect conformance
         run: ${testSelectionCommand("shell-dialect")}
 
+      - name: Portable host tree copy tests
+        if: runner.os != 'Linux'
+        run: ${testSelectionCommand("host-tree-copy-portable")}
+
       - name: Native advisory lock (two-process)
         run: ${testSelectionCommand("native-lock")}
 

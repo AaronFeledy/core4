@@ -64,6 +64,16 @@ export const TEST_SELECTIONS = [
     jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
   },
   {
+    id: "host-tree-copy-portable",
+    paths: [
+      "data-mover/test/host-tree-copy.test.ts",
+      "data-mover/test/host-tree-copy-files.test.ts",
+      "data-mover/test/host-tree-copy-links.test.ts",
+      "data-mover/test/local-provider-free.test.ts",
+    ],
+    jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
+  },
+  {
     id: "native-lock",
     paths: [
       "state-store/test/state/native-lock.test.ts",

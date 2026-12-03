@@ -58,16 +58,24 @@ An explicit source, `source: { kind: "fork", path }` in the library, MUST be an 
 
 A top-level native `apps:scratch:start --fork --source <path>` MUST validate the parsed source and isolation flags, then resolve the existing directory and discover the canonical app root with the runtime's configured discovery exclusions, before importing app-local plugins. That root supplies the app-local portion of the command's only plugin graph, under ordinary plugin trust and precedence (§9.3, §9.7). The invocation cwd, including the cwd used for mounts, does not change. A refused target MUST NOT select app-local plugins from the source, caller, or a fallback root. Acquisition MUST use the admitted root without a new upward search, and refuse observed directory or root replacement rather than acquire a different app.
 
-For a full copy, recheck the admitted source after `pre-data-transfer` subscribers finish, before opening the source tree, and after the transfer before planning or activation. Observed replacement fails acquisition and follows normal scratch cleanup. These checks do not make filesystem operations atomic.
+For a full copy, pin the selected source root even when `--source` is omitted. Recheck it after `pre-data-transfer` subscribers finish, before opening the source tree, before reporting transfer success, and after the transfer before planning or activation. Observed replacement fails acquisition and follows normal scratch cleanup. These checks do not make filesystem operations atomic.
 
 Retained runtimes and calls dispatched through SDK, event, nested command, or MCP surfaces do not retarget for a scratch source. When app-local plugin discovery is enabled, Lando MUST verify that an explicit source would select the same effective plugins under the acquiring runtime's policy (§16.10). Compare manifests without importing source plugins. A mismatch fails with `ScratchAppError` and operation `acquire` before source Landofile evaluation, planning, provider actions, copying, or scratch registration.
 
 - Materialization is a content copy, not a hardlink or CoW overlay (§21.15).
-- `--exclude` and `scratch.fork.excludes:` add bounded ignore patterns. Generated and dependency-heavy paths are excluded by default.
+- `--exclude` and `scratch.fork.excludes:` add bounded ignore patterns with `.gitignore` anchoring: a pattern without a slash matches an entry name at any depth, one with a leading or inner slash matches from the app root, and a trailing `/` matches only directories. Generated and dependency-heavy paths are excluded by default.
+- A full copy has one content contract on every host; there is no platform-specific copy path whose result may differ.
+  - Exclusion is decided before descent. An entry whose name alone excludes it MUST NOT be opened, read, or resolved, so an unreadable excluded directory or link never fails the copy.
+  - A symlink that survives the name check is resolved only to classify it and to match its app-relative physical target, when it has one. A link whose physical target is excluded is skipped, so a link is never a way around an exclusion. An accepted link is recreated with its link text and is not followed; a broken link keeps its text.
+  - Copied regular files and directories keep their mode and modification time, including mode bits the process umask would clear.
+  - Source files that are hard links to one another stay linked to one another in the copy and are never linked to the source. A copy that cannot preserve that identity fails with a located error.
+  - Sockets, FIFOs, and device nodes are omitted.
+  - A fresh name is created exclusively: two source names that the destination filesystem resolves to one entry fail with a located error and never overwrite each other.
+  - Interruption settles before cleanup: work already started is joined, no new entry is started, and nothing is written after the copy reports its outcome.
 - All selected Landofile layers and an existing lockfile survive copy exclusions. Merge and include resolution run at the exact copied root without upward discovery or fallback to the source. If copy exclusions remove a required Landofile input, acquisition fails before provider actions.
 - A full fork evaluates the Landofile in the copy; imported package dependencies present only in excluded directories such as `node_modules` do not carry over.
 - The selected Landofile's authored identity and version constraint are checked before its resolved app name is rewritten to the scratch id. The id base defaults to the source's resolved name, or `app` if unnamed.
-- `--no-local-overrides` omits local and user layers, in either form, before layer form checks and compilation for all fork modes. In `full` mode those files are also absent from the copy. The first discovered app directory remains authoritative even if omission leaves it without an eligible layer.
+- `--no-local-overrides` omits local and user layers, in either form, before layer form checks and compilation for all fork modes. In `full` mode those files are also absent from the copy, and so is any symlink whose physical target is one of them. The first discovered app directory remains authoritative even if omission leaves it without an eligible layer.
 - Source loading MUST NOT recover managed file edits or publish include pins to the source lockfile. A full fork without `--name` projects the source's name from its selected root layers without acquiring includes. If this advisory projection fails, the id uses `app` and the copied Landofile controls whether acquisition succeeds. In-place fork modes compile at the source root once.
 - Materialization is atomic. Failure raises `ScratchAppError` with operation `materialize` and, unless `--keep-on-failure` applies, attempts to remove the partial root without replacing that failure; provider actions MUST NOT begin first. An unsatisfied copied version constraint remains a top-level `LandofileVersionConstraintError` and always cleans up the unstarted copy.
 - Fork materialization MUST NOT implicitly copy source persisted-home stores (§6.5).
@@ -90,7 +98,7 @@ A `config` acquisition MAY name a `workspace` mount: one authorized host directo
 
 ### 21.5 `ScratchAppService` core service
 
-`ScratchAppService` owns scope-bound acquisition, lookup, listing, lifecycle operations, and garbage collection. `ScratchAcquireInput` names the source, isolation mode, optional cwd mount, global-storage policy, name, recipe answers, copy excludes, and foreground or detached lifetime. `ScratchHandle` carries the scratch `AppRef`, plan, source, isolation mode, and creation time.
+`ScratchAppService` owns scope-bound acquisition, lookup, listing, lifecycle operations, and garbage collection. `ScratchAcquireInput` names the source, the independent optional fields `isolate` (an isolation mode) and `cwdMountTarget` (a container path string), global-storage policy, name, recipe answers, copy excludes, and foreground or detached lifetime. `ScratchHandle` carries the scratch `AppRef`, plan, source, isolation mode, and creation time.
 
 Required behavior:
 
@@ -137,7 +145,7 @@ Acquisition wraps materialization and start; scratch start wraps the standard Ap
 
 ### 21.7 Mount isolation: the `--isolate` knob
 
-`--isolate=full|baked|cwd` defines access to host files.
+`--isolate=full|baked|cwd` defines access to host files. `--mount-cwd=<path>` adds one bind. The two are independent: neither implies, changes, or conflicts with the other, and every mode combines with a bind.
 
 | Mode | `appMount` and relative mounts | Absolute mounts |
 |---|---|---|
@@ -145,9 +153,19 @@ Acquisition wraps materialization and start; scratch start wraps the standard Ap
 | `baked` | Recipe mode (the default there): resolve against the Lando-owned materialized recipe root. Fork mode: suppressed, with the exclude shadows, nested includes, and file-sync sessions that belonged to them. | Pass through unchanged. |
 | `cwd` | Resolve against the cwd captured at start, in every service. | Pass through unchanged. |
 
-"Relative mounts" are the bind entries planning marked `relativeTo: app` (§6.4). Under `full` and recipe `baked`, a relative mount whose source leaves the scratch root, lexically or through a symlink on an existing ancestor, is not mounted, and acquisition publishes a warning naming the service and target; the scratch root is Lando-owned, so mounting inside it exposes no host files. `--mount-cwd` without a target rebinds those mounts to the cwd; `--mount-cwd=<path>` instead adds one plain bind of the cwd at `<path>`, replacing whatever was planned exactly there, and leaves app mounts and sessions untouched.
+"Relative mounts" are the bind entries planning marked `relativeTo: app` (§6.4). Under `full` and recipe `baked`, a relative mount whose source leaves the scratch root, lexically or through a symlink on an existing ancestor, is not mounted, and acquisition publishes a warning naming the service and target; the scratch root is Lando-owned, so mounting inside it exposes no host files.
 
-`--mount-cwd` is sugar for `--isolate=cwd`; in fork mode it MUST warn that it overrides the safer `full` default. Combining it with an explicit incompatible isolation mode fails with `ScratchIsolationConflictError`. `--isolate=passthrough` is reserved and unsupported; the CLI rejects it as a malformed `--isolate` value (`MalformedCliFlagValueError`). Copy exclusions apply only to fork materialization.
+An omitted mode resolves at admission to `full` for fork sources and `baked` for recipe sources; config sources follow §21.4.3. Only an explicit `cwd` rebinds app-relative mounts to the caller's directory. Because sharing is always requested by name, no start downgrades a copy implicitly and acquisition publishes no isolation-override warning.
+
+`--mount-cwd=<path>` does not change the mode. Validate and canonicalize the destination (§6.4) before source admission; reject a relative, root, or empty target with `ScratchAppError` (`acquire`) before registration. Apply the mode, then bind the captured cwd at exactly that canonical target in the primary service, replacing only the mount at that target and dropping only its file-sync session. `--source` never changes the captured cwd.
+
+`--mount-cwd` is an attached-value option (§8.3): its value MUST be written as `--mount-cwd=<path>`. A bare occurrence, including one followed by another flag or by a whitespace-separated path, fails with `MalformedCliFlagValueError` (`flag: "mount-cwd"`, `issue: "missing"`, exit `2`); `--mount-cwd=` fails with `issue: "empty"`. Both carry the remediation `Use --isolate=cwd to share app-relative mounts, or --mount-cwd=<path> to add one bind.` These refusals are lexical: they precede source resolution, bootstrap, app-local plugin import, and scratch lifecycle events, and they honor a `--format=json` anywhere in the invocation.
+
+`--isolate` accepts exactly `full`, `baked`, and `cwd`. Any other value, including the retired `none` and the reserved, unsupported `passthrough`, is a malformed `--isolate` value (`MalformedCliFlagValueError`, `flag: "isolate"`, `issue: "invalid_option"`, exit `2`) whose remediation lists the three modes. Copy exclusions apply only to fork materialization.
+
+The library fields follow the same rules. `isolate` and `cwdMountTarget` are validated at acquisition, which also refuses wider untyped input: a mode outside the three, a non-string target, an explicitly empty target, or the retired `mountCwd` field fails with `ScratchAppError` (`acquire`) before registration. `apps:scratch:run` requests `cwd`, or `baked` under `--no-mount`, and never a target (§21.10.3).
+
+This contract supersedes an earlier design (issue #2788) in which a bare `--mount-cwd` selected `cwd` isolation, conflicted with `full` and `baked`, and warned when it replaced a fork's default copy. One flag then carried two meanings, and the safe default depended on noticing a warning. Giving each flag one meaning removes the conflict error, the warning, and the bare form together.
 
 Scratch planning MUST skip dependency-environment materialization before deriving mount isolation: no generated store, activation defaults, or prepare job. This applies to all isolation modes, including passthrough (§6.5.1).
 
@@ -207,7 +225,7 @@ Every command uses `scratch` bootstrap. `apps:list --include-scratch` adds runni
 
 #### 21.10.1 `apps:scratch:start` flags
 
-Behavior-defining flags are `--fork`, `--from`, `--source`, `--isolate=full|baked|cwd`, `--mount-cwd`, `--share-global-storage`, `--no-hostname-suffix`, `--hostname`, `--name`, `--exclude`, `--no-local-overrides`, recipe-answer and interaction flags, `--detach`, `--keep-volumes`, and `--keep-on-failure`.
+Behavior-defining flags are `--fork`, `--from`, `--source`, `--isolate=full|baked|cwd`, `--mount-cwd=<path>`, `--share-global-storage`, `--no-hostname-suffix`, `--hostname`, `--name`, `--exclude`, `--no-local-overrides`, recipe-answer and interaction flags, `--detach`, `--keep-volumes`, and `--keep-on-failure`.
 
 Foreground mode owns the scratch in the command scope and blocks until exit or interruption. Detached mode records the identity, source, isolation, policy, owner, and start state in `<userDataRoot>/scratch/registry.bin` and returns. `--keep-volumes` applies to foreground and explicit stop cleanup but MUST NOT prevent `apps:poweroff` cleanup. `--keep-on-failure` retains failed state for explicit inspection and destruction.
 
@@ -246,7 +264,7 @@ The registry walk MUST NOT replace the provider-label scan, and the provider-lab
 
 `makeLandoRuntime({ scratch })` is the library-mode acquisition form (§16.3). Supplying `scratch` acquires the app in the runtime `Scope`; finalization destroys it. Omitting the option preserves the non-scratch runtime contract.
 
-`runtime.scratch(input)` exposes manual acquisition through `ScratchAppService`. Hosts creating successive scratches SHOULD reuse one runtime. The §13.1 library contract suite MUST verify that repeated acquisitions do not accumulate per-acquisition overhead.
+`runtime.scratch(input)` exposes manual acquisition through `ScratchAppService`. Both forms delegate to the same acquisition, so `isolate` and `cwdMountTarget` have one parser and one default policy (§21.7); test doubles apply that policy rather than their own. Hosts creating successive scratches SHOULD reuse one runtime. The §13.1 library contract suite MUST verify that repeated acquisitions do not accumulate per-acquisition overhead.
 
 ### 21.14 Errors
 
@@ -256,7 +274,6 @@ Every error is tagged and includes remediation:
 - `ScratchSourceUnresolvedError`
 - `ScratchAppNotFoundError`
 - `ScratchAppIdInvalidError`
-- `ScratchIsolationConflictError`
 - `ScratchRunTargetError`
 - `RouteUrlBindingError` with `no-route`, `router-unsupported`, or `authority-changed` for public route-fact binding failures. `retained-consumer` is specific to selected user-app start and selected relaunch. An unavailable router is still a `ProxySetupError` wrapped in `ScratchAppError`, not a binding error.
 
