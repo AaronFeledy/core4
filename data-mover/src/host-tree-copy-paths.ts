@@ -1,4 +1,12 @@
-import { type BigIntStats, chmodSync, lstatSync, mkdirSync, realpathSync, statSync } from "node:fs";
+import {
+  type BigIntStats,
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { isPathWithin } from "@lando/paths";
 import { DataTransferError, errnoCode, safeFileIoError } from "@lando/sdk/errors";
@@ -61,6 +69,23 @@ export const verifySourceDirectory = (paths: CopyPaths, sourceInfo: BigIntStats)
   if (!from?.isDirectory() || !sameInode(from, sourceInfo) || from.ctimeNs !== sourceInfo.ctimeNs) {
     throw copyPathError(paths, "The source directory changed during the copy.");
   }
+};
+
+export const observeSourceEntries = (paths: CopyPaths) => {
+  const entries = readSource(paths, () => readdirSync(paths.source, { withFileTypes: true }));
+  const names = entries.map((entry) => entry.name);
+  const members = entries
+    .map((entry) => JSON.stringify([entry.name, entry.isFile(), entry.isDirectory(), entry.isSymbolicLink()]))
+    .sort();
+  return { names, signature: Bun.SHA256.hash(members.join("\n"), "hex") };
+};
+
+export const verifySourceEntries = (paths: CopyPaths, expected: string) => {
+  const current = observeSourceEntries(paths);
+  if (current.signature !== expected) {
+    throw copyPathError(paths, "The source directory changed during the copy.");
+  }
+  return current;
 };
 
 const verifyDestinationDirectory = (paths: CopyPaths, destinationInfo: BigIntStats) => {

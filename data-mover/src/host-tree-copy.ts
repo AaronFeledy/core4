@@ -14,10 +14,12 @@ import {
   copyPathError,
   createDirectory,
   locateCopyError,
+  observeSourceEntries,
   physicalLinkTarget,
   readSource,
   verifyDirectory,
   verifySourceDirectory,
+  verifySourceEntries,
 } from "./host-tree-copy-paths.ts";
 import { hostReadError } from "./transfer-errors.ts";
 
@@ -37,6 +39,7 @@ type Subdirectory = CopyPaths & {
   readonly relativePath: string;
   readonly info: BigIntStats;
   readonly name: string;
+  readonly entrySignature: string | undefined;
 };
 
 const COPY_BATCH = 32;
@@ -74,8 +77,15 @@ const copyTree = async (input: HostTreeCopy, signal: AbortSignal): Promise<DataT
   signal.throwIfAborted();
   const root = admitCopyRoots(input, input.overwrite, signal);
   const files = makeFileCopier();
+  // Windows directory timestamps can stay unchanged when its children change.
+  const compareEntries = process.platform === "win32";
 
-  const visit = async (directory: CopyDirectory, relativePath: string, merge: boolean): Promise<number> => {
+  const visit = async (
+    directory: CopyDirectory,
+    relativePath: string,
+    merge: boolean,
+    observed?: ReturnType<typeof observeSourceEntries>,
+  ): Promise<number> => {
     // The walk is non-atomic. Check observed identity/entry-set changes, not arbitrary concurrent edits.
     const check = () => {
       signal.throwIfAborted();
@@ -87,10 +97,17 @@ const copyTree = async (input: HostTreeCopy, signal: AbortSignal): Promise<DataT
     };
     try {
       check();
-      const names = await readdir(directory.source).catch((cause: unknown) => {
-        throw locateCopyError(directory, cause, "read");
-      });
+      const observation = observed ?? (compareEntries ? observeSourceEntries(directory) : undefined);
+      const names =
+        observation?.names ??
+        (await readdir(directory.source).catch((cause: unknown) => {
+          throw locateCopyError(directory, cause, "read");
+        }));
       check();
+      const checkEntries = () => {
+        if (observation !== undefined) verifySourceEntries(directory, observation.signature);
+      };
+      let firstLeaf = true;
       const existing = new Set(merge ? await readdir(directory.destination) : []);
       const subdirectories: Subdirectory[] = [];
       const copyEntry = async (name: string): Promise<number> => {
@@ -117,6 +134,11 @@ const copyTree = async (input: HostTreeCopy, signal: AbortSignal): Promise<DataT
 
           const prepare = () => {
             check();
+            // Recheck at write boundaries, not once per leaf in a wide directory.
+            if (firstLeaf) {
+              checkEntries();
+              firstLeaf = false;
+            }
             const previous = matchingEntry(paths, existing, name);
             if (previous === undefined) return;
             const compatible = kind === "file" ? previous.isFile() : previous.isSymbolicLink();
@@ -126,8 +148,20 @@ const copyTree = async (input: HostTreeCopy, signal: AbortSignal): Promise<DataT
           };
           switch (kind) {
             case "directory":
-              if (sourceDirectory !== undefined)
-                subdirectories.push({ ...paths, relativePath: child, name, info: sourceDirectory });
+              if (sourceDirectory !== undefined) {
+                let entrySignature: string | undefined;
+                if (compareEntries) {
+                  verifySourceDirectory(paths, sourceDirectory);
+                  entrySignature = observeSourceEntries(paths).signature;
+                }
+                subdirectories.push({
+                  ...paths,
+                  relativePath: child,
+                  name,
+                  info: sourceDirectory,
+                  entrySignature,
+                });
+              }
               return 0;
             case "special":
               return 0;
@@ -165,10 +199,16 @@ const copyTree = async (input: HostTreeCopy, signal: AbortSignal): Promise<DataT
           await new Promise<void>((resolve) => setImmediate(resolve));
         }
       }
+      if (observation !== undefined && subdirectories.length > 0) {
+        check();
+        checkEntries();
+      }
       for (const child of subdirectories) {
         check();
         try {
           verifySourceDirectory(child, child.info);
+          const observation =
+            child.entrySignature === undefined ? undefined : verifySourceEntries(child, child.entrySignature);
           const old = matchingEntry(child, existing, child.name);
           if (old !== undefined && !old.isDirectory()) {
             throw copyPathError(child, "The destination entry has a conflicting type.");
@@ -181,12 +221,14 @@ const copyTree = async (input: HostTreeCopy, signal: AbortSignal): Promise<DataT
             },
             child.relativePath,
             old !== undefined,
+            observation,
           );
         } catch (cause) {
           throw locateCopyError(child, cause);
         }
       }
       check();
+      checkEntries();
       restoreMetadata(directory.destination, directory.sourceInfo, directory.destinationInfo.mode);
       return sizeBytes;
     } catch (cause) {

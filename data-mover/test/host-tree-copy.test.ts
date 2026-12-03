@@ -165,7 +165,7 @@ test.each(["source replacement", "destination replacement", "new source entry"] 
     }),
 );
 
-test("checks a queued source directory before creating its destination", () =>
+test("refuses a changed queued source directory before creating its destination", () =>
   withTree(async (source, destination) => {
     const child = join(source, "directory");
     await fs.mkdir(child);
@@ -174,8 +174,10 @@ test("checks a queued source directory before creating its destination", () =>
         copy({
           source,
           destination,
-          filter: ({ kind }) => {
-            if (kind === "directory") writeFileSync(join(child, "new"), "data");
+          filter: ({ relativePath }) => {
+            if (relativePath === "directory") {
+              queueMicrotask(() => writeFileSync(join(child, "new"), "data"));
+            }
             return true;
           },
         }),
@@ -183,7 +185,7 @@ test("checks a queued source directory before creating its destination", () =>
     );
     expect(result).toMatchObject({
       _tag: "Failure",
-      failure: { fromEndpoint: `hostPath:${child}` },
+      failure: { _tag: "DataTransferError", fromEndpoint: `hostPath:${child}` },
     });
     expect(await fs.readdir(destination)).toEqual([]);
   }));

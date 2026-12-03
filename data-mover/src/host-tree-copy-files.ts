@@ -46,6 +46,8 @@ const tryClone = async (job: CopyFileJob) => {
 export const makeFileCopier = () => {
   const hardlinks = new Map<string, Promise<CopiedInode>>();
   const cloneSupport = new Map<string, Promise<boolean>>();
+  // Bun's Windows CopyFileW path ignores COPYFILE_FICLONE_FORCE, so success cannot prove a clone.
+  const canProbeClone = process.platform !== "win32";
   let clonedBytes = false;
   let ordinaryCopy = false;
 
@@ -53,7 +55,7 @@ export const makeFileCopier = () => {
     const pair = `${job.sourceInfo.dev}:${job.destinationDevice}`;
     const prior = cloneSupport.get(pair);
     // Do not remove a merge leaf while waiting on another file's capability probe.
-    const supported = prior === undefined ? undefined : await prior;
+    const supported = canProbeClone && (prior === undefined ? undefined : await prior);
     job.prepare();
     let cloned = false;
     if (supported === undefined) {

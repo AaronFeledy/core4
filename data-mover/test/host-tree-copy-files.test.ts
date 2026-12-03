@@ -24,7 +24,10 @@ test.each(["clone", "cross-device", "mixed", "empty"] as const)(
       });
       try {
         const result = await Effect.runPromise(copy({ source, destination }));
-        expect(result).toEqual({ accelerated: mode === "clone", sizeBytes: mode === "empty" ? 0 : 20 });
+        expect(result).toEqual({
+          accelerated: mode === "clone" && process.platform !== "win32",
+          sizeBytes: mode === "empty" ? 0 : 20,
+        });
         expect(await fs.readFile(join(destination, "a"), "utf8")).toBe(
           mode === "empty" ? "" : "new and longer",
         );
@@ -33,4 +36,27 @@ test.each(["clone", "cross-device", "mixed", "empty"] as const)(
         io.mockRestore();
       }
     }),
+);
+
+test.serial("copies bytes without reporting acceleration on Windows", () =>
+  withTree(async (source, destination) => {
+    const contents = "ordinary Windows copy";
+    await fs.writeFile(join(source, "file"), contents);
+    const platform = process.platform;
+    const original = fs.copyFile;
+    // Exercise native Bun on Windows; elsewhere model its ignored clone flag.
+    const io =
+      platform === "win32"
+        ? undefined
+        : spyOn(fs, "copyFile").mockImplementation((from, to) => original(from, to, constants.COPYFILE_EXCL));
+    try {
+      if (platform !== "win32") Object.defineProperty(process, "platform", { value: "win32" });
+      const result = await Effect.runPromise(copy({ source, destination }));
+      expect(result).toEqual({ accelerated: false, sizeBytes: Buffer.byteLength(contents) });
+    } finally {
+      if (platform !== "win32") Object.defineProperty(process, "platform", { value: platform });
+      io?.mockRestore();
+    }
+    expect(await fs.readFile(join(destination, "file"), "utf8")).toBe(contents);
+  }),
 );
