@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { copyFile, mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import * as Schema from "effect/Schema";
@@ -81,4 +81,107 @@ describe.skipIf(suppliedBinary === undefined)("compiled CLI project isolation", 
     const output = await runCli("author", ["app:config", "--format=json"]);
     expect(readAppConfig(output).result.app).toBe("typescript-isolation");
   }, 60_000);
+
+  test("re-enters embedded Bun to load a linked conditional export inside a full fork", async () => {
+    const app = join(root, "fork-export");
+    const linked = join(root, "linked-export");
+    await mkdir(join(app, "node_modules"), { recursive: true });
+    await mkdir(linked);
+    await writeFile(
+      join(linked, "package.json"),
+      '{"name":"fork-linked-export","type":"module","exports":{"import":"./entry.js"}}',
+    );
+    await writeFile(
+      join(linked, "entry.js"),
+      'export default { constraint: "<0.0.0", root: import.meta.dir };\n',
+    );
+    await symlink(linked, join(app, "node_modules", "fork-linked-export"), "junction");
+    await writeFile(
+      join(app, ".lando.ts"),
+      `import marker from "fork-linked-export";
+      export default (ctx) => {
+        if (!marker.root.startsWith(ctx.cwd)) throw new Error("Package escaped the copied root");
+        return { name: "fork-export", lando: marker.constraint };
+      };`,
+    );
+    const result = await runCaptured(
+      [binary, "scratch", "--fork", "--name", "fork-export", "--detach", "--format=json"],
+      app,
+      { ...env, PATH: join(root, "no-external-bun") },
+    );
+    expect(result.exitCode, result.stderr + result.stdout).toBe(1);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      ok: false,
+      error: { _tag: "LandofileVersionConstraintError", constraints: [{ range: "<0.0.0" }] },
+    });
+  }, 60_000);
+
+  test.each(["source", "compiled"] as const)(
+    "%s full forks do not contact a registry for a computed package miss",
+    async (mode) => {
+      const app = join(root, `${mode}-computed-miss`);
+      await mkdir(app);
+      const missing = `fixture-uninstalled-${mode}-${crypto.randomUUID()}`;
+      await writeFile(
+        join(app, "package.json"),
+        JSON.stringify({
+          name: "computed-miss",
+          dependencies: { [missing]: "*" },
+        }),
+      );
+      await writeFile(
+        join(app, ".lando.ts"),
+        `export default async () => {
+        const specifier = [${JSON.stringify(missing)}].join("");
+        const module = await import(specifier);
+        return { name: module.default };
+      };`,
+      );
+      let requests = 0;
+      const registry = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch() {
+          requests += 1;
+          return new Response("Not found", { status: 404 });
+        },
+      });
+      try {
+        const cli =
+          mode === "compiled" ? [binary] : [process.execPath, resolve(import.meta.dir, "../../bin/lando.ts")];
+        const args = ["scratch", "--fork", "--name", "computed-miss", "--detach", "--format=json"];
+        const isolated = {
+          ...env,
+          BUN_CONFIG_REGISTRY: registry.url.href,
+          BUN_INSTALL_CACHE_DIR: join(root, `${mode}-empty-bun-cache`),
+          NPM_CONFIG_REGISTRY: registry.url.href,
+        };
+        const ordinary = await runCaptured([...cli, ...args], app, isolated);
+        expect(ordinary.exitCode, ordinary.stderr + ordinary.stdout).toBe(1);
+        expect(JSON.parse(ordinary.stdout)).toMatchObject({
+          ok: false,
+          error: {
+            _tag: "ScratchAppError",
+            operation: "materialize",
+            cause: { _tag: "LandofileParseError", message: expect.stringContaining(missing) },
+            remediation: expect.stringContaining("literal import"),
+          },
+        });
+        const excluded = await runCaptured([...cli, ...args, "--exclude=node_modules/"], app, isolated);
+        expect(excluded.exitCode, excluded.stderr + excluded.stdout).toBe(1);
+        expect(JSON.parse(excluded.stdout)).toMatchObject({
+          ok: false,
+          error: {
+            _tag: "ScratchAppError",
+            operation: "materialize",
+            cause: { reason: "excluded", rule: "node_modules/" },
+          },
+        });
+        expect(requests).toBe(0);
+      } finally {
+        await registry.stop(true);
+      }
+    },
+    60_000,
+  );
 });

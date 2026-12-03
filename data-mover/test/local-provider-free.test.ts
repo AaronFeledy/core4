@@ -217,6 +217,7 @@ test("does not apply a host tree guard to a structurally equal transfer", () =>
       transfer: { ...transfer },
       verify: Effect.die("Unrelated transfer must not verify the guard"),
       filter: () => false,
+      prepareProjection: Effect.die("Unrelated transfer must not prepare the projection"),
     };
     await fs.mkdir(source);
     await fs.writeFile(resolve(source, "file"), "unrestricted");

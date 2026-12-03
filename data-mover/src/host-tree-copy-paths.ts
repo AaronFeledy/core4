@@ -1,13 +1,6 @@
-import {
-  type BigIntStats,
-  chmodSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  realpathSync,
-  statSync,
-} from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
+import { type BigIntStats, chmodSync, lstatSync, mkdirSync, realpathSync, statSync } from "node:fs";
+import { symlink } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { isPathWithin } from "@lando/paths";
 import { DataTransferError, errnoCode, safeFileIoError } from "@lando/sdk/errors";
 
@@ -71,24 +64,7 @@ export const verifySourceDirectory = (paths: CopyPaths, sourceInfo: BigIntStats)
   }
 };
 
-export const observeSourceEntries = (paths: CopyPaths) => {
-  const entries = readSource(paths, () => readdirSync(paths.source, { withFileTypes: true }));
-  const names = entries.map((entry) => entry.name);
-  const members = entries
-    .map((entry) => JSON.stringify([entry.name, entry.isFile(), entry.isDirectory(), entry.isSymbolicLink()]))
-    .sort();
-  return { names, signature: Bun.SHA256.hash(members.join("\n"), "hex") };
-};
-
-export const verifySourceEntries = (paths: CopyPaths, expected: string) => {
-  const current = observeSourceEntries(paths);
-  if (current.signature !== expected) {
-    throw copyPathError(paths, "The source directory changed during the copy.");
-  }
-  return current;
-};
-
-const verifyDestinationDirectory = (paths: CopyPaths, destinationInfo: BigIntStats) => {
+export const verifyDestinationDirectory = (paths: CopyPaths, destinationInfo: BigIntStats) => {
   const to = lstatSync(paths.destination, { bigint: true, throwIfNoEntry: false });
   if (!to?.isDirectory() || !sameInode(to, destinationInfo)) {
     throw copyPathError(paths, "The destination directory changed during the copy.");
@@ -96,8 +72,20 @@ const verifyDestinationDirectory = (paths: CopyPaths, destinationInfo: BigIntSta
 };
 
 export const verifyDirectory = (directory: CopyDirectory) => {
-  verifySourceDirectory(directory, directory.sourceInfo);
-  verifyDestinationDirectory(directory, directory.destinationInfo);
+  try {
+    verifySourceDirectory(directory, directory.sourceInfo);
+    verifyDestinationDirectory(directory, directory.destinationInfo);
+  } catch (cause) {
+    throw locateCopyError(directory, cause);
+  }
+};
+
+export const matchingEntry = (paths: CopyPaths, names: ReadonlySet<string>, name: string) => {
+  if (names.has(name)) return lstatSync(paths.destination, { bigint: true });
+  if (names.size !== 0 && lstatSync(paths.destination, { throwIfNoEntry: false }) !== undefined) {
+    throw copyPathError(paths, "The destination name collides with another spelling or a new entry.");
+  }
+  return undefined;
 };
 
 export const createDirectory = (path: string) => {
@@ -107,7 +95,7 @@ export const createDirectory = (path: string) => {
   return lstatSync(path, { bigint: true });
 };
 
-const hasPhysicalAncestor = (path: string, ancestor: BigIntStats) => {
+export const hasPhysicalAncestor = (path: string, ancestor: BigIntStats) => {
   let candidate = path;
   while (true) {
     if (sameInode(statSync(candidate, { bigint: true }), ancestor)) return true;
@@ -178,12 +166,13 @@ export const admitCopyRoots = (paths: CopyPaths, overwrite: boolean, signal: Abo
   };
 };
 
-export const physicalLinkTarget = (source: string, root: string) => {
+export const physicalLinkTarget = (source: string, root: string, internalOnly = false) => {
   try {
     const target = realpathSync.native(source);
     const rel = relative(root, target);
     // Canonical spelling must agree even on a host whose path.relative folds case.
     const inside = isPathWithin(root, target) && join(root, rel) === target;
+    if (internalOnly && !inside) return undefined;
     return {
       physicalRelativePath: inside ? rel.split(sep).join("/") : undefined,
       directory: statSync(target).isDirectory(),
@@ -192,5 +181,48 @@ export const physicalLinkTarget = (source: string, root: string) => {
     // Target metadata only informs filtering; copying reads the link itself.
     if (errnoCode(cause) !== undefined) return undefined;
     throw cause;
+  }
+};
+
+export const writeHostLink = async (
+  link: {
+    readonly text: string;
+    readonly destination: string;
+    readonly directory: boolean;
+    readonly junctionTarget?: string;
+  },
+  check: () => void,
+) => {
+  try {
+    await symlink(link.text, link.destination, link.directory ? "dir" : "file");
+  } catch (cause) {
+    const target = link.junctionTarget ?? link.text;
+    if (
+      process.platform !== "win32" ||
+      !link.directory ||
+      !isAbsolute(target) ||
+      errnoCode(cause) !== "EPERM"
+    ) {
+      throw cause;
+    }
+    check();
+    await symlink(target, link.destination, "junction");
+  }
+};
+
+export const verifyProjectedSource = (paths: CopyPaths, expected: BigIntStats) => {
+  const current = readSource(paths, () => lstatSync(paths.source, { bigint: true, throwIfNoEntry: false }));
+  if (
+    current === undefined ||
+    !sameInode(current, expected) ||
+    current.ctimeNs !== expected.ctimeNs ||
+    current.mtimeNs !== expected.mtimeNs ||
+    current.size !== expected.size
+  ) {
+    throw copyPathError(
+      paths,
+      "A projected source entry changed during the copy.",
+      "Finish editing the source and retry.",
+    );
   }
 };

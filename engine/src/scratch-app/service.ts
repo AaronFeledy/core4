@@ -36,6 +36,7 @@ import {
   GlobalAppService,
   ManagedFileTransactionGuard,
   PathsService,
+  ProcessRunner,
   RouterService,
   RuntimeProviderRegistry,
   type ScratchAcquireInput,
@@ -75,7 +76,7 @@ import { scopedLandofileRuntimeInputs } from "../services/landofile-live.ts";
 import { prepareDebuggerOverlay } from "../subsystems/start-overlay-registry.ts";
 import { withScratchAcquisition } from "./acquisition.ts";
 import { makeScratchReaper } from "./destroy.ts";
-import { copyScratchFork } from "./fork-copy.ts";
+import { materializeScratchFork } from "./fork-copy.ts";
 import { makeScratchGc } from "./gc.ts";
 import { ownerPidIsDead } from "./gc-candidates.ts";
 import { applyScratchHostnames } from "./hostnames.ts";
@@ -92,7 +93,6 @@ import {
   assertScratchForkLandofile,
   compileScratchForkRoot,
   decodeScratchLandofile,
-  selectCopiedScratchRoot,
   selectScratchForkSource,
 } from "./landofile.ts";
 import { makeScratchLifecycleLock } from "./lifecycle-lock.ts";
@@ -452,6 +452,7 @@ const makeScratchAppService = Effect.fnUntraced(function* (
   const providerRegistry = yield* RuntimeProviderRegistry;
   const scratchRegistry = yield* ScratchRegistry;
   const dataMover = yield* DataMover;
+  const processRunner = Option.getOrUndefined(yield* Effect.serviceOption(ProcessRunner));
   const buildOrchestrator = yield* Effect.serviceOption(BuildOrchestrator);
   const pluginGraph = Option.getOrUndefined(yield* Effect.serviceOption(PluginContributionGraph));
   const initAppPort = yield* ScratchInitAppPort;
@@ -708,23 +709,22 @@ const makeScratchAppService = Effect.fnUntraced(function* (
         keepOnFailure: input.keepOnFailure === true,
       },
       Effect.gen(function* () {
-        const loadFork = Effect.gen(function* () {
-          if (sourceConfig !== undefined) return sourceConfig;
-          const omitLocalOverrides = input.noLocalOverrides === true;
-          yield* copyScratchFork(
-            selection,
-            { root: scratchPaths.root, excludes: input.excludes ?? [], omitLocalOverrides, admitted, verify },
-            dataMover,
-          );
-          const copied = yield* selectCopiedScratchRoot({
-            source: selection,
-            appRoot: scratchPaths.root,
-            inputs,
-            omitLocalOverrides,
-          });
-          return yield* compileScratchForkRoot(copied, inputs, "publish");
-        });
-        const landofile = yield* loadFork;
+        const landofile =
+          sourceConfig ??
+          (yield* materializeScratchFork(
+            {
+              source: selection,
+              copy: {
+                root: scratchPaths.root,
+                excludes: input.excludes ?? [],
+                omitLocalOverrides: input.noLocalOverrides === true,
+                admitted,
+                verify,
+              },
+              inputs,
+            },
+            { mover: dataMover, runner: processRunner },
+          ));
         yield* assertScratchForkLandofile(landofile);
         const forkLandofile = {
           ...landofile,

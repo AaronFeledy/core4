@@ -5,57 +5,72 @@ import { join } from "node:path";
 import { errnoCode } from "@lando/sdk/errors";
 import { DataTransferProgressEvent, PostDataTransferEvent } from "@lando/sdk/events";
 import { Effect, Exit, Fiber, Result, Schema } from "effect";
-import { copy, withTree } from "./host-tree-copy-fixture.ts";
+import type { HostTreeProjection } from "../src/host-tree-copy-guard.ts";
+import { copy, projectLocal, withTree } from "./host-tree-copy-fixture.ts";
 import { hostTransfer, moveLocal, runLocal } from "./local-provider-free-fixture.ts";
 
-test("joins a pending file copy before interruption returns without starting another batch", () =>
-  withTree(async (source, destination, root) => {
-    const names = Array.from({ length: 257 }, (_, i) => `${i}`);
-    await Promise.all(names.map((name) => fs.writeFile(join(source, name), "data")));
-    const entered = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    const original = fs.copyFile;
-    const started: string[] = [];
-    const progress: number[] = [];
-    const outcomes: PostDataTransferEvent["outcome"][] = [];
-    const copyFile = spyOn(fs, "copyFile").mockImplementation(async (from, to) => {
-      started.push(String(to));
-      entered.resolve();
-      await release.promise;
-      await original(from, to, constants.COPYFILE_EXCL);
-    });
-    try {
-      await runLocal(
-        root,
-        Effect.gen(function* () {
-          const job = yield* Effect.forkChild(moveLocal(hostTransfer(source, destination)));
-          yield* Effect.promise(() => entered.promise).pipe(Effect.timeout("2 seconds"));
-          const interruption = yield* Effect.forkChild(Fiber.interrupt(job), { startImmediately: true });
-          const beforeRelease = interruption.pollUnsafe();
-          const pending = [...started];
-          release.resolve();
-          yield* Fiber.join(interruption);
-          expect(beforeRelease).toBeUndefined();
-          expect(Exit.hasInterrupts(yield* Fiber.await(job))).toBe(true);
-          expect(pending.length).toBeLessThan(names.length);
-          expect(started).toEqual(pending);
-          const written = yield* Effect.promise(() => fs.readdir(destination));
-          expect(written.map((name) => join(destination, name)).sort()).toEqual(pending.sort());
-          yield* Effect.promise(() => fs.rm(destination, { recursive: true }));
-        }),
-        (event) => {
-          if (Schema.is(DataTransferProgressEvent)(event)) progress.push(event.transferredBytes);
-          if (Schema.is(PostDataTransferEvent)(event)) outcomes.push(event.outcome);
-        },
-      );
-      await expect(fs.readdir(destination)).rejects.toHaveProperty("code", "ENOENT");
-      expect(progress).toEqual([]);
-      expect(outcomes).not.toContain("success");
-    } finally {
-      release.resolve();
-      copyFile.mockRestore();
-    }
-  }));
+test.each(["ordinary", "projected"] as const)(
+  "interrupts a %s copy only after its active batch settles",
+  (mode) =>
+    withTree(async (source, destination, root) => {
+      const from = mode === "ordinary" ? source : join(root, "external");
+      const to = mode === "ordinary" ? destination : join(destination, "projected");
+      if (mode === "projected") await fs.mkdir(from);
+      const names = Array.from({ length: 257 }, (_, i) => `${i}`);
+      await Promise.all(names.map((name) => fs.writeFile(join(from, name), "data")));
+      const transfer = hostTransfer(source, destination);
+      const projection: HostTreeProjection = {
+        entries: [{ kind: "tree", source: from, destination: "projected" }],
+        limits: { bytes: 2000, entries: 300, depth: 10 },
+        verify: Effect.void,
+      };
+      const move =
+        mode === "ordinary" ? moveLocal(transfer) : projectLocal(transfer, Effect.succeed(projection));
+      const entered = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const original = fs.copyFile;
+      const started: string[] = [];
+      const progress: number[] = [];
+      const outcomes: PostDataTransferEvent["outcome"][] = [];
+      const copyFile = spyOn(fs, "copyFile").mockImplementation(async (from, to) => {
+        started.push(String(to));
+        entered.resolve();
+        await release.promise;
+        await original(from, to, constants.COPYFILE_EXCL);
+      });
+      try {
+        await runLocal(
+          root,
+          Effect.gen(function* () {
+            const job = yield* Effect.forkChild(move);
+            yield* Effect.promise(() => entered.promise).pipe(Effect.timeout("2 seconds"));
+            const interruption = yield* Effect.forkChild(Fiber.interrupt(job), { startImmediately: true });
+            const beforeRelease = interruption.pollUnsafe();
+            const pending = [...started];
+            release.resolve();
+            yield* Fiber.join(interruption);
+            expect(beforeRelease).toBeUndefined();
+            expect(Exit.hasInterrupts(yield* Fiber.await(job))).toBe(true);
+            expect(pending.length).toBeLessThan(names.length);
+            expect(started).toEqual(pending);
+            const written = yield* Effect.promise(() => fs.readdir(to));
+            expect(written.map((name) => join(to, name)).sort()).toEqual(pending.sort());
+            yield* Effect.promise(() => fs.rm(destination, { recursive: true }));
+          }),
+          (event) => {
+            if (Schema.is(DataTransferProgressEvent)(event)) progress.push(event.transferredBytes);
+            if (Schema.is(PostDataTransferEvent)(event)) outcomes.push(event.outcome);
+          },
+        );
+        await expect(fs.readdir(destination)).rejects.toHaveProperty("code", "ENOENT");
+        expect(progress).toEqual([]);
+        expect(outcomes).not.toContain("success");
+      } finally {
+        release.resolve();
+        copyFile.mockRestore();
+      }
+    }),
+);
 
 test("merges exact names by replacement without writing through an existing hardlink", () =>
   withTree(async (source, destination, root) => {

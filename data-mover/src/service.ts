@@ -88,7 +88,7 @@ import {
   encodeArchiveStream,
   encodeCompressionStream,
 } from "./archive-stream.ts";
-import { copyHostTree, hostSourceIsDirectory } from "./host-tree-copy.ts";
+import { hostSourceIsDirectory, transferHostTree } from "./host-tree-copy.ts";
 import { HostTreeCopyGuard } from "./host-tree-copy-guard.ts";
 import { legacySnapshotReferences, orphanedSnapshotMethods } from "./orphaned-snapshots.ts";
 import { providerFailure } from "./provider-failure.ts";
@@ -1059,25 +1059,17 @@ export const makeDataMoverService = (
         const treeCopy =
           hostToHost && (guard !== undefined || (yield* hostSourceIsDirectory(spec.from.path)));
         if (treeCopy && spec.from._tag === "hostPath" && spec.to._tag === "hostPath") {
-          if (guard !== undefined) yield* guard.verify;
-          const treeResult = yield* copyHostTree({
-            source: spec.from.path,
-            destination: spec.to.path,
-            overwrite: spec.overwrite === true,
-            excludeByName: guard?.excludeByName,
-            filter: guard?.filter,
-          });
-          yield* events.publish(
-            DataTransferProgressEvent.make({
-              eventName: "data-transfer-progress",
+          return yield* transferHostTree(
+            {
+              source: spec.from.path,
+              destination: spec.to.path,
+              overwrite: spec.overwrite === true,
+              guard,
               fromEndpoint,
               toEndpoint,
-              transferredBytes: treeResult.sizeBytes ?? 0,
-              timestamp: yield* DateTime.now,
-            }),
+            },
+            events.publish,
           );
-          if (guard !== undefined) yield* guard.verify;
-          return treeResult;
         }
         const serviceCopy =
           (spec.from._tag === "hostPath" && spec.to._tag === "servicePath") ||
