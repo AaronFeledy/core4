@@ -69,7 +69,8 @@ export const storeAwareTransactionError = (
   cause: unknown,
   path = "",
 ): ManagedFileTransactionError => {
-  if (cause instanceof StateStoreError && cause.reason === "newer-version") {
+  if (!(cause instanceof StateStoreError)) return transactionError(reason, phase, path);
+  if (cause.reason === "newer-version") {
     return new ManagedFileTransactionError({
       reason,
       phase,
@@ -78,7 +79,6 @@ export const storeAwareTransactionError = (
       remediation: `A newer Lando wrote this journal (envelope version ${cause.storedVersion}; this Lando supports ${cause.supportedVersion}). Run the newer Lando or upgrade Lando, and leave the file in place.`,
     });
   }
-  if (!(cause instanceof StateStoreError)) return transactionError(reason, phase, path);
   const failure = transactionError(
     reason,
     phase,

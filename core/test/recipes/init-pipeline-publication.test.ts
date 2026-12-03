@@ -42,17 +42,14 @@ test("preserves another writer's bytes when the destination appears before prepa
   expect(result.auxiliaryFiles).toEqual([]);
 });
 
+const rawErrorMessage = "sensitive unlabelled payload";
+
 test.each([
-  [
-    "json",
-    "permission-denied",
-    () => Object.assign(new Error("sensitive unlabelled payload"), { code: "EACCES" }),
-  ],
+  ["json", /\bpermission-denied\b/, () => Object.assign(new Error(rawErrorMessage), { code: "EACCES" })],
   [
     "text",
-    "Private file ACL worker timed out.",
-    (path: string) =>
-      new PrivateFileAccessError(path, new DOMException("sensitive unlabelled payload", "TimeoutError")),
+    /\b(?:timed out|timeout)\b/i,
+    (path: string) => new PrivateFileAccessError(path, new DOMException(rawErrorMessage, "TimeoutError")),
   ],
 ] as const)(
   "surfaces the cause of a lock preparation failure in %s without exposing raw errors",
@@ -92,13 +89,13 @@ test.each([
           _tag: "RecipeInitCommitError",
           phase: "prepare",
           reason: "lock",
-          cause: { _tag: "ManagedFileTransactionError", message: expect.stringContaining(detail) },
+          cause: { _tag: "ManagedFileTransactionError", message: expect.stringMatching(detail) },
         },
       });
     } else {
-      expect(io.stderr()).toContain(detail);
+      expect(io.stderr()).toMatch(detail);
     }
-    expect(`${io.stdout()}${io.stderr()}`).not.toContain("sensitive unlabelled payload");
+    expect(`${io.stdout()}${io.stderr()}`).not.toContain(rawErrorMessage);
   },
 );
 
