@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
+import { lstat, mkdtemp, opendir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type ScenarioContext, ScenarioContextFactory } from "@lando/core/testing";
@@ -9,6 +9,7 @@ import {
   retireTempRoots,
   tempPodmanRootEnv,
 } from "@lando/engine/testing/temp-root-retirement";
+import { errnoCode } from "@lando/sdk/errors";
 import { CommandResultEnvelope } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { DoctorReportSchema } from "../../src/cli/commands/doctor-contract.ts";
@@ -35,6 +36,51 @@ const run = Effect.fnUntraced(function* (scenario: ScenarioContext, args: readon
   expect(result.exitCode, JSON.stringify(result)).toBe(0);
   return result.stdout;
 });
+
+const leftoverOwnership = async (directory: string) => {
+  const findingLimit = 24;
+  const pathLimit = 4096;
+  const testUid = process.getuid?.();
+  const foreignOwners: {
+    readonly path: string;
+    readonly uid: number;
+    readonly gid: number;
+    readonly mode: string;
+  }[] = [];
+  const unreadable: { readonly path: string; readonly error: string }[] = [];
+  const pending = [directory];
+  let truncated = false;
+  for (const path of pending) {
+    if (foreignOwners.length + unreadable.length === findingLimit) {
+      truncated = true;
+      break;
+    }
+    try {
+      const stat = await lstat(path);
+      if (stat.uid !== testUid) {
+        foreignOwners.push({
+          path,
+          uid: stat.uid,
+          gid: stat.gid,
+          mode: (stat.mode & 0o7777).toString(8).padStart(4, "0"),
+        });
+      }
+      if (!stat.isDirectory()) continue;
+      for await (const entry of await opendir(path)) {
+        if (pending.length === pathLimit) {
+          truncated = true;
+          break;
+        }
+        pending.push(join(path, entry.name));
+      }
+    } catch (cause) {
+      if (errnoCode(cause) !== "ENOENT" && foreignOwners.length + unreadable.length < findingLimit) {
+        unreadable.push({ path, error: String(cause) });
+      }
+    }
+  }
+  return { testUid, foreignOwners, unreadable, truncated };
+};
 
 for (const target of [
   {
@@ -82,8 +128,8 @@ for (const target of [
         HOME: join(directory, "home"),
         CAROOT: join(directory, "ca"),
       };
-      try {
-        await Effect.runPromise(
+      const [body] = await Promise.allSettled([
+        Effect.runPromise(
           ScenarioContextFactory.e2e(
             {
               guideId: "router-engine-refusal-live",
@@ -151,12 +197,32 @@ for (const target of [
               }
             }),
           ),
-        );
-      } finally {
-        const retired = await retireTempRoots({ directory, endpoint, command: [plainBinary], env });
-        expect([...retired.retained, ...retired.failed], JSON.stringify({ directory, ...retired })).toEqual(
-          [],
-        );
+        ),
+      ]);
+      const [retirement] = await Promise.allSettled([
+        retireTempRoots({ directory, endpoint, command: [plainBinary], env }),
+      ]);
+      if (
+        retirement.status === "fulfilled" &&
+        retirement.value.retained.length === 0 &&
+        retirement.value.failed.length === 0
+      ) {
+        if (body.status === "rejected") throw body.reason;
+        return;
+      }
+
+      const report =
+        retirement.status === "rejected" ? { error: String(retirement.reason) } : retirement.value;
+      const ownership = await leftoverOwnership(directory);
+      const cleanupMessage = `Temporary root retirement failed: ${JSON.stringify({ directory, ...report, ...ownership })}`;
+      switch (body.status) {
+        case "fulfilled":
+          throw new Error(`Scenario passed.\n${cleanupMessage}`);
+        case "rejected":
+          throw new AggregateError(
+            [body.reason, new Error(cleanupMessage)],
+            `Scenario failed: ${String(body.reason)}\n${cleanupMessage}`,
+          );
       }
     },
     360_000,
