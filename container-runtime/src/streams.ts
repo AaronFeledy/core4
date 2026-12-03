@@ -46,12 +46,12 @@ export const makeAttachDecoder = () => {
 
     const decoded: MultiplexedFrame[] = [];
     while (buffer.length >= headerBytes) {
-      const payloadLength = frameLength(buffer);
-      if (buffer.length < headerBytes + payloadLength) break;
+      const frameBytes = headerBytes + frameLength(buffer);
+      if (buffer.length < frameBytes) break;
 
       const stream = streamName(buffer[0] ?? 0);
-      const payload = buffer.slice(headerBytes, headerBytes + payloadLength);
-      buffer = buffer.slice(headerBytes + payloadLength);
+      const payload = buffer.slice(headerBytes, frameBytes);
+      buffer = buffer.slice(frameBytes);
 
       if (stream !== undefined) decoded.push({ stream, payload });
     }
