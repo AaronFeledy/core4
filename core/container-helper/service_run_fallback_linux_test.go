@@ -24,11 +24,13 @@ func TestServiceRunFallsBackToTheProcessGroupWithoutProc(t *testing.T) {
 		t.Fatal(err)
 	}
 	ready, marker := filepath.Join(dir, "ready"), filepath.Join(dir, "term")
+	groupFile := filepath.Join(dir, "group")
 	leaf := serviceScript(t, dir, "leaf.sh", `
 trap 'echo TERM > `+marker+`; exit 0' TERM
 echo ready > `+ready+`
 while :; do sleep 0.02; done`)
 	manager := serviceScript(t, dir, "manager.sh", `
+echo $$ > `+groupFile+`
 sh `+leaf+` &
 while [ ! -s `+ready+` ]; do sleep 0.01; done
 while :; do sleep 0.02; done`)
@@ -38,10 +40,21 @@ while :; do sleep 0.02; done`)
 		"--stop-signal", "15", "--stop-timeout", "2", "--", manager,
 	)
 	execTestWaitFile(t, ready)
+	group, err := strconv.Atoi(strings.TrimSpace(serviceRead(t, groupFile)))
+	if err != nil || group <= 1 {
+		t.Fatalf("invalid fixture process group %d: %v", group, err)
+	}
 	serviceRunStop(t, fixture, syscall.SIGTERM)
 	serviceWaitFile(t, marker, 3*time.Second)
-	if state := serviceRunWait(t, fixture, 4*time.Second); state.ExitCode() != 0 {
-		t.Fatalf("exit=%d stderr=%q", state.ExitCode(), fixture.stderr.String())
+	// The TERM handler exits 0. The shell or another group member may exit
+	// on TERM, and the supervisor reports whichever status it reaps last.
+	switch code := serviceRunWait(t, fixture, 4*time.Second).ExitCode(); code {
+	case 0, 128 + int(syscall.SIGTERM):
+	default:
+		t.Fatalf("exit=%d stderr=%q", code, fixture.stderr.String())
+	}
+	if err := syscall.Kill(-group, 0); err != syscall.ESRCH {
+		t.Fatalf("process group %d survived helper exit: probe=%v", group, err)
 	}
 	if got := strings.Count(fixture.stderr.String(), "cannot read /proc"); got != 1 {
 		t.Fatalf("stderr=%q", fixture.stderr.String())
