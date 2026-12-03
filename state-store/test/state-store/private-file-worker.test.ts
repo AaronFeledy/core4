@@ -133,15 +133,28 @@ describe("private-file ACL worker lifecycle", () => {
     },
   );
 
-  test("default timeout accepts a slow successful ACL response", async () => {
+  test("allows slow first responses after spawn and restart, but times out a slow warm request", async () => {
     const spawn = makeRecordingWorkerSpawn(async () => {
-      await Bun.sleep(2_500);
-      return { kind: "response" as const, ok: true };
+      await Bun.sleep(60);
+      return { kind: "response" };
     });
-    const worker = makeWorker(spawn);
+    const worker = makePrivateFileAccessWorker({
+      systemRoot: "D:\\Windows",
+      env: {},
+      spawn: spawn.spawn,
+      timeoutMs: 15,
+      coldStartTimeoutMs: 1_000,
+    });
     try {
-      await worker.enforce("D:\\tmp\\slow.json");
-      expect(spawn.requests).toEqual([{ id: "1", operation: "enforce", path: "D:\\tmp\\slow.json" }]);
+      const first = "D:\\tmp\\first.json";
+      const warm = "D:\\tmp\\warm.json";
+      const restarted = "D:\\tmp\\restart.json";
+      await worker.enforce(first);
+      await expect(worker.verify(warm)).rejects.toMatchObject({ name: "TimeoutError" });
+      expect(spawn.killCount()).toBe(1);
+      await worker.verify(restarted);
+      expect(spawn.spawnCount()).toBe(2);
+      expect(spawn.requests.map(({ path }) => path)).toEqual([first, warm, restarted]);
     } finally {
       await worker.close();
     }
