@@ -11,8 +11,8 @@ const occupiedRefusals = [
   /listen (?:tcp|udp)[46]? \S*:(\d+): bind: address already in use/giu,
   /Listen failed for HOST (?:TCP|UDP) port \S*\/(\d+): Address already in use/giu,
   /Bind for \S*:(\d+) failed: port is already allocated/giu,
-  // Moby's direct socket bind reports HostIP:HostPort:ContainerIP:ContainerPort/Proto.
-  /failed to bind host port for (?:\[[^\]\s]+\]|[\d.]+):(\d+):\S+\/(?:tcp|udp): address already in use/giu,
+  // Moby's direct socket bind reports HostIP:HostPort/Proto, or HostIP:HostPort:ContainerIP:ContainerPort/Proto.
+  /failed to bind host port (?:for )?(?:\[[^\]\s]+\]|[\d.]+):(\d+)(?::\S+)?\/(?:tcp|udp): address already in use/giu,
 ] as const;
 
 export const classifyPublishRefusal = (

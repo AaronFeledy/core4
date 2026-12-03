@@ -39,6 +39,11 @@ test.each([
     expected: { reason: "occupied", hostPorts: [80] },
   },
   {
+    name: "Docker 28 direct socket occupation",
+    body: "failed to set up container networking: driver failed programming external connectivity on endpoint lando-web (3c894efb6633): failed to bind host port 127.0.0.1:443/tcp: address already in use",
+    expected: { reason: "occupied", hostPorts: [443] },
+  },
+  {
     name: "Moby direct socket occupation with a different container port",
     body: "failed to bind host port for 127.0.0.1:443:172.17.0.2:80/tcp: address already in use",
     expected: { reason: "occupied", hostPorts: [443] },
