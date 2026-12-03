@@ -5,10 +5,18 @@ const schemeSelection = (
   port: number,
   preferredPort: number,
   reason: RouterSchemeSelection["fallbackReason"],
+  refusedBy?: RouterSchemeSelection["refusedBy"],
 ): RouterSchemeSelection =>
   port === preferredPort
     ? { port, preferredPort }
-    : { port, preferredPort, fallbackReason: reason ?? "unknown" };
+    : {
+        port,
+        preferredPort,
+        fallbackReason: reason ?? "unknown",
+        ...(refusedBy === undefined && (reason === undefined || reason === "retained")
+          ? {}
+          : { refusedBy: refusedBy ?? "host" }),
+      };
 
 export const portSelectionFromState = (
   state: AcquisitionState | undefined,
@@ -24,7 +32,17 @@ export const portSelectionFromState = (
   return {
     mode: mode === "socket-helper" ? "helper" : mode,
     bindAddress: fingerprint.bindAddress,
-    http: schemeSelection(httpPort, preferredHttp, fallbackReasons?.http ?? helperReason),
-    https: schemeSelection(httpsPort, preferredHttps, fallbackReasons?.https ?? helperReason),
+    http: schemeSelection(
+      httpPort,
+      preferredHttp,
+      fallbackReasons?.http ?? helperReason,
+      state.refusedBy?.http,
+    ),
+    https: schemeSelection(
+      httpsPort,
+      preferredHttps,
+      fallbackReasons?.https ?? helperReason,
+      state.refusedBy?.https,
+    ),
   };
 };

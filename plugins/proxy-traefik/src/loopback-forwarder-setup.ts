@@ -21,7 +21,7 @@ import type { HelperNotice } from "./port-acquisition-notices.ts";
 import { ownedRouterPorts } from "./port-acquisition-ownership.ts";
 import { readAcquisitionState, writeAcquisitionState } from "./port-acquisition-record.ts";
 import { acquisitionStateFile, fallbackConfigFile } from "./proxy-paths.ts";
-import type { TraefikProxyDependencies } from "./proxy-types.ts";
+import type { PublishEngine, TraefikProxyDependencies } from "./proxy-types.ts";
 import { invalidateStaleRoutingMarker } from "./status.ts";
 
 const SETUP_NEEDED: HelperNotice = {
@@ -59,6 +59,7 @@ type ForwarderSetup = {
   readonly root: string;
   readonly fallback?: AcquisitionDecision;
   readonly approval?: HostChangeApplier;
+  readonly engine?: PublishEngine;
 };
 
 export const forwarderPreparationNotice = Effect.fnUntraced(function* ({
@@ -80,6 +81,7 @@ export const configureLoopbackForwarder = Effect.fn("LoopbackForwarder.configure
   root,
   fallback,
   approval,
+  engine,
 }: ForwarderSetup): Effect.fn.Return<AcquisitionDecision | undefined, unknown> {
   const lists = resolveTryLists(dependencies);
   if (fallback?.mode === "direct" || !usesDefaultForwarderPorts(lists)) return fallback;
@@ -159,7 +161,10 @@ export const configureLoopbackForwarder = Effect.fn("LoopbackForwarder.configure
           { http: refused, https: refused },
         );
         yield* invalidateStaleRoutingMarker(dependencies, stage);
-        yield* writeAcquisitionState(dependencies.fileSystem, dependencies.paths, stage);
+        yield* writeAcquisitionState(dependencies.fileSystem, dependencies.paths, {
+          ...stage,
+          ...(engine === undefined ? {} : { engine }),
+        });
         yield* dependencies.fileSystem.writeAtomic(
           fallbackConfigFile(dependencies.paths),
           renderTraefikFallbackConfig(),
@@ -180,6 +185,10 @@ export const configureLoopbackForwarder = Effect.fn("LoopbackForwarder.configure
           socketsActive: true,
           bindHttpPort: hops.http,
           bindHttpsPort: hops.https,
+          ...(original?.appliedFingerprint === undefined
+            ? {}
+            : { appliedFingerprint: original.appliedFingerprint }),
+          ...(engine === undefined ? {} : { engine }),
         });
         return { ...selection, mode: "socket-helper" as const, notices: [] };
       }).pipe(

@@ -131,6 +131,7 @@ type SchemePortSelection = {
   readonly reason: RouterFallbackReason | undefined;
   readonly holder: OccupiedPortProbe;
   readonly skipPermissionDetail?: boolean;
+  readonly engineRefusal?: boolean;
 };
 
 export const fallbackPortNotices = ({
@@ -149,7 +150,7 @@ export const fallbackPortNotices = ({
   const occupied: string[] = [];
   const selections: string[] = [];
   let permissionExplained = false;
-  for (const [scheme, { preferred, chosen, reason, holder, skipPermissionDetail }] of [
+  for (const [scheme, { preferred, chosen, reason, holder, skipPermissionDetail, engineRefusal }] of [
     ["HTTP", http],
     ["HTTPS", https],
   ] as const) {
@@ -163,7 +164,12 @@ export const fallbackPortNotices = ({
         occupied.push(formatOccupiedPortHop(portWarningInput(preferred, chosen, holder)));
         break;
       case "permission-denied":
-        if (skipPermissionDetail) {
+        if (engineRefusal) {
+          selections.push(
+            `The container engine refused to publish ${scheme} port ${preferred} on ${bindAddress}; using ${chosen}.`,
+          );
+          permissionExplained = true;
+        } else if (skipPermissionDetail) {
           selections.push(selectedPort);
         } else {
           selections.push(

@@ -2569,6 +2569,19 @@ jobs:
           LANDO_GUIDE_SCENARIO_LIVE_OUTPUT=1 bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/db-creds-apply/mssql-sa-and-database-name.test.ts 2>&1 | tee /tmp/lando-provider-test-logs/mssql-guide.log || status=$?
           exit "$status"
 
+      - name: Run refused router port regressions
+        if: ${{ !cancelled() && matrix.suite == 'engine' }}
+        env:
+          LANDO_SCENARIO_E2E_BINARY: ${{ github.workspace }}/dist/lando
+          LANDO_TEST_REQUIRE_PORT_REFUSAL: "1"
+        run: |
+          trap 'sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0; rm -f "$RUNNER_TEMP/lando-cap"' EXIT
+          sudo sysctl -w net.ipv4.ip_unprivileged_port_start=1024
+          export LANDO_TEST_CAP_BINARY="$RUNNER_TEMP/lando-cap"
+          cp dist/lando "$LANDO_TEST_CAP_BINARY"
+          sudo setcap cap_net_bind_service=+ep "$LANDO_TEST_CAP_BINARY"
+          bun run test:selection router-refused-ports
+
       - name: Teardown Lando runtime
         if: always()
         run: |

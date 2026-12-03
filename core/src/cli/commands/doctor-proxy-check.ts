@@ -1,5 +1,5 @@
 import { unavailableRouterReason } from "@lando/engine/subsystems/proxy/api";
-import type { RouterFallbackReason, RouterPortSelection } from "@lando/sdk/schema";
+import type { RouterFallbackReason, RouterPortSelection, RouterSchemeSelection } from "@lando/sdk/schema";
 import { InteractionService, PathsService, PrivilegeService, type RouterService } from "@lando/sdk/services";
 import { Effect, Option, Result, Schema } from "effect";
 import { approveHostChanges, askingInteraction } from "../host-changes/approve";
@@ -35,6 +35,13 @@ const fallbackExplanation = {
     `The preferred ${protocol} port was free when Lando last checked, but Lando kept its previous selection.`,
 } satisfies Record<RouterFallbackReason, (protocol: string) => string>;
 
+const explainFallback = ({ fallbackReason, refusedBy }: RouterSchemeSelection, protocol: string) =>
+  fallbackReason === undefined
+    ? undefined
+    : fallbackReason === "permission-denied" && refusedBy === "engine"
+      ? `The container engine refused to publish the preferred ${protocol} port.`
+      : fallbackExplanation[fallbackReason](protocol);
+
 const acquisitionContext = (selection: RouterPortSelection | undefined): Record<string, string> => {
   if (selection === undefined) return {};
   if (selection.mode !== "fallback") return { acquisitionMode: selection.mode };
@@ -45,6 +52,8 @@ const acquisitionContext = (selection: RouterPortSelection | undefined): Record<
     httpsPort: String(https.port),
     ...(http.fallbackReason === undefined ? {} : { httpFallbackReason: http.fallbackReason }),
     ...(https.fallbackReason === undefined ? {} : { httpsFallbackReason: https.fallbackReason }),
+    ...(http.refusedBy === "engine" ? { httpRefusedBy: http.refusedBy } : {}),
+    ...(https.refusedBy === "engine" ? { httpsRefusedBy: https.refusedBy } : {}),
   };
 };
 
@@ -73,8 +82,8 @@ const specForMode = (
         ...PROXY_SPEC,
         recovery: "manual",
         manualRemediation: [
-          http.fallbackReason === undefined ? undefined : fallbackExplanation[http.fallbackReason]("HTTP"),
-          https.fallbackReason === undefined ? undefined : fallbackExplanation[https.fallbackReason]("HTTPS"),
+          explainFallback(http, "HTTP"),
+          explainFallback(https, "HTTPS"),
           `Lando ${running ? "is serving on" : "last selected"} HTTP :${http.port} and HTTPS :${https.port}.`,
           URL_HINT,
           `To switch back to the preferred ports, ${steps.length === 0 ? "" : `${steps.join(" and ")}, then `}run lando setup.`,

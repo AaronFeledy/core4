@@ -32,6 +32,9 @@ export const RouterSchemeSelection = Schema.Struct({
   fallbackReason: Schema.optionalKey(RouterFallbackReason).annotateKey({
     description: "Reason the selected port differs from the preferred port; absent when they match.",
   }),
+  refusedBy: Schema.optionalKey(Schema.Literals(["host", "engine"])).annotateKey({
+    description: "Source of the preferred port refusal, when known.",
+  }),
 });
 export type RouterSchemeSelection = typeof RouterSchemeSelection.Type;
 
@@ -42,28 +45,6 @@ export const RouterPortSelection = Schema.Struct({
   https: RouterSchemeSelection.annotateKey({ description: "Recorded HTTPS port selection." }),
 });
 export type RouterPortSelection = typeof RouterPortSelection.Type;
-
-const LAST_FALLBACK: RouterPortPair = {
-  httpPort: ROUTER_LAST_RESORT_HTTP_PORT,
-  httpsPort: ROUTER_LAST_RESORT_HTTPS_PORT,
-};
-const isPortNumber = Schema.is(PortNumber);
-
-export const routerPortPairFromAcquisition = (value: unknown): RouterPortPair => {
-  if (typeof value !== "object" || value === null) return LAST_FALLBACK;
-  const bindHttpPort = "bindHttpPort" in value ? value.bindHttpPort : undefined;
-  const bindHttpsPort = "bindHttpsPort" in value ? value.bindHttpsPort : undefined;
-  if (isPortNumber(bindHttpPort) && isPortNumber(bindHttpsPort)) {
-    return { httpPort: bindHttpPort, httpsPort: bindHttpsPort };
-  }
-  if ("mode" in value && value.mode === "socket-helper") return LAST_FALLBACK;
-  const httpPort = "httpPort" in value ? value.httpPort : undefined;
-  const httpsPort = "httpsPort" in value ? value.httpsPort : undefined;
-  if (isPortNumber(httpPort) && isPortNumber(httpsPort)) {
-    return { httpPort, httpsPort };
-  }
-  return LAST_FALLBACK;
-};
 
 // ==== App route ownership (rename-stable key for durable router artifacts)
 

@@ -14,6 +14,7 @@ export {
   resolveCommandCompletion,
 } from "./completion.ts";
 export {
+  causePublishRefusal,
   causeRemediation,
   internalErrorRemediation,
   normalizeDefect,

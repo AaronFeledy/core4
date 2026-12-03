@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { makeTestPrivilegeService } from "@lando/sdk/test";
 import { Effect, Schema } from "effect";
 import { resolveTraefikPublication } from "../src/global-services/traefik.ts";
-import { defaultAcquisitionFingerprint } from "../src/port-acquisition.ts";
 import {
   AcquisitionState,
   persistPortAcquisition,
@@ -11,46 +10,16 @@ import {
 import { acquisitionStateFile } from "../src/proxy-paths.ts";
 import { socketProxyPolkitHeader, socketProxyUnitHeader } from "../src/socket-proxy-helper.ts";
 import { POLKIT_RULE_PATH, SOCKET_UNIT_PATHS } from "../src/socket-proxy-units.ts";
-import { makeHarness } from "./proxy-tls-harness.ts";
-
-const common = {
-  httpPort: 80,
-  httpsPort: 443,
-  fingerprint: defaultAcquisitionFingerprint(),
-};
-const direct = { ...common, mode: "direct" } as const;
-const needsHelper = { ...common, mode: "needs-helper" } as const;
-const fallback = {
-  ...common,
-  mode: "fallback",
-  httpPort: 8080,
-  httpsPort: 8443,
-  fallbackReasons: { http: "occupied", https: "occupied" },
-} as const;
-const httpFallback = { ...fallback, httpsPort: 443, fallbackReasons: { http: "occupied" } } as const;
-const activeHelper = {
-  ...common,
-  mode: "socket-helper",
-  helperInstalled: true,
-  socketsActive: true,
-  bindHttpPort: 38080,
-  bindHttpsPort: 38443,
-} as const;
-
-// Plain JSON produced by classification, helper acquisition, reuse, and confirmation.
-const currentRecords = [
-  ...[direct, fallback, needsHelper].flatMap((record) =>
-    [undefined, false, true].map((helperInstalled) => ({
-      ...record,
-      ...(helperInstalled === undefined ? {} : { helperInstalled, socketsActive: false as const }),
-    })),
-  ),
-  httpFallback,
-  { ...fallback, httpPort: 80, fallbackReasons: { https: "unknown" } },
+import {
   activeHelper,
-  { ...activeHelper, appliedFingerprint: common.fingerprint },
-  { ...direct, helperInstalled: false, appliedFingerprint: common.fingerprint },
-] as const;
+  common,
+  currentRecords,
+  direct,
+  fallback,
+  httpFallback,
+  needsHelper,
+} from "./port-acquisition-record-fixture.ts";
+import { makeHarness } from "./proxy-tls-harness.ts";
 
 test.each(currentRecords)("reads existing $mode records without changing their contents", async (record) => {
   const { dependencies, files } = makeHarness();
@@ -78,7 +47,13 @@ test.each([
   const state = await Effect.runPromise(readAcquisitionState(dependencies.fileSystem, dependencies.paths));
 
   expect(previous).toBeUndefined();
-  expect(decision).toEqual({ ...direct, notices: [] });
+  expect(decision).toEqual({
+    ...direct,
+    notices: [],
+    routerServing: false,
+    publishPorts: [80, 443],
+    speculative: [],
+  });
   expect(state).toEqual({ ...direct, helperInstalled: false, socketsActive: false });
   expect(resolveTraefikPublication(state, "127.0.0.1")).toEqual({
     http: 80,
@@ -145,6 +120,9 @@ test.each([
   expect(decision).toEqual({
     ...expected,
     notices: noticeKinds.map((kind) => expect.objectContaining({ kind })),
+    routerServing: false,
+    publishPorts: [expected.httpPort, expected.httpsPort],
+    speculative: [],
   });
   expect(state).toEqual({
     ...expected,

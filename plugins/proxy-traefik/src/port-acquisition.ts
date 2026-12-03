@@ -2,13 +2,26 @@ import { RouterPortsExhausted } from "@lando/sdk/errors";
 import {
   DEFAULT_ROUTER_HTTPS_PORTS,
   DEFAULT_ROUTER_HTTP_PORTS,
-  type PortNumber,
   type RouterFallbackReason,
 } from "@lando/sdk/schema";
 import { fallbackPortNotices } from "./occupied-port-warning.ts";
-import type { AcquisitionNotice } from "./port-acquisition-notices.ts";
-import type { AcquisitionState } from "./port-acquisition-record.ts";
+import type {
+  AcquisitionFingerprint,
+  BindOutcome,
+  DirectOrFallback,
+  PortPair,
+  SelectionProbes,
+} from "./port-acquisition-types.ts";
 import type { ProxyPaths } from "./proxy-types.ts";
+
+export type {
+  AcquisitionDecision,
+  AcquisitionFingerprint,
+  BindOutcome,
+  EngineVerdict,
+  ForwardOutcome,
+  SchemeProbe,
+} from "./port-acquisition-types.ts";
 
 export const DESIRED_HTTP_PORT = 80;
 export const DESIRED_HTTPS_PORT = 443;
@@ -18,38 +31,6 @@ export const DEFAULT_HTTP_TRY_LIST = DEFAULT_ROUTER_HTTP_PORTS;
 export const DEFAULT_HTTPS_TRY_LIST = DEFAULT_ROUTER_HTTPS_PORTS;
 export const DEFAULT_BACKEND_HTTP_TRY_LIST = [38080, 48080, 58080] as const;
 export const DEFAULT_BACKEND_HTTPS_TRY_LIST = [38443, 48443, 58443] as const;
-
-export type BindOutcome =
-  | { readonly kind: "success" }
-  | { readonly kind: "EADDRINUSE"; readonly code: "EADDRINUSE" }
-  | { readonly kind: "EACCES"; readonly code: "EACCES" | "EPERM" }
-  | { readonly kind: "other-error"; readonly code?: string };
-
-export type ForwardOutcome = { readonly kind: "success" } | { readonly kind: "failure" };
-
-export type SchemeProbe = {
-  readonly bind: BindOutcome;
-  readonly forward: ForwardOutcome;
-  readonly holder?: string;
-  readonly holderPid?: number;
-  readonly holderCmdline?: string;
-  readonly holderSystemdUnit?: string;
-  /** The host's socket-helper units carry Lando's marker, so a `lando-proxy-*` holder is Lando's. */
-  readonly socketProxyMarked?: boolean;
-};
-
-export type AcquisitionFingerprint = {
-  readonly http: readonly number[];
-  readonly https: readonly number[];
-  readonly bindAddress: string;
-};
-
-type SelectionProbe = SchemeProbe & { readonly skipPermissionDetail?: boolean };
-type SelectionProbes = {
-  readonly http: SelectionProbe;
-  readonly https: SelectionProbe;
-  readonly platform?: ProxyPaths["platform"];
-};
 
 export type ClassifyAcquisitionInput = {
   readonly platform: ProxyPaths["platform"];
@@ -61,19 +42,6 @@ export type ClassifyAcquisitionInput = {
   readonly httpsTryList?: readonly number[];
   readonly bindAddress?: string;
 } & SelectionProbes;
-
-type PortPair = { readonly httpPort: PortNumber; readonly httpsPort: PortNumber };
-type SelectionFields<T extends AcquisitionState> = T extends AcquisitionState
-  ? Pick<T, "mode" | "fallbackReasons">
-  : never;
-
-export type AcquisitionDecision = PortPair &
-  SelectionFields<AcquisitionState> & {
-    readonly notices: readonly AcquisitionNotice[];
-    readonly fingerprint: AcquisitionFingerprint;
-  };
-
-type DirectOrFallback = Extract<AcquisitionDecision, { readonly mode: "direct" | "fallback" }>;
 
 const assertNever = (value: never): never => {
   throw new Error(`Unexpected value: ${JSON.stringify(value)}`);
@@ -137,9 +105,14 @@ export const describePortSelection = (
 ): DirectOrFallback => {
   const preferredHttp = fingerprint.http[0] ?? DESIRED_HTTP_PORT;
   const preferredHttps = fingerprint.https[0] ?? DESIRED_HTTPS_PORT;
-  const httpReason = pair.httpPort === preferredHttp ? undefined : preferredFallbackReason(probes.http.bind);
+  const httpReason =
+    pair.httpPort === preferredHttp
+      ? undefined
+      : (probes.http.engineRefusal ?? preferredFallbackReason(probes.http.bind));
   const httpsReason =
-    pair.httpsPort === preferredHttps ? undefined : preferredFallbackReason(probes.https.bind);
+    pair.httpsPort === preferredHttps
+      ? undefined
+      : (probes.https.engineRefusal ?? preferredFallbackReason(probes.https.bind));
   const fallbackReasons =
     httpReason !== undefined
       ? { http: httpReason, ...(httpsReason === undefined ? {} : { https: httpsReason }) }
@@ -147,25 +120,37 @@ export const describePortSelection = (
         ? undefined
         : { https: httpsReason };
   if (fallbackReasons === undefined) return { ...pair, fingerprint, mode: "direct", notices: [] };
+  const httpRefusedByEngine = httpReason !== undefined && probes.http.engineRefusal !== undefined;
+  const httpsRefusedByEngine = httpsReason !== undefined && probes.https.engineRefusal !== undefined;
   return {
     ...pair,
     fingerprint,
     mode: "fallback",
     fallbackReasons,
+    ...(httpRefusedByEngine || httpsRefusedByEngine
+      ? {
+          refusedBy: {
+            ...(httpRefusedByEngine ? { http: "engine" as const } : {}),
+            ...(httpsRefusedByEngine ? { https: "engine" as const } : {}),
+          },
+        }
+      : {}),
     notices: fallbackPortNotices({
       bindAddress: fingerprint.bindAddress,
       ...(probes.platform === undefined ? {} : { platform: probes.platform }),
       http: {
         preferred: preferredHttp,
         chosen: pair.httpPort,
-        holder: probes.http,
+        holder: httpRefusedByEngine ? {} : probes.http,
+        engineRefusal: httpRefusedByEngine,
         reason: httpReason,
         skipPermissionDetail: probes.http.skipPermissionDetail === true,
       },
       https: {
         preferred: preferredHttps,
         chosen: pair.httpsPort,
-        holder: probes.https,
+        holder: httpsRefusedByEngine ? {} : probes.https,
+        engineRefusal: httpsRefusedByEngine,
         reason: httpsReason,
         skipPermissionDetail: probes.https.skipPermissionDetail === true,
       },

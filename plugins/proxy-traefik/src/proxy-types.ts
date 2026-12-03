@@ -4,6 +4,8 @@ import type { PortNumber, PublicationObservation, ServiceName, StartedService } 
 import type {
   CertificateAuthorityShape,
   EventService,
+  GlobalAppService,
+  GlobalPublishEngine,
   HostChangeApplier,
   ProcessRunner,
 } from "@lando/sdk/services";
@@ -37,6 +39,10 @@ export interface ProxyPaths {
 }
 
 export interface ProxyGlobalApp {
+  readonly publishEngine?: (options: {
+    readonly ready: boolean;
+  }) => Effect.Effect<GlobalPublishEngine, unknown>;
+  readonly observePublishPorts?: Context.Service.Shape<typeof GlobalAppService>["observePublishPorts"];
   readonly ensureProviderReady?: Effect.Effect<void, unknown>;
   readonly restartRunningService?: (service: ServiceName) => Effect.Effect<boolean, unknown>;
   readonly occupiedPublishPorts?: (
@@ -50,6 +56,8 @@ export interface ProxyGlobalApp {
     services: ReadonlyArray<string>,
   ) => Effect.Effect<ReadonlyArray<Pick<StartedService, "name" | "state">>, unknown>;
 }
+
+export type { GlobalPublishEngine as PublishEngine } from "@lando/sdk/services";
 
 export interface SocketProxyDependencies {
   readonly user: string;
@@ -121,6 +129,7 @@ export interface TraefikProxyDependencies {
   readonly router?: TraefikRouterLists;
   readonly routerPin?: TraefikRouterPin;
   readonly probeBind?: (host: string, port: number) => Effect.Effect<BindOutcome>;
+  readonly probeTcpOpen?: (host: string, port: number) => Effect.Effect<boolean>;
   readonly probeForward?: (
     host: string,
     port: number,
