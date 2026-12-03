@@ -1,4 +1,7 @@
+import type { HostChangeApplier } from "@lando/sdk/services";
 import { Effect } from "effect";
+import { LOOPBACK_FORWARDER_CHANGE, usesDefaultForwarderPorts } from "./loopback-forwarder-plan.ts";
+import { configureLoopbackForwarder } from "./loopback-forwarder-setup.ts";
 import {
   type AcquisitionDecision,
   DESIRED_HTTPS_PORT,
@@ -98,7 +101,7 @@ const compatibleOwnedPair = (
 
 export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquisition")(function* (
   dependencies: TraefikProxyDependencies,
-  options: { readonly rescan?: boolean } = {},
+  options: { readonly rescan?: boolean; readonly forwarderApproval?: HostChangeApplier } = {},
 ): Effect.fn.Return<AcquisitionDecision, unknown> {
   const lists = resolveTryLists(dependencies);
   const previous = yield* readAcquisitionState(dependencies.fileSystem, dependencies.paths);
@@ -231,6 +234,7 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
     const https = { ...observed.https, bind: observed.httpsBinds[preferredHttps] ?? observed.https.bind };
     const hasHelperNotice = helperFallbackNotices.length > 0;
     return {
+      platform: dependencies.paths.platform,
       http: {
         ...http,
         socketProxyMarked: helperMarked,
@@ -281,8 +285,27 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
     http: preferredHttp,
     https: preferredHttps,
   });
+  const { loopbackForwarder, paths } = dependencies;
+  const approval = options.forwarderApproval;
+  // Like the socket helper, backend hops are not candidates for advertised fallback ports.
+  if (
+    paths.platform === "darwin" &&
+    paths.userDataRoot !== undefined &&
+    loopbackForwarder !== undefined &&
+    approval?.approved(LOOPBACK_FORWARDER_CHANGE) !== undefined &&
+    usesDefaultForwarderPorts(lists) &&
+    ((lists.httpTryList.length === 1 && available.http.bind.kind !== "success") ||
+      (lists.httpsTryList.length === 1 && available.https.bind.kind !== "success"))
+  ) {
+    const decision = yield* configureLoopbackForwarder({
+      dependencies,
+      host: loopbackForwarder,
+      root: paths.userDataRoot,
+      approval,
+    });
+    if (decision !== undefined) return decision;
+  }
   const classified = yield* classifyOrFail({
-    platform: dependencies.paths.platform,
     helperInstalled,
     socketsActive: false,
     ...selectionProbes(available),

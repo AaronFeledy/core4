@@ -9,6 +9,7 @@ import type {
 } from "@lando/sdk/services";
 import type { Context, Effect } from "effect";
 import type * as HttpClient from "effect/http/HttpClient";
+import type { ForwarderHost } from "./loopback-forwarder-host.ts";
 
 import type {
   AcquisitionFingerprint,
@@ -115,6 +116,7 @@ export interface TraefikProxyDependencies {
   readonly stateStore: PluginStateStore;
   readonly observeTlsPeer?: typeof observeTlsPeer;
   readonly socketProxy?: SocketProxyDependencies;
+  readonly loopbackForwarder?: ForwarderHost;
   readonly fingerprint?: AcquisitionFingerprint;
   readonly router?: TraefikRouterLists;
   readonly routerPin?: TraefikRouterPin;

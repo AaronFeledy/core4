@@ -45,7 +45,11 @@ export type AcquisitionFingerprint = {
 };
 
 type SelectionProbe = SchemeProbe & { readonly skipPermissionDetail?: boolean };
-type SelectionProbes = { readonly http: SelectionProbe; readonly https: SelectionProbe };
+type SelectionProbes = {
+  readonly http: SelectionProbe;
+  readonly https: SelectionProbe;
+  readonly platform?: ProxyPaths["platform"];
+};
 
 export type ClassifyAcquisitionInput = {
   readonly platform: ProxyPaths["platform"];
@@ -150,6 +154,7 @@ export const describePortSelection = (
     fallbackReasons,
     notices: fallbackPortNotices({
       bindAddress: fingerprint.bindAddress,
+      ...(probes.platform === undefined ? {} : { platform: probes.platform }),
       http: {
         preferred: preferredHttp,
         chosen: pair.httpPort,
@@ -209,6 +214,7 @@ export const classifyAcquisition = (input: ClassifyAcquisitionInput): DirectOrFa
     {
       http: { ...input.http, bind: httpBind },
       https: { ...input.https, bind: httpsBind },
+      platform: input.platform,
     },
   );
 };

@@ -5,6 +5,7 @@ import {
   type OccupancyHolderKind,
   classifyOccupancyHolder,
 } from "./preferred-host-ports-holders.ts";
+import type { ProxyPaths } from "./proxy-types.ts";
 import { LANDO_SOCKET_PROXY_HOLDER_LABEL, isLandoSocketProxyUnit } from "./socket-proxy-helper.ts";
 
 const SKIP_SYSTEMD_UNITS = new Set([
@@ -134,10 +135,12 @@ type SchemePortSelection = {
 
 export const fallbackPortNotices = ({
   bindAddress,
+  platform,
   http,
   https,
 }: {
   readonly bindAddress: string;
+  readonly platform?: ProxyPaths["platform"];
   readonly http: SchemePortSelection;
   readonly https: SchemePortSelection;
 }): readonly AcquisitionNotice[] => {
@@ -164,7 +167,9 @@ export const fallbackPortNotices = ({
           selections.push(selectedPort);
         } else {
           selections.push(
-            `The host refused to let Lando bind ${scheme} port ${preferred} on ${bindAddress}; using ${chosen}.`,
+            platform === "darwin"
+              ? `macOS lets only an administrator bind ${scheme} port ${preferred} on ${bindAddress}; using ${chosen}.`
+              : `The host refused to let Lando bind ${scheme} port ${preferred} on ${bindAddress}; using ${chosen}.`,
           );
           permissionExplained = true;
         }

@@ -33,6 +33,14 @@ import { ensureDashboardFile } from "./dashboard.ts";
 import { deferredRouter } from "./deferred-router.ts";
 import { TRAEFIK_DIAGNOSTICS_ID, renderTraefikFallbackConfig } from "./diagnostics.ts";
 import { migrateLegacyRoutes } from "./legacy-routes.ts";
+import { userForwarderHost } from "./loopback-forwarder-host.ts";
+import { planLoopbackForwarder } from "./loopback-forwarder-plan.ts";
+import {
+  configureLoopbackForwarder,
+  forwarderPreparationNotice,
+  reuseLoopbackForwarder,
+  stopLoopbackForwarder,
+} from "./loopback-forwarder-setup.ts";
 import { makeRouteObserver } from "./observe-routes.ts";
 import { fingerprintsEqual } from "./port-acquisition-helpers.ts";
 import {
@@ -241,6 +249,12 @@ const resolveSocketProxy = (dependencies: TraefikProxyDependencies) =>
   dependencies.socketProxy !== undefined ? Effect.succeed(dependencies.socketProxy) : resolveLiveSocketProxy;
 
 const releaseHelperSockets = Effect.fnUntraced(function* (dependencies: TraefikProxyDependencies) {
+  const { loopbackForwarder, paths } = dependencies;
+  if (loopbackForwarder !== undefined && paths.userDataRoot !== undefined) {
+    const stopped = yield* stopLoopbackForwarder(loopbackForwarder, paths.userDataRoot);
+    if (!stopped) return yield* proxyError("stop", "Could not unload the owned macOS forwarder.");
+    return;
+  }
   const previous = yield* readAcquisitionState(dependencies.fileSystem, dependencies.paths);
   if (previous?.mode !== "socket-helper" || previous.helperInstalled !== true) return;
   const socketProxy = yield* resolveSocketProxy(dependencies);
@@ -289,17 +303,29 @@ export const makeTraefikRouterService = (
       wait: "operation",
       resource: "the router configuration",
     });
+  const { loopbackForwarder, paths } = dependencies;
+  const root = paths.platform === "darwin" ? paths.userDataRoot : undefined;
+  const mac =
+    loopbackForwarder === undefined || root === undefined ? undefined : { host: loopbackForwarder, root };
 
   const acquire = Effect.fn("TraefikRouter.acquirePorts")(function* (config: ProxyConfig) {
     yield* dependencies.globalApp.ensureProviderReady ?? Effect.void;
     yield* dependencies.fileSystem.mkdir(dynamicConfigDir(dependencies.paths));
     const socketProxy = yield* resolveSocketProxy(dependencies);
-    return yield* persistPortAcquisition({
+    const configured = {
       ...dependencies,
       ...(socketProxy === undefined ? {} : { socketProxy }),
       ...(config.router === undefined ? {} : { router: routerListsFromConfig(config.router) }),
       ...(config.routerPin === undefined ? {} : { routerPin: routerPinFromConfig(config.routerPin) }),
-    });
+    };
+    if (mac !== undefined) {
+      const serving = yield* reuseLoopbackForwarder(configured, mac.host, mac.root);
+      if (serving !== undefined) return serving;
+    }
+    const fallback = yield* persistPortAcquisition(configured);
+    return mac === undefined
+      ? fallback
+      : yield* forwarderPreparationNotice({ ...mac, dependencies: configured, fallback });
   });
   return {
     ...RouterService.of({
@@ -347,6 +373,16 @@ export const makeTraefikRouterService = (
       ),
       planHostChanges: Effect.fn("RouterService.planHostChanges")(
         function* (config) {
+          if (mac !== undefined) {
+            const proposal = yield* planLoopbackForwarder({
+              ...mac,
+              dependencies: {
+                ...dependencies,
+                ...(config.router === undefined ? {} : { router: routerListsFromConfig(config.router) }),
+              },
+            }).pipe(Effect.catch(() => Effect.succeed(undefined)));
+            return proposal === undefined ? [] : [proposal];
+          }
           const socketProxy = yield* resolveSocketProxy(dependencies);
           if (socketProxy === undefined) return [];
           const planning = {
@@ -373,25 +409,40 @@ export const makeTraefikRouterService = (
                 dependencies.fileSystem,
                 dependencies.paths,
               );
-              const decision = yield* persistPortAcquisition(
-                {
-                  ...dependencies,
-                  ...(socketProxy === undefined
-                    ? {}
-                    : {
-                        socketProxy: {
-                          ...socketProxy,
-                          intent,
-                          ...(options?.hostChanges === undefined ? {} : { hostChanges: options.hostChanges }),
-                        },
-                      }),
-                  ...(config.router === undefined ? {} : { router: routerListsFromConfig(config.router) }),
-                  ...(config.routerPin === undefined
-                    ? {}
-                    : { routerPin: routerPinFromConfig(config.routerPin) }),
-                },
-                { rescan: options?.reacquirePorts === true },
-              );
+              const configured = {
+                ...dependencies,
+                ...(socketProxy === undefined
+                  ? {}
+                  : {
+                      socketProxy: {
+                        ...socketProxy,
+                        intent,
+                        ...(options?.hostChanges === undefined ? {} : { hostChanges: options.hostChanges }),
+                      },
+                    }),
+                ...(config.router === undefined ? {} : { router: routerListsFromConfig(config.router) }),
+                ...(config.routerPin === undefined
+                  ? {}
+                  : { routerPin: routerPinFromConfig(config.routerPin) }),
+              };
+              const serving =
+                mac === undefined ? undefined : yield* reuseLoopbackForwarder(configured, mac.host, mac.root);
+              const approval = intent === "configure" ? options?.hostChanges : undefined;
+              const fallback =
+                serving ??
+                (yield* persistPortAcquisition(configured, {
+                  rescan: options?.reacquirePorts === true,
+                  ...(approval === undefined ? {} : { forwarderApproval: approval }),
+                }));
+              const decision =
+                mac === undefined || fallback.mode === "socket-helper"
+                  ? fallback
+                  : ((yield* configureLoopbackForwarder({
+                      ...mac,
+                      dependencies: configured,
+                      fallback,
+                      ...(approval === undefined ? {} : { approval }),
+                    })) ?? fallback);
               defaultDomain = normalizeDefaultDomain(config.defaultDomain);
               yield* dependencies.fileSystem.writeAtomic(
                 defaultDomainFile(dependencies.paths),
@@ -405,7 +456,9 @@ export const makeTraefikRouterService = (
                 intent,
               });
               yield* ensureDashboardFile(dependencies, defaultDomain);
-              yield* dependencies.globalApp.ensureRunning([TRAEFIK_PROXY_ID, TRAEFIK_DIAGNOSTICS_ID]);
+              if (decision.mode !== "socket-helper" || mac === undefined) {
+                yield* dependencies.globalApp.ensureRunning([TRAEFIK_PROXY_ID, TRAEFIK_DIAGNOSTICS_ID]);
+              }
               yield* finalizeRouterStartup(dependencies, advertised, "setup");
             }),
           ),
@@ -518,6 +571,9 @@ export const layer = (stateStore: PluginStateStore) =>
       const events = yield* Effect.serviceOption(EventService);
       const registry = yield* Effect.serviceOption(RuntimeProviderRegistry);
       const socketProxy = yield* resolveLiveSocketProxy;
+      const runner = yield* Effect.serviceOption(ProcessRunner);
+      const loopbackForwarder =
+        paths.platform === "darwin" ? userForwarderHost(Option.getOrUndefined(runner)) : undefined;
       const httpClient = yield* HttpClient.HttpClient;
       return yield* deferredRouter(
         ROUTER_IDENTITY,
@@ -548,6 +604,7 @@ export const layer = (stateStore: PluginStateStore) =>
               globalApp,
               stateStore,
               ...(socketProxy === undefined ? {} : { socketProxy }),
+              ...(loopbackForwarder === undefined ? {} : { loopbackForwarder }),
               ...(events._tag === "Some" ? { events: events.value } : {}),
               ...Option.match(registry, {
                 onNone: () => ({}),

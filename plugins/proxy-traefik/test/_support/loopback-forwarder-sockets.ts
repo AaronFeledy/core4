@@ -8,7 +8,7 @@ export const httpRequest = "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: clo
 export const echoEof = "echo backend received EOF\n";
 const ioTimeout = 4_000;
 
-async function listen(server: Server) {
+async function listen(server: Server, port = 0) {
   const sockets = new Set<Socket>();
   let connections = 0;
   server.on("connection", (socket) => {
@@ -17,7 +17,7 @@ async function listen(server: Server) {
     socket.once("close", () => sockets.delete(socket));
   });
   const listening = once(server, "listening", { signal: AbortSignal.timeout(ioTimeout) });
-  server.listen(0, loopback);
+  server.listen(port, loopback);
   try {
     await listening;
     const address = server.address();
@@ -38,22 +38,28 @@ async function listen(server: Server) {
   }
 }
 
-export function startHttpBackend() {
+export function startHttpBackend(port: number) {
   return listen(
     createHttpServer((_request, response) => {
-      response.writeHead(200, { Connection: "close", "Content-Length": Buffer.byteLength(httpBody) });
+      response.writeHead(200, {
+        Connection: "close",
+        "Content-Length": Buffer.byteLength(httpBody),
+        "X-Lando-Router": "no-route",
+      });
       response.end(httpBody);
     }),
+    port,
   );
 }
 
-export function startEchoBackend() {
+export function startEchoBackend(port: number) {
   return listen(
     createServer({ allowHalfOpen: true }, (socket) => {
       socket.on("error", () => socket.destroy());
       socket.pipe(socket, { end: false });
       socket.once("end", () => socket.end(echoEof));
     }),
+    port,
   );
 }
 

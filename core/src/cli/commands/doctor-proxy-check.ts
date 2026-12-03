@@ -1,12 +1,15 @@
-import { resolveProxyDefaultDomain } from "@lando/engine/config/proxy-default-domain";
-import { resolveRouterConfigForApp } from "@lando/engine/config/router-config";
 import { unavailableRouterReason } from "@lando/engine/subsystems/proxy/api";
 import type { RouterFallbackReason, RouterPortSelection } from "@lando/sdk/schema";
-import { InteractionService, PrivilegeService, type RouterService } from "@lando/sdk/services";
+import { InteractionService, PathsService, PrivilegeService, type RouterService } from "@lando/sdk/services";
 import { Effect, Option, Result, Schema } from "effect";
 import { approveHostChanges, askingInteraction } from "../host-changes/approve";
 import type { DoctorFinding } from "./doctor-contract";
 import { type DoctorDeferredFix, deferDoctorHostFix } from "./doctor-host-fix";
+import {
+  fallbackNeedsAttention,
+  planDoctorLoopbackForwarder,
+  resolveProxyRepairConfig,
+} from "./doctor-proxy-host-plan";
 import {
   PROXY_SPEC,
   type SubsystemSpec,
@@ -32,11 +35,6 @@ const fallbackExplanation = {
     `The preferred ${protocol} port was free when Lando last checked, but Lando kept its previous selection.`,
 } satisfies Record<RouterFallbackReason, (protocol: string) => string>;
 
-const fallbackNeedsAttention = ({ http, https }: RouterPortSelection): boolean =>
-  [http.fallbackReason, https.fallbackReason].some(
-    (reason) => reason !== undefined && reason !== "permission-denied",
-  );
-
 const acquisitionContext = (selection: RouterPortSelection | undefined): Record<string, string> => {
   if (selection === undefined) return {};
   if (selection.mode !== "fallback") return { acquisitionMode: selection.mode };
@@ -50,7 +48,11 @@ const acquisitionContext = (selection: RouterPortSelection | undefined): Record<
   };
 };
 
-const specForMode = (selection: RouterPortSelection | undefined, running: boolean): SubsystemSpec => {
+const specForMode = (
+  selection: RouterPortSelection | undefined,
+  running: boolean,
+  mac = false,
+): SubsystemSpec => {
   if (selection === undefined) return PROXY_SPEC;
   const { mode, http, https } = selection;
   switch (mode) {
@@ -58,7 +60,7 @@ const specForMode = (selection: RouterPortSelection | undefined, running: boolea
       return {
         ...PROXY_SPEC,
         manualRemediation: RESTORE_PORTS_REMEDIATION,
-        automaticRemediation: `URLs carry :${http.port}/:${https.port}; run lando doctor --fix to enable 80/443 (admin access may be requested)`,
+        automaticRemediation: `URLs carry :${http.port}/:${https.port}; run lando doctor --fix to enable 80/443 (${mac ? "Lando asks first" : "admin access may be requested"})`,
       };
     case "fallback": {
       if (!fallbackNeedsAttention(selection)) return PROXY_SPEC;
@@ -121,6 +123,9 @@ export const buildProxyCheck = Effect.fnUntraced(function* (
   const readSelection =
     proxy.portSelection?.pipe(Effect.catch(() => Effect.succeed(undefined))) ?? Effect.succeed(undefined);
   const selection = yield* readSelection;
+  const paths = Option.getOrUndefined(yield* Effect.serviceOption(PathsService));
+  const mac = paths?.platform === "darwin";
+  const pendingForwarder = fix && mac ? yield* planDoctorLoopbackForwarder(proxy, selection) : undefined;
   const running = isReadySubsystemId(proxy.id) && state === "running";
   const context = {
     subsystem: "router",
@@ -128,8 +133,20 @@ export const buildProxyCheck = Effect.fnUntraced(function* (
     ready: String(running),
     ...(state === undefined ? {} : { state }),
   };
-  const spec = specForMode(selection, running);
-  if (running && spec.recovery === "automatic" && selection?.mode !== "needs-helper") {
+  const spec =
+    pendingForwarder === undefined
+      ? specForMode(selection, running, mac)
+      : {
+          ...PROXY_SPEC,
+          automaticRemediation:
+            "Run lando doctor --fix to install the macOS loopback forwarder (Lando asks first).",
+        };
+  if (
+    running &&
+    spec.recovery === "automatic" &&
+    selection?.mode !== "needs-helper" &&
+    pendingForwarder === undefined
+  ) {
     return {
       finding: passCheck(spec, {
         ...context,
@@ -152,15 +169,14 @@ export const buildProxyCheck = Effect.fnUntraced(function* (
     let liveState: string | undefined;
     const finding = yield* buildDegradedCheck(spec, context, true, () =>
       Effect.gen(function* () {
-        const defaultDomain = yield* resolveProxyDefaultDomain;
-        const { router, routerPin } = yield* resolveRouterConfigForApp();
-        const config = { defaultDomain, router, routerPin };
+        const config = pendingForwarder?.config ?? (yield* resolveProxyRepairConfig);
         yield* Effect.scoped(
           Effect.gen(function* () {
             // Doctor has no `--yes`: the helper is installed only after a terminal answer.
             const run = yield* approveHostChanges({
               command: "doctor",
-              proposals: yield* proxy.planHostChanges?.(config) ?? Effect.succeed([]),
+              proposals:
+                pendingForwarder?.proposals ?? (yield* proxy.planHostChanges?.(config) ?? Effect.succeed([])),
               yes: false,
               optInFlags: new Set(),
               interaction: yield* askingInteraction(
@@ -180,7 +196,9 @@ export const buildProxyCheck = Effect.fnUntraced(function* (
           fallbackStopped ||
           after?.mode === "needs-helper" ||
           (after?.mode === "fallback" &&
-            (selection?.mode === "needs-helper" || fallbackNeedsAttention(after)))
+            (pendingForwarder !== undefined ||
+              selection?.mode === "needs-helper" ||
+              fallbackNeedsAttention(after)))
         ) {
           return yield* new RouterPortsNotRestored({
             message: fallbackStopped
@@ -199,7 +217,7 @@ export const buildProxyCheck = Effect.fnUntraced(function* (
     if (after?.mode !== "fallback") return { ...finding, context: settledContext };
     const ready = isReadySubsystemId(proxy.id) && liveState === "running";
     const liveContext = { ...settledContext, state: liveState ?? "unknown", ready: String(ready) };
-    const fallbackSpec = specForMode(after, ready);
+    const fallbackSpec = specForMode(after, ready, mac);
     if (fallbackSpec.recovery === "manual") {
       const { solutions } = yield* buildDegradedCheck(fallbackSpec, liveContext, false);
       return { ...finding, context: liveContext, solutions };

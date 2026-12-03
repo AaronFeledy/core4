@@ -93,7 +93,7 @@ export const TEST_SELECTIONS = [
   },
   {
     id: "loopback-forwarder-darwin",
-    paths: ["engine/test/subsystems/proxy/loopback-forwarder-darwin.integration.test.ts"],
+    paths: ["plugins/proxy-traefik/test/loopback-forwarder-darwin.integration.test.ts"],
     unit: "exclude",
     jobs: [{ workflow: "ci.yml", job: "process-signal-tests-darwin" }],
     needs: "Unprivileged macOS GUI launchd domain and free TCP ports 80 and 443",
