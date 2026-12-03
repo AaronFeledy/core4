@@ -63,7 +63,9 @@ export const appsScratchStartSpec: LandoCommandSpec<ScratchStartResult> = {
       description: "Join the shared cross-app network and expose the global app's storage scope.",
     }),
     exclude: Flags.string({
-      description: "Exclude a path pattern from a fully isolated fork (repeatable).",
+      description:
+        "Add a path pattern to the .lando/fork-ignore and built-in exclusions for a fully isolated fork (repeatable; up to 128 patterns, 512 UTF-8 bytes each).",
+      allowEmpty: true,
       multiple: true,
     }),
     "keep-on-failure": Flags.boolean({

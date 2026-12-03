@@ -192,6 +192,7 @@ export * from "./renderer-panel.ts";
 export * from "./resource-ownership.ts";
 export { RouteFilter, RouteFilterKind } from "./route-filter.ts";
 export * from "./schedule.ts";
+export * from "./scratch-fork-excludes.ts";
 export * from "./service-connection.ts";
 export * from "./service-data-version.ts";
 export * from "./service-data-version-evidence.ts";

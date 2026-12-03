@@ -2,6 +2,8 @@ import { ScratchAppError } from "@lando/sdk/errors";
 import {
   IsolateMode,
   type PortablePath,
+  ScratchForkExcludes,
+  ScratchForkPattern,
   containerDestinationRefusalMessage,
   parseContainerDestination,
 } from "@lando/sdk/schema";
@@ -11,13 +13,26 @@ import { Result, Schema } from "effect";
 export interface ScratchIsolation {
   readonly mode: IsolateMode;
   readonly cwdTarget: PortablePath | undefined;
+  readonly excludes: ScratchForkExcludes;
 }
 
 const isIsolationMode = Schema.is(IsolateMode);
+const decodeExcludes = Schema.decodeUnknownResult(ScratchForkExcludes);
+const decodePattern = Schema.decodeUnknownResult(ScratchForkPattern);
+
+const invalidExcludeArgument = (excludes: unknown): string | undefined => {
+  if (!Array.isArray(excludes)) return undefined;
+  for (const [index, pattern] of excludes.entries()) {
+    const decoded = decodePattern(pattern);
+    if (Result.isFailure(decoded))
+      return `Invalid --exclude argument ${index + 1}: ${decoded.failure.message}`;
+  }
+  return undefined;
+};
 
 export const resolveScratchIsolation = (
   source: ScratchAcquireInput["source"],
-  options: Pick<ScratchAcquireInput, "isolate" | "cwdMountTarget">,
+  options: Pick<ScratchAcquireInput, "isolate" | "cwdMountTarget" | "excludes">,
 ): Result.Result<ScratchIsolation, ScratchAppError> => {
   if ("mountCwd" in options) {
     return Result.fail(
@@ -64,9 +79,32 @@ export const resolveScratchIsolation = (
     }
     cwdTarget = destination.value;
   }
-  const defaultMode = source.kind === "fork" ? "full" : "baked";
+  const mode = explicit ?? (source.kind === "fork" ? "full" : "baked");
+  const excludes = decodeExcludes(options.excludes === undefined ? [] : options.excludes);
+  if (Result.isFailure(excludes)) {
+    return Result.fail(
+      new ScratchAppError({
+        operation: "acquire",
+        message:
+          invalidExcludeArgument(options.excludes) ??
+          `Invalid scratch exclusions: ${excludes.failure.message}`,
+        remediation:
+          "Pass up to 128 nonblank path patterns of at most 512 UTF-8 bytes each, without control characters.",
+      }),
+    );
+  }
+  if (excludes.success.length > 0 && (source.kind !== "fork" || mode !== "full")) {
+    return Result.fail(
+      new ScratchAppError({
+        operation: "acquire",
+        message: "Exclusions (--exclude or excludes) require a full scratch fork.",
+        remediation: "Use --fork --isolate=full or remove the exclusions.",
+      }),
+    );
+  }
   return Result.succeed({
-    mode: explicit ?? defaultMode,
+    mode,
     cwdTarget,
+    excludes: excludes.success,
   });
 };

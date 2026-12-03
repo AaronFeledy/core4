@@ -235,6 +235,8 @@ export interface PluginDoctorCheckInput {
   readonly userDataRoot: string | undefined;
   readonly binDir: string | undefined;
   readonly stateDir: string | undefined;
+  /** Whether installation policy allows a host router port helper. Defaults to true. */
+  readonly routerPortHelper?: boolean;
   /** Present only when doctor runs inside a loadable app. */
   readonly app?: DoctorAppIdentity | undefined;
   readonly resources?: DoctorResourceInspector | undefined;

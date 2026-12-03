@@ -57,7 +57,7 @@ export interface ScratchStartOptions {
   readonly isolate?: IsolateMode;
   readonly cwdMountTarget?: string;
   readonly shareGlobalStorage?: boolean;
-  readonly excludes?: ReadonlyArray<string>;
+  readonly excludes?: NonNullable<ScratchAcquireInput["excludes"]>;
   readonly keepOnFailure?: boolean;
   readonly runPostInit?: boolean;
   readonly noLocalOverrides?: boolean;

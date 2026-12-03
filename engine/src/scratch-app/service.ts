@@ -77,6 +77,7 @@ import { prepareDebuggerOverlay } from "../subsystems/start-overlay-registry.ts"
 import { withScratchAcquisition } from "./acquisition.ts";
 import { makeScratchReaper } from "./destroy.ts";
 import { materializeScratchFork } from "./fork-copy.ts";
+import { admitScratchForkPolicy } from "./fork-policy.ts";
 import { makeScratchGc } from "./gc.ts";
 import { ownerPidIsDead } from "./gc-candidates.ts";
 import { applyScratchHostnames } from "./hostnames.ts";
@@ -682,6 +683,8 @@ const makeScratchAppService = Effect.fnUntraced(function* (
         : effect.pipe(Effect.provideService(OperationDiscovery, admitted.discovery));
     const sourceConfig =
       isolate === "full" ? undefined : yield* atSource(compileScratchForkRoot(selection, inputs, "defer"));
+    const policy =
+      isolate === "full" ? yield* admitScratchForkPolicy(selection.appRoot) : { bytes: undefined, rules: [] };
     const base =
       input.name ??
       (sourceConfig === undefined
@@ -716,14 +719,15 @@ const makeScratchAppService = Effect.fnUntraced(function* (
               source: selection,
               copy: {
                 root: scratchPaths.root,
-                excludes: input.excludes ?? [],
+                policy,
+                excludes: input.isolation.excludes,
                 omitLocalOverrides: input.noLocalOverrides === true,
                 admitted,
                 verify,
               },
               inputs,
             },
-            { mover: dataMover, runner: processRunner },
+            { mover: dataMover, runner: processRunner, events },
           ));
         yield* assertScratchForkLandofile(landofile);
         const forkLandofile = {

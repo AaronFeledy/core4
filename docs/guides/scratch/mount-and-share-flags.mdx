@@ -94,7 +94,9 @@ Mounts with absolute sources pass through in every mode. Under `full` and recipe
 lando scratch:start --fork --detach --isolate=full --exclude=coverage/ --no-local-overrides
 ```
 
-Full isolation skips `.git/`, `node_modules/`, `vendor/`, `.lando/cache/`, and `.DS_Store`. It also leaves out a symlink that points into one of them. Repeat `--exclude` for project-specific paths. Patterns follow `.gitignore` anchoring: one without a slash, like `*.log` or `.DS_Store`, matches at any depth; one with a leading or inner slash, like `/build` or `build/cache/`, matches from the app root; a trailing `/` matches only directories.
+Full isolation skips `.git/`, `node_modules/`, `vendor/`, `.lando/cache/`, `.DS_Store`, and symlinks into them. Repeat `--exclude` to add patterns for one fork, or [save them in `.lando/fork-ignore`](./fork-existing-app.mdx#leave-the-same-paths-out-of-every-fork) for every fork. A pattern like `*.log` matches at any depth. A leading or inner slash, as in `/build` or `build/cache/`, anchors it to the app root. A trailing `/` matches only directories.
+
+Use `--exclude` only with a full fork. Other modes, recipe starts, and invalid values fail before creation (`ScratchAppError`, exit 1). Pass up to 128 nonblank patterns of at most 512 UTF-8 bytes each, with no control characters. `--exclude=` is invalid; a bare `--exclude` with no value is a usage error (`MalformedCliFlagValueError`, exit 2).
 
 Exclusions keep the selected Landofile layers and `.lando.lock.yml`, but the fork fails before starting if a rule removes another required file. See [the TypeScript package exception](./fork-existing-app.mdx#fork-an-app-whose-landofile-imports-packages) for `node_modules/`, or [omit local and user layers](./fork-existing-app.mdx#choose-a-copy-or-a-shared-tree).
 
@@ -239,6 +241,46 @@ for (const { flags, target, appMount } of cases) {
     expect(cleanup.exitCode).toBe(0);
   })));
 }
+`} />
+    </Step>
+  </Scenario>
+  <Scenario id="exclude-requires-a-full-fork" render={false} reason="A copy exclusion is refused for every scratch that makes no fork copy, an invalid or empty pattern is refused on a full fork, both before the source is resolved, and a flag with no value is a usage error (#3099)">
+    <Step name="refuse-before-source">
+      <UseFixture name="cwd-destroy-source" />
+      <Run runtime="library" displayCode={'lando scratch --fork --isolate=cwd --exclude=coverage/ --detach'} code={`
+const errorOf = (stdout: string): Record<string, unknown> => JSON.parse(stdout).error;
+const start = (flags: readonly string[]) => context.runCli(["lando", "scratch", ...flags, "--detach", "--format=json"]);
+const forks = [
+  ["--isolate=cwd", "--exclude=coverage/"],
+  ["--isolate=baked", "--exclude=coverage/"],
+  ["--exclude="],
+  ["--exclude", ""],
+  ["--exclude=  "],
+  ["--exclude=bad\u0001pattern"],
+  ["--exclude=" + "a".repeat(513)],
+  Array.from({ length: 129 }, (_, index) => "--exclude=path-" + index + "/"),
+] as const;
+for (const flags of forks) {
+  const validSource = yield* start(["--fork", ...flags]);
+  expect(validSource.exitCode, validSource.stdout).toBe(1);
+  const refusal = errorOf(validSource.stdout);
+  expect(refusal).toMatchObject({ _tag: "ScratchAppError", operation: "acquire" });
+  const missingSource = yield* start(["--fork", "--source", "missing-source", ...flags]);
+  expect(missingSource.exitCode).toBe(1);
+  expect(errorOf(missingSource.stdout)).toEqual(refusal);
+}
+for (const isolation of [[], ["--isolate=full"], ["--isolate=cwd"]] as const) {
+  const recipe = yield* start(["--from", "lamp", "--yes", "--answers=missing.json", ...isolation, "--exclude=coverage/"]);
+  expect(recipe.exitCode, recipe.stdout).toBe(1);
+  expect(errorOf(recipe.stdout)).toMatchObject({
+    _tag: "ScratchAppError", operation: "acquire", remediation: expect.stringContaining("--isolate=full"),
+  });
+}
+const missingValue = yield* context.runCli(["lando", "scratch", "--fork", "--detach", "--format=json", "--exclude"]);
+expect(missingValue.exitCode, missingValue.stdout).toBe(2);
+expect(errorOf(missingValue.stdout)).toMatchObject({ _tag: "MalformedCliFlagValueError", flag: "exclude", issue: "missing" });
+const listed = yield* context.runCli(["lando", "scratch:list", "--format=json"]);
+expect(JSON.parse(listed.stdout)).toMatchObject({ ok: true, result: [] });
 `} />
     </Step>
   </Scenario>
