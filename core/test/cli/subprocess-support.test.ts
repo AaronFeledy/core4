@@ -7,14 +7,14 @@ test("a stalled CLI child fails with partial output and scoped process diagnosti
     "-e",
     `
       if (process.platform === "linux") {
-        // Leave a child which holds the captured stdout open after the leader exits.
-        const descendant = Bun.spawn(["sleep", "3"], { stdin: "ignore", stdout: "inherit", stderr: "ignore" });
+        // A descendant in the child's session must be reported and killed with it.
+        const descendant = Bun.spawn(["sleep", "30"], { stdin: "ignore", stdout: "inherit", stderr: "ignore" });
         descendant.unref();
         console.log("descendant=" + descendant.pid);
       }
       console.log("stdin-bytes=" + (await Bun.stdin.text()).length);
       console.error("child warning");
-      if (process.platform !== "linux") await Bun.sleep(3_000);
+      await Bun.sleep(30_000);
     `,
     "stalled-command",
   ];
