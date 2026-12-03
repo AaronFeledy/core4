@@ -4592,6 +4592,17 @@
     "justification": "Unreleased. The warning-code catalog gains LANDO_DATABASE_CREDENTIAL_RETRY_NOT_RECORDED, so the CommandWarningCode literal union gains one arm. Every previously published warning code remains valid; only an unreadable or unwritable credential retry record emits the new one."
   },
   {
+    "fingerprint": "sha256:354b70e9f6e2bd4610eb39708150180cf40f0f211e7ae249256675818f524831",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "The stopped and removed outcomes add only an optional stopRequest to their existing container receipts. Existing receipts and all outcome discriminants remain valid, and the no-op outcome is unchanged."
+  },
+  {
     "fingerprint": "sha256:f318a476a15dfc7a31cd5b4c3953e057750dae5dc53e5039bf2663af8f940ace",
     "changeKind": "property-removed",
     "locations": [

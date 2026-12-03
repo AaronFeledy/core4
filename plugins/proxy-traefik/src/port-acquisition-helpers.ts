@@ -20,7 +20,7 @@ import {
 } from "./port-acquisition.ts";
 import { ownedRouterPorts } from "./port-acquisition-ownership.ts";
 import { identifyAnyPortHolder, systemdUnitForPid } from "./preferred-host-ports-linux.ts";
-import type { TraefikProxyDependencies } from "./proxy-types.ts";
+import type { TraefikProxyDependencies, TraefikStateObservation } from "./proxy-types.ts";
 import { normalizeRouterBindAddress } from "./router-bind-address.ts";
 
 export type ResolvedTryLists = {
@@ -351,17 +351,25 @@ export const stillOwnPersisted = Effect.fn("TraefikRouter.stillOwnPersisted")(fu
 export const pinMismatch = (
   previous: PersistedPair,
   pin: NonNullable<TraefikProxyDependencies["routerPin"]>,
-): RouterPortPinMismatch =>
-  new RouterPortPinMismatch({
-    message: "Landofile router pin does not match the persisted host-router pair.",
+  observation: Exclude<TraefikStateObservation, "stopped">,
+): RouterPortPinMismatch => {
+  const provider = typeof observation === "object" ? observation.providerId : undefined;
+  return new RouterPortPinMismatch({
+    message:
+      observation === "running"
+        ? "Landofile router pin does not match the persisted host-router pair."
+        : `Lando could not confirm that Traefik is stopped${provider === undefined ? "" : ` on provider ${provider}`}, so it cannot change the saved router ports.`,
     proxyId: "traefik",
     runningHttp: previous.httpPort,
     runningHttps: previous.httpsPort,
     ...(pin.httpPort === undefined ? {} : { requestedHttp: pin.httpPort }),
     ...(pin.httpsPort === undefined ? {} : { requestedHttps: pin.httpsPort }),
     remediation:
-      "Align router.httpPort/httpsPort with the running pair, or set those ports in config.yml and run lando setup.",
+      observation === "running"
+        ? "Align router.httpPort/httpsPort with the running pair, or set those ports in config.yml and run lando setup."
+        : `Make sure ${provider === undefined ? "the provider that runs Traefik" : `provider ${provider}`} is installed and reachable. To stay on that provider, run \`lando global:stop --service=traefik\` and retry. To switch, stop apps that depend on the old provider's global services, then run \`lando setup --provider=<new-provider>\` to retire its global app.`,
   });
+};
 
 export const pinDiffers = (
   previous: PersistedPair,
