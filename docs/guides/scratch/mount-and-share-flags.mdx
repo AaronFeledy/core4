@@ -94,7 +94,7 @@ Mounts with absolute sources pass through in every mode. Under `full` and recipe
 lando scratch:start --fork --detach --isolate=full --exclude=coverage/ --no-local-overrides
 ```
 
-Full isolation skips `.git/`, `node_modules/`, `vendor/`, `.lando/cache/`, and `.DS_Store`. It also leaves out a symlink that points into one of them. Repeat `--exclude` for project-specific paths. Exclusions keep the selected Landofile layers and `.lando.lock.yml`, but if an exclusion removes a file the Landofile needs, the fork fails before starting. See [Fork an existing app](./fork-existing-app.mdx#choose-a-copy-or-a-shared-tree) to omit local and user layers.
+Full isolation skips `.git/`, `node_modules/`, `vendor/`, `.lando/cache/`, and `.DS_Store`. It also leaves out a symlink that points into one of them. Repeat `--exclude` for project-specific paths. Patterns follow `.gitignore` anchoring: one without a slash, like `*.log` or `.DS_Store`, matches at any depth; one with a slash, like `build/cache/`, matches from the app root; a trailing `/` matches only directories. Exclusions keep the selected Landofile layers and `.lando.lock.yml`, but if an exclusion removes a file the Landofile needs, the fork fails before starting. See [Fork an existing app](./fork-existing-app.mdx#choose-a-copy-or-a-shared-tree) to omit local and user layers.
 
 ## Control scratch hostnames
 

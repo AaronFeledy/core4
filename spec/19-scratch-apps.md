@@ -63,7 +63,7 @@ For a full copy, pin the selected source root even when `--source` is omitted. R
 Retained runtimes and calls dispatched through SDK, event, nested command, or MCP surfaces do not retarget for a scratch source. When app-local plugin discovery is enabled, Lando MUST verify that an explicit source would select the same effective plugins under the acquiring runtime's policy (§16.10). Compare manifests without importing source plugins. A mismatch fails with `ScratchAppError` and operation `acquire` before source Landofile evaluation, planning, provider actions, copying, or scratch registration.
 
 - Materialization is a content copy, not a hardlink or CoW overlay (§21.15).
-- `--exclude` and `scratch.fork.excludes:` add bounded ignore patterns. Generated and dependency-heavy paths are excluded by default.
+- `--exclude` and `scratch.fork.excludes:` add bounded ignore patterns with `.gitignore` anchoring: a pattern without a slash matches an entry name at any depth, one with a slash matches from the app root, and a trailing `/` matches only directories. Generated and dependency-heavy paths are excluded by default.
 - A full copy has one content contract on every host; there is no platform-specific copy path whose result may differ.
   - Exclusion is decided before descent. An entry whose name alone excludes it MUST NOT be opened, read, or resolved, so an unreadable excluded directory or link never fails the copy.
   - A symlink that survives the name check is resolved only to classify it and to match its app-relative physical target, when it has one. A link whose physical target is excluded is skipped, so a link is never a way around an exclusion. An accepted link is recreated with its link text and is not followed; a broken link keeps its text.

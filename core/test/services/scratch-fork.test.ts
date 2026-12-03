@@ -1096,6 +1096,10 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
       await mkdir(join(dir, "coverage"), { recursive: true });
       await writeFile(join(dir, "node_modules", "package", "index.js"), "module");
       await writeFile(join(dir, "coverage", "report.txt"), "coverage");
+      await mkdir(join(dir, "logs"), { recursive: true });
+      await writeFile(join(dir, "debug.log"), "top-level log");
+      await writeFile(join(dir, "logs", "app.log"), "nested log");
+      await writeFile(join(dir, "logs", "keep.txt"), "kept");
       const local = "services:\n  appserver:\n    environment:\n      LOCAL_LAYER: local\n";
       const user = `export default { services: { appserver: { environment: { USER_LAYER: "user" } } } };`;
       const conflictingLocal = "export default false;";
@@ -1111,7 +1115,7 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
               source: { kind: "fork", path: "../source-app/src" },
               detached: true,
               isolate: "full",
-              excludes: ["coverage/"],
+              excludes: ["coverage/", "*.log"],
               noLocalOverrides: true,
             }),
           );
@@ -1136,6 +1140,9 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
       // Apply prepares an empty node_modules mount point; the fork must not copy its contents.
       expect(await pathExists(join(String(appliedPlan.root), "node_modules", "package"))).toBe(false);
       expect(await pathExists(join(String(appliedPlan.root), "coverage"))).toBe(false);
+      expect(await pathExists(join(String(appliedPlan.root), "debug.log"))).toBe(false);
+      expect(await pathExists(join(String(appliedPlan.root), "logs", "app.log"))).toBe(false);
+      expect(await readFile(join(String(appliedPlan.root), "logs", "keep.txt"), "utf8")).toBe("kept");
       expect(await pathExists(join(String(appliedPlan.root), ".lando.local.yml"))).toBe(false);
       expect(await pathExists(join(String(appliedPlan.root), ".lando.local.ts"))).toBe(false);
       expect(await pathExists(join(String(appliedPlan.root), ".lando.user.ts"))).toBe(false);

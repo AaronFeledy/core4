@@ -17,8 +17,11 @@ const excludeMatcher = (patterns: readonly string[]) => {
     const normalized = pattern.replace(/^\.\//u, "");
     const directoryOnly = normalized.endsWith("/");
     const key = directoryOnly ? normalized.slice(0, -1) : normalized;
-    const glob = key.includes("/") || key.includes("*") ? new Bun.Glob(key) : undefined;
-    return { key, glob, directoryOnly };
+    // Like .gitignore: a pattern with a slash is anchored at the app root; one without
+    // matches an entry name at any depth.
+    const anchored = key.includes("/");
+    const glob = anchored || /[*?[{]/u.test(key) ? new Bun.Glob(key) : undefined;
+    return { key, glob, anchored, directoryOnly };
   });
   return (path: string, directory: boolean): boolean => {
     const parts = path.split("/");
@@ -26,9 +29,10 @@ const excludeMatcher = (patterns: readonly string[]) => {
     return parts.some((name, index) => {
       ancestor = ancestor === "" ? name : `${ancestor}/${name}`;
       const isDirectory = directory || index < parts.length - 1;
-      return rules.some(({ key, glob, directoryOnly }) => {
+      return rules.some(({ key, glob, anchored, directoryOnly }) => {
         if (directoryOnly && key === ".git") return name === ".git";
-        return (!directoryOnly || isDirectory) && (glob?.match(ancestor) ?? name === key);
+        const matched = glob === undefined ? name === key : glob.match(anchored ? ancestor : name);
+        return (!directoryOnly || isDirectory) && matched;
       });
     });
   };
