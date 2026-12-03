@@ -326,8 +326,8 @@ export const announceAppLaunch = Effect.fnUntraced(function* (input: {
       )
         return;
       const defaultDomain = yield* resolveProxyDefaultDomain;
-      const { router, routerPin } = yield* resolveRouterConfigForApp(target.landofile?.document.router);
-      yield* proxy.prepare({ defaultDomain, router, routerPin });
+      const config = yield* resolveRouterConfigForApp(target.landofile?.document.router);
+      yield* proxy.prepare({ defaultDomain, ...config });
     }),
     options.signal,
   );

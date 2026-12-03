@@ -11,6 +11,7 @@ import { LOOPBACK_FORWARDER_CHANGE } from "./loopback-forwarder-plan.ts";
 import { forwarderStep, removeForwarderScript } from "./loopback-forwarder-script.ts";
 
 const ID = "loopback-forwarder";
+export const REMOVE_LOOPBACK_FORWARDER = HostChangeId.make("proxy-traefik:remove-loopback-forwarder");
 const RETRY = "The LaunchAgents changed after uninstall planned their removal. Rerun `lando uninstall`.";
 const STATUS = {
   absent: "skipped",
@@ -49,7 +50,7 @@ export const makeLoopbackForwarderHostMaintainer = (
             ? {}
             : {
                 change: {
-                  id: HostChangeId.make("proxy-traefik:remove-loopback-forwarder"),
+                  id: REMOVE_LOOPBACK_FORWARDER,
                   owner: "@lando/proxy-traefik",
                   stage: "proxy",
                   summary: "Remove the macOS loopback forwarder",
@@ -94,6 +95,7 @@ export const makeLoopbackForwarderHostMaintainer = (
         )
           return { outcome: "manual", detail: RETRY } as const;
         const result = yield* input.run.run("remove");
+        if (result.exitCode === 73) return { outcome: "manual", detail: RETRY } as const;
         return result.exitCode === 0
           ? ({ outcome: "completed" } as const)
           : ({

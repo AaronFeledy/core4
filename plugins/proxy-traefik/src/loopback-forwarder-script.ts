@@ -20,21 +20,31 @@ const recheckFiles = (snapshot: ForwarderSnapshot): readonly string[] =>
     ];
   });
 
-const bootout = (host: ForwarderHost, snapshot: ForwarderSnapshot, checkStopped = false): readonly string[] =>
-  snapshot.entries.flatMap(({ agent, job, plist }) => {
+const bootout = (
+  host: ForwarderHost,
+  snapshot: ForwarderSnapshot,
+  checkStopped = false,
+): readonly string[] => {
+  const launchctl = shQuote(host.launchctl);
+  const jobs = snapshot.entries.flatMap(({ agent, job, plist }) => {
     if ((job !== "loaded" && !checkStopped) || plist === undefined) return [];
-    const launchctl = shQuote(host.launchctl);
     const target = shQuote(agent.target);
     const generation = forwarderGeneration({ label: agent.label, ...plist });
-    return [
+    return [{ agent, target, generation, flag: `loaded_${agent.scheme}` }];
+  });
+  return [
+    ...jobs.flatMap(({ agent, target, generation, flag }) => [
+      `${flag}=''`,
       `if job="$(${launchctl} print ${target} 2>&1)"; then`,
       `job="$(printf '%s\\n' "$job" | /usr/bin/sed 's/^[[:space:]]*//')"`,
       `printf '%s\\n' "$job" | /usr/bin/grep -Fxq ${shQuote(`path = ${agent.path}`)} || exit 73`,
       `printf '%s\\n' "$job" | /usr/bin/grep -Fxq ${shQuote(`${FORWARDER_GENERATION} => ${generation}`)} || exit 73`,
-      `${launchctl} bootout ${target}`,
+      `${flag}=yes`,
       `else ${checkStopped ? `printf '%s\\n' "$job" | /usr/bin/grep -Fqi 'could not find service' || exit 73` : "exit 73"}; fi`,
-    ];
-  });
+    ]),
+    ...jobs.map(({ target, flag }) => `if [ -n "$${flag}" ]; then ${launchctl} bootout ${target}; fi`),
+  ];
+};
 
 export const installForwarderScript = (
   host: ForwarderHost,

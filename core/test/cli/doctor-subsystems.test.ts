@@ -1,14 +1,16 @@
 import { describe, expect, test } from "bun:test";
+import { EventPublicationObserver, layer as eventLayer } from "@lando/engine/services/event-service";
 import { makeUnavailableRouter } from "@lando/engine/subsystems/proxy/api";
 import { makeLandoPaths } from "@lando/paths";
 import { ProxyError } from "@lando/sdk/errors";
 import {
+  GlobalConfig,
   HostChangeId,
   type RouterFallbackReason,
   type RouterPortSelection,
   StreamFrame,
 } from "@lando/sdk/schema";
-import { InteractionService, PathsService, RouterService } from "@lando/sdk/services";
+import { ConfigService, InteractionService, PathsService, RouterService } from "@lando/sdk/services";
 import { makeTestRouterService } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import type { CertsDoctorStatus } from "../../src/cli/commands/doctor-certs-status.ts";
@@ -37,11 +39,13 @@ const inspectRouter = async ({
   running = true,
   fix = false,
   afterSetup,
+  portHelper = true,
 }: {
   readonly selection?: RouterPortSelection;
   readonly running?: boolean;
   readonly fix?: boolean;
   readonly afterSetup?: RouterPortSelection;
+  readonly portHelper?: boolean;
 }) => {
   const router = makeTestRouterService();
   let selected = selection;
@@ -62,8 +66,15 @@ const inspectRouter = async ({
         ),
     }),
   );
+  const config = Schema.decodeUnknownSync(GlobalConfig)({ router: { portHelper } });
   const result = await Effect.runPromise(
-    subsystemDoctor({ fix }).pipe(Effect.provide(Layer.merge(layer, doctorPathsLayer))),
+    subsystemDoctor({ fix }).pipe(
+      Effect.provide(Layer.merge(layer, doctorPathsLayer)),
+      Effect.provideService(ConfigService, {
+        load: Effect.succeed(config),
+        get: (key) => Effect.succeed(config[key]),
+      }),
+    ),
   );
   const deferred = result.fixes?.find(({ check }) => check === "router");
   const checks = deferred === undefined ? result.checks : await Effect.runPromise(deferred.run);
@@ -377,14 +388,23 @@ describe("meta:doctor subsystem checks", () => {
     expect(proxy?.context.urlHint).toContain("lando info");
   });
 
-  test.each([true, false])(
-    "macOS doctor --fix asks before applying the available forwarder (answer=%s)",
-    async (answer) => {
+  test.each([
+    ["install", true, true],
+    ["install", true, false],
+    ["remove", false, true],
+    ["remove", false, false],
+  ] as const)(
+    "macOS doctor --fix asks before %s (portHelper=%s, answer=%s)",
+    async (action, portHelper, answer) => {
       const router = makeTestRouterService();
       await Effect.runPromise(Effect.scoped(router.setup({ defaultDomain: "lndo.site" })));
-      const id = HostChangeId.make("proxy-traefik:install-loopback-forwarder");
-      let selection = fallbackSelection("permission-denied", "permission-denied");
+      const id = HostChangeId.make(`proxy-traefik:${action}-loopback-forwarder`);
+      const fallback = fallbackSelection("permission-denied", "permission-denied");
+      const helper = { ...fallbackSelection(undefined, undefined), mode: "helper" } as const;
+      const config = Schema.decodeUnknownSync(GlobalConfig)({ router: { portHelper } });
+      let selection = portHelper ? fallback : helper;
       let asked = 0;
+      const skipped: string[] = [];
       const service = RouterService.of({
         ...router,
         id: "traefik",
@@ -396,8 +416,8 @@ describe("meta:doctor subsystem checks", () => {
                 id,
                 owner: "@lando/proxy-traefik",
                 stage: "proxy",
-                summary: "Install macOS port forwarder",
-                reason: "Restore preferred ports",
+                summary: `${action} macOS port forwarder`,
+                reason: "Change how Traefik serves HTTP and HTTPS.",
                 consent: "standard",
                 requirement: "recommended",
                 persistent: true,
@@ -414,7 +434,7 @@ describe("meta:doctor subsystem checks", () => {
               },
               apply: () =>
                 Effect.sync(() => {
-                  selection = { ...fallbackSelection(undefined, undefined), mode: "helper" };
+                  selection = portHelper ? helper : fallback;
                   return { changed: true };
                 }),
             },
@@ -425,7 +445,17 @@ describe("meta:doctor subsystem checks", () => {
       const result = await Effect.runPromise(
         subsystemDoctor({ fix: true }).pipe(
           Effect.provideService(PathsService, makeLandoPaths({ platform: "darwin" })),
+          Effect.provideService(ConfigService, {
+            load: Effect.succeed(config),
+            get: (key) => Effect.succeed(config[key]),
+          }),
           Effect.provideService(RouterService, service),
+          Effect.provide(eventLayer),
+          Effect.provideService(EventPublicationObserver, (event) =>
+            event._tag === "message.warn" && event.code === "LANDO_HOST_CHANGE_SKIPPED"
+              ? Effect.sync(() => void skipped.push("LANDO_HOST_CHANGE_SKIPPED"))
+              : Effect.void,
+          ),
           Effect.provideService(InteractionService, {
             id: "test",
             isInteractive: Effect.succeed(true),
@@ -442,19 +472,41 @@ describe("meta:doctor subsystem checks", () => {
         ),
       );
       expect(asked).toBe(0);
+      expect(result.checks.find(({ name }) => name === "router")).toMatchObject({
+        status: "warn",
+        context: portHelper ? {} : { portHelper: "disabled" },
+      });
       const repair = result.fixes?.find(({ check }) => check === "router");
       if (repair === undefined) throw new Error("Expected a deferred router repair.");
       const [finding] = await Effect.runPromise(repair.run);
       expect(asked).toBe(1);
+      expect(skipped).toEqual(answer ? [] : ["LANDO_HOST_CHANGE_SKIPPED"]);
       expect(finding).toMatchObject({
         status: answer ? "pass" : "warn",
         context: {
-          acquisitionMode: answer ? "helper" : "fallback",
+          acquisitionMode: answer === portHelper ? "helper" : "fallback",
           fixOutcome: answer ? "recovered" : "failed",
         },
       });
+      if (!portHelper && !answer) {
+        expect(finding?.context.portHelperCleanup).toBe("pending");
+        expect(finding?.context).not.toHaveProperty("fixError");
+        expect(finding?.solutions).toEqual([]);
+      }
     },
   );
+
+  test("doctor passes a healthy permission-only fallback with the port helper disabled", async () => {
+    const finding = await inspectRouter({
+      portHelper: false,
+      selection: fallbackSelection("permission-denied", "permission-denied"),
+    });
+    expect(finding).toMatchObject({
+      status: "pass",
+      context: { portHelper: "disabled", httpPort: "8080", httpsPort: "8443" },
+      solutions: [],
+    });
+  });
 
   test("does not report an acquisition mode when the router has no recorded selection", async () => {
     const proxy = await inspectRouter({});

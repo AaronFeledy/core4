@@ -112,6 +112,7 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
     readonly rescan?: boolean;
     readonly engine?: PublishEngine;
     readonly verdicts?: ReadonlyMap<number, EngineVerdict>;
+    readonly useHelper?: boolean;
   } = {},
 ): Effect.fn.Return<PortAcquisition, unknown> {
   const lists = resolveTryLists(dependencies);
@@ -161,7 +162,7 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
     speculative: publishPorts.filter((port) => speculative.has(port)),
   });
   const linuxLike = dependencies.paths.platform === "linux" || dependencies.paths.platform === "wsl";
-  const canUseHelper = linuxLike && lists.bindAddress === "127.0.0.1";
+  const canUseHelper = options.useHelper !== false && linuxLike && lists.bindAddress === "127.0.0.1";
   if (canUseHelper && helperInstalled && helperOwnsPreferred(observed)) {
     const targets = yield* usableHelperHopTargets(dependencies, probed, lists.bindAddress, verdicts);
     if (targets !== undefined) {

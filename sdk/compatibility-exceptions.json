@@ -1,5 +1,38 @@
 [
   {
+    "fingerprint": "sha256:49adf3b17d0a204674a20dc06227f25c2b13ce62a1b0dfc11813e2596d616765",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:CommandWarningCode",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Adds LANDO_ROUTER_HELPER_CLEANUP_PENDING for an approved but unfinished helper removal. Existing warning codes and their meaning are unchanged."
+  },
+  {
+    "fingerprint": "sha256:e7d56d17fa96fe94ca8f793b12fb065b703d258b74777b47845cbeabe9c96650",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:meta:config",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "The effective configuration result adds the defaulted installation router.portHelper boolean when router settings are present. Existing command branches and fields are unchanged."
+  },
+  {
+    "fingerprint": "sha256:f985f67f2dfc17cf7a61908cea5d815d3eb9644d0a3b4b4c491de9069064313d",
+    "changeKind": "property-added",
+    "locations": [
+      {
+        "surface": "schema:GlobalConfigView",
+        "path": "$.router.portHelper"
+      }
+    ],
+    "justification": "The optional router mapping in the effective global configuration reports its resolved port-helper policy. Existing router fields and authored files remain valid."
+  },
+  {
     "fingerprint": "sha256:22cd21e37814f3e1fd41c6db43b31613d370582fd91a42033f54f70f3f41ee5d",
     "changeKind": "unsupported-construct",
     "locations": [

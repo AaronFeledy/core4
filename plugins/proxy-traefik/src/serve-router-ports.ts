@@ -4,9 +4,10 @@ import { Effect, Result } from "effect";
 import { LOOPBACK_FORWARDER_CHANGE, usesDefaultForwarderPorts } from "./loopback-forwarder-plan.ts";
 import { configureLoopbackForwarder, reuseLoopbackForwarder } from "./loopback-forwarder-setup.ts";
 import type { AcquisitionDecision, EngineVerdict } from "./port-acquisition.ts";
-import { resolveTryLists } from "./port-acquisition-helpers.ts";
+import { pinDiffers, pinMismatch, resolveTryLists } from "./port-acquisition-helpers.ts";
 import type { AcquisitionNotice } from "./port-acquisition-notices.ts";
-import { persistPortAcquisition } from "./port-acquisition-state.ts";
+import { persistPortAcquisition, readAcquisitionState } from "./port-acquisition-state.ts";
+import { type HelperPolicy, verifyServingHelper } from "./port-helper-policy.ts";
 import type { PublishEngine, TraefikProxyDependencies } from "./proxy-types.ts";
 import { tryRouterPublication } from "./try-router-publication.ts";
 
@@ -16,12 +17,26 @@ export const serveRouterPorts = Effect.fn("TraefikRouter.servePorts")(function* 
     readonly rescan: boolean;
     readonly engine: PublishEngine | undefined;
     readonly prepareConfig: Effect.Effect<void, unknown>;
+    readonly helperPolicy: HelperPolicy;
     readonly forwarderApproval?: HostChangeApplier;
   },
 ) {
-  const { engine, rescan, forwarderApproval: approval } = options;
+  const { engine, rescan, helperPolicy, forwarderApproval: approval } = options;
+  if (helperPolicy === "retain") {
+    const state = yield* readAcquisitionState(dependencies.fileSystem, dependencies.paths);
+    const serving = yield* verifyServingHelper(dependencies, state);
+    if (serving !== undefined) {
+      const pin = dependencies.routerPin;
+      if (pin !== undefined && pinDiffers(serving, pin)) {
+        return yield* Effect.fail(pinMismatch(serving, pin, "running"));
+      }
+      yield* options.prepareConfig;
+      return { ...serving, notices: [] };
+    }
+  }
   const { loopbackForwarder: host, paths } = dependencies;
   const mac =
+    helperPolicy === "enabled" &&
     paths.platform === "darwin" &&
     paths.userDataRoot !== undefined &&
     host !== undefined &&
@@ -46,6 +61,7 @@ export const serveRouterPorts = Effect.fn("TraefikRouter.servePorts")(function* 
       ...(engine === undefined ? {} : { engine }),
       rescan: rescan || reconsiderPreferred || verdicts.size > 0,
       verdicts,
+      useHelper: helperPolicy === "enabled",
     }).pipe(Effect.result);
     const decision = Result.isSuccess(acquisition) ? acquisition.success : undefined;
     if (mac === undefined && verdicts.size === 0 && decision !== undefined) yield* options.prepareConfig;

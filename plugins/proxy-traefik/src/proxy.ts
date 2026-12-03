@@ -39,6 +39,11 @@ import { FORWARDER_PORTS } from "./loopback-forwarder-plist.ts";
 import { makeRouteObserver } from "./observe-routes.ts";
 import { fingerprintsEqual } from "./port-acquisition-helpers.ts";
 import { readAcquisitionState, writeAcquisitionState } from "./port-acquisition-state.ts";
+import {
+  approvedPortHelperRemoval,
+  cutoverPortHelper,
+  planPortHelperRemoval,
+} from "./port-helper-removal.ts";
 import { portSelectionFromState } from "./port-selection.ts";
 import {
   ROUTE_FILE_PREFIX,
@@ -326,34 +331,41 @@ export const makeTraefikRouterService = (
     const socketProxy = yield* resolveSocketProxy(dependencies);
     const intent = options?.intent ?? "ensure";
     const previous = yield* readAcquisitionState(dependencies.fileSystem, dependencies.paths);
-    const decision = yield* serveRouterPorts(
-      {
-        ...dependencies,
-        ...(socketProxy === undefined
-          ? {}
-          : {
-              socketProxy: {
-                ...socketProxy,
-                intent,
-                ...(options?.hostChanges === undefined ? {} : { hostChanges: options.hostChanges }),
-              },
-            }),
-        ...(config.router === undefined ? {} : { router: routerListsFromConfig(config.router) }),
-        ...(config.routerPin === undefined ? {} : { routerPin: routerPinFromConfig(config.routerPin) }),
-      },
-      {
-        engine,
-        ...(intent !== "configure" || options?.hostChanges === undefined
-          ? {}
-          : { forwarderApproval: options.hostChanges }),
-        rescan: options?.reacquirePorts === true,
-        prepareConfig: Effect.gen(function* () {
-          yield* migrateLegacyRoutes(dependencies);
-          yield* dependencies.fileSystem.writeAtomic(defaultDomainFile(dependencies.paths), `${domain}\n`);
-          yield* ensureDashboardFile(dependencies, domain);
-        }),
-      },
-    );
+    const acquisition = {
+      ...dependencies,
+      ...(socketProxy === undefined
+        ? {}
+        : {
+            socketProxy: {
+              ...socketProxy,
+              intent,
+              ...(options?.hostChanges === undefined ? {} : { hostChanges: options.hostChanges }),
+            },
+          }),
+      ...(config.router === undefined ? {} : { router: routerListsFromConfig(config.router) }),
+      ...(config.routerPin === undefined ? {} : { routerPin: routerPinFromConfig(config.routerPin) }),
+    };
+    const remove =
+      config.portHelper === false && intent === "configure"
+        ? approvedPortHelperRemoval(paths.platform, options?.hostChanges)
+        : undefined;
+    const selection = serveRouterPorts(acquisition, {
+      engine,
+      ...(intent !== "configure" || options?.hostChanges === undefined
+        ? {}
+        : { forwarderApproval: options.hostChanges }),
+      rescan: options?.reacquirePorts === true,
+      helperPolicy: config.portHelper !== false ? "enabled" : remove === undefined ? "retain" : "bypass",
+      prepareConfig: Effect.gen(function* () {
+        yield* migrateLegacyRoutes(dependencies);
+        yield* dependencies.fileSystem.writeAtomic(defaultDomainFile(dependencies.paths), `${domain}\n`);
+        yield* ensureDashboardFile(dependencies, domain);
+      }),
+    });
+    const decision =
+      remove === undefined
+        ? yield* selection
+        : yield* cutoverPortHelper(acquisition, { select: selection, remove });
     const advertised = advertisedPorts(decision);
     authorityPorts = advertised;
     yield* publishAcquisitionNotices(dependencies, { previous, decision, intent });
@@ -390,6 +402,13 @@ export const makeTraefikRouterService = (
       ),
       planHostChanges: Effect.fn("RouterService.planHostChanges")(
         function* (config) {
+          if (config.portHelper === false) {
+            const socketProxy = yield* resolveSocketProxy(dependencies);
+            return yield* planPortHelperRemoval({
+              ...dependencies,
+              ...(socketProxy === undefined ? {} : { socketProxy }),
+            });
+          }
           if (mac !== undefined) {
             const proposal = yield* planLoopbackForwarder({
               ...mac,

@@ -1,0 +1,8 @@
+# lando-lint: expect-invalid router.portHelper is installation config, not a Landofile key
+name: proxy-port-helper-landofile
+services:
+  app:
+    type: "node:22"
+    primary: true
+router:
+  portHelper: false

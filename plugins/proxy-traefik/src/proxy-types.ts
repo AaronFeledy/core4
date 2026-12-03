@@ -12,7 +12,6 @@ import type {
 import type { Context, Effect } from "effect";
 import type * as HttpClient from "effect/http/HttpClient";
 import type { ForwarderHost } from "./loopback-forwarder-host.ts";
-
 import type {
   AcquisitionFingerprint,
   BindOutcome,
@@ -20,6 +19,7 @@ import type {
   ForwardProbeRole,
   SchemeProbe,
 } from "./port-acquisition.ts";
+import type { HostPathAccess } from "./socket-proxy-ownership.ts";
 import type { SocketProxyServiceType } from "./socket-proxy-units.ts";
 
 export interface ProxyFileSystem {
@@ -59,13 +59,9 @@ export interface ProxyGlobalApp {
 
 export type { GlobalPublishEngine as PublishEngine } from "@lando/sdk/services";
 
-export interface SocketProxyDependencies {
+export interface SocketProxyDependencies extends HostPathAccess {
   readonly user: string;
-  readonly userDataRoot: string;
-  readonly realpath?: (path: string) => Effect.Effect<string, unknown>;
   readonly hasHostSystemd: () => boolean;
-  readonly exists: (path: string) => Effect.Effect<boolean>;
-  readonly readText: (path: string) => Effect.Effect<string, unknown>;
   readonly processRunner: Context.Service.Shape<typeof ProcessRunner>;
   /** setup intent: ensure (default, start path) never installs or replaces a helper; configure may. */
   readonly intent?: "configure" | "ensure";

@@ -130,11 +130,10 @@ export const publishAcquisitionNotices = Effect.fnUntraced(function* (
   }
 });
 
-export const assertAdvertisedForward = Effect.fn("TraefikRouter.assertAdvertisedForward")(function* (
-  dependencies: Pick<TraefikProxyDependencies, "probeForward" | "events"> &
+export const waitForAdvertisedForward = Effect.fn("TraefikRouter.waitForAdvertisedForward")(function* (
+  dependencies: Pick<TraefikProxyDependencies, "probeForward"> &
     Partial<Pick<TraefikProxyDependencies, "fileSystem" | "paths">>,
   advertised: AuthorityPorts,
-  context: "setup" | "revalidation" = "setup",
 ) {
   const probe = dependencies.probeForward ?? probeForward;
   const state =
@@ -158,7 +157,15 @@ export const assertAdvertisedForward = Effect.fn("TraefikRouter.assertAdvertised
       { concurrency: "unbounded" },
     ).pipe(Effect.map(([http, https]) => http.kind === "success" && https.kind === "success")),
   );
-  if (readiness.outcome === "green") return true;
+  return readiness.outcome === "green";
+});
+
+export const assertAdvertisedForward = Effect.fn("TraefikRouter.assertAdvertisedForward")(function* (
+  dependencies: Parameters<typeof waitForAdvertisedForward>[0] & Pick<TraefikProxyDependencies, "events">,
+  advertised: AuthorityPorts,
+  context: "setup" | "revalidation" = "setup",
+) {
+  if (yield* waitForAdvertisedForward(dependencies, advertised)) return true;
   const remediation =
     context === "revalidation"
       ? "Read Traefik's startup log with `lando global:logs --service=traefik --tail=100` and check the published ports with `lando global:info`."

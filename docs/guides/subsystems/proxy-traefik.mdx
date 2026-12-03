@@ -68,18 +68,35 @@ The forwarder needs no administrator access and listens only on `127.0.0.1`, so 
 If neither the engine nor the forwarder can serve the preferred ports, Lando uses the configured fallback ports, usually 8080 and 8443. `lando start` never installs the forwarder. Use `lando info` for the actual URLs.
 
 Run `lando doctor --all` to check an installed `loopback-forwarder`. An absent forwarder or files that do not belong to Lando get no separate finding. `lando doctor --fix` can offer to install it and asks before making the change. `lando uninstall --purge` removes the forwarder if this Lando installation owns it.
+To stop future offers, [turn off the port helper](#turn-off-the-port-helper).
 
 ## Serve ports 80 and 443 on Linux and WSL
 
 On Linux and WSL, `lando setup` can offer a systemd socket proxy when the router binds to `127.0.0.1` and the engine cannot serve ports 80 and 443 without help. It lists the helper with the other host changes it plans and asks once; `--yes` approves it, and `lando setup --dry-run --format=json` shows the exact install script; the text view summarizes the script by its size and digest. Its public listeners and Traefik's backend ports stay on `127.0.0.1`. It forwards HTTP and HTTPS traffic without changing DNS. Declining keeps the unprivileged fallback-port path. `lando start` never installs or changes the helper: if it needs the helper and it is missing, start keeps the fallback ports and warns that `lando setup` or `lando doctor --fix` installs it. If the helper forwards to ports this installation cannot use, start leaves it running, keeps the fallback ports, and says that `lando setup` or `lando doctor --fix` points it here. Start never asks for sudo: it starts an installed helper only through the access the helper grants your account, and if that fails it keeps the fallback ports and says that `lando doctor --fix` repairs it. Setup and `lando doctor --fix` list that repair with their other host changes; it runs as root only if starting the helper without sudo still fails.
 
 Each of those helper notices is a warning with code `LANDO_ROUTER_HELPER_UNAVAILABLE` in `--format=json`. `context.reason` says which condition applied, `context.httpPort` and `context.httpsPort` are the ports Lando chose instead, and `remediation` holds the fix when Lando has one.
+To stop future offers, [turn off the port helper](#turn-off-the-port-helper).
+
+## Turn off the port helper
+
+Run these commands on your host to disable the Linux socket proxy or macOS forwarder for this installation:
+
+```sh
+lando config set router.portHelper false
+lando config get router.portHelper
+```
+
+The default is `true`. Set the key in installation config, not in a Landofile or an environment variable. With the helper disabled, Lando still binds the preferred ports directly if the engine can publish them. Otherwise it uses fallback ports and still warns about occupied ports, but it no longer warns that the helper is unavailable.
+
+If your installation's helper is already serving, it keeps serving until you approve a switch. Run `lando setup` or `lando doctor --fix` to review the removal. `lando setup --yes` approves it; doctor asks in a terminal. Lando checks that the router answers without the helper before removing it. Declining leaves the helper in place. Lando doesn't remove files it can't prove belong to your installation.
+
+In `lando doctor --format=json`, the `router` finding shows `portHelper: disabled` in `context`. A healthy router with nothing to remove passes even if it uses high ports because binding the preferred ports was denied. If there are owned files still to remove, the check warns that cleanup is pending.
 
 ## Share ports 80 and 443 between Lando installs
 
 The socket proxy belongs to the Lando install (data root) that installed it. Lando stamps that root's path into the systemd units and the polkit rule it writes under `/etc`. A second install on the same host, for example one selected with `LANDO_USER_DATA_ROOT`, never rewrites, starts, or stops that helper. It uses its own fallback high ports instead.
 
-`lando start` reports the fallback ports when it picks a new pair, not when it reuses one. Each routed start still warns if a helper problem prevents Lando from using the preferred ports. Run `lando setup` for the ownership details and available recovery steps:
+`lando start` reports the fallback ports when it picks a new pair, not when it reuses one. When the port helper is enabled, each routed start still warns if a helper problem prevents Lando from using the preferred ports. Run `lando setup` for the ownership details and available recovery steps:
 
 - Another live Lando install owns the helper. Setup names that install's data root and leaves the helper alone. If you no longer use that install, remove it with `LANDO_USER_DATA_ROOT=<that root> lando uninstall --purge`, then run `lando setup` again here.
 - The owner install no longer exists. Setup offers to take the helper over for this install with its other host changes, so `--yes` approves it too. Declining leaves the helper and prints the manual removal commands.
@@ -294,6 +311,21 @@ Lando starts the proxy. Do not launch Traefik yourself.
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"httpsPort\":\\s*443" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"httpFallbacks\":\\s*\\[\\s*\\]" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"httpsFallbacks\":\\s*\\[\\s*\\]" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="port-helper-opt-out" render={false} reason="The helper opt-out belongs to installation config and not the Landofile">
+    <Step name="disable-the-port-helper">
+      <Run command="lando config set router.portHelper false --format=json" />
+      <Verify command="lando config get router.portHelper --format=json" expect={{ stdout: { regex: "\"value\":\\s*false\\s*[,}]" } }} />
+    </Step>
+    <Step name="inspect-the-disabled-router">
+      <Verify command={`lando doctor --section subsystems --format=json --jq '.result.checks[] | select(.name == "router") | .context.portHelper'`} expect={{ stdout: { regex: "^disabled\\s*$" } }} />
+    </Step>
+    <Step name="reject-the-key-in-a-landofile">
+      <UseFixture name="proxy-port-helper-landofile" />
+      <Run command="lando app:config:lint --format=json" expectExit={1} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\\s*\"router\",\\s*\"portHelper\"" } }} />
     </Step>
   </Scenario>
 

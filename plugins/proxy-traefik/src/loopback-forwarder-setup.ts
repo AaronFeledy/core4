@@ -216,20 +216,39 @@ export const reuseLoopbackForwarder = Effect.fnUntraced(function* (
   );
   if (state?.mode !== "socket-helper") return undefined;
   if (dependencies.routerPin !== undefined && pinDiffers(state, dependencies.routerPin)) return undefined;
-  return yield* inspectForwarder(host, root).pipe(
-    Effect.flatMap((snapshot) =>
+  return (yield* verifyLoopbackForwarder(dependencies, { host, root, state }))
+    ? { ...state, notices: [] }
+    : undefined;
+});
+
+type RecordedForwarder = {
+  readonly host: ForwarderHost;
+  readonly root: string;
+  readonly state: { readonly bindHttpPort: number; readonly bindHttpsPort: number };
+};
+
+export const matchingLoopbackForwarder = (input: RecordedForwarder) =>
+  inspectForwarder(input.host, input.root).pipe(
+    Effect.map((snapshot) =>
       snapshot.ownership === "owned" &&
       snapshot.loaded &&
-      snapshot.hops?.http === state.bindHttpPort &&
-      snapshot.hops.https === state.bindHttpsPort
-        ? ownsForwarderHops(dependencies, snapshot.hops).pipe(
+      snapshot.hops?.http === input.state.bindHttpPort &&
+      snapshot.hops.https === input.state.bindHttpsPort
+        ? snapshot.hops
+        : undefined,
+    ),
+    Effect.catch(() => Effect.succeed(undefined)),
+  );
+
+const verifyLoopbackForwarder = (dependencies: TraefikProxyDependencies, input: RecordedForwarder) =>
+  matchingLoopbackForwarder(input).pipe(
+    Effect.flatMap((hops) =>
+      hops !== undefined
+        ? ownsForwarderHops(dependencies, hops).pipe(
             Effect.flatMap((owned) =>
               owned ? checkForwarderResponse(dependencies.probeForward) : Effect.succeed(false),
             ),
           )
         : Effect.succeed(false),
     ),
-    Effect.map((serving) => (serving ? { ...state, notices: [] } : undefined)),
-    Effect.catch(() => Effect.succeed(undefined)),
   );
-});

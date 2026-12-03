@@ -116,6 +116,9 @@ export const ProxyConfig = Schema.Struct({
   router: Schema.optionalKey(RouterConfig).annotate({
     description: "Shared host-router bind address and port policy.",
   }),
+  portHelper: Schema.optionalKey(Schema.Boolean).annotate({
+    description: "Whether installation policy allows the host router's port helper. Defaults to true.",
+  }),
   routerPin: Schema.optionalKey(
     Schema.Struct({
       httpPort: Schema.optionalKey(PortNumber).annotate({
