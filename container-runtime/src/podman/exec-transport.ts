@@ -28,7 +28,7 @@ import { missingApi, missingService, parseEngineJson, serviceNotRunning } from "
 import { observeExecTarget } from "../exec-refusal.ts";
 import { serviceContainerName } from "../plan.ts";
 import { httpResponseDetails, redactDetails, redactorFor } from "../redact.ts";
-import { makeAttachDecoder as makeRuntimeAttachDecoder } from "../streams.ts";
+import { makeAttachDecoder } from "../streams.ts";
 import { ContainerTransportError } from "../transport.ts";
 import { makeExecAttachDiagnostics } from "./exec-attach-diagnostics.ts";
 import {
@@ -77,6 +77,8 @@ export interface ExecOptions {
   readonly containerId?: string;
   readonly onExecCreated?: (id: string) => void;
   readonly onExecStarted?: () => void;
+  /** A supervisor may keep draining to join the exec after its caller has stopped reading. */
+  readonly outputCancelled?: () => boolean;
   /** Private control-channel validation; validated bytes are consumed, never emitted as output. */
   readonly validateAttach?: { readonly feed: (bytes: Uint8Array) => void; readonly end: () => void };
 }
@@ -537,7 +539,7 @@ export const execStream = (
       ),
     ).pipe(
       Stream.flatMap((execId) => {
-        const decodeChunk = makeRuntimeAttachDecoder();
+        const decoder = makeAttachDecoder();
         const diagnostics = makeExecAttachDiagnostics(
           session.containerId ?? containerName(plan, service),
           execId,
@@ -603,7 +605,7 @@ export const execStream = (
               ? Stream.drain
               : Stream.flatMap((chunk) =>
                   Stream.fromIterable(
-                    decodeChunk(chunk).flatMap((frame) => {
+                    decoder.feed(chunk).flatMap((frame) => {
                       const previous = pendingDiagnostic;
                       pendingDiagnostic = undefined;
                       const output = diagnostics.decoded({ kind: frame.stream, chunk: frame.payload });
@@ -718,7 +720,19 @@ export const execStream = (
                         details: { stage: "control-attach-end" },
                         cause,
                       }),
-                  }),
+                  }).pipe(
+                    Effect.andThen(
+                      Effect.suspend(() => {
+                        if (command.signal?.aborted === true) return Effect.interrupt;
+                        if (options.outputCancelled?.() === true) return Effect.void;
+                        return decoder.finish.pipe(
+                          mapFailures((cause) =>
+                            execFailure(session, { message: cause.message, details: cause.details, cause }),
+                          ),
+                        );
+                      }),
+                    ),
+                  ),
                 ).pipe(Stream.drain),
               ),
               Stream.concat(
