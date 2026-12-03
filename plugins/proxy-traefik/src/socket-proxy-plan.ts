@@ -29,6 +29,7 @@ import {
   probeCurrent,
   resolveTryLists,
 } from "./port-acquisition-helpers.ts";
+import { PORT_HELPER_OPT_OUT_HINT } from "./port-acquisition-notices.ts";
 import { ownedRouterPorts, usableHelperHopTargets } from "./port-acquisition-ownership.ts";
 import { type AcquisitionState, readAcquisitionState } from "./port-acquisition-record.ts";
 import { samePublishEngine } from "./port-engine-verdicts.ts";
@@ -191,7 +192,7 @@ export const socketHelperProposal = (
     owner: "@lando/proxy-traefik",
     stage: "proxy",
     summary: summaryFor(plan),
-    reason: reasonFor(plan),
+    reason: `${reasonFor(plan)} ${PORT_HELPER_OPT_OUT_HINT}`,
     consent:
       plan.ownership.kind === "foreign" && plan.ownership.reason === "unattributed"
         ? "interactive-only"

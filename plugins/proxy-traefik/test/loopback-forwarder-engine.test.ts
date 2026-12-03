@@ -1,5 +1,7 @@
 import { test as bunTest, expect } from "bun:test";
 import { readdir } from "node:fs/promises";
+import { makeHostChangeApplier } from "@lando/engine/host-changes/apply";
+import { service as runner } from "@lando/engine/services/process-runner";
 import { ServiceStartError } from "@lando/sdk/errors";
 import { PortNumber, ProviderId } from "@lando/sdk/schema";
 import { Effect } from "effect";
@@ -11,6 +13,57 @@ import { forwarderFixture } from "./loopback-forwarder-fixture.ts";
 const test = bunTest.skipIf(process.platform === "win32");
 const direct = [[80, 443]] as const;
 const hops = [[38080, 38443]] as const;
+
+test("removing the forwarder preserves an engine refusal on a different preferred port", async () => {
+  await using temp = await launchctlFixture();
+  const providerId = ProviderId.make("docker");
+  const { router, approve, config, published } = forwarderFixture(temp.host, temp.root, {
+    engine: { providerId, rootless: true },
+    probeForward: () => Effect.succeed({ kind: "success" }),
+    // The host can bind :781, but another container holds it inside the engine's VM.
+    onPublish: ([hostPort]) =>
+      hostPort === 781
+        ? Effect.fail(
+            new ServiceStartError({
+              message: "The engine refused the preferred HTTP port",
+              service: "traefik",
+              operation: "start",
+              providerId,
+              publishRefusal: { reason: "occupied", hostPorts: [PortNumber.make(hostPort)] },
+              remediation: "Select another port.",
+            }),
+          )
+        : Effect.void,
+  });
+  const install = await Effect.runPromise(approve);
+  await Effect.runPromise(
+    Effect.scoped(router.setup(config, { intent: "configure", hostChanges: install.applier })),
+  );
+  expect(await temp.jobs()).toHaveLength(2);
+  const before = published.length;
+  const disabled = { ...config, portHelper: false, router: { httpPort: 781 } };
+  const proposals = await Effect.runPromise(router.planHostChanges?.(disabled) ?? Effect.succeed([]));
+  const removal = makeHostChangeApplier({
+    proposals,
+    approved: new Set(proposals.map(({ change }) => change.id)),
+    runner,
+    redact: String,
+  });
+
+  await Effect.runPromise(
+    Effect.scoped(router.setup(disabled, { intent: "configure", hostChanges: removal.applier })),
+  );
+
+  expect(await temp.jobs()).toEqual([]);
+  expect(published.slice(before)).toEqual([
+    [781, 8443],
+    [8080, 8443],
+  ]);
+  expect(await Effect.runPromise(router.portSelection ?? Effect.succeed(undefined))).toMatchObject({
+    mode: "fallback",
+    http: { preferredPort: 781, port: 8080, fallbackReason: "occupied", refusedBy: "engine" },
+  });
+});
 
 test.each([
   { name: "rootful direct publication skips the approved forwarder", rootless: false, expected: direct },

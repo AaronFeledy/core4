@@ -1,3 +1,6 @@
+export const PORT_HELPER_OPT_OUT_HINT =
+  "To stop future offers, run `lando config set router.portHelper false`.";
+
 export type HelperNotice = {
   readonly kind: "helper";
   readonly reason: string;

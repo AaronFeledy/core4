@@ -36,6 +36,16 @@ export const makeLoopbackForwarderDoctor = (
     if (input.platform !== "darwin" || input.userDataRoot === undefined) return [];
     const localHost = host();
     const snapshot = yield* inspectForwarder(localHost, input.userDataRoot).pipe(Effect.option);
+    if (input.routerPortHelper === false) {
+      const ownership = snapshot._tag === "Some" ? snapshot.value.ownership : "unknown";
+      if (ownership === "absent" || ownership === "owned") return [];
+      return [
+        {
+          ...report("Existing LaunchAgents were left unchanged", ownership),
+          context: { ownership, portHelper: "disabled" },
+        },
+      ];
+    }
     if (snapshot._tag === "None") return [report("Could not inspect the LaunchAgents", "unknown", REVIEW)];
     const { ownership, loaded } = snapshot.value;
     switch (ownership) {

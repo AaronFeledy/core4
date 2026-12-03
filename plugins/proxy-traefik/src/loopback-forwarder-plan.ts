@@ -12,6 +12,7 @@ import {
   probeBind,
 } from "./port-acquisition.ts";
 import { probeCurrent, resolveTryLists } from "./port-acquisition-helpers.ts";
+import { PORT_HELPER_OPT_OUT_HINT } from "./port-acquisition-notices.ts";
 import { ownedRouterPorts } from "./port-acquisition-ownership.ts";
 import type { TraefikProxyDependencies } from "./proxy-types.ts";
 import { shQuote } from "./socket-proxy-script.ts";
@@ -111,8 +112,7 @@ export const planLoopbackForwarder = Effect.fn("LoopbackForwarder.plan")(functio
         snapshot.ownership === "missing-root"
           ? "Take over the macOS loopback forwarder"
           : "Install the macOS loopback forwarder",
-      reason:
-        "Serve ports 80 and 443 on this Mac without administrator access. The forwarder listens only on 127.0.0.1.",
+      reason: `Serve ports 80 and 443 on this Mac without administrator access. The forwarder listens only on 127.0.0.1. ${PORT_HELPER_OPT_OUT_HINT}`,
       consent: "standard",
       persistent: true,
       requirement: "recommended",

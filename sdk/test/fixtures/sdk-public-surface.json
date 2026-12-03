@@ -1707,6 +1707,7 @@
       "InfoAppliedStateIssue",
       "InlineProps",
       "InspectProps",
+      "InstallationRouterConfig",
       "InteractionServiceContribution",
       "InternalEndpoint",
       "InternalEndpointInput",
