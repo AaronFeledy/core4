@@ -42,8 +42,7 @@ const runInitWithSources = Effect.fn("InitApp.runWithSources")(function* (
 ): Effect.fn.Return<InitAppResult, unknown, ProcessRunner> {
   const context = yield* Effect.context<ProcessRunner>();
   const paths = yield* Effect.serviceOption(PathsService);
-  const userDataRoot =
-    options.userDataRoot ?? Option.getOrUndefined(paths)?.roots.userDataRoot ?? resolveUserDataRoot();
+  const userDataRoot = options.userDataRoot ?? Option.getOrUndefined(paths)?.roots.userDataRoot;
   return yield* tryPromiseSettled({
     try: (signal) => {
       const bound = Effect.runPromiseWith(context);
@@ -52,7 +51,14 @@ const runInitWithSources = Effect.fn("InitApp.runWithSources")(function* (
           ...runOptions,
           signal: runOptions?.signal === undefined ? signal : AbortSignal.any([signal, runOptions.signal]),
         });
-      return initAppInContext({ ...options, userDataRoot, signal: options.signal ?? signal }, run);
+      return initAppInContext(
+        {
+          ...options,
+          ...(userDataRoot === undefined ? {} : { userDataRoot }),
+          signal: options.signal ?? signal,
+        },
+        run,
+      );
     },
     catch: (cause) => cause,
   });
@@ -77,7 +83,7 @@ export const initApp = Effect.fn("InitApp.run")(function* (options: InitAppOptio
 });
 
 const initAppInContext = async (
-  options: InitAppOptions & { readonly userDataRoot: string },
+  options: InitAppOptions,
   run: ReturnType<typeof Effect.runPromiseWith<ProcessRunner>>,
 ): Promise<InitAppResult> => {
   options.signal?.throwIfAborted();
@@ -131,7 +137,7 @@ const initAppInContext = async (
         {
           prepared,
           postInitEnabled: options.runPostInit !== false,
-          journalRoot: () => options.userDataRoot,
+          journalRoot: () => options.userDataRoot ?? resolveUserDataRoot(),
           privateFileAccess: options.privateFileAccess,
           runPostInit: async (bound) => {
             if (!shouldRunPostInit) {
