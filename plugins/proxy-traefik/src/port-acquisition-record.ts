@@ -18,6 +18,12 @@ const commonFields = {
   httpsPort: PortNumber,
   fingerprint: AcquisitionFingerprintSchema,
   appliedFingerprint: Schema.optionalKey(AcquisitionFingerprintSchema),
+  engine: Schema.optionalKey(
+    Schema.Struct({
+      providerId: Schema.String,
+      fingerprint: Schema.optionalKey(Schema.String),
+    }),
+  ),
 };
 const inactiveFields = {
   ...commonFields,
@@ -27,7 +33,10 @@ const inactiveFields = {
   bindHttpsPort: Schema.optionalKey(Schema.Never),
 };
 
-const noFallbackReasons = { fallbackReasons: Schema.optionalKey(Schema.Never) };
+const noFallbackReasons = {
+  fallbackReasons: Schema.optionalKey(Schema.Never),
+  refusedBy: Schema.optionalKey(Schema.Never),
+};
 
 export const AcquisitionState = Schema.Union([
   Schema.Struct({ ...inactiveFields, ...noFallbackReasons, mode: Schema.Literal("direct") }),
@@ -35,11 +44,23 @@ export const AcquisitionState = Schema.Union([
     ...inactiveFields,
     mode: Schema.Literal("fallback"),
     fallbackReasons: FallbackReasons,
+    refusedBy: Schema.optionalKey(
+      Schema.Struct({
+        http: Schema.optionalKey(Schema.Literal("engine")),
+        https: Schema.optionalKey(Schema.Literal("engine")),
+      }),
+    ),
   }).check(
     Schema.makeFilter(
-      ({ httpPort, httpsPort, fallbackReasons, fingerprint }) =>
+      ({ httpPort, httpsPort, fallbackReasons, fingerprint, refusedBy, engine }) =>
         (fallbackReasons.http !== undefined) === (httpPort !== fingerprint.http[0]) &&
-        (fallbackReasons.https !== undefined) === (httpsPort !== fingerprint.https[0]),
+        (fallbackReasons.https !== undefined) === (httpsPort !== fingerprint.https[0]) &&
+        (refusedBy === undefined ||
+          (engine !== undefined &&
+            (refusedBy.http === undefined ||
+              (fallbackReasons.http !== undefined && fallbackReasons.http !== "retained")) &&
+            (refusedBy.https === undefined ||
+              (fallbackReasons.https !== undefined && fallbackReasons.https !== "retained")))),
       { description: "Reasons must name exactly the schemes that did not select their preferred ports." },
     ),
   ),

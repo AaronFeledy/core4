@@ -37,7 +37,8 @@ const setupElevationTerminal = [
   "core/test/live/setup-elevation-pty-live.integration.test.ts",
   "core/test/live/root-ownership-repair-pty-live.integration.test.ts",
 ];
-const separatelySelectedLiveTests = [mssqlActivation, ...setupElevationTerminal];
+const routerEngineRefusal = "core/test/live/router-engine-refusal-live.integration.test.ts";
+const separatelySelectedLiveTests = [mssqlActivation, routerEngineRefusal, ...setupElevationTerminal];
 const helperJobs = [
   "ci.yml",
   "nightly.yml",
@@ -248,6 +249,13 @@ export const TEST_SELECTIONS = [
     ],
     jobs: live,
     needs: "LANDO_TEST_PODMAN_SOCKET",
+  },
+  {
+    id: "router-refused-ports",
+    paths: [routerEngineRefusal, "container-runtime/test/publish-refusal.integration.test.ts"],
+    jobs: live,
+    needs:
+      "Linux with privileged low ports, rootless Podman, rootful Docker, plain and capability-enabled CLI",
   },
   {
     id: "file-sync-mutagen-live",

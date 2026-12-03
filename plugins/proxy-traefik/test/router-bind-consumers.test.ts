@@ -99,7 +99,8 @@ test.each(["prepare", "failed-start", "stale-runtime"])(
     const config = { defaultDomain: "lndo.site", router: { bindAddress: "127.0.0.1" } };
     if (stage === "prepare") {
       if (service.prepare === undefined) throw new Error("missing prepare");
-      await Effect.runPromise(Effect.scoped(service.prepare(config)));
+      const result = await Effect.runPromise(Effect.result(service.prepare(config)));
+      expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ProxySetupError" } });
     } else {
       const result = await Effect.runPromise(Effect.scoped(service.setup(config)).pipe(Effect.result));
       expect(result._tag).toBe(stage === "stale-runtime" ? "Success" : "Failure");

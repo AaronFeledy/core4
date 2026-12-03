@@ -43,7 +43,7 @@ test("reads the recorded public ports and fallback reasons through the deferred 
   expect(await Effect.runPromise(selection)).toEqual({
     mode: "fallback",
     bindAddress: "127.0.0.1",
-    http: { port: 8080, preferredPort: 80, fallbackReason: "permission-denied" },
+    http: { port: 8080, preferredPort: 80, fallbackReason: "permission-denied", refusedBy: "host" },
     https: { port: 443, preferredPort: 443 },
   });
 
@@ -71,7 +71,7 @@ test("reads the recorded public ports and fallback reasons through the deferred 
   expect(await Effect.runPromise(selection)).toEqual({
     mode: "needs-helper",
     bindAddress: "127.0.0.1",
-    http: { port: 8080, preferredPort: 80, fallbackReason: "permission-denied" },
-    https: { port: 8443, preferredPort: 443, fallbackReason: "permission-denied" },
+    http: { port: 8080, preferredPort: 80, fallbackReason: "permission-denied", refusedBy: "host" },
+    https: { port: 8443, preferredPort: 443, fallbackReason: "permission-denied", refusedBy: "host" },
   });
 });
