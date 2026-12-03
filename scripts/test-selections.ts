@@ -64,6 +64,17 @@ export const TEST_SELECTIONS = [
     jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
   },
   {
+    id: "host-tree-copy-portable",
+    paths: [
+      "data-mover/test/host-tree-copy.test.ts",
+      "data-mover/test/host-tree-copy-files.test.ts",
+      "data-mover/test/host-tree-copy-links.test.ts",
+      "data-mover/test/host-tree-projection-windows.test.ts",
+      "data-mover/test/local-provider-free.test.ts",
+    ],
+    jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
+  },
+  {
     id: "native-lock",
     paths: [
       "state-store/test/state/native-lock.test.ts",
@@ -100,6 +111,7 @@ export const TEST_SELECTIONS = [
   {
     id: "compiled-host-execution",
     paths: [
+      "core/test/build/compiled-project-isolation.integration.test.ts",
       "core/test/build/host-execution-compiled.integration.test.ts",
       "core/test/build/host-execution-directory.test.ts",
     ],
@@ -233,9 +245,12 @@ export const TEST_SELECTIONS = [
   },
   {
     id: "providers-listener-observation",
-    paths: ["container-runtime/test/listener-observation.integration.test.ts"],
+    paths: [
+      "container-runtime/test/listener-observation.integration.test.ts",
+      "container-runtime/test/publish-refusal.integration.test.ts",
+    ],
     jobs: live,
-    needs: "LANDO_TEST_PODMAN_SOCKET",
+    needs: "LANDO_TEST_PODMAN_SOCKET and LANDO_TEST_DOCKER_SOCKET in Linux engine CI",
   },
   {
     id: "proxy-traefik-certificate-live",

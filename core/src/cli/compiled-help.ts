@@ -230,6 +230,7 @@ export const printCommandHelp = (
         source: "built-in",
         advertisedFormats: [...commandResultFormats(entry.spec)],
         input: commandHelpInput(entry.spec),
+        ...(entry.spec.examples === undefined ? {} : { examples: entry.spec.examples }),
         landoFlags: landoFlagsForPolicy(specOwnerPolicy(entry.spec, formatFlagDefsForCommand(entry.spec))),
       },
       activeResultFormat,

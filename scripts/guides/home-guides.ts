@@ -71,7 +71,15 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "scratch-fork",
     guide: "docs/guides/scratch/fork-existing-app.mdx",
-    sources: ["engine/src/scratch-app/fork-copy.ts", "engine/src/scratch-app/fork-source.ts"],
+    sources: [
+      "engine/src/scratch-app/fork-author-dependencies.ts",
+      "engine/src/scratch-app/fork-author-layout.ts",
+      "engine/src/scratch-app/fork-copy.ts",
+      "engine/src/scratch-app/fork-copy-warning.ts",
+      "engine/src/scratch-app/fork-input-exclusions.ts",
+      "engine/src/scratch-app/fork-policy.ts",
+      "engine/src/scratch-app/fork-source.ts",
+    ],
   },
   {
     feature: "scratch-gc",
@@ -94,7 +102,12 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "scratch-mounts-hostnames",
     guide: "docs/guides/scratch/mount-and-share-flags.mdx",
-    sources: ["engine/src/scratch-app/mount-isolation.ts", "engine/src/scratch-app/hostnames.ts"],
+    sources: [
+      "core/src/cli/command-specs/apps/scratch/start.ts",
+      "engine/src/scratch-app/hostnames.ts",
+      "engine/src/scratch-app/isolation-options.ts",
+      "engine/src/scratch-app/mount-isolation.ts",
+    ],
   },
   {
     feature: "scratch-run",
@@ -405,12 +418,27 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/github-actions/src/language/errors.ts",
       "plugins/github-actions/src/language/parse.ts",
       "plugins/github-actions/src/language/preflight.ts",
+      "plugins/github-actions/src/language/yaml-reader.ts",
       "plugins/github-actions/src/list.ts",
       "plugins/github-actions/src/operations.ts",
       "plugins/github-actions/src/preflight.ts",
       "plugins/github-actions/src/projection.ts",
       "plugins/github-actions/src/schema.ts",
       "plugins/github-actions/src/source-context.ts",
+    ],
+  },
+  {
+    feature: "expressions",
+    guide: "docs/guides/landofile/expressions.mdx",
+    sources: ["sdk/src/expressions/parser.ts", "sdk/src/expressions/tag-scanner.ts"],
+  },
+  {
+    feature: "recipe-compiled-serialization",
+    guide: "docs/guides/recipes/remote-sources.mdx",
+    sources: [
+      "core/src/recipes/compiled-decomposer.ts",
+      "landofile/src/expression-source.ts",
+      "landofile/src/serializer.ts",
     ],
   },
   {
@@ -457,6 +485,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "landofile-duplicate-keys",
     guide: "docs/guides/landofile/your-landofile.mdx",
     sources: ["sdk/src/landofile/mapping-entry.ts", "sdk/src/landofile/parse-diagnostic.ts"],
+  },
+  {
+    feature: "landofile-author-packages",
+    guide: "docs/guides/landofile/your-landofile.mdx",
+    sources: ["landofile/src/author-modules.ts", "landofile/src/ts-loader.ts"],
   },
   {
     feature: "bun-shell-front-matter",

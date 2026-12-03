@@ -1,5 +1,6 @@
-import { Cause, Effect, Exit, Result } from "effect";
-import { mapFailures } from "../command-result/failure.ts";
+import { Cause, Effect, Exit } from "effect";
+import { mapFailures, primaryFailureReason } from "../command-result/failure.ts";
+import { ServiceStartError } from "../errors/provider.ts";
 
 import {
   AbsolutePath,
@@ -38,6 +39,8 @@ export interface ProviderStartRetentionHooks {
    * Pass an empty array to clear. Called by the contract before each failing apply.
    */
   readonly setFailStartFor: (containerNames: ReadonlyArray<string>) => void;
+  /** Whether the fake refused this container's start since the fault was armed. */
+  readonly didRefuseStartFor: (containerName: string) => boolean;
   /**
    * After `count` successful container starts in the current apply, abort `controller`.
    * Pass `count: 0` to clear. Used for mid-start interruption.
@@ -131,8 +134,24 @@ export const runProviderStartRetentionContract = Effect.fnUntraced(function* (
   // --- Second-service start failure retains first + failing resources ---
   hooks.setFailStartFor([webName]);
   hooks.setAbortAfterStarts(0);
-  const failed = yield* Effect.result(Effect.scoped(provider.apply(plan, { reconcile: false })));
-  yield* requireContract(Result.isFailure(failed), "second-service start failure fails apply", failed);
+  const failed = yield* Effect.exit(Effect.scoped(provider.apply(plan, { reconcile: false })));
+  const primary = Exit.isFailure(failed) ? primaryFailureReason(failed.cause) : undefined;
+  const error = primary !== undefined && Cause.isFailReason(primary) ? primary.error : undefined;
+  const refused = hooks.didRefuseStartFor(webName);
+  const actual =
+    error !== undefined
+      ? `${error._tag}: ${error.message}`
+      : Exit.isFailure(failed)
+        ? Cause.pretty(failed.cause)
+        : "apply succeeded";
+  yield* requireContract(
+    error instanceof ServiceStartError &&
+      error.service === WEB &&
+      error.operation === "bringUp.start" &&
+      refused,
+    `expected the injected bringUp.start refusal for ${WEB}; got ${actual}`,
+    { error, refused },
+  );
 
   const failedDb = yield* inspectService(provider, plan, DB);
   const failedWeb = yield* inspectService(provider, plan, WEB);

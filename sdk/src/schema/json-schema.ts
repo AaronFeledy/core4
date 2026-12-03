@@ -41,6 +41,7 @@ import {
   LandofileImportRefMisuseError,
   LandofileLoadLimitError,
   LandofileLoadOutsideRootError,
+  PublishRefusal,
   RouteInputError,
   RouteProviderMismatchError,
   SubscriberLevelMismatchError,
@@ -554,6 +555,7 @@ import {
 import { OwnedResourcesCleanupResult, ResourceOwnership } from "./resource-ownership.ts";
 import { RouteFilter, RouteFilterKind } from "./route-filter.ts";
 import { CronExpression, ScheduleConfig, ScheduleJob, ScheduleJobName } from "./schedule.ts";
+import { ScratchForkExcludes, ScratchForkPattern } from "./scratch-fork-excludes.ts";
 import { ServiceConnection, ServiceState } from "./service-connection.ts";
 import {
   ServiceDataVersion,
@@ -809,6 +811,7 @@ const basePublicSchemaRegistry = schemaRegistry({
   PublishedEndpoint,
   EndpointPlan,
   EndpointDeclaration,
+  PublishRefusal,
   RouteRef,
   RoutePlan,
   ProxyCapabilities,
@@ -1208,6 +1211,8 @@ const basePublicSchemaRegistry = schemaRegistry({
   CommandWarning,
   CommandWarningCode,
   CommandWarningDescriptor,
+  ScratchForkExcludes,
+  ScratchForkPattern,
   TrustStoreState,
   TrustStoreStatus,
   TrustStoreChange,
@@ -1316,6 +1321,7 @@ const PUBLIC_SCHEMA_DESCRIPTIONS = {
   PortNumber: "Integer network port in the inclusive range 1 through 65535.",
   InternalEndpoint: "Service-facing endpoint that is never published on the host.",
   PublishedEndpoint: "Service endpoint carrying explicit nested host-publication intent.",
+  PublishRefusal: "Container engine refusal to publish one or more pinned service host ports.",
   RouteFilterKind: "Supported provider-neutral route filter kinds.",
   RouteFilter:
     "Provider-neutral route filter discriminated by kind, shared by Landofile routes and route plans.",
