@@ -64,7 +64,7 @@ By default a fork uses `--isolate=full`: Lando copies your project, loads the La
 
 Lando preserves permissions and modification times on regular files and directories. It skips sockets, named pipes (FIFOs), and device nodes.
 
-A full fork evaluates the Landofile in the copy, so packages it imports that exist only in excluded directories such as `node_modules` don't carry over.
+See [Fork an app whose Landofile imports packages](#fork-an-app-whose-landofile-imports-packages) for the `node_modules/` exception.
 
 Pass `--no-local-overrides` to ignore the local and user Landofile layers in
 any fork mode. Lando skips both `.yml` and `.ts` forms without changing the
@@ -92,6 +92,22 @@ primary service. `--mount-cwd` never changes the isolation mode, and
 `--isolate` never adds a bind, so you can combine any mode with a bind. See
 [Mount `$PWD` at a path](./mount-and-share-flags.mdx#mount-pwd-at-a-path) for
 the path rules.
+
+## Fork an app whose Landofile imports packages
+
+A full fork copies installed packages that a TypeScript Landofile imports, including their dependencies. No extra flag is needed. [Install the dependencies in your app](../landofile/your-landofile.mdx) first: Lando resolves imports from disk on every fork and never installs packages or runs install scripts. Unused packages stay behind, and YAML-only forks skip dependency discovery.
+
+Linked packages, such as workspaces or `npm link` packages, become real directories in the copy. Additional names for the same package link to that directory inside the copy. Lando verifies where those imports resolve, but doesn't restrict other host paths that author code opens.
+
+Lando follows literal `import`, `export ... from`, and `import("name")`, as well as literal `require("name")` in dependencies. It skips `import type`. Every literal runtime import must resolve, even inside a `try` block. A computed name like `import(name)` can load a file in an already copied package. If it needs another package, add a literal import of that package.
+
+Full forks refuse native addons (`.node`), packages installed only above the app, and layouts that cannot be copied, including Yarn Plug'n'Play, custom resolution conditions, and TypeScript `paths` remapping. For an oversized dependency set, the error reports the path, the metric, and the limit.
+
+Leave `node_modules/` out of `--exclude`. Lando already skips unused packages and may need an empty `node_modules/` to prevent Bun from trying to install a package. If another pattern excludes a required dependency, narrow the pattern or change the import. With `--format=json`, the error's `cause` reports the matching `rule` and `importer`.
+
+These failures report `ScratchAppError` at `materialize`, before any container work. Lando removes the partial copy unless you pass `--keep-on-failure`. If you can't copy the dependencies, use `--isolate=cwd` to load the Landofile in place. Writes then affect your project.
+
+Without `--name`, Lando reads the name from the source Landofile. A long-running Lando process may use a package it resolved earlier for that read. Pass `--name` to skip it.
 
 ## What stays separate
 
@@ -442,34 +458,173 @@ yield* Effect.gen(function* () {
 `} />
     </Step>
   </Scenario>
-  <Scenario id="fork-cannot-import-excluded-node-module" render={false} reason="Tripwire for #2792 and #3098: a copied TS Landofile still cannot import a package from excluded node_modules">
+  <Scenario id="fork-carries-landofile-packages" render={false} reason="A full fork carries the installed package its TypeScript Landofile imports and nothing else from node_modules (#2792)">
     <Step name="fork-a-landofile-with-a-package-import">
-      <Run runtime="library" displayCode={'lando scratch --fork --detach --format=json'} code={`
-const { mkdir, mkdtemp, rm } = yield* Effect.promise(() => import("node:fs/promises"));
+      <Run runtime="library" displayCode={'lando scratch --fork --source app --name carried --detach --format=json'} code={`
+const { lstat, readFile, readdir } = yield* Effect.promise(() => import("node:fs/promises"));
 const { join } = yield* Effect.promise(() => import("node:path"));
-const { tmpdir } = yield* Effect.promise(() => import("node:os"));
-const app = context.testDir;
+const app = join(context.testDir, "app");
 const packageName = "lando-guide-owned-dependency";
+const unrelated = "lando-guide-unrelated-dependency";
+const lexists = (path: string) => lstat(path).then(() => true, () => false);
+const sourceFiles = [
+  ".lando.ts",
+  join("node_modules", packageName, "package.json"),
+  join("node_modules", packageName, "index.js"),
+  join("node_modules", unrelated, "package.json"),
+  join("node_modules", unrelated, "index.js"),
+];
+const snapshot = () => Effect.promise(async () => ({
+  entries: (await readdir(app, { recursive: true })).sort(),
+  files: await Promise.all(sourceFiles.map((file) => readFile(join(app, file), "utf8"))),
+}));
 yield* Effect.promise(async () => {
-  await mkdir(join(app, "node_modules", packageName), { recursive: true });
-  await Bun.write(join(app, "node_modules", packageName, "package.json"), JSON.stringify({ name: packageName, type: "module", exports: "./index.js" }));
-  await Bun.write(join(app, "node_modules", packageName, "index.js"), 'export default "source-package";');
-  await Bun.write(join(app, ".lando.ts"), "import marker from " + JSON.stringify(packageName) + ";\nexport default { name: marker, router: { enabled: false }, services: { appserver: { type: \"compose\", image: \"alpine\", primary: true, home: false } } };\n");
+  for (const [name, endpoint] of [[packageName, "http:8123"], [unrelated, "http:8999"]] as const) {
+    await Bun.write(join(app, "node_modules", name, "package.json"), JSON.stringify({ name, type: "module", exports: "./index.js" }));
+    await Bun.write(join(app, "node_modules", name, "index.js"), "export default " + JSON.stringify(endpoint) + ";");
+  }
+  await Bun.write(join(app, ".lando.ts"), "import endpoint from " + JSON.stringify(packageName) + ";\nexport default { name: \"package-source\", router: { enabled: false }, services: { appserver: { type: \"compose\", image: \"alpine\", primary: true, home: false, endpoints: [endpoint] } } };\n");
 });
-const config = yield* context.runCli(["lando", "app:config", "--format=json"]);
-expect(config.exitCode).toBe(0);
-expect(JSON.parse(config.stdout)).toMatchObject({ ok: true, result: { app: "source-package" } });
-const dataRoot = yield* Effect.promise(() => mkdtemp(join(tmpdir(), "lando-guide-fork-data-")));
-const env = { LANDO_USER_DATA_ROOT: dataRoot };
+const before = yield* snapshot();
+const started = yield* context.runCli(["lando", "scratch", "--fork", "--source", "app", "--name", "carried", "--detach", "--format=json"]);
+expect(started.exitCode, started.stdout).toBe(0);
+const id: unknown = JSON.parse(started.stdout).result?.handle?.id;
+if (typeof id !== "string") throw new Error("The fork did not return a scratch ID.");
 yield* Effect.gen(function* () {
-  const result = yield* context.runCli(["lando", "scratch", "--fork", "--detach", "--format=json"], { env });
-  expect(result.exitCode).toBe(1);
-  const error: unknown = JSON.parse(result.stdout).error;
-  expect(error).toMatchObject({ _tag: "ScratchAppError", operation: "materialize", cause: { _tag: "LandofileParseError" } });
-  expect(JSON.stringify(error)).toContain(packageName);
-  const listed = yield* context.runCli(["lando", "scratch:list", "--format=json"], { env });
-  expect(JSON.parse(listed.stdout)).toMatchObject({ ok: true, result: [] });
-}).pipe(Effect.ensuring(Effect.promise(() => rm(dataRoot, { recursive: true, force: true }))));
+  expect(id).toMatch(/^scratch-carried-[a-f0-9]{6}$/);
+  const info = yield* context.runCli(["lando", "scratch:info", id, "--format=json"]);
+  const result = JSON.parse(info.stdout).result;
+  expect(result.endpoints).toEqual([{ service: "appserver", endpoints: [{ protocol: "http", port: 8123 }] }]);
+  const copiedRoot: unknown = result.app?.root;
+  if (typeof copiedRoot !== "string") throw new Error("The fork did not report a copied root.");
+  expect(copiedRoot).not.toBe(app);
+  const copiedPackage = join(copiedRoot, "node_modules", packageName);
+  expect((yield* Effect.promise(() => lstat(copiedPackage))).isDirectory()).toBe(true);
+  expect(yield* Effect.promise(() => readFile(join(copiedPackage, "index.js"), "utf8"))).toBe('export default "http:8123";');
+  expect(yield* Effect.promise(() => lexists(join(copiedRoot, "node_modules", unrelated)))).toBe(false);
+  expect(yield* snapshot()).toEqual(before);
+}).pipe(Effect.ensuring(Effect.gen(function* () {
+  const cleanup = yield* context.runCli(["lando", "scratch:destroy", id, "--yes"]).pipe(Effect.orDie);
+  expect(cleanup.exitCode).toBe(0);
+})));
+`} />
+    </Step>
+    <Step name="refuse-an-exclusion-that-removes-the-package">
+      <Run runtime="library" displayCode={'lando scratch --fork --source app --name excluded --detach --exclude=node_modules/lando-guide-owned-dependency/ --format=json'} code={`
+const { readFile, readdir, realpath } = yield* Effect.promise(() => import("node:fs/promises"));
+const { join } = yield* Effect.promise(() => import("node:path"));
+const app = join(context.testDir, "app");
+const rule = "node_modules/lando-guide-owned-dependency/";
+const snapshot = () => Effect.promise(async () => {
+  const entries = (await readdir(app, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile());
+  const files = entries.map((entry) => join(entry.parentPath, entry.name)).sort();
+  return Promise.all(files.map(async (file) => [file, await readFile(file, "utf8")] as const));
+});
+const before = yield* snapshot();
+expect(before.length).toBe(5);
+const result = yield* context.runCli(["lando", "scratch", "--fork", "--source", "app", "--name", "excluded", "--detach", "--exclude=" + rule, "--format=json"]);
+expect(result.exitCode, result.stdout).toBe(1);
+const error: unknown = JSON.parse(result.stdout).error;
+const importer = yield* Effect.promise(() => realpath(join(app, ".lando.ts")));
+expect(error).toMatchObject({
+  _tag: "ScratchAppError", operation: "materialize", cause: { reason: "excluded", rule, importer },
+});
+const listed = yield* context.runCli(["lando", "scratch:list", "--format=json"]);
+expect(JSON.parse(listed.stdout)).toMatchObject({ ok: true, result: [] });
+const scratchRoot = join(context.testDir, "host", "data", "scratch");
+const kept = yield* Effect.promise(() => readdir(scratchRoot).catch(() => []));
+expect(kept.filter((name) => name.startsWith("scratch-excluded-"))).toEqual([]);
+expect(yield* snapshot()).toEqual(before);
+`} />
+    </Step>
+  </Scenario>
+  <Scenario id="second-fork-follows-a-relinked-package" render={false} reason="Two full forks from one retained runtime: the second carries the package its node_modules link points at now, not the one the first fork resolved (#2792)">
+    <Step name="relink-between-two-forks">
+      <Run runtime="library" displayCode={'lando scratch --fork --name linked-b --detach --format=json'} code={`
+const { ScratchAppService } = yield* Effect.promise(() => import("@lando/core/services"));
+const { lstat, mkdir, readFile, rm, symlink } = yield* Effect.promise(() => import("node:fs/promises"));
+const { join } = yield* Effect.promise(() => import("node:path"));
+const app = join(context.testDir, "app");
+const packageName = "lando-guide-linked-dependency";
+const link = join(app, "node_modules", packageName);
+const variant = (name: string) => join(context.testDir, "packages", name);
+const appliedPlans = new Map<string, import("@lando/core/schema").AppPlan>();
+const provider = LandoCore.RuntimeProvider.of({
+  ...LandoTesting.TestRuntimeProvider,
+  appliedPlans: Effect.sync(() => [...appliedPlans.values()]),
+  apply: (plan, options) => LandoTesting.TestRuntimeProvider.apply(plan, options).pipe(
+    Effect.tap(() => Effect.sync(() => appliedPlans.set(plan.id, plan))),
+  ),
+});
+const providerLayers = [
+  LandoTesting.withService(LandoCore.RuntimeProvider, provider),
+  LandoTesting.withService(LandoCore.RuntimeProviderRegistry, LandoTesting.makeTestRuntimeProviderRegistry({
+    capabilities: Effect.succeed(provider.capabilities),
+    appliedPlansFor: (root) => Effect.sync(() => [...appliedPlans.values()].filter((plan) => plan.root === root)),
+    select: () => Effect.succeed(provider),
+    resolveAppliedPlan: (root) => Effect.sync(() => [...appliedPlans.values()].findLast((plan) => plan.root === root)),
+    resolveTeardownEvidence: (root) => Effect.sync(() => {
+      const plan = [...appliedPlans.values()].findLast((plan) => plan.root === root);
+      return plan === undefined ? { kind: "absent" as const } : { kind: "applied" as const, plan };
+    }),
+    readAppliedPlanStrict: ({ id }) => Effect.sync(() => appliedPlans.get(id)),
+  })),
+];
+yield* Effect.promise(async () => {
+  for (const [name, endpoint] of [["a", "http:8111"], ["b", "http:8222"]] as const) {
+    await Bun.write(join(variant(name), "package.json"), JSON.stringify({ name: packageName, type: "module", exports: "./index.js" }));
+    await Bun.write(join(variant(name), "index.js"), "export default " + JSON.stringify(endpoint) + ";");
+  }
+  await Bun.write(join(app, ".lando.ts"), "import endpoint from " + JSON.stringify(packageName) + ";\nexport default { name: \"linked-source\", router: { enabled: false }, services: { appserver: { type: \"compose\", image: \"alpine\", primary: true, home: false, endpoints: [endpoint] } } };\n");
+  await mkdir(join(app, "node_modules"), { recursive: true });
+  await symlink(variant("a"), link, "junction");
+});
+const ports = (id: string) =>
+  Object.values(appliedPlans.get(id)?.services ?? {})
+    .flatMap((service) => service.endpoints ?? [])
+    .map((endpoint) => (endpoint.protocol === "unix" ? undefined : endpoint.port));
+yield* Effect.scoped(Effect.gen(function* () {
+  const runtime = yield* LandoCore.openLandoRuntime({
+    cwd: app,
+    config: {
+      defaultProviderId: "test",
+      userDataRoot: join(context.testDir, "data"),
+      userConfRoot: join(context.testDir, "config"),
+      userCacheRoot: join(context.testDir, "cache"),
+    },
+    configSources: { user: false, env: false },
+    plugins: { policy: "bundled-only", layers: providerLayers },
+  });
+  const fork = (name: string) => runtime.scratch({ source: { kind: "fork" }, detached: true, isolate: "full", name });
+  const destroy = (id: string) =>
+    runtime.run(ScratchAppService.pipe(Effect.flatMap((scratch) => scratch.destroy(id)))).pipe(Effect.orDie);
+  const carried = (root: string) => Effect.promise(async () => ({
+    directory: (await lstat(join(root, "node_modules", packageName))).isDirectory(),
+    entry: await readFile(join(root, "node_modules", packageName, "index.js"), "utf8"),
+  }));
+
+  const first = yield* fork("linked-a");
+  yield* Effect.gen(function* () {
+    expect(ports(first.id)).toEqual([8111]);
+    expect(yield* carried(first.app.root)).toEqual({ directory: true, entry: 'export default "http:8111";' });
+
+    yield* Effect.promise(async () => {
+      await rm(link);
+      await symlink(variant("b"), link, "junction");
+    });
+    const second = yield* fork("linked-b");
+    yield* Effect.gen(function* () {
+      expect(first.id).toMatch(/^scratch-linked-a-[a-f0-9]{6}$/);
+      expect(second.id).toMatch(/^scratch-linked-b-[a-f0-9]{6}$/);
+      expect(ports(second.id)).toEqual([8222]);
+      expect(yield* carried(second.app.root)).toEqual({ directory: true, entry: 'export default "http:8222";' });
+      expect(ports(first.id)).toEqual([8111]);
+      expect(yield* carried(first.app.root)).toEqual({ directory: true, entry: 'export default "http:8111";' });
+    }).pipe(Effect.ensuring(destroy(second.id)));
+  }).pipe(Effect.ensuring(destroy(first.id)));
+  expect(yield* Effect.promise(() => readFile(join(variant("a"), "index.js"), "utf8"))).toBe('export default "http:8111";');
+  expect((yield* Effect.promise(() => lstat(link))).isSymbolicLink()).toBe(true);
+}));
 `} />
     </Step>
   </Scenario>

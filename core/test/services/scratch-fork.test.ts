@@ -41,6 +41,7 @@ import {
   type LandoEvent,
   LandofileService,
   PathsService,
+  ProcessRunner,
   RouterService,
   type RouterServiceShape,
   RuntimeProvider,
@@ -255,6 +256,7 @@ const makeScratchForkLayer = (
     readonly onCapabilities?: () => void;
     readonly onProviderList?: () => void;
     readonly onTransferEvent?: (event: LandoEvent) => Effect.Effect<void>;
+    readonly onProcessRun?: (input: Parameters<typeof ProcessRunner.Service.run>[0]) => void;
     readonly routes?: RouteRecorder;
     readonly applyRoutes?: Effect.Effect<void>;
     readonly router?: RouterServiceShape;
@@ -467,6 +469,20 @@ const makeScratchForkLayer = (
   ];
   const scratchDeps = Layer.mergeAll(
     stateStoreLayer,
+    options.onProcessRun === undefined
+      ? BunProcessRunner.layer
+      : Layer.effect(
+          ProcessRunner,
+          Effect.map(ProcessRunner, (runner) =>
+            ProcessRunner.of({
+              ...runner,
+              run(input) {
+                options.onProcessRun?.(input);
+                return runner.run(input);
+              },
+            }),
+          ),
+        ).pipe(Layer.provide(BunProcessRunner.layer)),
     PrivateFileAccessService.layer,
     Layer.succeed(PathsService, makeLandoPaths()),
     LandoConfigService.layer,
@@ -527,6 +543,44 @@ const makeScratchForkLayer = (
 };
 
 describe("ScratchAppServiceLayer.layer fork acquire", () => {
+  test.each([
+    ["full YAML", "full", false],
+    ["shared TypeScript", "cwd", true],
+  ] as const)("does not launch a resolver for a %s fork", async (_label, mode, typescript) => {
+    await withTempProject(typescript ? undefined : forkLandofile, async (dir) => {
+      if (typescript)
+        await Bun.write(
+          join(dir, ".lando.ts"),
+          `export default {
+        name: "shared", router: { enabled: false }, services: {
+          appserver: { type: "compose", image: "alpine", home: false, primary: true }
+        }
+      };`,
+        );
+      const launches: string[] = [];
+      const applied: AppPlan[] = [];
+      const handle = await Effect.runPromise(
+        Effect.flatMap(ScratchAppService, (scratch) =>
+          scratch.acquire({
+            source: { kind: "fork" },
+            name: "no-worker",
+            detached: true,
+            isolate: mode,
+          }),
+        ).pipe(
+          Effect.scoped,
+          Effect.provide(
+            makeScratchForkLayer(dir, applied, [], {
+              onProcessRun: ({ cmd }) => launches.push(cmd),
+            }),
+          ),
+        ),
+      );
+      expect(applied[0]?.name).toBe(handle.id);
+      expect(launches).toEqual([]);
+    });
+  });
+
   test.each([
     ["implicit source", { kind: "fork" } as const],
     ["explicit source", { kind: "fork", path: "." } as const],
@@ -1332,8 +1386,96 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
     });
   });
 
+  test("a full fork refuses a changed package input before applying the copied config", async () => {
+    await withTempProject(undefined, async (dir) => {
+      const pkg = join(dir, "node_modules", "changed-package");
+      const entry = join(pkg, "index.js");
+      await Bun.write(join(pkg, "package.json"), '{"exports":"./index.js"}');
+      await Bun.write(entry, 'export default "original";');
+      await Bun.write(
+        join(dir, ".lando.ts"),
+        `import marker from "changed-package"; export default { name: marker };`,
+      );
+      const applied: AppPlan[] = [];
+      const { outcome, scratches } = await Effect.runPromise(
+        Effect.gen(function* () {
+          const scratch = yield* ScratchAppService;
+          const outcome = yield* scratch
+            .acquire({ source: { kind: "fork" }, name: "changed", detached: true })
+            .pipe(Effect.result);
+          return { outcome, scratches: yield* scratch.list() };
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            makeScratchForkLayer(dir, applied, [], {
+              onTransferEvent: (event) =>
+                event._tag === "data-transfer-progress"
+                  ? Effect.promise(() => writeFile(entry, 'export default "changed package";'))
+                  : Effect.void,
+            }),
+          ),
+        ),
+      );
+      expect(outcome).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          _tag: "ScratchAppError",
+          operation: "materialize",
+          message: expect.stringMatching(/changed.*index\.js|index\.js.*changed/iu),
+        },
+      });
+      expect({ scratches, applied }).toEqual({ scratches: [], applied: [] });
+    });
+  });
+
+  test("a full fork refuses a literal import added to the copy after transfer", async () => {
+    await withTempProject(undefined, async (dir) => {
+      const sourceModule = join(dir, "source-only.ts");
+      await Bun.write(sourceModule, 'export default "source-only";');
+      await Bun.write(join(dir, ".lando.ts"), 'export default { name: "ordinary" };');
+      const applied: AppPlan[] = [];
+      const outcome = await Effect.runPromise(
+        Effect.flatMap(ScratchAppService, (scratch) =>
+          scratch.acquire({ source: { kind: "fork" }, name: "changed", detached: true }),
+        ).pipe(
+          Effect.scoped,
+          Effect.result,
+          Effect.provide(
+            makeScratchForkLayer(dir, applied, [], {
+              onTransferEvent: (event) => {
+                if (event._tag !== "post-data-transfer" || event.outcome !== "success") return Effect.void;
+                if (typeof event.toEndpoint !== "string" || !event.toEndpoint.startsWith("hostPath:")) {
+                  return Effect.die("Expected the successful host copy destination.");
+                }
+                const copyRoot = event.toEndpoint.slice("hostPath:".length);
+                return Effect.promise(() =>
+                  writeFile(
+                    join(copyRoot, ".lando.ts"),
+                    `import marker from ${JSON.stringify(sourceModule)}; export default { name: marker };`,
+                  ),
+                );
+              },
+            }),
+          ),
+        ),
+      );
+      expect(outcome).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          _tag: "ScratchAppError",
+          operation: "materialize",
+          cause: {
+            _tag: "LandofileSandboxError",
+            violation: expect.stringContaining("dependency graph changed"),
+          },
+        },
+      });
+      expect(applied).toEqual([]);
+    });
+  });
+
   test.each(["#source-marker", "@lando/sdk/unregistered-for-fork"])(
-    "a copied TS Landofile refuses project alias %s when it resolves back to the source tree",
+    "a full TS fork refuses compilerOptions.paths remapping of %s back to the source tree",
     async (alias) => {
       await withTempProject(undefined, async (dir) => {
         const sourceModule = join(dir, "marker.ts");
@@ -1364,7 +1506,12 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
           _tag: "Failure",
           failure: {
             operation: "materialize",
-            cause: { _tag: "LandofileSandboxError", violation: expect.stringContaining("outside") },
+            cause: {
+              _tag: "AuthorClosureError",
+              reason: "unsupported",
+              rule: "paths",
+              path: join(dir, "tsconfig.json"),
+            },
           },
         });
         expect(applied).toEqual([]);

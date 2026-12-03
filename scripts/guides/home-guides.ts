@@ -71,7 +71,12 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "scratch-fork",
     guide: "docs/guides/scratch/fork-existing-app.mdx",
-    sources: ["engine/src/scratch-app/fork-copy.ts", "engine/src/scratch-app/fork-source.ts"],
+    sources: [
+      "engine/src/scratch-app/fork-author-dependencies.ts",
+      "engine/src/scratch-app/fork-author-layout.ts",
+      "engine/src/scratch-app/fork-copy.ts",
+      "engine/src/scratch-app/fork-source.ts",
+    ],
   },
   {
     feature: "scratch-gc",
