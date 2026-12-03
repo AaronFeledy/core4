@@ -24,6 +24,7 @@ import {
 import { evolveHistoricalExtraArgs } from "./x-extension-extra-args-proof.ts";
 import { evolveHistoricalIncludeChecksum } from "./x-extension-include-checksum-proof.ts";
 import { evolveHistoricalIncludeWhen } from "./x-extension-include-when-proof.ts";
+import { evolveHistoricalMountCreateHostPath } from "./x-extension-mount-create-host-path-proof.ts";
 import { evolveHistoricalNetworks } from "./x-extension-networks-proof.ts";
 import { evolveHistoricalPackageCache } from "./x-extension-package-cache-proof.ts";
 import { evolveHistoricalProjectUser } from "./x-extension-project-user-proof.ts";
@@ -151,14 +152,16 @@ const evolvedTyped = (source: keyof typeof typedCaptured) => {
     evolveHistoricalEndpointKind(beforeEndpointKind, "wire"),
     source === "fragment" ? "landofile" : source,
   );
-  const expected = evolveHistoricalPackageCache(
-    evolveHistoricalDotenv(
-      evolveHistoricalRouteMembers(
-        evolveSchemaParity(
-          evolveHistoricalExtraArgs(evolveHistoricalRouteText(evolved, "authoring")),
-          source,
+  const expected = evolveHistoricalMountCreateHostPath(
+    evolveHistoricalPackageCache(
+      evolveHistoricalDotenv(
+        evolveHistoricalRouteMembers(
+          evolveSchemaParity(
+            evolveHistoricalExtraArgs(evolveHistoricalRouteText(evolved, "authoring")),
+            source,
+          ),
+          "authoring",
         ),
-        "authoring",
       ),
     ),
   );
@@ -245,9 +248,11 @@ describe("embedded wire closed x-* artifact repair", () => {
         "authoring",
       ),
     );
-    const repaired = evolveHistoricalPackageCache(
-      evolveHistoricalDotenv(
-        evolveHistoricalRouteMembers(evolveSchemaParity(historicalRepair, "services"), "authoring"),
+    const repaired = evolveHistoricalMountCreateHostPath(
+      evolveHistoricalPackageCache(
+        evolveHistoricalDotenv(
+          evolveHistoricalRouteMembers(evolveSchemaParity(historicalRepair, "services"), "authoring"),
+        ),
       ),
     );
     const current = schemaAt(

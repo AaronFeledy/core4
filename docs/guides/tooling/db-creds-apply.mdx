@@ -77,7 +77,7 @@ If credential preparation fails for a required dependency, the error names the d
 
 If the error says a write may have taken effect, inspect the database before you try again. Fix the issue named in the error, then retry the same command with the same service selection. Don't delete the database volume to retry.
 
-Lando doesn't restart a waiting service that's already running and isn't being replaced. If no required edge blocks the command, it can finish with a warning even when Lando couldn't verify or apply the database credentials.
+Lando doesn't restart a waiting service that's already running and isn't being replaced. If no required edge blocks the command, it can finish with a warning even when Lando couldn't verify or apply the database credentials. For catalog SQL Server, the startup result also reports that database service as `unhealthy`, even if the server is running.
 
 ## Check credentials for a custom image or launcher
 
@@ -265,7 +265,7 @@ Lando uses its own `lando_admin` account for routine changes. If the warning say
       <Run command={`lando sqlcmd -b -d credential_demo -Q "CREATE TABLE dbo.creds_marker(id INT PRIMARY KEY); INSERT INTO dbo.creds_marker VALUES (2457);"`} />
       <Run command={`lando sqlcmd -b -Q "ALTER LOGIN [lando_admin] WITH NAME = [fixture_previous_lando_admin]; ALTER LOGIN [sa] WITH PASSWORD = N'MssqlOutOfBand3!';"`} />
       <Run command={`lando bun -e 'await Bun.write(".lando.local.yml", Bun.file("changed-password.lando.local.yml"))'`} />
-      <Verify command="lando start --format=json" expectExit={0} expect={{ stdout: { regex: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED" } }} />
+      <Verify command="lando start --format=json" expectExit={0} expect={{ stdout: { regex: '(?=[\\s\\S]*LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED)(?=[\\s\\S]*"name":\\s*"db",\\s*"state":\\s*"unhealthy")' } }} />
       <Verify command="lando start --format=json" expectExit={0} expect={{ stdout: { regex: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED" } }} />
     </Step>
     <Step name="preview-then-apply-with-stdin">

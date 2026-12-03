@@ -6,7 +6,7 @@ import {
   logsForPlan,
   validateSince,
 } from "@lando/engine/operations/logs";
-import { scratchIsolationConflict } from "@lando/engine/scratch-app/fork-source";
+import { resolveScratchIsolation } from "@lando/engine/scratch-app/isolation-options";
 import { emitOptionalStdout } from "@lando/renderer/output";
 import { type SummaryDocument, formatSummary, worstSummaryTone } from "@lando/renderer/summary";
 import type {
@@ -16,7 +16,6 @@ import type {
   LandofileVersionConstraintError,
   NoProviderInstalledError,
   ScratchAppNotFoundError,
-  ScratchIsolationConflictError,
 } from "@lando/sdk/errors";
 import {
   type RouteUrlBindingError,
@@ -24,7 +23,7 @@ import {
   ScratchAppIdInvalidError,
   ScratchSourceUnresolvedError,
 } from "@lando/sdk/errors";
-import { AbsolutePath, type IsolateMode, StartAppResult } from "@lando/sdk/schema";
+import { AbsolutePath, IsolateMode, StartAppResult } from "@lando/sdk/schema";
 import type {
   ProviderError,
   ScratchAcquireInput,
@@ -56,9 +55,9 @@ export interface ScratchStartOptions {
   readonly yes?: boolean;
   readonly nonInteractive?: boolean;
   readonly isolate?: IsolateMode;
-  readonly mountCwd?: { readonly target?: string };
+  readonly cwdMountTarget?: string;
   readonly shareGlobalStorage?: boolean;
-  readonly excludes?: ReadonlyArray<string>;
+  readonly excludes?: NonNullable<ScratchAcquireInput["excludes"]>;
   readonly keepOnFailure?: boolean;
   readonly noLocalOverrides?: boolean;
   readonly noHostnameSuffix?: boolean;
@@ -66,18 +65,7 @@ export interface ScratchStartOptions {
   readonly signal?: AbortSignal;
 }
 
-export const asIsolateMode = (value: unknown): IsolateMode | undefined =>
-  value === "none" ? "cwd" : value === "full" || value === "baked" || value === "cwd" ? value : undefined;
-
-const MOUNT_CWD_FLAG = "--mount-cwd";
-
-export const normalizeScratchStartArgv = (argv: ReadonlyArray<string>): ReadonlyArray<string> =>
-  argv.map((arg) => (arg === MOUNT_CWD_FLAG ? `${MOUNT_CWD_FLAG}=` : arg));
-
-const mountCwdFromValue = (value: unknown): { readonly target?: string } | undefined => {
-  if (typeof value !== "string") return undefined;
-  return value.length > 0 ? { target: value } : {};
-};
+const isIsolationMode = Schema.is(IsolateMode);
 
 export interface ScratchStartResult {
   readonly handle: ScratchHandle;
@@ -172,7 +160,6 @@ type ScratchStartError =
   | RouteUrlBindingError
   | AppPlacementError
   | ScratchSourceUnresolvedError
-  | ScratchIsolationConflictError
   | ScratchAppError
   | DebuggerHostUnavailableError
   | LandofileVersionConstraintError;
@@ -201,8 +188,8 @@ export const scratchStartOptionsFromInput = (input: unknown): ScratchStartOption
   const answers = parseAnswerFlags(
     mergeAnswerSources(stringArrayFlag(flags, "answer"), stringArrayFlag(flags, "option")),
   );
-  const isolate = asIsolateMode(flags.isolate);
-  const mountCwd = mountCwdFromValue(flags["mount-cwd"]);
+  const isolate = isIsolationMode(flags.isolate) ? flags.isolate : undefined;
+  const cwdMountTarget = flags["mount-cwd"];
   const signal = extractSpecAbortSignal(input);
   const excludes = stringArrayFlag(flags, "exclude");
   const hostnames = stringArrayFlag(flags, "hostname");
@@ -220,7 +207,7 @@ export const scratchStartOptionsFromInput = (input: unknown): ScratchStartOption
         ? false
         : flags["no-interactive"] === true || flags["non-interactive"] === true,
     ...(isolate === undefined ? {} : { isolate }),
-    ...(mountCwd === undefined ? {} : { mountCwd }),
+    ...(typeof cwdMountTarget === "string" ? { cwdMountTarget } : {}),
     ...(flags["share-global-storage"] === true ? { shareGlobalStorage: true } : {}),
     ...(excludes.length === 0 ? {} : { excludes }),
     ...(flags["keep-on-failure"] === true ? { keepOnFailure: true } : {}),
@@ -262,10 +249,7 @@ const validateScratchId = (id: string): Effect.Effect<string, ScratchAppIdInvali
 
 export const classifyScratchStart = (
   options: ScratchStartOptions,
-): Result.Result<
-  ScratchAcquireInput["source"],
-  ScratchSourceUnresolvedError | ScratchIsolationConflictError
-> => {
+): Result.Result<ScratchAcquireInput["source"], ScratchSourceUnresolvedError | ScratchAppError> => {
   const hasFork = options.fork === true;
   const from = options.from?.trim();
 
@@ -295,8 +279,7 @@ export const classifyScratchStart = (
         hasFork ? `fork+recipe:${from}` : "none",
       ),
     );
-  const conflict = scratchIsolationConflict(options);
-  return conflict === undefined ? Result.succeed(source) : Result.fail(conflict);
+  return Result.map(resolveScratchIsolation(source, options), () => source);
 };
 
 export const scratchStart = (
@@ -335,7 +318,7 @@ export const scratchStartWithSource = Effect.fn("Scratch.start")(function* (
     ...(options.yes === undefined ? {} : { yes: options.yes }),
     ...(options.nonInteractive === undefined ? {} : { nonInteractive: options.nonInteractive }),
     ...(options.isolate === undefined ? {} : { isolate: options.isolate }),
-    ...(options.mountCwd === undefined ? {} : { mountCwd: options.mountCwd }),
+    ...(options.cwdMountTarget === undefined ? {} : { cwdMountTarget: options.cwdMountTarget }),
     ...(options.shareGlobalStorage === undefined ? {} : { shareGlobalStorage: options.shareGlobalStorage }),
     ...(options.excludes === undefined ? {} : { excludes: options.excludes }),
     ...(options.keepOnFailure === undefined ? {} : { keepOnFailure: options.keepOnFailure }),

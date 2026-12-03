@@ -37,7 +37,8 @@ const setupElevationTerminal = [
   "core/test/live/setup-elevation-pty-live.integration.test.ts",
   "core/test/live/root-ownership-repair-pty-live.integration.test.ts",
 ];
-const separatelySelectedLiveTests = [mssqlActivation, ...setupElevationTerminal];
+const routerEngineRefusal = "core/test/live/router-engine-refusal-live.integration.test.ts";
+const separatelySelectedLiveTests = [mssqlActivation, routerEngineRefusal, ...setupElevationTerminal];
 const helperJobs = [
   "ci.yml",
   "nightly.yml",
@@ -60,6 +61,17 @@ export const TEST_SELECTIONS = [
     paths: [
       "engine/test/services/bun-shell-dialect.test.ts",
       "engine/test/services/bun-shell-dialect-conformance.test.ts",
+    ],
+    jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
+  },
+  {
+    id: "host-tree-copy-portable",
+    paths: [
+      "data-mover/test/host-tree-copy.test.ts",
+      "data-mover/test/host-tree-copy-files.test.ts",
+      "data-mover/test/host-tree-copy-links.test.ts",
+      "data-mover/test/host-tree-projection-windows.test.ts",
+      "data-mover/test/local-provider-free.test.ts",
     ],
     jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
   },
@@ -92,6 +104,13 @@ export const TEST_SELECTIONS = [
     jobs: [{ workflow: "ci.yml", job: "process-signal-tests-darwin" }],
   },
   {
+    id: "loopback-forwarder-darwin",
+    paths: ["plugins/proxy-traefik/test/loopback-forwarder-darwin.integration.test.ts"],
+    unit: "exclude",
+    jobs: [{ workflow: "ci.yml", job: "process-signal-tests-darwin" }],
+    needs: "Unprivileged macOS GUI launchd domain and free TCP ports 80 and 443",
+  },
+  {
     id: "compiled-opentui",
     paths: ["core/test/build/opentui-compiled-acceptance.integration.test.ts"],
     jobs: builds,
@@ -100,6 +119,7 @@ export const TEST_SELECTIONS = [
   {
     id: "compiled-host-execution",
     paths: [
+      "core/test/build/compiled-project-isolation.integration.test.ts",
       "core/test/build/host-execution-compiled.integration.test.ts",
       "core/test/build/host-execution-directory.test.ts",
     ],
@@ -236,9 +256,12 @@ export const TEST_SELECTIONS = [
   },
   {
     id: "providers-listener-observation",
-    paths: ["container-runtime/test/listener-observation.integration.test.ts"],
+    paths: [
+      "container-runtime/test/listener-observation.integration.test.ts",
+      "container-runtime/test/publish-refusal.integration.test.ts",
+    ],
     jobs: live,
-    needs: "LANDO_TEST_PODMAN_SOCKET",
+    needs: "LANDO_TEST_PODMAN_SOCKET and LANDO_TEST_DOCKER_SOCKET in Linux engine CI",
   },
   {
     id: "proxy-traefik-certificate-live",
@@ -248,6 +271,13 @@ export const TEST_SELECTIONS = [
     ],
     jobs: live,
     needs: "LANDO_TEST_PODMAN_SOCKET",
+  },
+  {
+    id: "router-refused-ports",
+    paths: [routerEngineRefusal, "container-runtime/test/publish-refusal.integration.test.ts"],
+    jobs: live,
+    needs:
+      "Linux with privileged low ports, rootless Podman, rootful Docker, plain and capability-enabled CLI",
   },
   {
     id: "file-sync-mutagen-live",

@@ -1481,6 +1481,13 @@
       "digest": "200b07b41524bdf33f3235d490f2870acb6ddec1e937669441e511151d59d00a"
     },
     {
+      "fixture": "docs/guides/proxy-traefik/fixtures/proxy-port-helper-landofile",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
       "fixture": "docs/guides/proxy-traefik/fixtures/proxy-preferred-only",
       "digest": "ad065f85992297bd6e1568a73f9acdfa7a369a6c840acf8af21b6c4c03b473a1"
     },
@@ -1985,6 +1992,10 @@
     {
       "fixture": "docs/guides/your-landofile/fixtures/typescript-local-layer",
       "digest": "51d6daed4c54038988d6f35c326d769d1e8c1ba1e8389f548ac163abcb5be4bc"
+    },
+    {
+      "fixture": "docs/guides/your-landofile/fixtures/typescript-package-exports",
+      "digest": "6dbc4db7c96e146e431aa7ff2e2a5c2af24a671c0d68d1f28e23f835a5d4211c"
     },
     {
       "fixture": "docs/guides/your-landofile/fixtures/your-landofile-demo",

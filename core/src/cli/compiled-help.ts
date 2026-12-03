@@ -220,7 +220,8 @@ export const printCommandHelp = (
   entry: BuiltInCommandEntry,
   context: CliInvocationContext = processInvocationContext(),
 ): Promise<void> => {
-  if (isEnvelopeResultFormat(activeResultFormat)) {
+  const format = activeResultFormat();
+  if (isEnvelopeResultFormat(format)) {
     return printMachineHelpTarget(
       {
         canonicalId: entry.spec.id,
@@ -230,9 +231,10 @@ export const printCommandHelp = (
         source: "built-in",
         advertisedFormats: [...commandResultFormats(entry.spec)],
         input: commandHelpInput(entry.spec),
+        ...(entry.spec.examples === undefined ? {} : { examples: entry.spec.examples }),
         landoFlags: landoFlagsForPolicy(specOwnerPolicy(entry.spec, formatFlagDefsForCommand(entry.spec))),
       },
-      activeResultFormat,
+      format,
       context,
     );
   }
@@ -241,7 +243,7 @@ export const printCommandHelp = (
       styled: shouldStyleHelp({
         isTTY: context.io.stdoutIsTTY === true,
         env: context.env,
-        rendererMode: activeRendererMode,
+        rendererMode: activeRendererMode(),
       }),
     }),
     context,
@@ -268,7 +270,8 @@ export const printToolingHelp = (
     default:
       return availability satisfies never;
   }
-  if (isEnvelopeResultFormat(activeResultFormat)) {
+  const format = activeResultFormat();
+  if (isEnvelopeResultFormat(format)) {
     const names = toolingTypeableName(entry.id, aliasPolicy);
     return printMachineHelpTarget(
       {
@@ -280,7 +283,7 @@ export const printToolingHelp = (
         ...toolingHelpFields(availability),
         landoFlags: landoFlagsForPolicy(policy),
       },
-      activeResultFormat,
+      format,
       context,
     );
   }
@@ -289,7 +292,7 @@ export const printToolingHelp = (
       styled: shouldStyleHelp({
         isTTY: context.io.stdoutIsTTY === true,
         env: context.env,
-        rendererMode: activeRendererMode,
+        rendererMode: activeRendererMode(),
       }),
       ...(aliasPolicy === undefined ? {} : { aliasPolicy }),
     }),

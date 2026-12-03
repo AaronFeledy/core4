@@ -64,6 +64,7 @@ export interface McpInputMemberView {
   readonly min?: number;
   readonly options?: ReadonlyArray<string>;
   readonly stdio?: "stdin" | "stdout";
+  readonly attachedValue?: { readonly remediation: string };
 }
 
 /** A JSON-Schema-shaped object (the value carried in `McpToolDescriptor.inputSchema`). */
@@ -93,6 +94,7 @@ const memberSchema = (view: McpInputMemberView): JsonSchemaObject => {
     type: memberType(view),
     ...optionEnum(view),
     ...(memberType(view) === "integer" && view.min !== undefined ? { minimum: view.min } : {}),
+    ...(view.attachedValue === undefined ? {} : { minLength: 1 }),
   };
   const base: JsonSchemaObject = view.multiple === true ? { type: "array", items: scalar } : scalar;
   let description = view.description;
@@ -210,6 +212,14 @@ const validateGroup = (
         toolId,
         path: `${group}.${name}`,
         remediation: `Provide ${group}.${name} as a ${jsonTypeFor(view)} value.`,
+      });
+    }
+    if (view.attachedValue !== undefined && (Array.isArray(value) ? value.includes("") : value === "")) {
+      throw new McpToolInputError({
+        message: `Empty value for ${group}.${name} on tool ${toolId}.`,
+        toolId,
+        path: `${group}.${name}`,
+        remediation: `Provide a non-empty value for ${group}.${name}, or omit it.`,
       });
     }
     if (!valuesMatchOptions(view, value)) {

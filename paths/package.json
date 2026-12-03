@@ -19,6 +19,7 @@
   "types": "./src/paths.ts",
   "exports": {
     ".": "./src/paths.ts",
+    "./exclusion-matcher": "./src/exclusion-matcher.ts",
     "./overlay": "./src/overlay.ts",
     "./config-sources": "./src/config-sources.ts",
     "./yaml-min": "./src/yaml-min.ts"

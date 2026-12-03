@@ -91,7 +91,7 @@ const defaultInitPrompter = (signal?: AbortSignal): InteractionPrompter =>
     getInteractionServiceOverride() ??
       makeInteractionService({
         resolveDriver:
-          activeRendererMode === "lando" ? makeDefaultResolveInteractionDriver() : async () => undefined,
+          activeRendererMode() === "lando" ? makeDefaultResolveInteractionDriver() : async () => undefined,
       }),
     signal,
   );

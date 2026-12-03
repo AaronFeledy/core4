@@ -48,7 +48,7 @@ Run `lando start`, then `lando exec tools -- busybox --help`.
 
 `config` is the Landofile Lando writes, minus `name:` and the `recipe:` provenance block it adds. `lando init` asks for the app name itself, so the recipe declares no `name` option. `files` is optional. The `.tmpl` suffix selects the Lando engine, with `app` and `options` in scope. Plain files copy byte for byte. Use `when` with an options-only expression to include a file for some answers and omit it for others. Lando reports a missing variable in `.tmpl` files. A registered engine can use its own rules: for example, Mustache renders a missing variable as empty text.
 
-`defineRecipe` is an identity helper that pins the export to `Recipe` or `RecipeFactory`. Import it from `@lando/sdk/schema`, not the `@lando/sdk` root. Lando provides `@lando/sdk` (root and public subpaths except `test` and `docs/components`) and `effect` when it loads the file, so the recipe directory needs no `node_modules` for those imports; any other package must be installed in a `node_modules` reachable from the file.
+`defineRecipe` is an identity helper that pins the export to `Recipe` or `RecipeFactory`. Import it from `@lando/sdk/schema`, not the `@lando/sdk` root. Lando provides `@lando/sdk` (root and public subpaths except `test` and `docs/components`) and `effect` when it loads the file, so the recipe directory needs no `node_modules` for those imports. Lando doesn't install anything else. An import of another package resolves from a `node_modules` directory the importing file can reach, through the entry points that package publishes, `exports` in its `package.json` included.
 
 ## Validate before you init
 

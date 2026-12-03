@@ -9,8 +9,6 @@ import { rejectCommandCliArgValues } from "./arg-value-validation";
 import { notImplementedErrorForCommand, resolveBuiltInCommand } from "./built-in-command-registry";
 import { runMetaVersion } from "./cli-adapters/meta-plugin";
 import { isHelpTopic } from "./cold-path-output";
-import type { ScratchStartOptions } from "./commands/scratch";
-import { normalizeScratchStartArgv, scratchStartOptionsFromInput } from "./commands/scratch";
 import { flagDefinitionsForCommand } from "./compiled-argv";
 import { COMPILED_DECODER_ASTS } from "./compiled-decoder-targets";
 import { printToolingHelp } from "./compiled-help";
@@ -53,6 +51,7 @@ import {
   lastFormatFlag,
   rejectJsonControlConflicts,
 } from "./invocation-selections";
+import { withInvocationSession } from "./invocation-session-state";
 import { matchLandoFlag } from "./lando-flags";
 import { resolveLogLevel } from "./log-level-selection";
 import { runNativeOnlyBuiltIn } from "./native-only-built-in-adapters";
@@ -86,9 +85,6 @@ import { unknownCommandError } from "./unknown-command-error";
 export { normalizeCompiledCommandArgv } from "./compiled-normalize";
 export { compiledCommandInputFromArgv };
 
-export const parseScratchStartArgv = (argv: ReadonlyArray<string>): ScratchStartOptions =>
-  scratchStartOptionsFromInput(compiledCommandInputFromArgv("apps:scratch:start", argv));
-
 const failUnknownCommand = async (
   argv: ReadonlyArray<string>,
   catalog: PluginCommandCatalog,
@@ -100,8 +96,8 @@ const failUnknownCommand = async (
     ...(context === undefined ? {} : { context }),
     commandId: "cli:unknown-command",
     error: unknownCommandError(argv[0] ?? "", suggest ? await catalog.unknownCommandGuidance(argv) : {}),
-    rendererMode: activeRendererMode,
-    resultFormat: activeResultFormat,
+    rendererMode: activeRendererMode(),
+    resultFormat: activeResultFormat(),
     usage: true,
   });
 };
@@ -263,7 +259,7 @@ const runCompiledCli = async (
       await dispatchHelpTarget(target, catalog, signal);
       return;
     }
-    if (isEnvelopeResultFormat(activeResultFormat)) {
+    if (isEnvelopeResultFormat(activeResultFormat())) {
       setActiveCommandId("cli:help");
       await printHelpCatalogPage(catalog);
       return;
@@ -306,18 +302,14 @@ const runCompiledCli = async (
   const runBuiltInOwner = async (
     entry: Extract<InvocationOwner, { kind: "built-in" }>["entry"],
   ): Promise<void> => {
-    const command =
-      entry.spec.id === "apps:scratch:start"
-        ? { argv: normalizeScratchStartArgv(tokens.argv), tailStart: tokens.tailStart }
-        : tokens;
     if (entry.spec.id === "meta:mcp") {
-      const terminator = command.argv.indexOf("--");
-      const beforeTerminator = terminator === -1 ? command.argv : command.argv.slice(0, terminator);
+      const terminator = tokens.argv.indexOf("--");
+      const beforeTerminator = terminator === -1 ? tokens.argv : tokens.argv.slice(0, terminator);
       if (!beforeTerminator.includes("--list")) setActiveLogLevel("none");
     }
     // `bun` and `x` own their tail, so a lone help spelling there is Lando's.
     if (policy.tail === "all") {
-      const tail = command.argv.slice(command.tailStart);
+      const tail = tokens.argv.slice(tokens.tailStart);
       const separator = tail.indexOf("--");
       const beforeSeparator = separator === -1 ? tail : tail.slice(0, separator);
       if (beforeSeparator.length > 0 && beforeSeparator.every((arg) => arg === "-h" || arg === "--help")) {
@@ -334,13 +326,12 @@ const runCompiledCli = async (
       return;
     }
     setActiveCommandId(entry.spec.id);
-    resetActiveCommandInvocation(entry.spec.id, command.argv, { context });
+    resetActiveCommandInvocation(entry.spec.id, tokens.argv, { context });
     // Before flag validation and before --json key listing: an unsupported
     // format must not be laundered into a successful listing.
     if (await rejectUnsupportedResultFormat(entry.spec.id, entry.spec, { context })) return;
     const flagError = validateCommandCliFlags({
-      commandId: entry.spec.id,
-      argv: command.argv.slice(0, command.tailStart),
+      argv: tokens.argv.slice(0, tokens.tailStart),
       definitions: flagDefinitionsForCommand(entry.spec),
       allowUnknownFlags: entry.spec.strict === false,
       ...(policy.tail === "command"
@@ -362,11 +353,11 @@ const runCompiledCli = async (
       });
       return;
     }
-    if (await rejectCommandCliArgValues(entry.spec.id, command, context)) return;
+    if (await rejectCommandCliArgValues(entry.spec.id, tokens, context)) return;
     if (await emitJsonListModeIfRequested(entry.spec.resultSchema, context)) return;
     if (entry.status.kind === "deferred") {
       const error = notImplementedErrorForCommand(entry.spec.id);
-      if (isEnvelopeResultFormat(activeResultFormat)) {
+      if (isEnvelopeResultFormat(activeResultFormat())) {
         await runCompiledCommand(Effect.fail(error), Layer.empty, () => undefined, { context });
         return;
       }
@@ -379,10 +370,10 @@ const runCompiledCli = async (
     }
     await registerBundledPlugins();
     if (entry.status.kind === "embedding-exempt") {
-      await runNativeOnlyBuiltIn(entry, command, signal, context);
+      await runNativeOnlyBuiltIn(entry, tokens, signal, context);
       return;
     }
-    await runBuiltInCommand(entry, command, signal, hostProxy, context);
+    await runBuiltInCommand(entry, tokens, signal, hostProxy, context);
   };
 
   switch (owner.kind) {
@@ -451,8 +442,8 @@ const runCompiledCli = async (
             message: `\`lando ${name}\` is a project task and has no version of its own.`,
             remediation: `Run \`lando version\` for Lando's version, or \`lando ${name} -- --version\` to pass --version to the task.`,
           }),
-          rendererMode: activeRendererMode,
-          resultFormat: activeResultFormat,
+          rendererMode: activeRendererMode(),
+          resultFormat: activeResultFormat(),
           usage: true,
         });
         return;
@@ -483,7 +474,7 @@ const runCompiledCli = async (
     case "plugin-unloaded": {
       // The command's tokens stay its own, but an envelope request after the
       // name still chooses how the load failure is reported.
-      if (!isEnvelopeResultFormat(activeResultFormat)) {
+      if (!isEnvelopeResultFormat(activeResultFormat())) {
         const output = preCommandOutputMode({ argv: tokens.argv, env: context.env });
         if (output.rendererMode === "json") {
           setActiveRendererMode(output.rendererMode);
@@ -507,8 +498,8 @@ const runCompiledCli = async (
             context,
             commandId: route.commandId,
             error: toolingRouteFailure(route, hint),
-            rendererMode: activeRendererMode,
-            resultFormat: activeResultFormat,
+            rendererMode: activeRendererMode(),
+            resultFormat: activeResultFormat(),
           });
           return;
         }
@@ -544,7 +535,10 @@ export interface RunCliOptions {
   readonly context?: CliInvocationContext;
 }
 
-export const runCli = async (options: RunCliOptions): Promise<void> => {
+export const runCli = (options: RunCliOptions): Promise<void> =>
+  withInvocationSession(() => runCliInvocation(options));
+
+const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
   if (options.signal?.aborted) return;
   let landoGlobals: ReadonlyArray<string> | undefined;
   // A caller that names only a discovery cwd still runs the invocation there.
