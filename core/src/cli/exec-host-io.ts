@@ -1,9 +1,11 @@
 import { hostDisablesColor } from "@lando/renderer";
+import { isStdioRendererIO } from "@lando/renderer/io";
 import type { ExecAppOptions } from "@lando/sdk/app";
 import type { HostTerminal } from "@lando/sdk/schema";
 import type { ToolingInvocation } from "@lando/sdk/services";
 import { Effect, Queue, Stream } from "effect";
 
+import type { CliInvocationContext } from "../runtime/invocation-context";
 import { cancellableTerminalStdin } from "./commands/terminal-stdin";
 
 type ExecAppSignalOptions = ExecAppOptions & { readonly signal?: AbortSignal };
@@ -104,19 +106,24 @@ export const withInheritedStdinRawMode = <A, E, R>(
   );
 };
 
-export const attachExecHostIo = (
+const assembleExecHostIo = (
   options: ExecAppSignalOptions,
-  stdin: InheritedStdin = process.stdin,
-  output: TerminalOutput = process.stdout,
+  input: {
+    readonly stdinIsTTY: boolean;
+    readonly output: TerminalOutput;
+    readonly env: HostEnv;
+    readonly stdinStream?: AsyncIterable<Uint8Array>;
+    readonly resize?: Stream.Stream<{ readonly columns: number; readonly rows: number }>;
+  },
 ): ExecAppHostOptions => {
   // A PTY needs terminal stdin; closing a pipe into a PTY does not deliver EOF.
-  const tty = options.tty === true && stdin.isTTY === true;
-  const hostTerminal = attachedHostTerminal(output);
-  const inheritStdin = options.interactive === true || stdin.isTTY !== true;
+  const tty = options.tty === true && input.stdinIsTTY;
+  const hostTerminal = attachedHostTerminal(input.output, input.env);
+  const inheritStdin = options.interactive === true || !input.stdinIsTTY;
   const terminalEnvironment = tty
     ? {
-        COLUMNS: String(output.columns || 80),
-        LINES: String(output.rows || 24),
+        COLUMNS: String(input.output.columns || 80),
+        LINES: String(input.output.rows || 24),
         ...options.env,
       }
     : undefined;
@@ -125,7 +132,26 @@ export const attachExecHostIo = (
     tty,
     ...(terminalEnvironment === undefined ? {} : { env: terminalEnvironment }),
     ...(hostTerminal === undefined ? {} : { hostTerminal }),
-    ...(tty && hostTerminal !== undefined ? { terminalResize: stdoutResizeStream(output) } : {}),
+    ...(tty && hostTerminal !== undefined && input.resize !== undefined
+      ? { terminalResize: input.resize }
+      : {}),
+    ...(inheritStdin && input.stdinStream !== undefined ? { stdinStream: input.stdinStream } : {}),
+  };
+};
+
+export const attachExecHostIo = (
+  options: ExecAppSignalOptions,
+  stdin: InheritedStdin = process.stdin,
+  output: TerminalOutput = process.stdout,
+  env: HostEnv = process.env,
+): ExecAppHostOptions => {
+  const stdinIsTTY = stdin.isTTY === true;
+  const inheritStdin = options.interactive === true || !stdinIsTTY;
+  return assembleExecHostIo(options, {
+    stdinIsTTY,
+    output,
+    env,
+    resize: stdoutResizeStream(output),
     ...(inheritStdin
       ? {
           stdinStream:
@@ -134,6 +160,72 @@ export const attachExecHostIo = (
               : { [Symbol.asyncIterator]: () => stdin.iterator({ destroyOnReturn: false }) },
         }
       : {}),
+  });
+};
+
+export interface CliExecHostIoInput {
+  readonly invocation: Pick<CliInvocationContext, "io" | "env">;
+  readonly base: ExecAppSignalOptions;
+  readonly machine: boolean;
+  readonly interactive: boolean;
+  readonly ttyRequested: boolean;
+}
+
+export interface CliExecHostIoResolution {
+  readonly options: ExecAppHostOptions;
+  readonly rawMode: boolean;
+}
+
+export const resolveCliExecHostIo = (input: CliExecHostIoInput): CliExecHostIoResolution => {
+  const { invocation, base, machine, interactive, ttyRequested } = input;
+  if (!isStdioRendererIO(invocation.io)) {
+    const effectiveInteractive = !machine && interactive;
+    const columns = invocation.io.stdoutColumns ?? invocation.io.terminalColumns;
+    const rows = invocation.io.terminalRows;
+    const output: TerminalOutput = machine
+      ? { isTTY: false }
+      : {
+          isTTY: invocation.io.stdoutIsTTY === true,
+          ...(columns === undefined ? {} : { columns }),
+          ...(rows === undefined ? {} : { rows }),
+        };
+    return {
+      options: assembleExecHostIo(
+        {
+          ...base,
+          tty: !machine && ttyRequested,
+          interactive: effectiveInteractive,
+        },
+        {
+          stdinIsTTY: invocation.io.stdinIsTTY === true,
+          output,
+          env: invocation.env,
+          ...(invocation.io.stdin === undefined ? {} : { stdinStream: invocation.io.stdin }),
+        },
+      ),
+      rawMode: false,
+    };
+  }
+  if (machine) {
+    return {
+      options: attachExecHostIo(
+        { ...base, tty: false, interactive: false },
+        process.stdin,
+        process.stdout,
+        invocation.env,
+      ),
+      rawMode: false,
+    };
+  }
+  const attached = attachExecHostIo(
+    { ...base, tty: ttyRequested, interactive },
+    process.stdin,
+    process.stdout,
+    invocation.env,
+  );
+  return {
+    options: attached,
+    rawMode: attached.tty === true && interactive,
   };
 };
 
@@ -144,10 +236,27 @@ export const toolingHostStdin = (
 ): "piped" | "keyboard" | "none" =>
   stdin.isTTY !== true ? "piped" : enabled && output.isTTY === true ? "keyboard" : "none";
 
+export const resolveCliToolingStdinMode = (
+  context: Pick<CliInvocationContext, "io"> | undefined,
+  enabled: boolean,
+  detect: typeof toolingHostStdin = toolingHostStdin,
+): "piped" | "keyboard" | "none" => {
+  if (context === undefined || isStdioRendererIO(context.io)) {
+    return detect(enabled);
+  }
+  if (context.io.stdin === undefined) return "none";
+  return detect(
+    enabled,
+    { isTTY: context.io.stdinIsTTY === true },
+    { isTTY: context.io.stdoutIsTTY === true },
+  );
+};
+
 export const attachToolingHostIo = (
   enabled: boolean,
   stdin: InheritedStdin = process.stdin,
   output: TerminalOutput = process.stdout,
+  env: HostEnv = process.env,
 ): Pick<ToolingInvocation, "tty" | "hostTerminal" | "stdinStream" | "terminalResize"> & {
   readonly restore: () => void;
 } => {
@@ -157,16 +266,16 @@ export const attachToolingHostIo = (
   };
   const mode = toolingHostStdin(enabled, stdin, output);
   if (mode === "piped") {
-    const attached = attachExecHostIo({ command: [], tty: false }, stdin, output);
+    const attached = attachExecHostIo({ command: [], tty: false }, stdin, output, env);
     return {
       tty: false,
       ...(attached.stdinStream === undefined ? {} : { stdinStream: attached.stdinStream }),
       restore,
     };
   }
-  const hostTerminal = mode === "keyboard" ? attachedHostTerminal(output) : undefined;
+  const hostTerminal = mode === "keyboard" ? attachedHostTerminal(output, env) : undefined;
   if (hostTerminal === undefined) return { tty: false, restore };
-  const attached = attachExecHostIo({ command: [], tty: true, interactive: true }, stdin, output);
+  const attached = attachExecHostIo({ command: [], tty: true, interactive: true }, stdin, output, env);
   const input = attached.stdinStream;
   return {
     tty: true,
@@ -223,5 +332,41 @@ export const attachToolingHostIo = (
             },
           },
         }),
+  };
+};
+
+export const resolveCliToolingHostIo = (
+  context: Pick<CliInvocationContext, "io" | "env"> | undefined,
+  enabled: boolean,
+  attach: typeof attachToolingHostIo = attachToolingHostIo,
+): ReturnType<typeof attachToolingHostIo> => {
+  if (context === undefined || isStdioRendererIO(context.io)) {
+    return attach(enabled, process.stdin, process.stdout, context?.env ?? process.env);
+  }
+  const mode = resolveCliToolingStdinMode(context, enabled);
+  if (mode === "none") {
+    return { tty: false, restore: () => {} };
+  }
+  if (mode === "piped") {
+    return {
+      tty: false,
+      ...(context.io.stdin === undefined ? {} : { stdinStream: context.io.stdin }),
+      restore: () => {},
+    };
+  }
+  const columns = context.io.stdoutColumns ?? context.io.terminalColumns;
+  const rows = context.io.terminalRows;
+  const output: TerminalOutput = {
+    isTTY: context.io.stdoutIsTTY === true,
+    ...(columns === undefined ? {} : { columns }),
+    ...(rows === undefined ? {} : { rows }),
+  };
+  const hostTerminal = attachedHostTerminal(output, context.env);
+  if (hostTerminal === undefined) return { tty: false, restore: () => {} };
+  return {
+    tty: true,
+    hostTerminal,
+    ...(context.io.stdin === undefined ? {} : { stdinStream: context.io.stdin }),
+    restore: () => {},
   };
 };

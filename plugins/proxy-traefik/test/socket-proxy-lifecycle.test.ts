@@ -85,6 +85,7 @@ const makeLifecycleHarness = (input: {
   };
   const service = makeTraefikRouterService({
     stateStore: makeAckStore([]),
+    readTraefikState: () => Effect.succeed("stopped"),
     probeForward: () => Effect.succeed({ kind: "success" }),
     certificateAuthority: makeTestCertificateAuthority(),
     fileSystem: {
@@ -119,7 +120,7 @@ const stopInvocations = (runner: ReturnType<typeof makeRunner>) =>
     .filter((command) => command[0] === "stop");
 
 describe("socket proxy lifecycle stop", () => {
-  test("stop clears sockets only in socket-helper mode when the helper is installed", async () => {
+  test("stop clears installed helper sockets and acquisition after Traefik has stopped", async () => {
     // Given: persisted acquisition is socket-helper with units installed.
     const harness = makeLifecycleHarness({ mode: "socket-helper", helperInstalled: true });
 

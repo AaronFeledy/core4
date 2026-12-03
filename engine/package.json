@@ -122,9 +122,14 @@
     "./operations/global-status": "./src/operations/global-status.ts",
     "./operations/global-stop": "./src/operations/global-stop.ts",
     "./operations/global-teardown": "./src/operations/global-teardown.ts",
+    "./operations/host-inventory": "./src/operations/host-inventory.ts",
     "./operations/host-shell-warnings": "./src/operations/host-shell-warnings.ts",
     "./operations/hostname-route": "./src/operations/hostname-route.ts",
     "./operations/info": "./src/operations/info.ts",
+    "./operations/list-apps": "./src/operations/list-apps.ts",
+    "./operations/list-apps-entries": "./src/operations/list-apps-entries.ts",
+    "./operations/list-apps-legacy-prune": "./src/operations/list-apps-legacy-prune.ts",
+    "./operations/list-apps-path-filter": "./src/operations/list-apps-path-filter.ts",
     "./operations/logs": "./src/operations/logs.ts",
     "./operations/logs-build": "./src/operations/logs-build.ts",
     "./operations/missing-app-roots": "./src/operations/missing-app-roots.ts",
@@ -322,6 +327,7 @@
     "@lando/state-store": "workspace:*",
     "@lando/telemetry": "workspace:*",
     "effect": "catalog:",
+    "jsonc-parser": "3.3.1",
     "semver": "^7.8.6"
   },
   "devDependencies": {

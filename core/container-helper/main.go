@@ -46,6 +46,8 @@ func dispatch(argv0 string, args []string, streams helperIO) int {
 		switch args[0] {
 		case "exec-run":
 			return runExecRun(args[1:], streams)
+		case "service-run":
+			return runServiceRun(args[1:], streams)
 		case "exec-signal":
 			return runExecSignal(argv0, args[1:])
 		case "log-file":
@@ -60,6 +62,6 @@ func dispatch(argv0 string, args []string, streams helperIO) int {
 			return runProbeTCP(args[1:], streams)
 		}
 	}
-	fmt.Fprintln(streams.stderr, "Usage: lando [args...] (host-proxy client) | lando-container-helper exec-run -- <argv> | lando-container-helper log-file | lando-container-helper probe-http --url <url> --timeout <seconds> | lando-container-helper probe-tcp --host <host> --port <port> --timeout <seconds> | lando-create-project <package> [<version>] [--no-scripts] | "+drupalScaffoldUsage+" | "+drupalCmsScaffoldUsage+" | lando-drupal-contrib-sync <type> <project> <constraint>")
+	fmt.Fprintln(streams.stderr, "Usage: lando [args...] (host-proxy client) | lando-container-helper exec-run -- <argv> | lando-container-helper service-run --stop-signal <decimal> --stop-timeout <seconds> -- <argv> | lando-container-helper log-file | lando-container-helper probe-http --url <url> --timeout <seconds> | lando-container-helper probe-tcp --host <host> --port <port> --timeout <seconds> | lando-create-project <package> [<version>] [--no-scripts] | "+drupalScaffoldUsage+" | "+drupalCmsScaffoldUsage+" | lando-drupal-contrib-sync <type> <project> <constraint>")
 	return 64
 }

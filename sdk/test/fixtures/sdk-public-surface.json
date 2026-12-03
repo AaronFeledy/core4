@@ -485,6 +485,7 @@
       "list:Effect.Effect<ReadonlyArray<ProviderId>,ProviderUnavailableError>",
       "listResourceOwnership?:(providerId:ProviderId) => Effect.Effect<ReadonlyArray<ResourceOwnership>,ProviderUnavailableError|NoProviderInstalledError>",
       "observeRuntime?:Effect.Effect<ReadonlyArray<ProviderRuntimeSnapshot>,AppResolveError|ProviderError|NoProviderInstalledError>",
+      "pruneAppliedPlan?:(providerId:ProviderId,target:PruneAppliedPlanTarget) => Effect.Effect<PruneAppliedPlanOutcome,ProviderError|StateStoreError|NoProviderInstalledError>",
       "readAppliedPlanStrict:(target:Pick<AppPlan,\"id\"|\"provider\">) => Effect.Effect<AppPlan|undefined,ProviderUnavailableError|AppliedStateVersionError|NoProviderInstalledError>",
       "resolveAppliedPlan:(root:AbsolutePath,app?:Pick<AppRef,\"kind\"|\"id\">,lookup?:AppliedPlanLookup) => Effect.Effect<AppPlan|undefined,AppResolveError|ProviderError|NoProviderInstalledError>",
       "resolveTeardownEvidence:(root:AbsolutePath,app?:Pick<AppRef,\"kind\"|\"id\">) => Effect.Effect<AppliedTeardownEvidence,AppResolveError|ProviderError|NoProviderInstalledError>",
@@ -648,6 +649,10 @@
       "mysqlFamilyToolArgv",
       "mysqlFamilyToolNames",
       "mysqlFamilyToolShellWord",
+      "quoteMssqlIdentifier",
+      "quoteMssqlString",
+      "quoteMysqlIdentifier",
+      "quotePostgresIdentifier",
       "systemDatabaseNames",
       "systemDatabaseRefusal"
     ],
@@ -2365,6 +2370,7 @@
       "FileSystem",
       "GlobalAppService",
       "HealthcheckRunner",
+      "HostEnvironment",
       "InteractionService",
       "LandofileService",
       "Logger",
@@ -2428,7 +2434,12 @@
       "startChildTaskId",
       "withCurrentTaskDetail"
     ],
-    "./template": ["TemplateCompileError", "TemplateEngineUnresolvedError", "TemplateRenderError"],
+    "./template": [
+      "TemplateCompileError",
+      "TemplateEngineUnresolvedError",
+      "TemplateRenderError",
+      "landoTemplateEngine"
+    ],
     "./test": [
       "ContractFailure",
       "DoctorCheckError",

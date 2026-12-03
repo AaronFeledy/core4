@@ -95,9 +95,15 @@ export type TraefikLogObservation = {
   readonly text: string;
 };
 
+export type TraefikStateObservation =
+  | "running"
+  | "stopped"
+  | "unknown"
+  | { readonly state: "unknown"; readonly providerId: string };
+
 export interface TraefikProxyDependencies {
   /** Fresh ownership-verified service observation; absent evidence never proves running ingress. */
-  readonly readTraefikState?: () => Effect.Effect<"running" | "stopped" | "unknown", unknown>;
+  readonly readTraefikState?: () => Effect.Effect<TraefikStateObservation, unknown>;
   readonly readTraefikPublications?: () => Effect.Effect<PublicationObservation, unknown>;
   readonly httpClient?: HttpClient.HttpClient;
   readonly readTraefikLogs?: () => Effect.Effect<TraefikLogObservation, unknown>;

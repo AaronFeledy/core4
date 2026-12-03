@@ -8,7 +8,9 @@ import {
   findPrimaryServiceName,
   readScratchLandofile,
 } from "@lando/engine/scratch-app/service";
+import { resolveScopedHostEnv } from "@lando/engine/services/host-execution-context";
 import { RedactionService } from "@lando/redaction/service";
+import { isStdioRendererIO } from "@lando/renderer/io";
 import { writeDiagnosticLine } from "@lando/renderer/output";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
@@ -174,7 +176,8 @@ export const scratchRun = Effect.fn("ScratchRun.run")(function* (
         ),
       );
       const landofile = yield* deps.readLandofile(handle.id);
-      const sourceEnv = (yield* CliInvocation).env;
+      const invocation = yield* CliInvocation;
+      const sourceEnv = (yield* resolveScopedHostEnv()) ?? invocation.env;
       const allowlist = yield* resolveAgentEnvForwardAllowlist(landofile.agentEnv, sourceEnv);
       const env = withAgentContextEnv(undefined, sourceEnv, {
         allowlist,
@@ -208,7 +211,9 @@ export const scratchRun = Effect.fn("ScratchRun.run")(function* (
             }),
         ),
       );
-      const result = yield* options.hostIo === "cli" && options.tty === true
+      const result = yield* options.hostIo === "cli" &&
+      options.tty === true &&
+      isStdioRendererIO(invocation.io)
         ? withInheritedStdinRawMode(true, execute)
         : execute;
       if (options.keep) {

@@ -34,7 +34,6 @@ import {
   readAcquisitionState,
   writeAcquisitionState,
 } from "./port-acquisition-record.ts";
-import { routingStateFile } from "./proxy-paths.ts";
 import type { TraefikProxyDependencies } from "./proxy-types.ts";
 import { foreignHelperNotice } from "./socket-proxy-helper.ts";
 import {
@@ -44,6 +43,7 @@ import {
 } from "./socket-proxy-install.ts";
 import { SOCKET_HELPER_CHANGE } from "./socket-proxy-plan.ts";
 import { resolveNeedsHelper } from "./socket-proxy-setup.ts";
+import { invalidateStaleRoutingMarker, observeTraefikState } from "./status.ts";
 
 export { AcquisitionState, readAcquisitionState, writeAcquisitionState } from "./port-acquisition-record.ts";
 
@@ -108,7 +108,6 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
   const previous = yield* readAcquisitionState(dependencies.fileSystem, dependencies.paths);
   const applied =
     previous?.appliedFingerprint === undefined ? {} : { appliedFingerprint: previous.appliedFingerprint };
-  const routingExists = yield* dependencies.fileSystem.exists(routingStateFile(dependencies.paths));
   const pin = dependencies.routerPin;
   const previousPair =
     previous === undefined
@@ -118,9 +117,14 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
           helperInstalled: previous.helperInstalled === true,
           socketsActive: previous.mode === "socket-helper",
         };
-  if (routingExists && pin !== undefined && previousPair !== undefined && pinDiffers(previousPair, pin)) {
-    return yield* Effect.fail(pinMismatch(previousPair, pin));
+  if (pin !== undefined && previousPair !== undefined && pinDiffers(previousPair, pin)) {
+    const observation = yield* observeTraefikState(dependencies);
+    if (observation !== "stopped") return yield* Effect.fail(pinMismatch(previousPair, pin, observation));
   }
+  const persist = (state: AcquisitionState) =>
+    invalidateStaleRoutingMarker(dependencies, state).pipe(
+      Effect.andThen(writeAcquisitionState(dependencies.fileSystem, dependencies.paths, state)),
+    );
   let helperInstalled =
     dependencies.socketProxy === undefined ? false : yield* isSocketProxyInstalled(dependencies.socketProxy);
   const probed = yield* probeCurrent(dependencies, lists);
@@ -136,7 +140,7 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
         notices: [],
         fingerprint: lists.fingerprint,
       };
-      yield* writeAcquisitionState(dependencies.fileSystem, dependencies.paths, {
+      yield* persist({
         ...decision,
         ...applied,
         helperInstalled: true,
@@ -210,7 +214,7 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
       helperInstalled = resolved.helperInstalled;
       if (resolved.decision.mode === "socket-helper" && resolved.socketsActive) {
         const decision = { ...resolved.decision, fingerprint: lists.fingerprint };
-        yield* writeAcquisitionState(dependencies.fileSystem, dependencies.paths, {
+        yield* persist({
           ...decision,
           mode: "socket-helper",
           ...applied,
@@ -268,14 +272,12 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
         fingerprint: lists.fingerprint,
         notices: persistedNotices,
       };
-      yield* writeAcquisitionState(
-        dependencies.fileSystem,
-        dependencies.paths,
+      yield* persist(
         previous.mode === "socket-helper"
           ? { ...previous, ...refreshed }
           : { ...previous, ...refreshed, helperInstalled },
       );
-    }
+    } else yield* invalidateStaleRoutingMarker(dependencies, previous);
     return {
       mode: previous.mode,
       httpPort: previous.httpPort,
@@ -308,7 +310,7 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
     ...classified,
     notices,
   };
-  yield* writeAcquisitionState(dependencies.fileSystem, dependencies.paths, {
+  yield* persist({
     ...decision,
     ...applied,
     notices: [...noticesForPersistence(notices)],
