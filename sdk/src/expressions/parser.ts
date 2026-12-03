@@ -11,7 +11,8 @@ import type {
   ObjectLiteralExpressionNode,
   PathSegment,
 } from "./ast.ts";
-import { scanInterpolationEnd, startsWithBlockKeyword } from "./tag-scanner.ts";
+import { matchLiteralEscape } from "./literal-escapes.ts";
+import { scanInterpolationEnd, scanLiteralExpressionEnd, startsWithBlockKeyword } from "./tag-scanner.ts";
 
 export interface ParseExpressionOptions {
   readonly filePath: string;
@@ -41,6 +42,7 @@ const NAMESPACES = new Set(["path", "fs", "url", "semver"]);
 const REMEDIATION = "Fix the {{ }} expression, or write {{{{ to keep {{ as text.";
 const SHELL_PARAMETER_REMEDIATION =
   "Lando reads ${...} as an expression. Write $${...} to keep the text as written.";
+const UNTERMINATED_LITERAL_EXPRESSION = "Unterminated literal expression.";
 
 const isIdentifierStart = (char: string | undefined): boolean =>
   char !== undefined && IDENTIFIER_START.test(char);
@@ -65,17 +67,21 @@ const parseError = (
   cause?: unknown,
 ): LandofileExpressionParseError => {
   const reported = toReportedPosition(position, context);
+  let remediation = REMEDIATION;
+  if (message === UNTERMINATED_LITERAL_EXPRESSION)
+    remediation = "Close the literal expression with }}, or write $${ to keep an incomplete opener as text.";
+  else if (
+    message === "Unterminated shell parameter expression." ||
+    message === "Shell parameter names must be identifiers." ||
+    message.startsWith("Unsupported shell parameter operator ")
+  )
+    remediation = SHELL_PARAMETER_REMEDIATION;
   return new LandofileExpressionParseError({
     message,
     filePath: context.filePath,
     line: reported.line,
     column: reported.column,
-    remediation:
-      message === "Unterminated shell parameter expression." ||
-      message === "Shell parameter names must be identifiers." ||
-      message.startsWith("Unsupported shell parameter operator ")
-        ? SHELL_PARAMETER_REMEDIATION
-        : REMEDIATION,
+    remediation,
     ...(expression === undefined ? {} : { expression }),
     ...(cause === undefined ? {} : { cause }),
   });
@@ -721,20 +727,29 @@ class TemplateParser {
   parse(literalSeparator?: ParseExpressionOptions["literalSeparator"]): ExpressionTemplate {
     let separator = literalSeparator;
     while (!this.cursor.isDone()) {
-      if (this.cursor.startsWith("{{{{")) {
-        this.literal += "{{";
-        this.cursor.advance(4);
-        continue;
-      }
-
-      if (this.cursor.startsWith("$${")) {
-        this.literal += "${";
-        this.cursor.advance(3);
+      const escapedOpener = matchLiteralEscape(this.context.source, this.cursor.offset());
+      if (escapedOpener !== undefined) {
+        this.literal += escapedOpener.opener;
+        this.cursor.advance(escapedOpener.escaped.length);
         continue;
       }
 
       if (this.cursor.startsWith("{{")) {
         this.parseTemplateTag();
+        continue;
+      }
+
+      if (this.cursor.startsWith("${{")) {
+        const start = this.cursor.offset();
+        const end = scanLiteralExpressionEnd(this.context.source, start + 3);
+        if (end === undefined)
+          throw parseError(
+            this.context,
+            UNTERMINATED_LITERAL_EXPRESSION,
+            this.cursor.position(),
+            this.context.source,
+          );
+        this.literal += this.cursor.advance(end - start);
         continue;
       }
 

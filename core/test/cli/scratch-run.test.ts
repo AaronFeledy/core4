@@ -848,7 +848,7 @@ describe("scratchRun", () => {
       expect(captured[0]?.source).toEqual({ kind: "recipe", ref: "toolbox" });
       expect(captured[0]?.isolate).toBe("cwd");
       expect(captured[0]?.detached).toBe(false);
-      expect(captured[0]?.mountCwd).toEqual({});
+      expect(captured[0]?.cwdMountTarget).toBeUndefined();
       expect(captured[0]?.answers).toEqual({ name: "toolbox" });
     });
   });
@@ -875,7 +875,7 @@ describe("scratchRun", () => {
         ).pipe(Effect.provide(makeHarnessLayer(recorded)), Effect.provide(testSupportLayer())),
       );
       expect(captured[0]?.isolate).toBe("baked");
-      expect(captured[0]?.mountCwd).toBeUndefined();
+      expect(captured[0]?.cwdMountTarget).toBeUndefined();
     });
   });
 

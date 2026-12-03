@@ -47,13 +47,13 @@ lando run --from lamp --service appserver -- composer --version
 
 ## Mount the project
 
-By default the current directory is bind-mounted so the tool sees your files.
+By default `lando run` uses `cwd` isolation: the current directory is bound at the recipe's app mount, so the tool sees your files.
 
 ```sh
 lando run --no-mount -- composer --version
 ```
 
-`--no-mount` keeps `$PWD` out of the disposable app.
+`--no-mount` switches to `baked` isolation, which keeps `$PWD` out of the disposable app.
 
 ## Pipe input or work interactively
 

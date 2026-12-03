@@ -1,4 +1,9 @@
-import type { ExpressionNode, ExpressionTemplate, PathSegment } from "@lando/sdk/expressions";
+import {
+  type ExpressionNode,
+  type ExpressionTemplate,
+  type PathSegment,
+  encodeExpressionLiteral,
+} from "@lando/sdk/expressions";
 
 const segmentsSource = (segments: readonly PathSegment[]): string =>
   segments
@@ -36,24 +41,25 @@ export const expressionSource = (node: ExpressionNode): string => {
       return `{ ${node.entries.map((entry) => `${JSON.stringify(entry.key)}: ${expressionSource(entry.value)}`).join(", ")} }`;
     case "Call":
       return `${node.callee}(${node.args.map(expressionSource).join(", ")})`;
-    case "Conditional":
-      return `${expressionSource(node.test)} ? ${expressionSource(node.consequent)} : ${expressionSource(node.alternate)}`;
+    case "Conditional": {
+      // A nested conditional needs grouping in the test, but not in either branch.
+      const test = expressionSource(node.test);
+      const groupedTest = node.test.kind === "Conditional" ? `(${test})` : test;
+      return `${groupedTest} ? ${expressionSource(node.consequent)} : ${expressionSource(node.alternate)}`;
+    }
     default:
       return node satisfies never;
   }
 };
-
-export const literalSource = (text: string): string =>
-  text.replaceAll("{{", () => "{{{{").replaceAll("${", () => "$${");
 
 export const templateSource = (template: ExpressionTemplate): string =>
   template.segments
     .map((segment) => {
       switch (segment.kind) {
         case "LiteralSegment":
-          return literalSource(segment.text);
+          return encodeExpressionLiteral(segment.text);
         case "CommentSegment":
-          return `{{! ${segment.text} }}`;
+          return `{{#${segment.text}#}}`;
         case "InterpolationSegment":
           return `{{${segment.trimLeft ? "-" : ""} ${expressionSource(segment.expression)} ${segment.trimRight ? "-" : ""}}}`;
         case "SecretRefSegment":

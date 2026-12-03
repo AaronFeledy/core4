@@ -254,14 +254,16 @@ describe("splitInvocation", () => {
     expect(result.command.tailStart).toBe(2);
   });
 
-  test("a bare-value flag has no value slot and keeps the next Lando flag Lando's", () => {
+  test("an attached-only flag has no adjacent slot and leaves Lando output flags in scope", () => {
     const result = split(
-      ["scratch", "--mount-cwd", "--format=json"],
-      flagsOnlyPolicy("apps:scratch:start", { "mount-cwd": { type: "option" } }),
+      ["scratch", "--bind", "--format=json", "/work"],
+      flagsOnlyPolicy("apps:scratch:start", {
+        bind: { type: "option", attachedValue: { remediation: "Use --bind=<path>." } },
+      }),
     );
     expect(result.globals).toEqual(["--format=json"]);
-    expect(result.command.argv).toEqual(["--mount-cwd"]);
-    expect(result.command.tailStart).toBe(1);
+    expect(result.command.argv).toEqual(["--bind", "/work"]);
+    expect(result.command.tailStart).toBe(2);
   });
 
   test.each([

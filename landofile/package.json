@@ -23,6 +23,7 @@
     ".": "./src/index.ts",
     "./app-resolution": "./src/app-resolution.ts",
     "./authored-literal": "./src/authored-literal.ts",
+    "./author-dependency-closure": "./src/author-dependency-closure.ts",
     "./author-modules": "./src/author-modules.ts",
     "./bun-sh-discovery": "./src/bun-sh-discovery.ts",
     "./bun-sh-metadata": "./src/bun-sh-metadata.ts",

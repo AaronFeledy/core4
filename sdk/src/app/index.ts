@@ -66,7 +66,6 @@ import type {
   RouterPortsExhausted,
   RouterWatcherError,
   ScratchAppError,
-  ScratchIsolationConflictError,
   ScratchSourceUnresolvedError,
   SecretNotFoundError,
   SecretReferenceInvalidError,
@@ -674,7 +673,6 @@ export type ScratchAcquireError =
   | ScratchAppError
   | AppPlacementError
   | ScratchSourceUnresolvedError
-  | ScratchIsolationConflictError
   | LandofileVersionConstraintError;
 
 /**

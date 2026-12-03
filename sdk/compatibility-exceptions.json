@@ -4601,5 +4601,27 @@
       }
     ],
     "justification": "The stopped and removed outcomes add only an optional stopRequest to their existing container receipts. Existing receipts and all outcome discriminants remain valid, and the no-op outcome is unchanged."
+  },
+  {
+    "fingerprint": "sha256:f07845b5644389bd904df7397f7dad6b02802072452c62b62f19054c7affb816",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Help adds optional built-in examples and optional attachedValue metadata so callers can distinguish same-token value syntax from a mandatory flag. Existing help results still validate; no existing property or variant is removed."
+  },
+  {
+    "fingerprint": "sha256:8cbcfd413a4107e78099813306d144acdedb9f369a54b0c7a6bf288049eb37db",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:CommandWarningCode",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. The warning code catalog adds LANDO_SCRATCH_FORK_LARGE_COPY for verified copies of at least 1 GiB. All existing warning codes remain valid, and the command warning envelope remains unchanged."
   }
 ]
