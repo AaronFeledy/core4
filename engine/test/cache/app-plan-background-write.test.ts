@@ -3,12 +3,14 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CacheError } from "@lando/sdk/errors";
+import { AbsolutePath, AppId, type CurrentExecutableAppPlan, ProviderId } from "@lando/sdk/schema";
 import { AppPlanner, CacheService } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Context, Deferred, Effect, Exit, Layer, ManagedRuntime, Scope } from "effect";
+import { Context, DateTime, Deferred, Effect, Exit, Layer, ManagedRuntime, Scope } from "effect";
 import { TestClock } from "effect/testing";
-import { AppPlanCacheWriter } from "../../src/cache/app-plan-writer.ts";
+import { readCachedAppPlan } from "../../src/cache/app-plan.ts";
+import { AppPlanCacheWriter, publishAppPlanCache } from "../../src/cache/app-plan-writer.ts";
 import { appPlanCachePath } from "../../src/cache/paths.ts";
 import * as AppCacheService from "../../src/cache/service.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
@@ -25,6 +27,56 @@ const plan = (name: string, root: string) =>
 const cacheRuntime = AppCacheService.layerWithPrivateFileAccess.pipe(
   Layer.provide(PrivateFileAccessService.layerWithOptions({ platform: "linux" })),
 );
+
+test("a burst of writes to one plan file publishes only the in-flight plan and the latest queued plan", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "lando-coalesced-plan-")));
+  const location = { cacheRoot: join(root, "cache"), appRoot: root, appName: "coalesced" };
+  const plan: CurrentExecutableAppPlan = {
+    valueModel: 1,
+    id: AppId.make(location.appName),
+    name: location.appName,
+    slug: location.appName,
+    root: AbsolutePath.make(root),
+    provider: ProviderId.make("lando"),
+    services: {},
+    routes: [],
+    stores: [],
+    fileSync: [],
+    extensions: {},
+    metadata: { resolvedAt: DateTime.makeUnsafe("2026-10-01T00:00:00Z"), source: "test", runtime: 4 },
+  };
+  const started = Deferred.makeUnsafe<void>();
+  const release = Deferred.makeUnsafe<void>();
+  let writes = 0;
+  try {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const base = yield* CacheService;
+        const cache = CacheService.of({
+          ...base,
+          writeAtomic: (path, bytes) =>
+            Effect.gen(function* () {
+              writes += 1;
+              yield* Deferred.succeed(started, undefined);
+              yield* Deferred.await(release);
+              yield* base.writeAtomic(path, bytes);
+            }),
+        });
+        yield* Effect.gen(function* () {
+          yield* publishAppPlanCache(cache, { ...location, key: "first", plan });
+          yield* Deferred.await(started).pipe(Effect.timeout("2 seconds"));
+          for (const key of ["obsolete-a", "obsolete-b", "obsolete-c", "latest"])
+            yield* publishAppPlanCache(cache, { ...location, key, plan });
+          expect(writes).toBe(1);
+        }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
+      }).pipe(Effect.provide(cacheRuntime)),
+    );
+    expect(writes).toBe(2);
+    expect(await Effect.runPromise(readCachedAppPlan({ ...location, key: "latest" }))).toEqual(plan);
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
 
 test.each(["success", "failure"] as const)(
   "cold planning returns before a pending cache write (%s), and runtime shutdown waits for it",
@@ -105,6 +157,7 @@ test.each([
       const release = yield* Deferred.make<void>();
       const finished = yield* Deferred.make<Exit.Exit<void>>();
       yield* writer.submit(
+        "plan.bin",
         Deferred.succeed(started, undefined).pipe(
           Effect.andThen(Deferred.await(release)),
           Effect.onExit((exit) => Deferred.succeed(finished, exit)),

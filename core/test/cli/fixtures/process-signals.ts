@@ -103,6 +103,7 @@ try {
             const writer = yield* AppPlanCacheWriter;
             const pending = yield* Deferred.make<void>();
             yield* writer.submit(
+              join(directory, "plan.bin"),
               Deferred.succeed(pending, undefined).pipe(
                 Effect.andThen(Effect.never),
                 Effect.ensuring(Effect.sync(() => record("cache-write-canceled"))),
