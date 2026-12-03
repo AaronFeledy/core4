@@ -163,6 +163,9 @@ ${codegenStep}
 
       - name: Test exec umask behavior
         run: ${testSelectionCommand("exec-umask")}
+
+      - name: Test loopback forwarder shapes
+        run: ${testSelectionCommand("loopback-forwarder-darwin")}
 `;
 };
 

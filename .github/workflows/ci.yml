@@ -269,6 +269,9 @@ jobs:
       - name: Test exec umask behavior
         run: bun run test:selection exec-umask
 
+      - name: Test loopback forwarder shapes
+        run: bun run test:selection loopback-forwarder-darwin
+
   docs-build:
     needs: [selection]
     if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'docs' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') }}
