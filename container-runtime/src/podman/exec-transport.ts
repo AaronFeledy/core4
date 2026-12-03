@@ -30,6 +30,7 @@ import { serviceContainerName } from "../plan.ts";
 import { httpResponseDetails, redactDetails, redactorFor } from "../redact.ts";
 import { makeAttachDecoder as makeRuntimeAttachDecoder } from "../streams.ts";
 import { ContainerTransportError } from "../transport.ts";
+import { makeExecAttachDiagnostics } from "./exec-attach-diagnostics.ts";
 import {
   EXEC_UMASK_PROBE_COMMAND,
   EXEC_UMASK_SHELL_PROBE_COMMAND,
@@ -537,6 +538,10 @@ export const execStream = (
     ).pipe(
       Stream.flatMap((execId) => {
         const decodeChunk = makeRuntimeAttachDecoder();
+        const diagnostics = makeExecAttachDiagnostics(
+          session.containerId ?? containerName(plan, service),
+          execId,
+        );
         let controlOutputAt: Ref.Ref<number> | undefined;
         const completionAbort = new AbortController();
         const resizeEvents = command.terminalResize ?? Stream.empty;
@@ -568,7 +573,8 @@ export const execStream = (
                 }
               : {}),
           },
-          onResponseHead: () => {
+          onResponseHead: (status) => {
+            diagnostics.evidence.httpStatus = status;
             responseHeadArrived = true;
             options.onExecStarted?.();
             signalResponseStarted();
@@ -576,6 +582,7 @@ export const execStream = (
         }).pipe(
           Stream.tap((chunk) =>
             Effect.gen(function* () {
+              diagnostics.evidence.attachBytes += chunk.byteLength;
               if (options.validateAttach !== undefined && controlOutputAt !== undefined)
                 yield* Ref.set(controlOutputAt, yield* Clock.currentTimeMillis);
               return yield* Effect.try({
@@ -591,7 +598,7 @@ export const execStream = (
           ),
           mapStreamFailures((error) => execStartFailure(session, target, error)),
           command.tty === true
-            ? Stream.map((chunk): ExecChunk => ({ kind: "stdout", chunk }))
+            ? Stream.map((chunk): ExecChunk => diagnostics.decoded({ kind: "stdout", chunk }))
             : options.validateAttach !== undefined
               ? Stream.drain
               : Stream.flatMap((chunk) =>
@@ -599,7 +606,7 @@ export const execStream = (
                     decodeChunk(chunk).flatMap((frame) => {
                       const previous = pendingDiagnostic;
                       pendingDiagnostic = undefined;
-                      const output = { kind: frame.stream, chunk: frame.payload };
+                      const output = diagnostics.decoded({ kind: frame.stream, chunk: frame.payload });
                       const text = textDecoder.decode(frame.payload);
                       // Delay only the daemon's exact attach-copy frame until completion is proven.
                       if (
@@ -607,6 +614,7 @@ export const execStream = (
                         frame.stream === "stderr" &&
                         PODMAN_ATTACH_STDIN_COPY_ERROR.test(text)
                       ) {
+                        diagnostics.evidence.stdinCopyError = true;
                         pendingDiagnostic = { kind: "stderr", chunk: frame.payload };
                         return previous === undefined ? [] : [previous];
                       }
@@ -742,6 +750,17 @@ export const execStream = (
                               ),
                             )
                           : inspectExec(session, execId),
+                    ),
+                    Effect.tap((exitCode) =>
+                      diagnostics.complete(
+                        session.ctx,
+                        exitCode,
+                        recoveredExitCode !== undefined
+                          ? "reset"
+                          : session.api.execAttachNeedsInspectCompletion === true
+                            ? "inspect-poll"
+                            : "eof",
+                      ),
                     ),
                     Effect.map((exitCode) => ({ exitCode })),
                   ),
