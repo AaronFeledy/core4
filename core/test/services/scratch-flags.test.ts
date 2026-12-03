@@ -17,6 +17,7 @@ import {
   PathsService,
   RuntimeProvider,
   type RuntimeProviderShape,
+  type ScratchAcquireInput,
   ScratchAppService,
 } from "@lando/core/services";
 import * as BunDataMover from "@lando/data-mover/service";
@@ -37,6 +38,9 @@ import { TestRuntimeProvider } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as StateStoreLayer from "@lando/state-store/service";
 import { DateTime, Effect, Layer, Stream } from "effect";
+import { appsScratchStartSpec } from "../../src/cli/command-specs/apps/scratch/start.ts";
+import { scratchStart, scratchStartOptionsFromInput } from "../../src/cli/commands/scratch.ts";
+import { validateEventCommandInput } from "../../src/cli/event-command-input.ts";
 
 const stateStoreLayer = StateStoreLayer.layer.pipe(
   Layer.provide(Layer.mergeAll(BunProcessRunner.layer, PrivateFileAccessService.layer)),
@@ -245,7 +249,10 @@ const primaryService = (plan: AppPlan): ServicePlan => {
 const scratchMarker = (plan: AppPlan): Record<string, unknown> =>
   plan.extensions["@lando/core/scratch"] as Record<string, unknown>;
 
-const acquireRecipe = (appliedPlans: AppPlan[], input: Record<string, unknown>) =>
+const acquireRecipe = (
+  appliedPlans: AppPlan[],
+  input: Pick<ScratchAcquireInput, "isolate" | "cwdMountTarget" | "shareGlobalStorage">,
+) =>
   Effect.flatMap(ScratchAppService, (service) =>
     Effect.scoped(
       service.acquire({
@@ -259,6 +266,28 @@ const acquireRecipe = (appliedPlans: AppPlan[], input: Record<string, unknown>) 
   ).pipe(Effect.provide(makeLayer(appliedPlans)));
 
 describe("ScratchAppServiceLayer.layer --mount-cwd transform", () => {
+  test("an empty named event mount target fails as a scratch acquire error", async () => {
+    await withScratchEnv(forkLandofile, async () => {
+      const applied: AppPlan[] = [];
+      const outcome = await Effect.runPromise(
+        validateEventCommandInput(appsScratchStartSpec, {
+          flags: { fork: true, detach: true, "mount-cwd": "" },
+          args: {},
+          raw: [],
+        }).pipe(
+          Effect.flatMap((input) => scratchStart(scratchStartOptionsFromInput(input))),
+          Effect.provide(makeLayer(applied)),
+          Effect.result,
+        ),
+      );
+      expect(outcome).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "ScratchAppError", operation: "acquire" },
+      });
+      expect(applied).toEqual([]);
+    });
+  });
+
   test.each(["full", "baked", "cwd"] as const)(
     "fork %s isolates app-relative mounts through provider acquisition",
     async (isolate) => {
@@ -344,10 +373,10 @@ describe("ScratchAppServiceLayer.layer --mount-cwd transform", () => {
     });
   });
 
-  test("default mount-cwd rebinds the primary service's appMount source to $PWD", async () => {
+  test("cwd isolation rebinds the primary service's appMount source to $PWD", async () => {
     await withScratchEnv(undefined, async (dir) => {
       const appliedPlans: AppPlan[] = [];
-      await Effect.runPromise(acquireRecipe(appliedPlans, { mountCwd: {} }));
+      await Effect.runPromise(acquireRecipe(appliedPlans, { isolate: "cwd" }));
       const appliedPlan = appliedPlans.at(0);
       if (appliedPlan === undefined) throw new Error("scratch acquire did not apply a plan");
       const primary = primaryService(appliedPlan);
@@ -361,7 +390,7 @@ describe("ScratchAppServiceLayer.layer --mount-cwd transform", () => {
   test("mount-cwd with an explicit target appends a bind mount and leaves appMount intact", async () => {
     await withScratchEnv(undefined, async (dir) => {
       const appliedPlans: AppPlan[] = [];
-      await Effect.runPromise(acquireRecipe(appliedPlans, { mountCwd: { target: "/srv/site" } }));
+      await Effect.runPromise(acquireRecipe(appliedPlans, { cwdMountTarget: "/srv/site" }));
       const appliedPlan = appliedPlans.at(0);
       if (appliedPlan === undefined) throw new Error("scratch acquire did not apply a plan");
       const primary = primaryService(appliedPlan);
@@ -375,22 +404,6 @@ describe("ScratchAppServiceLayer.layer --mount-cwd transform", () => {
         expect(added.realization).toBe("passthrough");
         expect(added.role).toBeUndefined();
       }
-    });
-  });
-
-  test("mount-cwd combined with --isolate=full fails with ScratchIsolationConflictError", async () => {
-    await withScratchEnv(forkLandofile, async () => {
-      const appliedPlans: AppPlan[] = [];
-      const outcome = await Effect.runPromise(
-        Effect.flatMap(ScratchAppService, (service) =>
-          Effect.scoped(
-            service.acquire({ source: { kind: "fork" }, detached: true, isolate: "full", mountCwd: {} }),
-          ),
-        ).pipe(Effect.provide(makeLayer(appliedPlans)), Effect.result),
-      );
-      expect(outcome._tag).toBe("Failure");
-      if (outcome._tag === "Failure") expect(outcome.failure._tag).toBe("ScratchIsolationConflictError");
-      expect(appliedPlans).toHaveLength(0);
     });
   });
 });
@@ -458,7 +471,7 @@ describe("ScratchAppServiceLayer.layer mount-cwd + share-global-storage together
   test("applies both transforms in a single acquire", async () => {
     await withScratchEnv(undefined, async (dir) => {
       const appliedPlans: AppPlan[] = [];
-      await Effect.runPromise(acquireRecipe(appliedPlans, { mountCwd: {}, shareGlobalStorage: true }));
+      await Effect.runPromise(acquireRecipe(appliedPlans, { isolate: "cwd", shareGlobalStorage: true }));
       const appliedPlan = appliedPlans.at(0);
       if (appliedPlan === undefined) throw new Error("scratch acquire did not apply a plan");
       const primary = primaryService(appliedPlan);

@@ -12,14 +12,6 @@ import { LANDO_FLAGS, RESERVED_OUTPUT_SPELLINGS, landoControlRole } from "./land
  * before either exists.
  */
 
-/**
- * Flags whose bare form takes no value; `--mount-cwd` selects its default
- * target. The claims and value validation both read this one table.
- */
-export const BARE_VALUE_FLAGS_BY_COMMAND: Readonly<Record<string, ReadonlyArray<string>>> = {
-  "apps:scratch:start": ["mount-cwd"],
-};
-
 export const NO_CLAIMS = (): CommandClaim | undefined => undefined;
 
 export const nonePolicy = (reservedOutput: boolean): OwnerPolicy => ({
@@ -42,19 +34,12 @@ export const specTailKind = (spec: SpecPolicyShape | undefined): "none" | "comma
 export const specTailFor = (spec: SpecPolicyShape | undefined): "none" | "command" | "all" =>
   spec !== undefined && (spec.id === "meta:bun" || spec.id === "meta:x") ? "all" : specTailKind(spec);
 
-const bareValueFlags = (commandId: string | undefined): ReadonlySet<string> =>
-  new Set(commandId === undefined ? [] : (BARE_VALUE_FLAGS_BY_COMMAND[commandId] ?? []));
-
 /**
  * The flags a built-in or plugin spec declares. A bundle of short flags is
- * judged by its last flag; a bare-value flag has no value slot.
+ * judged by its last flag; an attached-only option has no adjacent value slot.
  */
-export const specFlagClaims = (
-  definitions: Readonly<Record<string, unknown>>,
-  commandId: string | undefined,
-): OwnerPolicy["claims"] => {
+export const specFlagClaims = (definitions: Readonly<Record<string, unknown>>): OwnerPolicy["claims"] => {
   const byToken: ReadonlyMap<string, FlagDefinition> = flagDefinitionsByToken(definitions);
-  const bare = bareValueFlags(commandId);
   return (token, next) => {
     const last = normalizeCliFlagTokens([token], definitions).at(-1);
     if (last === undefined) return undefined;
@@ -63,7 +48,9 @@ export const specFlagClaims = (
     const definition = byToken.get(name);
     if (definition === undefined) return undefined;
     if (equalsIndex !== -1) return { takesNext: false };
-    if (definition.boolean || bare.has(definition.name) || next === "--") return { takesNext: false };
+    if (definition.boolean || definition.attachedValue !== undefined || next === "--") {
+      return { takesNext: false };
+    }
     return { takesNext: true };
   };
 };
@@ -123,7 +110,7 @@ export const specOwnerPolicy = (
   const tail = specTailFor(spec);
   return {
     tail,
-    claims: tail === "all" ? NO_CLAIMS : specFlagClaims(definitions, spec.id),
+    claims: tail === "all" ? NO_CLAIMS : specFlagClaims(definitions),
     reservedOutput: RESERVED_OUTPUT_SPELLINGS,
   };
 };

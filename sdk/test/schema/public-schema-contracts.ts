@@ -92,6 +92,8 @@ export const PUBLIC_SCHEMA_CONTRACT_FIXTURES = {
   ProxyApplyResult: "sdk/test/contract/router-service.test.ts",
   ProxyStatus: "sdk/test/contract/router-service.test.ts",
   ScannerConfig: "sdk/test/schema/scanner-config.test.ts",
+  ScratchForkExcludes: "sdk/test/schema/scratch-fork-excludes.test.ts",
+  ScratchForkPattern: "sdk/test/schema/scratch-fork-excludes.test.ts",
   ScanPlan: "sdk/test/schema/scan-plan.test.ts",
   EndpointScan: "sdk/test/schema/service-contracts.test.ts",
   ServiceFeatureValidationResult: "sdk/test/schema/service-contracts.test.ts",

@@ -1994,6 +1994,10 @@
       "digest": "51d6daed4c54038988d6f35c326d769d1e8c1ba1e8389f548ac163abcb5be4bc"
     },
     {
+      "fixture": "docs/guides/your-landofile/fixtures/typescript-package-exports",
+      "digest": "6dbc4db7c96e146e431aa7ff2e2a5c2af24a671c0d68d1f28e23f835a5d4211c"
+    },
+    {
       "fixture": "docs/guides/your-landofile/fixtures/your-landofile-demo",
       "digest": "f1b3be8f4f993aa3e9c5d2b22e87a6e48210303d5395e6ecc9a4ce722637b91c"
     },

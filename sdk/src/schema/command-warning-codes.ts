@@ -461,6 +461,12 @@ export const COMMAND_WARNING_CODES = {
     context: { scratch: "Scratch app identifier." },
     owner: "@lando/engine",
   },
+  LANDO_SCRATCH_FORK_LARGE_COPY: {
+    summary: "A full scratch fork copied at least 1 GiB of file content.",
+    remediation: "Use .lando/fork-ignore or --exclude to leave out files the fork does not need.",
+    context: { bytes: "Bytes of file content copied into the scratch root." },
+    owner: "@lando/engine",
+  },
   LANDO_SCRATCH_MOUNT_DROPPED: {
     summary: "Scratch isolation dropped a mount whose source escapes the scratch root.",
     remediation: "Use a mount source inside the scratch root if the service needs this mount.",

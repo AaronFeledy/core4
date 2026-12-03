@@ -556,6 +556,7 @@ import {
 import { OwnedResourcesCleanupResult, ResourceOwnership } from "./resource-ownership.ts";
 import { RouteFilter, RouteFilterKind } from "./route-filter.ts";
 import { CronExpression, ScheduleConfig, ScheduleJob, ScheduleJobName } from "./schedule.ts";
+import { ScratchForkExcludes, ScratchForkPattern } from "./scratch-fork-excludes.ts";
 import { ServiceConnection, ServiceState } from "./service-connection.ts";
 import {
   ServiceDataVersion,
@@ -1212,6 +1213,8 @@ const basePublicSchemaRegistry = schemaRegistry({
   CommandWarning,
   CommandWarningCode,
   CommandWarningDescriptor,
+  ScratchForkExcludes,
+  ScratchForkPattern,
   TrustStoreState,
   TrustStoreStatus,
   TrustStoreChange,

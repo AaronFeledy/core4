@@ -1,7 +1,7 @@
 import { lstat, realpath } from "node:fs/promises";
 import { posix, win32 } from "node:path";
 import { ScratchAppError } from "@lando/sdk/errors";
-import { type AppPlan, PortablePath, ServiceName, orderMounts } from "@lando/sdk/schema";
+import { type AppPlan, type PortablePath, ServiceName, orderMounts } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 
@@ -19,44 +19,50 @@ export const findPrimaryServiceName = (plan: AppPlan): ServiceName | undefined =
   return names.find((name) => plan.services[name]?.primary === true) ?? names[0];
 };
 
-export const applyMountCwd = (
+export const addScratchCwdMount = (
   plan: AppPlan,
-  target: string | undefined,
+  containerTarget: PortablePath,
   hostCwd: string,
-  projectRoot: string = String(plan.root),
 ): AppPlan | undefined => {
   const primaryName = findPrimaryServiceName(plan);
   const primary = primaryName === undefined ? undefined : plan.services[primaryName];
   if (primary === undefined) return undefined;
-  if (target !== undefined) {
-    const containerTarget = PortablePath.make(target);
-    const replaced = primary.mounts.find((mount) => mount.target === containerTarget);
-    const mountKey = replaced?.type === "bind" ? replaced.mountKey : undefined;
-    return {
-      ...plan,
-      fileSync: plan.fileSync.filter(
-        ({ session }) => !(session.service === primary.name && session.mountKey === mountKey),
-      ),
-      services: {
-        ...plan.services,
-        [primary.name]: {
-          ...primary,
-          mounts: orderMounts([
-            ...primary.mounts.filter((mount) => mount.target !== containerTarget),
-            {
-              type: "bind",
-              origin: "authored",
-              source: hostCwd,
-              target: containerTarget,
-              readOnly: false,
-              realization: "passthrough",
-              ...(replaced?.type === "bind" && replaced.role === "app" ? { role: "app" as const } : {}),
-            },
-          ]),
-        },
+  const replaced = primary.mounts.find((mount) => mount.target === containerTarget);
+  const mountKey = replaced?.type === "bind" ? replaced.mountKey : undefined;
+  return {
+    ...plan,
+    fileSync:
+      mountKey === undefined
+        ? plan.fileSync
+        : plan.fileSync.filter(
+            ({ session }) => !(session.service === primary.name && session.mountKey === mountKey),
+          ),
+    services: {
+      ...plan.services,
+      [primary.name]: {
+        ...primary,
+        mounts: orderMounts([
+          ...primary.mounts.filter((mount) => mount.target !== containerTarget),
+          {
+            type: "bind",
+            origin: "authored",
+            source: hostCwd,
+            target: containerTarget,
+            readOnly: false,
+            realization: "passthrough",
+            ...(replaced?.type === "bind" && replaced.role === "app" ? { role: "app" as const } : {}),
+          },
+        ]),
       },
-    };
-  }
+    },
+  };
+};
+
+export const rebindScratchAppMounts = (
+  plan: AppPlan,
+  hostCwd: string,
+  projectRoot: string = String(plan.root),
+): AppPlan => {
   const path = rootPathApi(projectRoot);
   const removedSessions = new Set<string>();
   const services = Object.fromEntries(

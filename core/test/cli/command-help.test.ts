@@ -72,6 +72,12 @@ describe("renderCommandHelp", () => {
     );
   });
 
+  test("advertises the attached bind syntax for scratch", () => {
+    const help = renderCommandHelp(requireBuiltIn("apps:scratch:start"));
+
+    expect(flagRows(help).map((row) => row.split(" ")[0])).toContain("--mount-cwd=<container-path>");
+  });
+
   test("omits the $ prefix from USAGE when rendering start", () => {
     // Given the registered start command
     const entry = requireBuiltIn("start");

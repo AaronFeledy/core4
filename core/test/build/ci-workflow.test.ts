@@ -554,6 +554,9 @@ describe("ci workflow", () => {
     expect(staticChecksPlatform).toContain("      - name: Native Windows private-file ACL tests");
     expect(staticChecksPlatform).toContain("        if: startsWith(matrix.platform, 'windows-')");
     expect(staticChecksPlatform).toContain("        run: bun run test:selection windows-private-file-access");
+    expect(staticChecksPlatform).toContain(
+      "        if: runner.os != 'Linux'\n        run: bun run test:selection host-tree-copy-portable",
+    );
     expect(staticChecksPlatform).toContain("        run: bun run test:selection native-lock");
     expect(staticChecksPlatform).toContain("      - name: Native advisory lock (two-process)");
     expect(staticChecksPlatform.match(/^ {8}run: bun run codegen:check$/gm) ?? []).toHaveLength(1);
