@@ -405,6 +405,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/github-actions/src/language/errors.ts",
       "plugins/github-actions/src/language/parse.ts",
       "plugins/github-actions/src/language/preflight.ts",
+      "plugins/github-actions/src/language/yaml-reader.ts",
       "plugins/github-actions/src/list.ts",
       "plugins/github-actions/src/operations.ts",
       "plugins/github-actions/src/preflight.ts",
