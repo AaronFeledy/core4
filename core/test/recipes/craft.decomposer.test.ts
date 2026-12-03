@@ -179,10 +179,7 @@ describe("craft decomposition", () => {
 
   test("publishes craft and craft-install tooling through :php-local", () => {
     const authoring = authoringOf(defaults) as {
-      tooling: Record<
-        string,
-        { service?: string; description?: string; cmd?: unknown; wrapper?: boolean }
-      >;
+      tooling: Record<string, { service?: string; description?: string; cmd?: unknown; wrapper?: boolean }>;
     };
     expect(authoring.tooling.craft).toEqual({
       service: "appserver",
