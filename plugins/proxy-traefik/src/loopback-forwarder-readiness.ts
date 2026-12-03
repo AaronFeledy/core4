@@ -2,7 +2,7 @@ import { runProbe } from "@lando/sdk/probe";
 import { Duration, Effect } from "effect";
 import { FORWARDER_PORTS, FORWARDER_SCHEMES, type ForwarderHops } from "./loopback-forwarder-plist.ts";
 import { probeHttp } from "./loopback-probe.ts";
-import { ownedRouterPorts } from "./port-acquisition-ownership.ts";
+import { observeRouterPorts, ownedRouterPorts } from "./port-acquisition-ownership.ts";
 import type { TraefikProxyDependencies } from "./proxy-types.ts";
 
 export const checkForwarderResponse = (probe: TraefikProxyDependencies["probeForward"]) =>
@@ -34,8 +34,12 @@ export const waitForForwarderResponse = (probe: TraefikProxyDependencies["probeF
     checkForwarderResponse(probe),
   ).pipe(Effect.map(({ outcome }) => outcome === "green"));
 
-export const ownsForwarderHops = (dependencies: TraefikProxyDependencies, hops: ForwarderHops) =>
-  Effect.map(
-    ownedRouterPorts(dependencies, [hops.http, hops.https]),
-    (owned) => owned.has(hops.http) && owned.has(hops.https),
-  );
+export const ownsForwarderHops = (dependencies: TraefikProxyDependencies, hops: ForwarderHops) => {
+  const ports = [hops.http, hops.https];
+  const observation = observeRouterPorts(dependencies, ports, "127.0.0.1");
+  return observation === undefined
+    ? Effect.map(ownedRouterPorts(dependencies, ports), (owned) => ports.every((port) => owned.has(port)))
+    : Effect.map(observation, ({ running }) =>
+        ports.every((port) => running.some((value) => value === port)),
+      );
+};

@@ -61,9 +61,11 @@ Run `lando info` to see the bound URLs, such as `http://app.myapp.lndo.site:8080
 
 ## Serve ports 80 and 443 on macOS
 
-With the default `router.bindAddress` of `127.0.0.1`, `lando setup` offers to install a port forwarder if Lando cannot bind ports 80 and 443 directly. The forwarder needs no administrator access and listens only on `127.0.0.1`, so it does not make your apps reachable from other devices. When it works, `lando info` shows routed URLs without port numbers.
+With the default `router.bindAddress` of `127.0.0.1`, Lando keeps using an owned forwarder that already serves ports 80 and 443. Otherwise, if the container engine runs with administrator privileges (for example, Docker Desktop), Lando tries publishing those ports directly. `lando setup` can ask for approval to install a forwarder, but skips the installation if the engine can serve both ports.
 
-If you decline or the forwarder cannot reach the router, `lando start` still works. It never installs the forwarder and uses fallback ports, usually 8080 and 8443. Use `lando info` for the actual URLs.
+The forwarder needs no administrator access and listens only on `127.0.0.1`, so it does not make your apps reachable from other devices. When either direct publication or forwarding works on 80 and 443, `lando info` shows routed URLs without port numbers.
+
+If neither the engine nor the forwarder can serve the preferred ports, Lando uses the configured fallback ports, usually 8080 and 8443. `lando start` never installs the forwarder. Use `lando info` for the actual URLs.
 
 Run `lando doctor --all` to check an installed `loopback-forwarder`. An absent forwarder or files that do not belong to Lando get no separate finding. `lando doctor --fix` can offer to install it and asks before making the change. `lando uninstall --purge` removes the forwarder if this Lando installation owns it.
 

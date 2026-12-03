@@ -1,7 +1,4 @@
-import type { HostChangeApplier } from "@lando/sdk/services";
 import { Effect } from "effect";
-import { LOOPBACK_FORWARDER_CHANGE, usesDefaultForwarderPorts } from "./loopback-forwarder-plan.ts";
-import { configureLoopbackForwarder } from "./loopback-forwarder-setup.ts";
 import {
   type AcquisitionDecision,
   DESIRED_HTTPS_PORT,
@@ -115,7 +112,6 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
     readonly rescan?: boolean;
     readonly engine?: PublishEngine;
     readonly verdicts?: ReadonlyMap<number, EngineVerdict>;
-    readonly forwarderApproval?: HostChangeApplier;
   } = {},
 ): Effect.fn.Return<PortAcquisition, unknown> {
   const lists = resolveTryLists(dependencies);
@@ -371,27 +367,6 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
     { http: preferredHttp, https: preferredHttps },
     verdicts,
   );
-  const { loopbackForwarder, paths } = dependencies;
-  const approval = options.forwarderApproval;
-  // Like the socket helper, backend hops are not candidates for advertised fallback ports.
-  if (
-    paths.platform === "darwin" &&
-    paths.userDataRoot !== undefined &&
-    loopbackForwarder !== undefined &&
-    approval?.approved(LOOPBACK_FORWARDER_CHANGE) !== undefined &&
-    usesDefaultForwarderPorts(lists) &&
-    ((lists.httpTryList.length === 1 && available.http.bind.kind !== "success") ||
-      (lists.httpsTryList.length === 1 && available.https.bind.kind !== "success"))
-  ) {
-    const decision = yield* configureLoopbackForwarder({
-      dependencies,
-      host: loopbackForwarder,
-      root: paths.userDataRoot,
-      approval,
-      ...engine,
-    });
-    if (decision?.mode === "socket-helper") return trial(decision, [], true);
-  }
   const classified = yield* classifyOrFail({
     helperInstalled,
     socketsActive: false,

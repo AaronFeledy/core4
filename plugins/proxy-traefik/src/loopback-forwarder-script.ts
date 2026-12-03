@@ -39,11 +39,16 @@ const bootout = (host: ForwarderHost, snapshot: ForwarderSnapshot, checkStopped 
 export const installForwarderScript = (
   host: ForwarderHost,
   snapshot: ForwarderSnapshot,
-  hops: ForwarderHops,
+  candidates: Readonly<Record<keyof ForwarderHops, readonly number[]>>,
 ): string =>
   [
     "set -eu",
     "umask 077",
+    "IFS=' ' read -r http_hop https_hop || exit 73",
+    ...snapshot.entries.map(
+      ({ agent: { scheme } }) =>
+        `case "$${scheme}_hop" in ${candidates[scheme].join("|")}) ;; *) exit 73 ;; esac`,
+    ),
     ...recheckFiles(snapshot),
     `/bin/mkdir -p ${shQuote(snapshot.directory)}`,
     "http='' https='' committed='' written_http='' written_https=''",
@@ -64,10 +69,14 @@ export const installForwarderScript = (
     "trap cleanup EXIT",
     ...snapshot.entries.flatMap(({ agent }) => {
       const scheme = agent.scheme;
-      const plist = renderForwarderPlist({ ...agent, root: snapshot.root, hop: hops[agent.scheme] });
       return [
         `${scheme}="$(/usr/bin/mktemp ${shQuote(`${agent.path}.XXXXXX`)})"`,
-        `printf '%s' ${shQuote(plist)} > "$${scheme}"`,
+        `case "$${scheme}_hop" in`,
+        ...candidates[scheme].map((hop) => {
+          const plist = renderForwarderPlist({ ...agent, root: snapshot.root, hop });
+          return `${hop}) printf '%s' ${shQuote(plist)} > "$${scheme}" ;;`;
+        }),
+        "esac",
       ];
     }),
     ...bootout(host, snapshot),
@@ -111,9 +120,7 @@ export const undoForwarderInstall = (host: ForwarderHost, snapshot: ForwarderSna
 export const forwarderStep = (id: "install" | "remove", script: string): HostChangeStep => ({
   id,
   summary:
-    id === "install"
-      ? "Write the two loopback LaunchAgent files"
-      : "Unload and remove the owned LaunchAgents",
+    id === "remove" ? "Unload and remove the owned LaunchAgents" : "Write the two loopback LaunchAgent files",
   argv: ["/bin/sh", "-c", script],
   privileged: false,
   when: "always",

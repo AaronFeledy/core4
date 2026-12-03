@@ -1,28 +1,26 @@
 import type { HostChangeApplier } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
-import { TRAEFIK_DIAGNOSTICS_ID, renderTraefikFallbackConfig } from "./diagnostics.ts";
 import {
   type ForwarderHost,
   inspectForwarder,
   unloadOwnedForwarderJobs,
   withForwarderLock,
 } from "./loopback-forwarder-host.ts";
-import { LOOPBACK_FORWARDER_CHANGE, usesDefaultForwarderPorts } from "./loopback-forwarder-plan.ts";
+import { ForwarderInstallHops, LOOPBACK_FORWARDER_CHANGE } from "./loopback-forwarder-plan.ts";
 import { FORWARDER_PORTS } from "./loopback-forwarder-plist.ts";
+import { publishForwarderHops } from "./loopback-forwarder-publication.ts";
 import {
   checkForwarderResponse,
   ownsForwarderHops,
   waitForForwarderResponse,
 } from "./loopback-forwarder-readiness.ts";
 import { removeForwarderScript } from "./loopback-forwarder-script.ts";
-import { type AcquisitionDecision, describePortSelection, probeBind } from "./port-acquisition.ts";
+import type { AcquisitionDecision, EngineVerdict } from "./port-acquisition.ts";
 import { pinDiffers, resolveTryLists } from "./port-acquisition-helpers.ts";
 import type { HelperNotice } from "./port-acquisition-notices.ts";
-import { ownedRouterPorts } from "./port-acquisition-ownership.ts";
 import { readAcquisitionState, writeAcquisitionState } from "./port-acquisition-record.ts";
-import { acquisitionStateFile, fallbackConfigFile } from "./proxy-paths.ts";
+import { acquisitionStateFile } from "./proxy-paths.ts";
 import type { PublishEngine, TraefikProxyDependencies } from "./proxy-types.ts";
-import { invalidateStaleRoutingMarker } from "./status.ts";
 
 const SETUP_NEEDED: HelperNotice = {
   kind: "helper",
@@ -42,7 +40,13 @@ const FORWARD_FAILED: HelperNotice = {
 const fallbackWithNotice = (fallback: AcquisitionDecision | undefined, notice: HelperNotice) =>
   fallback === undefined
     ? undefined
-    : { ...fallback, notices: [notice, ...fallback.notices.filter(({ kind }) => kind !== "info")] };
+    : {
+        ...fallback,
+        notices: [
+          notice,
+          ...fallback.notices.filter(({ kind }) => kind !== "info" || fallback.refusedBy !== undefined),
+        ],
+      };
 
 const notifyMissingForwarder = (fallback: AcquisitionDecision | undefined) =>
   fallback?.mode === "fallback" &&
@@ -60,20 +64,8 @@ type ForwarderSetup = {
   readonly fallback?: AcquisitionDecision;
   readonly approval?: HostChangeApplier;
   readonly engine?: PublishEngine;
+  readonly verdicts: Map<number, EngineVerdict>;
 };
-
-export const forwarderPreparationNotice = Effect.fnUntraced(function* ({
-  dependencies,
-  host,
-  root,
-  fallback,
-}: ForwarderSetup & { readonly fallback: AcquisitionDecision }) {
-  if (!usesDefaultForwarderPorts(resolveTryLists(dependencies))) return fallback;
-  const snapshot = yield* inspectForwarder(host, root).pipe(Effect.option);
-  return snapshot._tag === "Some" && snapshot.value.ownership === "owned" && snapshot.value.hops !== undefined
-    ? fallback
-    : (notifyMissingForwarder(fallback) ?? fallback);
-});
 
 export const configureLoopbackForwarder = Effect.fn("LoopbackForwarder.configure")(function* ({
   dependencies,
@@ -82,39 +74,56 @@ export const configureLoopbackForwarder = Effect.fn("LoopbackForwarder.configure
   fallback,
   approval,
   engine,
-}: ForwarderSetup): Effect.fn.Return<AcquisitionDecision | undefined, unknown> {
+  verdicts,
+}: ForwarderSetup) {
   const lists = resolveTryLists(dependencies);
-  if (fallback?.mode === "direct" || !usesDefaultForwarderPorts(lists)) return fallback;
+  const approved = approval?.approved(LOOPBACK_FORWARDER_CHANGE);
+  if (approved === undefined) {
+    const active = yield* inspectForwarder(host, root).pipe(Effect.option);
+    if (active._tag === "Some" && (active.value.ownership !== "owned" || active.value.hops === undefined)) {
+      return { decision: notifyMissingForwarder(fallback), reuseSafe: true };
+    }
+  }
   const original = yield* readAcquisitionState(dependencies.fileSystem, dependencies.paths);
   const restoreAcquisition =
     original === undefined
       ? dependencies.fileSystem.remove(acquisitionStateFile(dependencies.paths))
       : writeAcquisitionState(dependencies.fileSystem, dependencies.paths, original);
-  const install =
-    approval?.approved(LOOPBACK_FORWARDER_CHANGE) === undefined
+  const publication = { dependencies, engine, verdicts };
+  const installed =
+    approval === undefined || approved === undefined
       ? undefined
-      : yield* approval.apply(LOOPBACK_FORWARDER_CHANGE).pipe(Effect.result);
-  const installedNow =
-    install !== undefined && Result.isSuccess(install) && install.success.outcome === "applied";
-  const observed = yield* inspectForwarder(host, root).pipe(Effect.option);
-  if (observed._tag === "Some" && observed.value.ownership === "absent") {
-    return notifyMissingForwarder(fallback);
-  }
+      : yield* Effect.gen(function* () {
+          const hops = yield* publishForwarderHops(publication, { approved });
+          if (hops === undefined) return undefined;
+          const applied = yield* approval
+            .apply(LOOPBACK_FORWARDER_CHANGE)
+            .pipe(Effect.provideService(ForwarderInstallHops, hops));
+          return applied.outcome === "applied" ? hops : undefined;
+        }).pipe(
+          Effect.catch(() => Effect.succeed(undefined)),
+          Effect.onExit((exit) =>
+            exit._tag === "Success" && exit.value !== undefined ? Effect.void : restoreAcquisition,
+          ),
+        );
+  if (approved !== undefined && installed === undefined)
+    return { decision: fallbackWithNotice(fallback, FORWARD_FAILED), reuseSafe: false };
   const attempt = yield* withForwarderLock(
     host,
     Effect.gen(function* () {
       const snapshot = yield* inspectForwarder(host, root);
       const { hops } = snapshot;
       if (snapshot.ownership !== "owned" || hops === undefined) {
+        if (installed !== undefined) yield* restoreAcquisition;
         return notifyMissingForwarder(fallback);
       }
       const bootstrapAttempts = new Set<string>();
       let cleanupComplete = true;
       const restore = Effect.gen(function* () {
         const current = yield* inspectForwarder(host, root);
-        if (installedNow) {
+        if (installed !== undefined) {
           const entries = current.entries.filter(
-            ({ agent, plist }) => plist?.root === current.root && plist.hop === hops[agent.scheme],
+            ({ agent, plist }) => plist?.root === current.root && plist.hop === installed[agent.scheme],
           );
           cleanupComplete =
             (yield* host.shell(removeForwarderScript(host, { ...current, entries }))).exitCode === 0;
@@ -133,15 +142,9 @@ export const configureLoopbackForwarder = Effect.fn("LoopbackForwarder.configure
         Effect.andThen(restoreAcquisition),
       );
       const serve = Effect.gen(function* () {
-        const bind = dependencies.probeBind ?? probeBind;
-        const occupied: number[] = [];
-        for (const port of [hops.http, hops.https]) {
-          const result = yield* bind("127.0.0.1", port);
-          if (result.kind === "EADDRINUSE") occupied.push(port);
-          else if (result.kind !== "success") return undefined;
-        }
-        const owned = yield* ownedRouterPorts(dependencies, occupied);
-        if (occupied.some((port) => !owned.has(port))) return undefined;
+        if (installed === undefined) {
+          if ((yield* publishForwarderHops(publication, { installed: hops })) === undefined) return undefined;
+        } else if (installed.http !== hops.http || installed.https !== hops.https) return undefined;
         for (const { agent, job } of snapshot.entries) {
           if (job === "absent") {
             bootstrapAttempts.add(agent.label);
@@ -154,22 +157,6 @@ export const configureLoopbackForwarder = Effect.fn("LoopbackForwarder.configure
           httpsPort: FORWARDER_PORTS.https,
           fingerprint: lists.fingerprint,
         };
-        const refused = { bind: { kind: "EACCES", code: "EACCES" }, forward: { kind: "failure" } } as const;
-        const stage = describePortSelection(
-          { httpPort: hops.http, httpsPort: hops.https },
-          lists.fingerprint,
-          { http: refused, https: refused },
-        );
-        yield* invalidateStaleRoutingMarker(dependencies, stage);
-        yield* writeAcquisitionState(dependencies.fileSystem, dependencies.paths, {
-          ...stage,
-          ...(engine === undefined ? {} : { engine }),
-        });
-        yield* dependencies.fileSystem.writeAtomic(
-          fallbackConfigFile(dependencies.paths),
-          renderTraefikFallbackConfig(),
-        );
-        yield* dependencies.globalApp.ensureRunning(["traefik", TRAEFIK_DIAGNOSTICS_ID]);
         const live = yield* inspectForwarder(host, root);
         if (
           live.ownership !== "owned" ||
@@ -214,9 +201,9 @@ export const configureLoopbackForwarder = Effect.fn("LoopbackForwarder.configure
       );
     }),
   ).pipe(Effect.result);
-  if (Result.isSuccess(attempt)) return attempt.success;
+  if (Result.isSuccess(attempt)) return { decision: attempt.success, reuseSafe: false };
   yield* restoreAcquisition;
-  return fallbackWithNotice(fallback, FORWARD_FAILED);
+  return { decision: fallbackWithNotice(fallback, FORWARD_FAILED), reuseSafe: false };
 });
 
 export const reuseLoopbackForwarder = Effect.fnUntraced(function* (
@@ -224,7 +211,6 @@ export const reuseLoopbackForwarder = Effect.fnUntraced(function* (
   host: ForwarderHost,
   root: string,
 ): Effect.fn.Return<AcquisitionDecision | undefined> {
-  if (!usesDefaultForwarderPorts(resolveTryLists(dependencies))) return undefined;
   const state = yield* readAcquisitionState(dependencies.fileSystem, dependencies.paths).pipe(
     Effect.catch(() => Effect.succeed(undefined)),
   );

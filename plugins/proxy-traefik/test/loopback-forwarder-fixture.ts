@@ -1,7 +1,8 @@
 import { hostChangeStepRunner, makeHostChangeApplier } from "@lando/engine/host-changes/apply";
+import { service as runner } from "@lando/engine/services/process-runner";
 import type { ProxyConfig } from "@lando/sdk/schema";
-import type { ProcessRunner } from "@lando/sdk/services";
-import { Effect, Stream } from "effect";
+import type { GlobalPublishEngine } from "@lando/sdk/services";
+import { Effect } from "effect";
 import type { ForwarderHost } from "../src/loopback-forwarder-host.ts";
 import { makeLoopbackForwarderHostMaintainer } from "../src/loopback-forwarder-host-maintainer.ts";
 import { readAcquisitionState } from "../src/port-acquisition-record.ts";
@@ -12,8 +13,9 @@ import { makeHarness } from "./proxy-tls-harness.ts";
 export const forwarderFixture = (
   host: ForwarderHost,
   root: string,
-  options: Pick<TraefikProxyDependencies, "probeBind" | "probeForward"> & {
+  options: Pick<TraefikProxyDependencies, "probeBind" | "probeForward" | "probeTcpOpen"> & {
     readonly config?: ProxyConfig;
+    readonly engine?: GlobalPublishEngine;
     readonly onPublish?: (ports: readonly [number, number]) => Effect.Effect<void, unknown>;
   } = {},
 ) => {
@@ -22,6 +24,8 @@ export const forwarderFixture = (
   const paths = { platform: "darwin" as const, globalAppRoot: `${root}/global`, userDataRoot: root };
   const { probeForward: _, ...base } = fixture.dependencies;
   const published: Array<readonly [number, number]> = [];
+  const { engine } = options;
+  let running: readonly [number, number] | undefined;
   const dependencies: TraefikProxyDependencies = {
     ...base,
     paths,
@@ -35,25 +39,28 @@ export const forwarderFixture = (
             : { kind: "success" },
         )),
     ...(options.probeForward === undefined ? {} : { probeForward: options.probeForward }),
+    ...(options.probeTcpOpen === undefined ? {} : { probeTcpOpen: options.probeTcpOpen }),
     globalApp: {
+      ...(engine === undefined ? {} : { publishEngine: () => Effect.succeed(engine) }),
+      observePublishPorts: (_service, ports) =>
+        Effect.sync(() => {
+          const published = ports.filter((port) => running?.includes(port) === true);
+          return { owned: published, running: published };
+        }),
       ownedPublishPorts: (_service, ports) =>
-        Effect.sync(() => ports.filter((port) => published.at(-1)?.includes(port) === true)),
+        Effect.sync(() => ports.filter((port) => running?.includes(port) === true)),
       ensureRunning: Effect.fnUntraced(function* () {
         const state = yield* readAcquisitionState(base.fileSystem, paths);
         if (state === undefined) return yield* Effect.die("Expected staged port publication.");
         const pair = [state.bindHttpPort ?? state.httpPort, state.bindHttpsPort ?? state.httpsPort] as const;
         published.push(pair);
         yield* options.onPublish?.(pair) ?? Effect.void;
+        running = pair;
         return [];
       }),
     },
   };
   const router = makeTraefikRouterService(dependencies);
-  const runner = {
-    run: ({ args }) => host.shell(args[1] ?? "").pipe(Effect.orDie),
-    stream: () => Stream.empty,
-    streamWithExit: () => Stream.empty,
-  } satisfies typeof ProcessRunner.Service;
   const plan = router.planHostChanges?.(config) ?? Effect.succeed([]);
   const approve = Effect.map(plan, (proposals) =>
     makeHostChangeApplier({
