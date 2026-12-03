@@ -3,6 +3,7 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
+import { parseResolvedRecipe } from "../../src/recipes/acquire";
 import { resolveRecipeSource } from "../../src/recipes/resolved-source";
 import { resolveRecipeRef } from "../../src/recipes/source";
 
@@ -14,6 +15,8 @@ const withRoot = async (run: (root: string) => Promise<void>) => {
     await rm(root, { recursive: true, force: true });
   }
 };
+
+const allowRecipeTs = () => Effect.succeed(true);
 
 const source = {
   id: "recipe",
@@ -29,7 +32,9 @@ test("loads the host SDK author helper when a local directory has no dependency 
       join(root, "recipe/recipe.ts"),
       `import { defineRecipe } from "@lando/sdk/schema"; export default defineRecipe(${JSON.stringify(source)});`,
     );
-    const acquired = await Effect.runPromise(resolveRecipeRef("./recipe", { cwd: root }));
+    const acquired = await Effect.runPromise(
+      resolveRecipeRef("./recipe", { cwd: root, authorizeRecipeTs: allowRecipeTs }),
+    );
     expect(acquired.authoredSource).toEqual(source);
     expect(acquired.evaluation).toBe("typescript");
   });
@@ -47,13 +52,15 @@ test("evaluates a local factory once per acquisition even when its carrier is co
       return ${JSON.stringify(source)};
     };`,
     );
-    const acquired = await Effect.runPromise(resolveRecipeRef("./recipe", { cwd: root }));
+    const acquired = await Effect.runPromise(
+      resolveRecipeRef("./recipe", { cwd: root, authorizeRecipeTs: allowRecipeTs }),
+    );
     const first = await Effect.runPromise(resolveRecipeSource({ ...acquired }));
     const second = await Effect.runPromise(resolveRecipeSource(structuredClone(acquired)));
     expect(await Bun.file(counter).text()).toBe("1");
     expect(first.historyEligible).toBe(false);
     expect(second.source).toEqual(first.source);
-    await Effect.runPromise(resolveRecipeRef("./recipe", { cwd: root }));
+    await Effect.runPromise(resolveRecipeRef("./recipe", { cwd: root, authorizeRecipeTs: allowRecipeTs }));
     expect(await Bun.file(counter).text()).toBe("2");
   });
 });
@@ -66,7 +73,9 @@ test("marks a YAML child ineligible for history when its ancestor evaluated Type
       "id: child\ntitle: Child\ndescription: Child\nversion: 1.0.0\nconfig:\nextends: ../recipe\n",
     );
     const resolution = await Effect.runPromise(
-      resolveRecipeRef("./child", { cwd: root }).pipe(Effect.flatMap(resolveRecipeSource)),
+      resolveRecipeRef("./child", { cwd: root }).pipe(
+        Effect.flatMap((resolved) => resolveRecipeSource(resolved, { authorizeRecipeTs: allowRecipeTs })),
+      ),
     );
     expect(resolution.historyEligible).toBe(false);
     expect(resolution.sources.map(({ evaluation }) => evaluation)).toEqual(["typescript", "declarative"]);
@@ -110,7 +119,9 @@ for (const fixture of [
   test(`rejects ${fixture.name} at the local TS boundary`, async () => {
     await withRoot(async (root) => {
       await Bun.write(join(root, "recipe/recipe.ts"), fixture.code);
-      await expect(Effect.runPromise(resolveRecipeRef("./recipe", { cwd: root }))).rejects.toMatchObject({
+      await expect(
+        Effect.runPromise(resolveRecipeRef("./recipe", { cwd: root, authorizeRecipeTs: allowRecipeTs })),
+      ).rejects.toMatchObject({
         _tag: fixture.tag,
       });
     });
@@ -121,7 +132,9 @@ test("rejects ambiguous local author files before evaluating TypeScript", async 
   await withRoot(async (root) => {
     await Bun.write(join(root, "recipe/recipe.ts"), `export default ${JSON.stringify(source)};`);
     await Bun.write(join(root, "recipe/recipe.yml"), "id: recipe\n");
-    await expect(Effect.runPromise(resolveRecipeRef("./recipe", { cwd: root }))).rejects.toMatchObject({
+    await expect(
+      Effect.runPromise(resolveRecipeRef("./recipe", { cwd: root, authorizeRecipeTs: allowRecipeTs })),
+    ).rejects.toMatchObject({
       _tag: "RecipeManifestValidationError",
     });
   });
@@ -130,8 +143,62 @@ test("rejects ambiguous local author files before evaluating TypeScript", async 
 test("rejects a directory with no author file", async () => {
   await withRoot(async (root) => {
     await Bun.write(join(root, "recipe/.keep"), "");
-    await expect(Effect.runPromise(resolveRecipeRef("./recipe", { cwd: root }))).rejects.toMatchObject({
+    await expect(
+      Effect.runPromise(resolveRecipeRef("./recipe", { cwd: root, authorizeRecipeTs: allowRecipeTs })),
+    ).rejects.toMatchObject({
       _tag: "RecipeManifestNotFoundError",
     });
+  });
+});
+
+test("requires authorization before loading a root or inherited local TypeScript source", async () => {
+  await withRoot(async (root) => {
+    const recipePath = join(root, "recipe/recipe.ts");
+    await Bun.write(recipePath, `export default ${JSON.stringify(source)};`);
+    await Bun.write(
+      join(root, "child/recipe.yml"),
+      "id: child\ntitle: Child\ndescription: Child\nversion: 1.0.0\nconfig:\nextends: ../recipe\n",
+    );
+    await expect(Effect.runPromise(resolveRecipeRef("./recipe", { cwd: root }))).rejects.toMatchObject({
+      _tag: "InteractionRequiredError",
+    });
+    const child = await Effect.runPromise(resolveRecipeRef("./child", { cwd: root }));
+    const seen: string[] = [];
+    await expect(
+      Effect.runPromise(
+        resolveRecipeSource(child, {
+          authorizeRecipeTs: (path) =>
+            Effect.sync(() => {
+              seen.push(path);
+              return false;
+            }),
+        }),
+      ),
+    ).rejects.toMatchObject({ _tag: "InteractionRequiredError" });
+    expect(seen).toEqual([recipePath]);
+  });
+});
+
+test("cancels a pending inherited TypeScript authorization during init acquisition", async () => {
+  await withRoot(async (root) => {
+    await Bun.write(join(root, "recipe/recipe.ts"), `export default ${JSON.stringify(source)};`);
+    await Bun.write(
+      join(root, "child/recipe.yml"),
+      "id: child\ntitle: Child\ndescription: Child\nversion: 1.0.0\nconfig:\nextends: ../recipe\n",
+    );
+    const child = await Effect.runPromise(resolveRecipeRef("./child", { cwd: root }));
+    const entered = Promise.withResolvers<void>();
+    const controller = new AbortController();
+    const result = parseResolvedRecipe(child, {
+      signal: controller.signal,
+      authorizeRecipeTs: () => Effect.sync(() => entered.resolve()).pipe(Effect.andThen(Effect.never)),
+    });
+    try {
+      await Effect.runPromise(Effect.promise(() => entered.promise).pipe(Effect.timeout("1 second")));
+      controller.abort();
+      await expect(result).rejects.toMatchObject({ _tag: "InteractionCancelledError" });
+    } finally {
+      controller.abort();
+    }
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AppPlan, type ProviderCapabilities, ProviderId } from "@lando/core/schema";
@@ -15,7 +15,6 @@ import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as ScratchRegistryLayer from "@lando/engine/scratch-app/registry";
 import * as ScratchResourceScannerLayer from "@lando/engine/scratch-app/scanner";
 import * as ScratchAppServiceLayer from "@lando/engine/scratch-app/service";
-import { ScratchInitAppPort } from "@lando/engine/scratch-app/service";
 import * as LandoConfigService from "@lando/engine/services/config";
 import * as LandoEventService from "@lando/engine/services/event-service";
 import * as BunFileSystem from "@lando/engine/services/file-system";
@@ -124,7 +123,7 @@ const withTempEnv = async <T>(
 const die = (operation: string) =>
   Effect.die(new Error(`scratch recipe test provider should not call ${operation}`));
 
-const makeScratchRecipeLayer = (appliedPlans: AppPlan[], runPostInitCalls?: boolean[]) => {
+const makeScratchRecipeLayer = (appliedPlans: AppPlan[]) => {
   const provider: RuntimeProviderShape = RuntimeProvider.of({
     ...TestRuntimeProvider,
     id: String(providerId),
@@ -168,35 +167,9 @@ const makeScratchRecipeLayer = (appliedPlans: AppPlan[], runPostInitCalls?: bool
     Layer.provide(Layer.mergeAll(pluginRegistryLive, AppCacheService.layer, LandoConfigService.layer)),
   );
   const { registryLayer: registryLive, admissionLayer } = scratchGlobalAdmissionFixture(provider);
-  const initPortLive =
-    runPostInitCalls === undefined
-      ? ScratchInitAppPortLayer.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(stateStoreLayer, PrivateFileAccessService.layer, BunProcessRunner.layer),
-          ),
-        )
-      : Layer.succeed(
-          ScratchInitAppPort,
-          ScratchInitAppPort.of({
-            initApp: async (input) => {
-              runPostInitCalls.push(input.runPostInit);
-              await writeFile(
-                join(input.destination, ".lando.yml"),
-                [
-                  `name: ${input.name}`,
-                  "runtime: 4",
-                  "provider: lando",
-                  "services:",
-                  "  app:",
-                  "    image: node:20-alpine",
-                  "    primary: true",
-                  "    home: false",
-                  "",
-                ].join("\n"),
-              );
-            },
-          }),
-        );
+  const initPortLive = ScratchInitAppPortLayer.layer.pipe(
+    Layer.provide(Layer.mergeAll(stateStoreLayer, PrivateFileAccessService.layer, BunProcessRunner.layer)),
+  );
   const scratchDeps = Layer.mergeAll(
     stateStoreLayer,
     admissionLayer,
@@ -240,25 +213,6 @@ const fileExists = async (path: string): Promise<boolean> => {
 };
 
 describe("ScratchAppServiceLayer.layer recipe acquire", () => {
-  test("forwards --run-post-init to recipe initialization", async () => {
-    await withTempEnv(async () => {
-      const calls: boolean[] = [];
-      await Effect.runPromise(
-        Effect.flatMap(ScratchAppService, (service) =>
-          Effect.scoped(
-            service.acquire({
-              source: { kind: "recipe", ref: "empty" },
-              detached: true,
-              runPostInit: true,
-            }),
-          ),
-        ).pipe(Effect.provide(makeScratchRecipeLayer([], calls))),
-      );
-
-      expect(calls).toEqual([true]);
-    });
-  });
-
   test("renders a bundled recipe into the scratch root and plans under a fresh identity", async () => {
     await withTempEnv(async () => {
       const appliedPlans: AppPlan[] = [];

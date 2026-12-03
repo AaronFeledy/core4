@@ -129,7 +129,6 @@ export const GRANDFATHERED_SCHEMA_DESCRIPTION_IDS: ReadonlySet<string> = new Set
   "FileSyncSessionInfo",
   "FileSyncEventChunk",
   "FileSyncPlan",
-  "RecipeChoicesFrom",
   "RecipeManifest",
   "RecipeRegistryResolution",
   "RecipeRegistryResponse",

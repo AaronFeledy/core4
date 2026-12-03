@@ -5,16 +5,16 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import { Effect } from "effect";
 import { makeInteractionPrompter } from "../interaction/prompter";
 import { retainedRecipeSourceStore } from "../recipes/runtime-sources";
-import type { CliInvocationContext } from "../runtime/invocation-context";
+import { CliInvocation, type CliInvocationContext } from "../runtime/invocation-context";
 import { makeLandoRuntime } from "../runtime/layer";
 import type { BuiltInCommandEntry } from "./built-in-command-registry";
 import { runSetup } from "./cli-adapters/app-lifecycle";
 import { runMetaShellenv, runMetaUninstall } from "./cli-adapters/meta-plugin";
 import { initOptionsFromInput } from "./command-specs/apps/init";
-import { renderAgentSkillsResult } from "./commands/agent-skills";
 import { initApp } from "./commands/init";
-import { makeInitOutput } from "./commands/init-output.ts";
-import { initUsesMachineOutput, makeInitReview, renderInitReviewNext } from "./commands/init-review.ts";
+import { makeInitWarning, renderInitCompletion } from "./commands/init-output.ts";
+import { initUsesMachineOutput, makeInitReview } from "./commands/init-review.ts";
+import { makeRecipeTsAuthorization } from "./commands/recipe-ts-authorization";
 import { compiledCommandInputFromArgv } from "./compiled-input";
 import { activeResultFormat, runCompiledCommand, runWithProcessAbortSignal } from "./compiled-runtime";
 import type { CommandTokens } from "./invocation";
@@ -41,12 +41,17 @@ export const runNativeOnlyBuiltIn = async (
               const events = yield* EventService;
               const privateFileAccess = yield* PrivateFileAccessService;
               const format = activeResultFormat();
-              const postInitIO = yield* makeInitOutput(format);
-              const options = initOptionsFromInput(input, context);
+              const onWarn = yield* makeInitWarning();
+              const { trust, ...options } = initOptionsFromInput(input, context);
               const renderer = yield* Renderer;
               const nonInteractive =
                 options.nonInteractive === true || initUsesMachineOutput(format, renderer.id);
               const interaction = yield* makeInteractionPrompter(signal);
+              const authorizeRecipeTs = yield* makeRecipeTsAuthorization({
+                trust,
+                interactive:
+                  !nonInteractive && options.yes !== true && (yield* CliInvocation).io.stdinIsTTY === true,
+              });
               const onPrepared = yield* makeInitReview({
                 format,
                 yes: options.yes === true,
@@ -71,8 +76,8 @@ export const runNativeOnlyBuiltIn = async (
                       },
                     }),
                 signal,
-                onWarn: postInitIO.err,
-                postInitIO,
+                onWarn,
+                ...(authorizeRecipeTs === undefined ? {} : { authorizeRecipeTs }),
                 events,
                 privateFileAccess,
               });
@@ -80,14 +85,7 @@ export const runNativeOnlyBuiltIn = async (
             makeLandoRuntime(
               cliRuntimeOptions({ bootstrap: "minimal", plugins: { policy: "discovery" } }, context?.env),
             ),
-            (result) => {
-              const created = reviewed
-                ? renderInitReviewNext(result.directory)
-                : `Created ${result.appName} at ${result.directory}`;
-              return result.agentSkills === undefined
-                ? created
-                : `${created}\n${renderAgentSkillsResult(result.agentSkills)}`;
-            },
+            (result) => renderInitCompletion(result, reviewed),
             { signal, ...(context === undefined ? {} : { context }) },
           ),
         signalOptions,

@@ -112,7 +112,6 @@ export interface ScratchInitAppInput {
   readonly full: boolean;
   readonly recipe: string;
   readonly name: string;
-  readonly runPostInit: boolean;
   readonly answers?: Readonly<Record<string, string>>;
   readonly yes?: boolean;
   readonly nonInteractive?: boolean;
@@ -804,7 +803,6 @@ const makeScratchAppService = Effect.fnUntraced(function* (
               full: false,
               recipe: ref,
               name: scratchId,
-              runPostInit: input.runPostInit === true,
               ...(input.answers === undefined ? {} : { answers: input.answers }),
               ...(input.yes === undefined ? {} : { yes: input.yes }),
               ...(input.nonInteractive === undefined ? {} : { nonInteractive: input.nonInteractive }),

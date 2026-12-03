@@ -6,7 +6,7 @@ import { prepareRecipeInit } from "../../../src/recipes/prepared-init.ts";
 import { resolveRecipeSource } from "../../../src/recipes/resolved-source.ts";
 
 export const compileTestSource = async (source: unknown, root: string) => {
-  const authoredSource = Schema.decodeUnknownSync(RecipeSource)(source);
+  const authoredSource = Schema.decodeUnknownSync(RecipeSource)(source, { onExcessProperty: "error" });
   return Effect.runPromise(
     resolveRecipeSource({
       id: authoredSource.id,

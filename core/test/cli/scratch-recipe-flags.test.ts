@@ -69,7 +69,6 @@ describe("apps:scratch:start recipe flag mapping", () => {
       "coverage/",
       "--exclude=tmp/*.log",
       "--keep-on-failure",
-      "--run-post-init",
       "--no-local-overrides",
       "--no-hostname-suffix",
       "--hostname",
@@ -79,7 +78,6 @@ describe("apps:scratch:start recipe flag mapping", () => {
 
     expect(options.excludes).toEqual(["coverage/", "tmp/*.log"]);
     expect(options.keepOnFailure).toBe(true);
-    expect(options.runPostInit).toBe(true);
     expect(options.noLocalOverrides).toBe(true);
     expect(options.noHostnameSuffix).toBe(true);
     expect(options.hostnames).toEqual(["api.example.test", "admin.example.test"]);

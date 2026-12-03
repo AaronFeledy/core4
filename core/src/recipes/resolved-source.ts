@@ -31,9 +31,5 @@ export const resolveRecipeSource = Effect.fn("RecipeSource.resolve")(function* (
   for (const { value, origin } of resolution.files) {
     if (origin.kind === "directory") yield* resolveRecipeDeclarationPath(origin, value.src);
   }
-  for (const { value, origin } of resolution.postInit) {
-    if (origin.kind === "directory" && value.type === "bun" && value.verb === "script")
-      yield* resolveRecipeDeclarationPath(origin, value.script);
-  }
   return resolution;
 });

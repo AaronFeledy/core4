@@ -26,7 +26,6 @@ import {
   RecipeChoicesError,
   RecipeMissingAnswerError,
   RecipePromptValidationError,
-  RecipeRunNotAllowedError,
   causeMessage,
 } from "@lando/sdk/errors";
 import type {
@@ -52,7 +51,6 @@ import { Cause, type Context, Effect, Layer, Option, Redacted, Semaphore } from 
 
 import { suspendCommandProgress } from "../cli/command-progress.ts";
 import {
-  type ChoicesCommandRunner,
   type CollectPromptsOptions,
   type PromptAnswers as EnginePromptAnswers,
   PromptCancelledError,
@@ -102,14 +100,12 @@ export interface InteractionServiceDeps {
   readonly stdin?: NodeJS.ReadableStream;
   readonly stdout?: NodeJS.WritableStream;
   readonly stderr?: NodeJS.WritableStream;
-  readonly choicesRunner?: ChoicesCommandRunner;
   readonly resolveDriver?: ResolveInteractionDriver;
   readonly id?: string;
   readonly defaultMode?: PromptMode;
 }
 
 type InternalPromptBatchOptions = PromptBatchOptions & {
-  readonly choicesRunner?: ChoicesCommandRunner;
   readonly chrome?: CollectPromptsOptions["chrome"];
 };
 
@@ -164,15 +160,6 @@ const mapInteractionError = (cause: unknown, serviceId: string): InteractionErro
       kind: cause.kind,
       remediation: cause.remediation,
       ...(cause.exitCode === undefined ? {} : { exitCode: cause.exitCode }),
-    });
-  }
-  if (cause instanceof RecipeRunNotAllowedError) {
-    return new ChoicesUnavailableError({
-      message: cause.message,
-      promptName: cause.commandId,
-      command: cause.commandId,
-      kind: "command-failed",
-      remediation: cause.remediation,
     });
   }
   if (isCancellation(cause)) {
@@ -355,7 +342,6 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
     const answersFilePath =
       options?.answersFile === undefined ? undefined : resolve(cwd, options.answersFile);
     const internal = options as InternalPromptBatchOptions | undefined;
-    const choicesRunner = internal?.choicesRunner ?? deps.choicesRunner;
     const chrome = internal?.chrome;
     const fromFile =
       answersFilePath === undefined
@@ -383,8 +369,6 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
       yes: gate.yes,
       nonInteractive: gate.nonInteractive,
       cwd,
-      ...(options?.runs === undefined ? {} : { runs: options.runs }),
-      ...(choicesRunner === undefined ? {} : { choicesRunner }),
       ...(chrome === undefined ? {} : { chrome }),
       ...(driver === undefined ? {} : { interactiveDriver: driver }),
     };

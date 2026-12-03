@@ -49,7 +49,6 @@ export interface ScratchAcquireInput {
   /** Additional path patterns for a full fork only. An empty list is equivalent to omitting it. */
   readonly excludes?: typeof ScratchForkExcludes.Encoded;
   readonly keepOnFailure?: boolean;
-  readonly runPostInit?: boolean;
   readonly noLocalOverrides?: boolean;
   readonly noHostnameSuffix?: boolean;
   readonly hostnames?: ReadonlyArray<string>;

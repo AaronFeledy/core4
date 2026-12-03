@@ -43,10 +43,8 @@ files:
     dest: replaced.bin
   - src: asset.bin
     dest: removed.bin
-postInit:
-  - type: bun
-    verb: script
-    script: setup.bun.sh
+messages:
+  - text: parent-ready
 `,
     );
     await Bun.write(
@@ -77,15 +75,12 @@ files:
   - src: asset.bin
     dest: replaced.bin
 ${drops ? "  - dest: removed.bin\n    drop: true\n" : ""}
-postInit:
-  - type: message
-    text: finished
+messages:
+  - text: finished
 `,
     );
     await Bun.write(join(root, "parent", "asset.bin"), new Uint8Array([0, 255, 1]));
     await Bun.write(join(root, "child", "asset.bin"), "shadow");
-    await Bun.write(join(root, "parent", "setup.bun.sh"), "parent-script");
-    await Bun.write(join(root, "child", "setup.bun.sh"), "shadow-script");
     await run(root);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -93,21 +88,23 @@ postInit:
 };
 
 const resolveChild = (root: string) =>
-  Effect.runPromise(resolveRecipeRef("./child", { cwd: root }).pipe(Effect.flatMap(resolveRecipeSource)));
+  Effect.runPromise(
+    resolveRecipeRef("./child", { cwd: root, authorizeRecipeTs: () => Effect.succeed(true) }).pipe(
+      Effect.flatMap((r) => resolveRecipeSource(r, { authorizeRecipeTs: () => Effect.succeed(true) })),
+    ),
+  );
 
-test("preserves declaring assets and scripts when the resolved carrier is cloned", async () => {
+test("preserves declaring assets and messages when the resolved carrier is cloned", async () => {
   await withSources(async (root) => {
     const resolved = await resolveChild(root);
     const copied = structuredClone(resolved);
     const inherited = copied.files.find(({ value }) => value.dest === "inherited.bin");
-    const script = copied.postInit[0];
     expect(inherited?.origin).toEqual({ kind: "directory", root: join(root, "parent") });
-    if (inherited?.origin.kind !== "directory" || script?.origin.kind !== "directory")
-      throw new Error("Expected directory declarations");
+    if (inherited?.origin.kind !== "directory") throw new Error("Expected directory declarations");
     expect(
       new Uint8Array(await Bun.file(join(inherited.origin.root, inherited.value.src)).arrayBuffer()),
     ).toEqual(new Uint8Array([0, 255, 1]));
-    expect(await Bun.file(join(script.origin.root, "setup.bun.sh")).text()).toBe("parent-script");
+    expect(copied.source.messages?.map(({ text }) => text)).toEqual(["parent-ready", "finished"]);
     expect(copied.files.find(({ value }) => value.dest === "replaced.bin")?.origin).toEqual({
       kind: "directory",
       root: join(root, "child"),
@@ -122,7 +119,7 @@ test("keeps parent base and variants before child layers when composing override
     expect(composed.source.id).toBe("child");
     expect(composed.source.options).toEqual({ enabled: { type: { kind: "boolean" }, default: false } });
     expect(composed.files.map(({ value }) => value.dest)).toEqual(["inherited.bin", "replaced.bin"]);
-    expect(composed.postInit.map(({ value }) => value.type)).toEqual(["bun", "message"]);
+    expect(composed.source.messages?.map(({ text }) => text)).toEqual(["parent-ready", "finished"]);
     expect(composed.configLayers).toEqual([
       { config: { services: { web: { image: "parent:1" } } } },
       { when: "options.enabled", config: { services: { web: { image: "parent:2" } } } },
@@ -174,7 +171,10 @@ test("preserves an own __proto__ option through TypeScript inheritance", async (
     }
     const resolved = await resolveChild(root);
     expect(Object.hasOwn(resolved.source.options ?? {}, "__proto__")).toBe(true);
-    expect(resolved.source.options?.__proto__).toEqual({ type: { kind: "string" }, default: "child" });
+    expect(Reflect.get(resolved.source.options ?? {}, "__proto__")).toEqual({
+      type: { kind: "string" },
+      default: "child",
+    });
   } finally {
     await rm(root, { recursive: true, force: true });
   }

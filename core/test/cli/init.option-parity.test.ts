@@ -75,7 +75,6 @@ describe("recipe option parity", () => {
         nonInteractive: true,
         yes: true,
         answers: { name: "lamp-defaults" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('type: "php:{{ recipe.php }}"');
@@ -140,7 +139,6 @@ describe("recipe option parity", () => {
           drupal: "10",
           webroot: "web",
         },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('type: "php:{{ recipe.php }}"');
@@ -181,7 +179,6 @@ describe("recipe option parity", () => {
         recipe: "wordpress",
         nonInteractive: true,
         answers: { name: "wp-adjacent", php: "8.3", redis: "false" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const wordpressFile = await discoverFrom(wordpress.directory);
       expect(wordpressFile.services?.[ServiceName.make("appserver")]?.type).toBe("php:8.3");
@@ -194,7 +191,6 @@ describe("recipe option parity", () => {
         recipe: "lemp",
         nonInteractive: true,
         answers: { name: "lemp-adjacent", php: "8.3" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const lempFile = await discoverFrom(lemp.directory);
       expect(lempFile.services?.[ServiceName.make("web")]?.type).toBe("nginx");
@@ -209,7 +205,6 @@ describe("recipe option parity", () => {
         recipe: "laravel",
         nonInteractive: true,
         answers: { name: "laravel-adjacent", php: "8.3", database: "postgres:16", worker: "true" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const laravelFile = await discoverFrom(laravel.directory);
       expect(laravelFile.services?.[ServiceName.make("appserver")]?.type).toBe("php:8.3");
@@ -228,7 +223,6 @@ describe("recipe option parity", () => {
         nonInteractive: true,
         yes: true,
         answers: { name: "drupal-defaults" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('php: "8.4"');
@@ -247,7 +241,6 @@ describe("recipe option parity", () => {
         recipe: "drupal",
         nonInteractive: true,
         answers: { name: "needs-composer", composer: "false" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       await expect(promise).rejects.toBeInstanceOf(RecipePromptValidationError);
     });
@@ -261,7 +254,6 @@ describe("recipe option parity", () => {
         recipe: "lamp",
         nonInteractive: true,
         answers: { name: "bad-webroot", webroot: "unsafe path" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       await expect(promise).rejects.toBeInstanceOf(RecipePromptValidationError);
     });
@@ -276,7 +268,6 @@ describe("recipe option parity", () => {
         nonInteractive: true,
         yes: true,
         answers: { name: "cms-defaults" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('php: "8.4"');
@@ -309,7 +300,6 @@ describe("recipe option parity", () => {
         nonInteractive: true,
         yes: true,
         answers: { name: "contrib-defaults", project: "example" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       // Allows room for Chrome, test environment, and contrib tooling, but not an embedded scaffold script.
@@ -345,7 +335,6 @@ describe("recipe option parity", () => {
         recipe: "lamp",
         nonInteractive: true,
         answers: { name: "no-composer", composer: "false" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toMatch(/composer:\s+false\b/);
@@ -365,7 +354,6 @@ describe("recipe option parity", () => {
         nonInteractive: true,
         yes: true,
         answers: { name: "laravel-defaults" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('type: "php:{{ recipe.php }}"');
@@ -400,7 +388,6 @@ describe("recipe option parity", () => {
         nonInteractive: true,
         yes: true,
         answers: { name: "symfony-defaults" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('type: "php:{{ recipe.php }}"');
@@ -438,7 +425,6 @@ describe("recipe option parity", () => {
           webroot: "./public/",
           worker: "true",
         },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('type: "php:{{ recipe.php }}"');
@@ -468,7 +454,6 @@ describe("recipe option parity", () => {
         recipe: "laravel",
         nonInteractive: true,
         answers: { name: "laravel-scheduler", scheduler: "true" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const landofile = await discoverFrom(result.directory);
       expect(landofile.services?.[ServiceName.make("appserver")]?.schedule).toEqual([
@@ -491,7 +476,6 @@ describe("recipe option parity", () => {
         recipe: "laravel",
         nonInteractive: true,
         answers: { name: "needs-composer", composer: "false" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       await expect(noComposer).rejects.toBeInstanceOf(RecipePromptValidationError);
     });
@@ -502,7 +486,6 @@ describe("recipe option parity", () => {
         recipe: "laravel",
         nonInteractive: true,
         answers: { name: "bad-webroot", webroot: "unsafe path" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       await expect(relativeWebroot).rejects.toBeInstanceOf(RecipePromptValidationError);
     });
@@ -517,7 +500,6 @@ describe("recipe option parity", () => {
         nonInteractive: true,
         yes: true,
         answers: { name: "backdrop-defaults" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('type: "php:{{ recipe.php }}"');
@@ -553,7 +535,6 @@ describe("recipe option parity", () => {
         nonInteractive: true,
         yes: true,
         answers: { name: "joomla-defaults" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('type: "php:{{ recipe.php }}"');
@@ -584,7 +565,6 @@ describe("recipe option parity", () => {
         nonInteractive: true,
         yes: true,
         answers: { name: "mean-defaults" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('type: "node:{{ recipe.node }}"');
@@ -613,7 +593,6 @@ describe("recipe option parity", () => {
         recipe: "mean",
         nonInteractive: true,
         answers: { name: "mean-redis", node: "22", redis: "true" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain("type: redis");
@@ -633,7 +612,6 @@ describe("recipe option parity", () => {
         recipe: "lamp",
         nonInteractive: true,
         answers: { name: "php85-incompat", php: "8.5", composer: "2.7.7" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       await expect(promise).rejects.toBeInstanceOf(PromptValidationError);
       const error = await promise.catch((cause: unknown) => cause);

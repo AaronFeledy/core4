@@ -68,7 +68,12 @@ export const readLocalParent = Effect.fnUntraced(function* (
     catch: () => parentNotFound(ref, ctx.chain),
   });
   const parsed = tsExists
-    ? yield* loadRecipeTs({ filePath: path, recipeRoot: root, content })
+    ? yield* loadRecipeTs({
+        filePath: path,
+        recipeRoot: root,
+        content,
+        ...(ctx.authorizeRecipeTs === undefined ? {} : { authorize: ctx.authorizeRecipeTs }),
+      })
     : yield* parseRecipeYaml({ source: path, content });
   return {
     source: path,

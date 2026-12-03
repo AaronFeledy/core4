@@ -29,9 +29,7 @@ export const composeRecipeSources = (
         });
     }
   }
-  const postInit = ordered.flatMap(({ value, origin, evidence, evaluation }) =>
-    (value.postInit ?? []).map((action) => ({ value: action, origin, evidence, evaluation })),
-  );
+  const messages = ordered.flatMap(({ value }) => value.messages ?? []);
   const { extends: _extends, ...metadata } = child.value;
   return {
     sources: ordered,
@@ -39,10 +37,9 @@ export const composeRecipeSources = (
       ...metadata,
       options: Object.fromEntries(options),
       files: [...files.values()].map(({ value }) => value),
-      postInit: postInit.map(({ value }) => value),
+      messages,
     },
     files: [...files.values()],
-    postInit,
     configLayers: ordered.flatMap(({ value }) => [
       ...(value.config === undefined ? [] : [{ config: value.config }]),
       ...(value.variants ?? []),
