@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  chmod,
   mkdir,
   mkdtemp,
   readFile,
@@ -74,7 +75,7 @@ import { TestRuntimeProvider, makeTestRouterService, makeTestRuntimeProviderRegi
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as StateStoreLayer from "@lando/state-store/service";
 import { makeStateStore } from "@lando/state-store/service";
-import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Option, Stream } from "effect";
+import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Option, Result, Stream } from "effect";
 
 const stateStoreLayer = StateStoreLayer.layer.pipe(Layer.provide(BunProcessRunner.layer));
 
@@ -253,6 +254,7 @@ const makeScratchForkLayer = (
   destroyCalls: DestroyCall[] = [],
   options: {
     readonly failSecondRegistryUpsert?: boolean;
+    readonly onRegistryUpsert?: () => void;
     readonly onCapabilities?: () => void;
     readonly onProviderList?: () => void;
     readonly onTransferEvent?: (event: LandoEvent) => Effect.Effect<void>;
@@ -390,7 +392,7 @@ const makeScratchForkLayer = (
     }),
   );
   const scratchRegistryLive = (() => {
-    if (options.failSecondRegistryUpsert !== true)
+    if (options.failSecondRegistryUpsert !== true && options.onRegistryUpsert === undefined)
       return ScratchRegistryLayer.ScratchRegistry.layer.pipe(Layer.provide(stateStoreLayer));
     const registry = makeScratchRegistry(makeStateStore({ privateFileAccess: ownerOnlyFileAccess }));
     let upsertCount = 0;
@@ -399,8 +401,9 @@ const makeScratchForkLayer = (
       ScratchRegistry.of({
         ...registry,
         upsert: (...write) => {
+          options.onRegistryUpsert?.();
           upsertCount += 1;
-          if (upsertCount === 2) {
+          if (options.failSecondRegistryUpsert && upsertCount === 2) {
             return Effect.fail(
               new ScratchAppError({
                 operation: "registry.write",
@@ -543,6 +546,183 @@ const makeScratchForkLayer = (
 };
 
 describe("ScratchAppServiceLayer.layer fork acquire", () => {
+  const writeForkIgnore = async (dir: string, content: string) => {
+    await mkdir(join(dir, ".lando"), { recursive: true });
+    await writeFile(join(dir, ".lando", "fork-ignore"), content);
+  };
+
+  test.each([
+    { explicit: false, selfExcluded: false },
+    { explicit: true, selfExcluded: true },
+  ])(
+    "fork-ignore adds to caller rules (explicit source: $explicit, omit policy file: $selfExcluded)",
+    async ({ explicit, selfExcluded }) => {
+      await withTempProject(forkLandofile, async (dir) => {
+        await writeForkIgnore(
+          dir,
+          `\ufeff# generated files\r\n  \r\nextra\r\n${selfExcluded ? ".lando/fork-ignore\r\n" : ""}`,
+        );
+        const files = ["extra", "keep", "caller"];
+        await Promise.all(files.map((file) => writeFile(join(dir, file), file)));
+        const handle = await Effect.runPromise(
+          Effect.flatMap(ScratchAppService, (scratch) =>
+            scratch.acquire({
+              source: explicit ? { kind: "fork", path: dir } : { kind: "fork" },
+              name: "fork-ignore",
+              detached: true,
+              noLocalOverrides: true,
+              excludes: ["caller"],
+            }),
+          ).pipe(Effect.scoped, Effect.provide(makeScratchForkLayer(dir, []))),
+        );
+        const copied = await Promise.all(files.map((file) => pathExists(join(handle.app.root, file))));
+        expect(files.filter((_, index) => copied[index])).toEqual(["keep"]);
+        expect(await pathExists(join(handle.app.root, ".lando", "fork-ignore"))).toBe(!selfExcluded);
+      });
+    },
+  );
+
+  test("negation refuses acquisition before registration and transfer", async () => {
+    await withTempProject(forkLandofile, async (dir) => {
+      await writeForkIgnore(dir, "# no negation\n\n!cache/\n");
+      const applied: AppPlan[] = [];
+      let registrations = 0;
+      const transfers: LandoEvent[] = [];
+      const { outcome, scratches } = await Effect.runPromise(
+        Effect.gen(function* () {
+          const scratch = yield* ScratchAppService;
+          const outcome = yield* scratch
+            .acquire({ source: { kind: "fork" }, name: "invalid", detached: true })
+            .pipe(Effect.result);
+          return { outcome, scratches: yield* scratch.list() };
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            makeScratchForkLayer(dir, applied, [], {
+              onRegistryUpsert: () => {
+                registrations += 1;
+              },
+              onTransferEvent: (event) =>
+                Effect.sync(() => {
+                  transfers.push(event);
+                }),
+            }),
+          ),
+        ),
+      );
+      expect(outcome).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          _tag: "ScratchAppError",
+          operation: "acquire",
+          message: expect.stringMatching(/negation/i),
+          cause: { _tag: "ForkIgnoreError", file: join(dir, ".lando", "fork-ignore"), line: 3 },
+        },
+      });
+      expect({ registrations, transfers, scratches, applied }).toEqual({
+        registrations: 0,
+        transfers: [],
+        scratches: [],
+        applied: [],
+      });
+    });
+  });
+
+  test.each([
+    { phase: "pre-data-transfer", edit: "comment" },
+    { phase: "data-transfer-progress", edit: "remove" },
+    { phase: "data-transfer-progress", edit: "create" },
+  ] as const)(
+    "a $phase subscriber can $edit a policy layer, refusing the fork even with keep-on-failure",
+    async ({ phase, edit }) => {
+      await withTempProject(forkLandofile, async (dir) => {
+        if (edit !== "create") await writeForkIgnore(dir, "# previous\ncache/\n");
+        const applied: AppPlan[] = [];
+        let successfulTransfers = 0;
+        const { outcome, scratches } = await Effect.runPromise(
+          Effect.gen(function* () {
+            const scratch = yield* ScratchAppService;
+            const outcome = yield* scratch
+              .acquire({
+                source: { kind: "fork" },
+                name: "changed-policy",
+                detached: true,
+                keepOnFailure: true,
+              })
+              .pipe(Effect.result);
+            return { outcome, scratches: yield* scratch.list() };
+          }).pipe(
+            Effect.scoped,
+            Effect.provide(
+              makeScratchForkLayer(dir, applied, [], {
+                onTransferEvent: (event) => {
+                  if (event._tag === "post-data-transfer" && event.outcome === "success")
+                    return Effect.sync(() => {
+                      successfulTransfers++;
+                    });
+                  if (event._tag !== phase) return Effect.void;
+                  return Effect.promise(() =>
+                    edit === "remove"
+                      ? rm(join(dir, ".lando", "fork-ignore"))
+                      : writeForkIgnore(dir, edit === "create" ? "" : "# changed\ncache/\n"),
+                  );
+                },
+              }),
+            ),
+          ),
+        );
+        expect(outcome).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            _tag: "ScratchAppError",
+            operation: "materialize",
+            cause: { _tag: "ScratchForkPolicyChanged" },
+            remediation: expect.stringContaining("retry"),
+          },
+        });
+        expect({ scratches, applied, successfulTransfers }).toEqual({
+          scratches: [],
+          applied: [],
+          successfulTransfers: 0,
+        });
+      });
+    },
+  );
+
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0).each([true, false])(
+    "copy does not descend into an unreadable directory only when the configured rule matches (%s)",
+    async (excluded) => {
+      await withTempProject(forkLandofile, async (dir) => {
+        if (excluded) await writeForkIgnore(dir, "private/\n");
+        const locked = join(dir, "private");
+        await mkdir(locked);
+        await writeFile(join(locked, "marker"), "untouched");
+        await chmod(locked, 0);
+        try {
+          const outcome = await Effect.runPromise(
+            Effect.flatMap(ScratchAppService, (scratch) =>
+              scratch.acquire({ source: { kind: "fork" }, name: "descent", detached: true }),
+            ).pipe(Effect.scoped, Effect.result, Effect.provide(makeScratchForkLayer(dir, []))),
+          );
+          if (excluded) {
+            const { app } = Result.getOrThrow(outcome);
+            expect(await pathExists(join(app.root, "private"))).toBe(false);
+          } else {
+            expect(outcome).toMatchObject({
+              _tag: "Failure",
+              failure: {
+                operation: "materialize",
+                cause: { _tag: "DataTransferError", fromEndpoint: `hostPath:${locked}` },
+              },
+            });
+          }
+        } finally {
+          await chmod(locked, 0o700);
+        }
+      });
+    },
+  );
+
   test.each([
     ["full YAML", "full", false],
     ["shared TypeScript", "cwd", true],

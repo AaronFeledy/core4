@@ -11,6 +11,7 @@ import type {
 } from "../errors/index.ts";
 import { type AbsolutePath, type AppRef, type IsolateMode, ServiceName } from "../schema/index.ts";
 import { exactRouteAddress, patternRouteAddress } from "../schema/route-address.ts";
+import type { ScratchForkExcludes } from "../schema/scratch-fork-excludes.ts";
 
 export interface ScratchAppPaths {
   readonly base: AbsolutePath;
@@ -45,7 +46,8 @@ export interface ScratchAcquireInput {
    * scope (`--share-global-storage`). Explicit opt-in; never inferred.
    */
   readonly shareGlobalStorage?: boolean;
-  readonly excludes?: ReadonlyArray<string>;
+  /** Additional path patterns for a full fork only. An empty list is equivalent to omitting it. */
+  readonly excludes?: typeof ScratchForkExcludes.Encoded;
   readonly keepOnFailure?: boolean;
   readonly runPostInit?: boolean;
   readonly noLocalOverrides?: boolean;

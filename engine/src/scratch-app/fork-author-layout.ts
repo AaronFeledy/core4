@@ -4,6 +4,7 @@ import type { AuthorClosure } from "@lando/landofile/author-dependency-closure";
 import { isPathWithin } from "@lando/paths";
 import { makeExclusionMatcher } from "@lando/paths/exclusion-matcher";
 import { Schema } from "effect";
+import { type ForkExcludeRule, RuleOrigin, describeForkExclude } from "./fork-policy.ts";
 
 export const DEFAULT_SCRATCH_EXCLUDES = [
   ".git/",
@@ -18,7 +19,7 @@ type Edge = Closure["edges"][number];
 type LayoutOptions = {
   readonly appRoot: string;
   readonly destinationRoot: string;
-  readonly explicitExcludes: readonly string[];
+  readonly explicitExcludes: readonly ForkExcludeRule[];
   readonly omittedLayers: readonly string[];
   readonly selectedFiles: readonly string[];
 };
@@ -31,6 +32,7 @@ export class ScratchAuthorLayoutError extends Schema.TaggedError<ScratchAuthorLa
     remediation: Schema.String,
     path: Schema.String,
     rule: Schema.optionalKey(Schema.String),
+    ruleOrigin: Schema.optionalKey(RuleOrigin),
     importer: Schema.optionalKey(Schema.String),
     specifier: Schema.optionalKey(Schema.String),
   },
@@ -44,18 +46,24 @@ const placementError = (path: string) =>
     path,
   });
 
-const excluded = (path: string, rule: string, edge?: Edge) =>
-  new ScratchAuthorLayoutError({
+const omittedOverride = { pattern: "--no-local-overrides" } as const;
+
+const excluded = (path: string, rule: ForkExcludeRule | typeof omittedOverride, edge?: Edge) => {
+  const hasOrigin = "origin" in rule;
+  const label = hasOrigin ? describeForkExclude(rule) : rule.pattern;
+  return new ScratchAuthorLayoutError({
     reason: "excluded",
     message:
       edge === undefined
-        ? `Exclusion '${rule}' removes '${path}', which the full TypeScript fork needs.`
-        : `Exclusion '${rule}' removes '${path}', required by '${edge.importer}' (import '${edge.specifier}').`,
+        ? `${label} removes '${path}', which the full TypeScript fork needs.`
+        : `${label} removes '${path}', required by '${edge.importer}' (import '${edge.specifier}').`,
     remediation: "Remove or narrow the exclusion, or change the import, then retry.",
     path,
-    rule,
+    rule: rule.pattern,
+    ...(hasOrigin ? { ruleOrigin: rule.origin } : {}),
     ...(edge === undefined ? {} : { importer: edge.importer, specifier: edge.specifier }),
   });
+};
 
 const under = (root: string, path: string): string => {
   if (!isPathWithin(root, path)) throw placementError(path);
@@ -119,12 +127,12 @@ const containsRequiredInputs = (root: string, inputs: readonly string[]) => {
 
 export const planForkAuthorProjection = (options: LayoutOptions, closure: Closure) => {
   const defaults = makeExclusionMatcher(DEFAULT_SCRATCH_EXCLUDES);
-  const explicit = makeExclusionMatcher(options.explicitExcludes);
+  const explicit = makeExclusionMatcher(options.explicitExcludes, ({ pattern }) => pattern);
   const omit = new Set(options.omittedLayers);
   const selected = new Set(options.selectedFiles);
   const protectedPath = (path: string) => selected.has(path);
   const ruleAt = (path: string, directory: boolean) =>
-    omit.has(path) ? "--no-local-overrides" : explicit(path, directory);
+    omit.has(path) ? omittedOverride : explicit(path, directory);
   const positions = packageLocations(options, closure.packages);
   const roots = [...positions.keys()].sort((a, b) => b.length - a.length);
   const copiedRelative = (source: string) => {
