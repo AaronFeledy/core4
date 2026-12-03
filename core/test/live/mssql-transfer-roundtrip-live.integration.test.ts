@@ -93,11 +93,16 @@ for (const version of ["2019", "2022"] as const) {
         expect(stopped.exitCode, stopped.artifact).toBe(0);
         const restarted = await lando(["start", "--format=json"]);
         expect(restarted.exitCode, restarted.artifact).toBe(0);
+        const warm = decodeResultFrameEnvelope(restarted.stdout);
         const persisted = await lando([
           "consumer-query",
           "--",
           "SET NOCOUNT ON; SELECT value FROM transfer_probe",
         ]);
+        expect(
+          warm.warnings.filter(({ code }) => code === "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED"),
+          restarted.artifact,
+        ).toEqual([]);
         expect(persisted.exitCode, persisted.artifact).toBe(0);
         expect(persisted.stdout.trim() === marker, persisted.artifact).toBe(true);
         const afterRestart = await lando(catalog);

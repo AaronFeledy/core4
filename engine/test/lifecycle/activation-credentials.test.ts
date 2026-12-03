@@ -241,8 +241,9 @@ const activation = (
                       ],
                     }
                   : {}),
-              }) ?? Effect.succeed([]),
+              }) ?? Effect.succeed({ credentialChanges: [], credentialUnready: new Set<ServiceName>() }),
           ),
+          Effect.map(({ credentialChanges }) => credentialChanges),
         ),
       ),
     );
@@ -284,7 +285,7 @@ const activation = (
               }),
             ),
         });
-        const changes = yield* worker.finish({
+        const { credentialChanges: changes } = yield* worker.finish({
           changed: false,
           services: { [db.name]: { action: "kept" } },
         });

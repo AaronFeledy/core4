@@ -46,7 +46,7 @@ test.each([false, true])(
   },
 );
 
-test("delayed readiness shows waiting services and completes their rows independently", async () => {
+test("delayed readiness keeps failed credentials unhealthy despite a green liveness probe", async () => {
   const slow = ServiceName.make("slow");
   const planned = {
     ...plan,
@@ -71,6 +71,7 @@ test("delayed readiness shows waiting services and completes their rows independ
           provider: { ...TestRuntimeProvider, inspect: running },
           plan: planned,
           services: [web.name, slow],
+          credentialUnready: new Set([slow]),
           runner,
         }),
       );
@@ -90,10 +91,12 @@ test("delayed readiness shows waiting services and completes their rows independ
       ]);
       expect(byTag(harness.events, "task.tree.complete")).toEqual([]);
       yield* TestClock.adjust("1 second");
-      yield* Fiber.join(fiber);
+      expect((yield* Fiber.join(fiber)).map(({ state }) => state)).toEqual(["ready", "unhealthy"]);
     }).pipe(Effect.provide(harness.layer), Effect.provide(TestClock.layer())),
   );
-  expect(byTag(harness.events, "task.tree.complete")).toMatchObject([{ parentId, succeeded: 2, failed: 0 }]);
+  expect(byTag(harness.events, "task.tree.complete")).toMatchObject([
+    { parentId, succeeded: 2, failed: 0, summary: expect.stringContaining("credentials unavailable") },
+  ]);
 });
 
 test("an exit during a healthcheck reports the readiness reason and stopped exit evidence in progress", async () => {
