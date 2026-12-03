@@ -4,13 +4,15 @@ import { dirname, join } from "node:path";
 import { deserialize } from "node:v8";
 
 import { APP_PLAN_CACHE_HEADER_BYTES } from "@lando/engine/cache/app-plan";
+import { writeAtomicCacheFile } from "@lando/engine/cache/atomic";
 import { appPlanCachePath } from "@lando/engine/cache/paths";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
 import { withAppDiscovery } from "@lando/landofile/operation-discovery";
 import { AbsolutePath, LandofileShape, LoadScopedLandofile } from "@lando/sdk/schema";
-import { AppPlanner, PathsService } from "@lando/sdk/services";
+import { AppPlanner, CacheService, PathsService } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
-import { Context, Effect, Layer, Result, Schema } from "effect";
+import { Context, Effect, Layer, Queue, Result, Schema } from "effect";
+import { TestClock } from "effect/testing";
 
 import "../../src/runtime/bundled-plugins";
 import { makeMcpAppGenerations } from "../../src/cli/commands/meta/mcp-app-generations";
@@ -51,7 +53,23 @@ test("#2105 real app planning hits unchanged plugin code and writes a new cache 
             }),
           );
           const host = yield* Layer.build(runtime.host);
-          const apps = yield* makeMcpAppGenerations({ runtime, host, sessionIds: new Set() });
+          const cache = appPlanCachePath(
+            Context.get(host, PathsService).roots.userCacheRoot,
+            "implementation-cache",
+            app.root,
+          );
+          const writes = yield* Queue.unbounded<void>();
+          const awaitWrite = TestClock.withLive(Queue.take(writes).pipe(Effect.timeout("10 seconds")));
+          const cacheService = Context.get(host, CacheService);
+          const observedHost = Context.add(host, CacheService, {
+            ...cacheService,
+            // Exercise disk publication deterministically without starting a Windows ACL worker.
+            writeAtomic: (path, bytes) =>
+              writeAtomicCacheFile(path, bytes).pipe(
+                Effect.tap(() => (path === cache ? Queue.offer(writes, undefined) : Effect.void)),
+              ),
+          });
+          const apps = yield* makeMcpAppGenerations({ runtime, host: observedHost, sessionIds: new Set() });
           const plan = Effect.scoped(
             withAppDiscovery(
               app.root,
@@ -62,17 +80,14 @@ test("#2105 real app planning hits unchanged plugin code and writes a new cache 
             ),
           );
           const first = yield* plan;
-          const cache = appPlanCachePath(
-            Context.get(host, PathsService).roots.userCacheRoot,
-            first.slug,
-            first.root,
-          );
+          yield* awaitWrite;
           const before = yield* Effect.promise(() => Bun.file(cache).bytes());
-          yield* plan;
-          const unchanged = yield* Effect.promise(() => Bun.file(cache).bytes());
-          expect(unchanged).toEqual(before);
+          yield* TestClock.adjust("1 second");
+          const unchanged = yield* plan;
+          expect(unchanged.metadata.resolvedAt).toEqual(first.metadata.resolvedAt);
           yield* Effect.promise(() => writeFile(child, "export const version = 2;"));
           yield* plan;
+          yield* awaitWrite;
           const after = yield* Effect.promise(() => Bun.file(cache).bytes());
           const cacheKey = (bytes: Uint8Array) =>
             Schema.decodeUnknownSync(Schema.Struct({ key: Schema.String }))(
@@ -80,7 +95,7 @@ test("#2105 real app planning hits unchanged plugin code and writes a new cache 
             ).key;
           expect(cacheKey(after)).not.toBe(cacheKey(before));
         }),
-      ),
+      ).pipe(Effect.provide(TestClock.layer())),
     );
   } finally {
     await rm(parent, { recursive: true, force: true });
@@ -95,7 +110,7 @@ test("one-shot app planning skips persistent writes when plugin code changes dur
       app.entry,
       `${await Bun.file(app.entry).text()}\nawait Bun.write(new URL("./generated.ts", import.meta.url), "export const generated = 1;");\n`,
     );
-    await Effect.runPromise(
+    const cache = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const runtime = Result.getOrThrow(
@@ -112,15 +127,15 @@ test("one-shot app planning skips persistent writes when plugin code changes dur
           const graph = Context.get(context, PluginContributionGraph);
           expect(graph.plugins.find((plugin) => plugin.source === "app")?.implementationStable).toBe(false);
           const planned = yield* planIn(Context.makeUnsafe<unknown>(context.mapUnsafe), app.root);
-          const cache = appPlanCachePath(
+          return appPlanCachePath(
             Context.get(host, PathsService).roots.userCacheRoot,
             planned.slug,
             planned.root,
           );
-          expect(yield* Effect.promise(() => Bun.file(cache).exists())).toBe(false);
         }),
       ),
     );
+    expect(await Bun.file(cache).exists()).toBe(false);
   } finally {
     await rm(parent, { recursive: true, force: true });
   }
