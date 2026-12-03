@@ -236,7 +236,7 @@ export const startScenarioProcess = Effect.fnUntraced(function* (
             duration: options?.timeoutMs ?? (receivedMatch ? timeoutMs : firstLineTimeoutMs),
             orElse: () => onTimeout("line-timeout", started),
           }),
-          Effect.tap(() =>
+          Effect.tap(
             Effect.sync(() => {
               receivedMatch = true;
             }),
