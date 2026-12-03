@@ -73,9 +73,10 @@ test("preserves physical store scopes and records the managed target for replay"
 });
 
 test("refuses an explicit alias exclusion rather than making the package available through another alias", () => {
+  const origin = { kind: "file", file: resolve(app, ".lando/fork-ignore"), line: 2 } as const;
   expect(() =>
     planForkAuthorProjection(
-      { ...options, explicitExcludes: ["node_modules/second/"] },
+      { ...options, explicitExcludes: [{ pattern: "node_modules/second/", origin }] },
       {
         packages: [
           {
@@ -98,7 +99,9 @@ test("refuses an explicit alias exclusion rather than making the package availab
         ],
       },
     ),
-  ).toThrow(expect.objectContaining({ reason: "excluded", rule: "node_modules/second/" }));
+  ).toThrow(
+    expect.objectContaining({ reason: "excluded", rule: "node_modules/second/", ruleOrigin: origin }),
+  );
 });
 
 test("reserves an empty dependency directory when no packages are reached, unless excluded", () => {
@@ -107,8 +110,17 @@ test("reserves an empty dependency directory when no packages are reached, unles
     { kind: "directory", destination: "node_modules" },
   ]);
   expect(() =>
-    planForkAuthorProjection({ ...options, explicitExcludes: ["node_modules/"] }, closure),
-  ).toThrow(expect.objectContaining({ reason: "excluded", rule: "node_modules/" }));
+    planForkAuthorProjection(
+      { ...options, explicitExcludes: [{ pattern: "node_modules/", origin: { kind: "flag", index: 0 } }] },
+      closure,
+    ),
+  ).toThrow(
+    expect.objectContaining({
+      reason: "excluded",
+      rule: "node_modules/",
+      ruleOrigin: { kind: "flag", index: 0 },
+    }),
+  );
 });
 
 test("does not restore an omitted layer through a required app-local link", () => {

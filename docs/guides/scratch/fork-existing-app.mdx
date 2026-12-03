@@ -93,6 +93,42 @@ primary service. `--mount-cwd` never changes the isolation mode, and
 [Mount `$PWD` at a path](./mount-and-share-flags.mdx#mount-pwd-at-a-path) for
 the path rules.
 
+## Leave the same paths out of every fork
+
+Create `.lando/fork-ignore` in the app root, next to your Landofile, and list one pattern per line:
+
+```text
+# Build output and database dumps
+generated/
+*.dump
+```
+
+```sh
+lando scratch --fork --detach
+lando scratch --fork --detach --exclude=coverage/
+```
+
+Both commands skip `generated/` and paths matching `*.dump`, along with the [default exclusions](./mount-and-share-flags.mdx#control-a-full-fork-copy). The second fork also skips `coverage/`. The file and flag use the same pattern syntax. Lando doesn't open excluded directories.
+
+Rules can't restore excluded paths. Lando rejects patterns starting with `!` and doesn't read `.gitignore` or `.dockerignore`.
+
+Lando reads the source app's file for every full fork, with a YAML or TypeScript Landofile and even with `--name` or `--no-local-overrides`. With `--source`, that's the app you select, not your working directory. Forks using `cwd` or `baked` isolation don't read the file.
+
+Lando reads each line exactly as written:
+
+- A line that starts with `#` is a comment, and a line with only whitespace is skipped.
+- Every other line is one pattern. Lando keeps leading and trailing spaces, has no escape characters, and treats a `#` later in the line as part of the pattern.
+- Save the file as UTF-8 with LF or CRLF line endings. It can hold up to 64 KiB, 256 lines, 512 bytes per line, and 128 patterns.
+- `.lando` must be a real directory and `fork-ignore` a regular file. Lando refuses a symlink at either name.
+
+An invalid file stops the fork before copying (`ScratchAppError`, `acquire`). The error names the file and, for a bad line, its number.
+
+If the file changes while Lando copies your project, the fork fails at `materialize` and Lando removes the copy, even with `--keep-on-failure`. Finish the edit and run the command again.
+
+Lando copies `.lando/fork-ignore` into the fork like any other project file. To leave it behind, add `/.lando/fork-ignore` to it.
+
+After copying 1 GiB or more, Lando warns with `LANDO_SCRATCH_FORK_LARGE_COPY` and continues startup. Exclude files the next fork doesn't need.
+
 ## Fork an app whose Landofile imports packages
 
 A full fork copies installed packages that a TypeScript Landofile imports, including their dependencies. No extra flag is needed. [Install the dependencies in your app](../landofile/your-landofile.mdx) first: Lando resolves imports from disk on every fork and never installs packages or runs install scripts. Unused packages stay behind, and YAML-only forks skip dependency discovery.
@@ -103,7 +139,7 @@ Lando follows literal `import`, `export ... from`, and `import("name")`, as well
 
 Full forks refuse native addons (`.node`), packages installed only above the app, and layouts that cannot be copied, including Yarn Plug'n'Play, custom resolution conditions, and TypeScript `paths` remapping. For an oversized dependency set, the error reports the path, the metric, and the limit.
 
-Leave `node_modules/` out of `--exclude`. Lando already skips unused packages and may need an empty `node_modules/` to prevent Bun from trying to install a package. If another pattern excludes a required dependency, narrow the pattern or change the import. With `--format=json`, the error's `cause` reports the matching `rule` and `importer`.
+Leave `node_modules/` out of `--exclude` and `.lando/fork-ignore`. Lando already skips unused packages and may need an empty `node_modules/` to prevent Bun from trying to install a package. If another pattern excludes a required dependency, narrow the pattern or change the import. With `--format=json`, the error's `cause` reports the matching `rule` and `importer`.
 
 These failures report `ScratchAppError` at `materialize`, before any container work. Lando removes the partial copy unless you pass `--keep-on-failure`. If you can't copy the dependencies, use `--isolate=cwd` to load the Landofile in place. Writes then affect your project.
 
@@ -191,13 +227,57 @@ yield* Effect.gen(function* () {
 `} />
     </Step>
   </Scenario>
-  <Scenario id="fork-rejects-missing-copied-include" render={false} reason="Check that a required include cannot be loaded from the source after exclusion">
+  <Scenario id="fork-rejects-missing-copied-include" render={false} reason="Check that a required include cannot be loaded from the source after exclusion, and that the error names the flag or the fork-ignore line that removed it">
     <Step name="exclude-a-required-fragment">
       <UseFixture name="fork-project-layers" />
-      <Run command="lando scratch --fork --name missing-fragment --detach --no-local-overrides --exclude=config/ --format=json" expectExit={1} />
-      <Verify errorTag="ScratchAppError" expect={{ regex: "\"operation\":\\s*\"materialize\"[\\s\\S]*\"_tag\":\\s*\"LandofileIncludeError\"" }} />
-      <Verify command="lando scratch:list --format=json" expect={{ stdout: { regex: "\"result\":\\s*\\[\\s*\\]" } }} />
+      <Run runtime="library" displayCode={'lando scratch --fork --name missing-fragment --detach --no-local-overrides --exclude=config/ --format=json'} code={`
+const { join } = yield* Effect.promise(() => import("node:path"));
+const refuse = (flags: readonly string[], origin: string) => Effect.gen(function* () {
+  const refused = yield* context.runCli(["lando", "scratch", "--fork", "--name", "missing-fragment", "--detach", "--no-local-overrides", "--format=json", ...flags]);
+  expect(refused.exitCode, refused.stdout).toBe(1);
+  expect(JSON.parse(refused.stdout)).toMatchObject({ ok: false, error: {
+    _tag: "ScratchAppError", operation: "materialize",
+    cause: { _tag: "LandofileIncludeError", source: "./config/web.yml" },
+    message: expect.stringContaining(origin),
+  } });
+  const listed = yield* context.runCli(["lando", "scratch:list", "--format=json"]);
+  expect(JSON.parse(listed.stdout)).toMatchObject({ ok: true, result: [] });
+});
+yield* refuse(["--exclude=coverage/", "--exclude=config/"], "--exclude argument 2");
+const policy = join(context.testDir, "fork-project-layers", ".lando", "fork-ignore");
+yield* Effect.promise(() => Bun.write(policy, "# Fragments\nconfig/\n"));
+yield* refuse([], "fork-ignore line 2");
+`} />
       <Verify file="fork-project-layers/config/web.yml" expect={{ regex: "http:8000" }} />
+    </Step>
+  </Scenario>
+  <Scenario id="fork-rejects-missing-copied-load" render={false} reason="A file the Landofile reads with load() cannot come from the source after exclusion, and the error names the fork-ignore line or flag that removed it (#3099)">
+    <Step name="exclude-a-loaded-file">
+      <Run runtime="library" displayCode={'lando scratch --fork --source loaded --name missing-load --detach --format=json'} code={`
+const { readFile, readdir } = yield* Effect.promise(() => import("node:fs/promises"));
+const { join } = yield* Effect.promise(() => import("node:path"));
+const app = join(context.testDir, "loaded");
+const policy = join(app, ".lando", "fork-ignore");
+yield* Effect.promise(async () => {
+  await Bun.write(join(app, "payload.txt"), "payload");
+  await Bun.write(join(app, ".lando.yml"), "name: loaded\nruntime: 4\nrouter:\n  enabled: false\nservices:\n  web:\n    type: compose\n    image: alpine\n    primary: true\n    environment:\n      PAYLOAD: \"{{ load('./payload.txt') }}\"\n");
+});
+const refuse = (flags: readonly string[], origin: string) => Effect.gen(function* () {
+  const refused = yield* context.runCli(["lando", "scratch", "--fork", "--source", "loaded", "--name", "missing-load", "--detach", "--format=json", ...flags]);
+  expect(refused.exitCode, refused.stdout).toBe(1);
+  expect(JSON.parse(refused.stdout)).toMatchObject({ ok: false, error: {
+    _tag: "ScratchAppError", operation: "materialize", message: expect.stringContaining(origin),
+  } });
+  const listed = yield* context.runCli(["lando", "scratch:list", "--format=json"]);
+  expect(JSON.parse(listed.stdout)).toMatchObject({ ok: true, result: [] });
+  const kept = yield* Effect.promise(() => readdir(join(context.testDir, "host", "data", "scratch")).catch(() => []));
+  expect(kept.filter((entry) => entry.startsWith("scratch-missing-load-"))).toEqual([]);
+});
+yield* refuse(["--exclude=payload.txt"], "--exclude argument 1");
+yield* Effect.promise(() => Bun.write(policy, "# Local data\n\npayload.txt\n"));
+yield* refuse([], "fork-ignore line 3");
+expect(yield* Effect.promise(() => readFile(join(app, "payload.txt"), "utf8"))).toBe("payload");
+`} />
     </Step>
   </Scenario>
   <Scenario id="fork-from-source-path" render={false} reason="Check that an explicit source selects the app from outside its tree">
@@ -535,6 +615,162 @@ const scratchRoot = join(context.testDir, "host", "data", "scratch");
 const kept = yield* Effect.promise(() => readdir(scratchRoot).catch(() => []));
 expect(kept.filter((name) => name.startsWith("scratch-excluded-"))).toEqual([]);
 expect(yield* snapshot()).toEqual(before);
+`} />
+    </Step>
+    <Step name="refuse-a-fork-ignore-rule-that-removes-the-package">
+      <Run runtime="library" displayCode={'lando scratch --fork --source app --name ignored --detach --format=json'} code={`
+const { readdir, realpath } = yield* Effect.promise(() => import("node:fs/promises"));
+const { join } = yield* Effect.promise(() => import("node:path"));
+const app = join(context.testDir, "app");
+const rule = "node_modules/lando-guide-owned-dependency/";
+yield* Effect.promise(() => Bun.write(join(app, ".lando", "fork-ignore"), "# Packages\n\n" + rule + "\n"));
+const result = yield* context.runCli(["lando", "scratch", "--fork", "--source", "app", "--name", "ignored", "--detach", "--format=json"]);
+expect(result.exitCode, result.stdout).toBe(1);
+const error: unknown = JSON.parse(result.stdout).error;
+const importer = yield* Effect.promise(() => realpath(join(app, ".lando.ts")));
+expect(error).toMatchObject({
+  _tag: "ScratchAppError", operation: "materialize",
+  cause: { reason: "excluded", rule, importer, ruleOrigin: { kind: "file", line: 3 } },
+});
+const listed = yield* context.runCli(["lando", "scratch:list", "--format=json"]);
+expect(JSON.parse(listed.stdout)).toMatchObject({ ok: true, result: [] });
+const kept = yield* Effect.promise(() => readdir(join(context.testDir, "host", "data", "scratch")).catch(() => []));
+expect(kept.filter((name) => name.startsWith("scratch-ignored-"))).toEqual([]);
+`} />
+    </Step>
+  </Scenario>
+  <Scenario id="fork-applies-fork-ignore" render={false} reason="Implicit, sourced, named, and override-free full forks leave out the paths .lando/fork-ignore lists, a flag adds to them, and an app with only a TypeScript Landofile gets the same file (#3099)">
+    <Step name="fork-with-the-file">
+      <UseFixture name="fork-project-layers" />
+      <Run runtime="library" displayCode={'lando scratch --fork --detach --exclude=coverage/ --format=json'} code={`
+const { lstat, readFile } = yield* Effect.promise(() => import("node:fs/promises"));
+const { join } = yield* Effect.promise(() => import("node:path"));
+const app = join(context.testDir, "fork-project-layers");
+const policy = join(".lando", "fork-ignore");
+const files = ["generated/big.txt", "db.dump", "nested/old.dump", "coverage/report.txt", "src/kept.txt", policy];
+const present = (root: string) => Effect.promise(async () => {
+  const found = await Promise.all(files.map((file) => lstat(join(root, file)).then(() => true, () => false)));
+  return files.filter((_, index) => found[index]);
+});
+const copied = (flags: readonly string[]) => Effect.gen(function* () {
+  const started = yield* context.runCli(["lando", "scratch", "--fork", "--detach", "--format=json", ...flags]);
+  expect(started.exitCode, started.stdout).toBe(0);
+  const handle = JSON.parse(started.stdout).result.handle;
+  expect(handle.app.root).not.toBe(app);
+  return yield* present(handle.app.root).pipe(Effect.ensuring(Effect.gen(function* () {
+    const cleanup = yield* context.runCli(["lando", "scratch:destroy", handle.id, "--yes"]).pipe(Effect.orDie);
+    expect(cleanup.exitCode).toBe(0);
+  })));
+});
+const rules = "\uFEFF# Build output and database dumps\r\n\r\n   \r\ngenerated/\r\n*.dump\r\n";
+yield* Effect.promise(async () => {
+  await Promise.all(files.map((file) => Bun.write(join(app, file), file)));
+  await Bun.write(join(app, policy), rules);
+  await Bun.write(join(app, ".gitignore"), "src/\n");
+  await Bun.write(join(app, ".dockerignore"), "src/\n");
+});
+const listed = ["coverage/report.txt", "src/kept.txt", policy];
+expect(yield* copied([])).toEqual(listed);
+expect(yield* copied(["--source", "."])).toEqual(listed);
+expect(yield* copied(["--name", "named"])).toEqual(listed);
+expect(yield* copied(["--no-local-overrides"])).toEqual(listed);
+expect(yield* copied(["--source", ".", "--exclude=coverage/"])).toEqual(["src/kept.txt", policy]);
+
+yield* Effect.promise(() => Bun.write(join(app, policy), rules + "/.lando/fork-ignore\r\n"));
+expect(yield* copied([])).toEqual(["coverage/report.txt", "src/kept.txt"]);
+expect(yield* present(app)).toEqual(files);
+expect(yield* Effect.promise(() => readFile(join(app, policy), "utf8"))).toBe(rules + "/.lando/fork-ignore\r\n");
+`} />
+    </Step>
+    <Step name="fork-a-typescript-only-app">
+      <Run runtime="library" displayCode={'lando scratch --fork --source typescript --detach --format=json'} code={`
+const { lstat } = yield* Effect.promise(() => import("node:fs/promises"));
+const { join } = yield* Effect.promise(() => import("node:path"));
+const app = join(context.testDir, "typescript");
+const lexists = (path: string) => lstat(path).then(() => true, () => false);
+yield* Effect.promise(async () => {
+  await Bun.write(join(app, ".lando.ts"), 'export default { name: "typescript-only", router: { enabled: false }, services: { web: { type: "compose", image: "alpine", primary: true, home: false } } };\n');
+  await Bun.write(join(app, ".lando", "fork-ignore"), "generated/\n");
+  await Bun.write(join(app, "generated", "big.txt"), "big");
+  await Bun.write(join(app, "src", "kept.txt"), "kept");
+});
+for (const flags of [[], ["--name", "typed"]] as const) {
+  const started = yield* context.runCli(["lando", "scratch", "--fork", "--source", app, "--detach", "--format=json", ...flags]);
+  expect(started.exitCode, started.stdout).toBe(0);
+  const handle = JSON.parse(started.stdout).result.handle;
+  yield* Effect.gen(function* () {
+    expect(handle.id).toMatch(flags.length === 0 ? /^scratch-typescript-only-[a-f0-9]{6}$/ : /^scratch-typed-[a-f0-9]{6}$/);
+    expect(yield* Effect.promise(() => lexists(join(handle.app.root, "src", "kept.txt")))).toBe(true);
+    expect(yield* Effect.promise(() => lexists(join(handle.app.root, "generated")))).toBe(false);
+  }).pipe(Effect.ensuring(Effect.gen(function* () {
+    const cleanup = yield* context.runCli(["lando", "scratch:destroy", handle.id, "--yes"]).pipe(Effect.orDie);
+    expect(cleanup.exitCode).toBe(0);
+  })));
+}
+`} />
+    </Step>
+  </Scenario>
+  <Scenario id="fork-refuses-an-invalid-fork-ignore" render={false} reason="A fork-ignore file that breaks the format fails at acquire with the file and line, before anything is created and with nothing to retain (#3099)">
+    <Step name="refuse-each-file">
+      <Run runtime="library" displayCode={'lando scratch --fork --source control --detach --keep-on-failure --format=json'} code={`
+const { mkdir, readdir, symlink } = yield* Effect.promise(() => import("node:fs/promises"));
+const { join } = yield* Effect.promise(() => import("node:path"));
+const landofile = "runtime: 4\nrouter:\n  enabled: false\nservices:\n  web:\n    type: compose\n    image: alpine\n    primary: true\n";
+const lines = (count: number, line: (index: number) => string) =>
+  Array.from({ length: count }, (_, index) => line(index) + "\n").join("");
+const written = (content: string | Uint8Array) => (app: string) => Bun.write(join(app, ".lando", "fork-ignore"), content);
+const cases: ReadonlyArray<{
+  readonly name: string;
+  readonly located: string;
+  readonly platforms?: readonly string[];
+  readonly arrange: (app: string) => Promise<unknown>;
+}> = [
+  { name: "control", located: "fork-ignore line 2", arrange: written("generated/\nbad\u0001pattern\n") },
+  { name: "carriage-return", located: "fork-ignore line 1", arrange: written("generated/\rcoverage/\n") },
+  { name: "match-key", located: "fork-ignore line 3", arrange: written("# Root\n\n/\n") },
+  { name: "negation", located: "fork-ignore line 3", arrange: written("# Negation isn't supported\n\n!generated/\n") },
+  { name: "encoding", located: "fork-ignore line 2", arrange: written(new Uint8Array([0x61, 0x0a, 0xff, 0x0a])) },
+  { name: "long-line", located: "fork-ignore line 1", arrange: written("a".repeat(513) + "\n") },
+  { name: "long-comment", located: "fork-ignore line 1", arrange: written("#" + "a".repeat(512) + "\n") },
+  { name: "rules", located: "fork-ignore line 129", arrange: written(lines(129, (index) => "path-" + index + "/")) },
+  { name: "lines", located: "fork-ignore line 257", arrange: written(lines(257, () => "# comment")) },
+  { name: "size", located: "fork-ignore", arrange: written(lines(200, () => "#" + "a".repeat(400))) },
+  { name: "directory", located: "fork-ignore", arrange: (app) => mkdir(join(app, ".lando", "fork-ignore"), { recursive: true }) },
+  {
+    name: "linked-directory", located: "fork-ignore",
+    arrange: async (app) => {
+      await Bun.write(join(app, "policy", "fork-ignore"), "generated/\n");
+      await symlink(join(app, "policy"), join(app, ".lando"), "junction");
+    },
+  },
+  {
+    name: "linked-file", located: "fork-ignore", platforms: ["linux", "darwin"],
+    arrange: async (app) => {
+      await Bun.write(join(app, "rules.txt"), "generated/\n");
+      await mkdir(join(app, ".lando"), { recursive: true });
+      await symlink(join("..", "rules.txt"), join(app, ".lando", "fork-ignore"));
+    },
+  },
+];
+for (const { name, located, platforms, arrange } of cases) {
+  if (platforms !== undefined && !platforms.includes(process.platform)) continue;
+  const app = join(context.testDir, name);
+  yield* Effect.promise(async () => {
+    await Bun.write(join(app, ".lando.yml"), landofile);
+    await Bun.write(join(app, "generated", "big.txt"), "big");
+    await arrange(app);
+  });
+  const result = yield* context.runCli(["lando", "scratch", "--fork", "--source", name, "--name", name, "--detach", "--keep-on-failure", "--format=json"]);
+  expect(result.exitCode, name + ": " + result.stdout).toBe(1);
+  const error = JSON.parse(result.stdout).error;
+  expect(error, name).toMatchObject({ _tag: "ScratchAppError", operation: "acquire" });
+  expect(error.message, name).toContain(located);
+  expect(error, name).not.toHaveProperty("scratchId");
+}
+const listed = yield* context.runCli(["lando", "scratch:list", "--format=json"]);
+expect(JSON.parse(listed.stdout)).toMatchObject({ ok: true, result: [] });
+const kept = yield* Effect.promise(() => readdir(join(context.testDir, "host", "data", "scratch")).catch(() => []));
+expect(kept.filter((entry) => entry.startsWith("scratch-"))).toEqual([]);
 `} />
     </Step>
   </Scenario>

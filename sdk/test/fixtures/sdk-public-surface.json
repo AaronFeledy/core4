@@ -1954,6 +1954,8 @@
       "SchemaIssueLeaf",
       "SchemaLayerMergeAnnotationId",
       "SchemaNotCredentialAnnotationId",
+      "ScratchForkExcludes",
+      "ScratchForkPattern",
       "SecretRef",
       "SecretReference",
       "SecretStoreContribution",
