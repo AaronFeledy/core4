@@ -43,8 +43,8 @@ lando composer show typo3/cms-core
 
 Continue with [Run TYPO3 on LAMP](https://aaronfeledy.github.io/core4/guides/recipes/typo3-workflow/)
 for application configuration and verification, or follow
-[Run Craft CMS on LAMP](https://aaronfeledy.github.io/core4/guides/recipes/craft-workflow/)
-to create a Craft project. Laravel has its own
+[Run a Craft CMS site](https://aaronfeledy.github.io/core4/guides/recipes/craft-workflow/)
+to create a Craft project with the Craft recipe. Laravel has its own
 [recipe](https://aaronfeledy.github.io/core4/recipes/laravel/).
 
 `lando destroy -y` removes the app containers and networks and keeps its named volumes. See [Keep data across stop, restart, and destroy](https://aaronfeledy.github.io/core4/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
