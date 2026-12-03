@@ -134,6 +134,9 @@ export const MountInput = Schema.Union([
     readOnly: Schema.optionalKey(Schema.Boolean).annotate({
       description: "When true, the mount is read-only inside the container.",
     }),
+    createHostPath: Schema.optionalKey(Schema.Boolean).annotate({
+      description: "Bind mounts only: set to false to require an existing host path.",
+    }),
     excludes: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
       description:
         "Bind mounts only: paths beneath the bind that become service-owned volume shadows. Use includes instead of ! entries.",
