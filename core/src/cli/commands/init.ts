@@ -4,10 +4,10 @@ import { resolveUserDataRoot } from "@lando/engine/config/roots";
 import { tryPromiseSettled } from "@lando/sdk/abortable-promise";
 import { mapFailures } from "@lando/sdk/command-result";
 import { InitTargetExistsError } from "@lando/sdk/errors";
-import type { ProcessRunner } from "@lando/sdk/services";
+import { PathsService, type ProcessRunner } from "@lando/sdk/services";
 import { makeTaskTree } from "@lando/sdk/task-progress";
 import type { SourceSession } from "@lando/source-acquisition";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import {
   RecipeInitCommitError,
   type RecipeInitReceipt,
@@ -41,6 +41,9 @@ const runInitWithSources = Effect.fn("InitApp.runWithSources")(function* (
   options: InitAppOptions & { readonly sources: SourceSession },
 ): Effect.fn.Return<InitAppResult, unknown, ProcessRunner> {
   const context = yield* Effect.context<ProcessRunner>();
+  const paths = yield* Effect.serviceOption(PathsService);
+  const userDataRoot =
+    options.userDataRoot ?? Option.getOrUndefined(paths)?.roots.userDataRoot ?? resolveUserDataRoot();
   return yield* tryPromiseSettled({
     try: (signal) => {
       const bound = Effect.runPromiseWith(context);
@@ -49,7 +52,7 @@ const runInitWithSources = Effect.fn("InitApp.runWithSources")(function* (
           ...runOptions,
           signal: runOptions?.signal === undefined ? signal : AbortSignal.any([signal, runOptions.signal]),
         });
-      return initAppInContext({ ...options, signal: options.signal ?? signal }, run);
+      return initAppInContext({ ...options, userDataRoot, signal: options.signal ?? signal }, run);
     },
     catch: (cause) => cause,
   });
@@ -74,7 +77,7 @@ export const initApp = Effect.fn("InitApp.run")(function* (options: InitAppOptio
 });
 
 const initAppInContext = async (
-  options: InitAppOptions,
+  options: InitAppOptions & { readonly userDataRoot: string },
   run: ReturnType<typeof Effect.runPromiseWith<ProcessRunner>>,
 ): Promise<InitAppResult> => {
   options.signal?.throwIfAborted();
@@ -128,7 +131,7 @@ const initAppInContext = async (
         {
           prepared,
           postInitEnabled: options.runPostInit !== false,
-          journalRoot: () => options.userDataRoot ?? resolveUserDataRoot(),
+          journalRoot: () => options.userDataRoot,
           privateFileAccess: options.privateFileAccess,
           runPostInit: async (bound) => {
             if (!shouldRunPostInit) {
