@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { lstat, mkdtemp, opendir } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, opendir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type ScenarioContext, ScenarioContextFactory } from "@lando/core/testing";
@@ -128,6 +128,8 @@ for (const target of [
         HOME: join(directory, "home"),
         CAROOT: join(directory, "ca"),
       };
+      // A real home already exists; rootful Docker would otherwise create it as root for the ~/.ssh bind (#3119).
+      await mkdir(env.HOME);
       const [body] = await Promise.allSettled([
         Effect.runPromise(
           ScenarioContextFactory.e2e(
