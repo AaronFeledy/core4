@@ -16,7 +16,6 @@ const router = {
 } as const;
 const config = { defaultDomain: "lndo.site", router };
 const common = {
-  notices: [],
   fingerprint: {
     http: [router.httpPort, ...router.httpFallbacks],
     https: [router.httpsPort, ...router.httpsFallbacks],
@@ -127,7 +126,6 @@ describe("router ownership-aware rescans", () => {
         mode: "direct",
         httpPort: 46090,
         httpsPort: 46443,
-        notices: [],
       });
       expect(f.applied).toMatchObject([{ httpPort: 46090, httpsPort: 46443 }]);
     });
@@ -143,7 +141,6 @@ describe("router ownership-aware rescans", () => {
         mode: "direct",
         httpPort: 46080,
         httpsPort: 46443,
-        notices: [],
       });
     });
   }
@@ -194,7 +191,7 @@ describe("router ownership-aware rescans", () => {
     });
   });
 
-  test("a foreign HTTP port holder records an HTTP-only fallback reason and notice", async () => {
+  test("a foreign HTTP port holder records an HTTP-only fallback reason", async () => {
     // Given
     const f = fixture();
     f.foreign.add(46080);
@@ -207,7 +204,6 @@ describe("router ownership-aware rescans", () => {
       httpPort: 46081,
       httpsPort: 46443,
       fallbackReasons: { http: "occupied" },
-      notices: [expect.any(String)],
     });
   });
 

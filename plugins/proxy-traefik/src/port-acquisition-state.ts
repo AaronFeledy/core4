@@ -19,11 +19,7 @@ import {
   resolveTryLists,
   stillOwnPersisted,
 } from "./port-acquisition-helpers.ts";
-import {
-  type AcquisitionNotice,
-  type HelperNotice,
-  noticesForPersistence,
-} from "./port-acquisition-notices.ts";
+import type { AcquisitionNotice, HelperNotice } from "./port-acquisition-notices.ts";
 import {
   ownedRouterPorts,
   reclaimRouterPorts,
@@ -218,7 +214,6 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
           ...decision,
           mode: "socket-helper",
           ...applied,
-          notices: [...noticesForPersistence(decision.notices)],
           helperInstalled: true,
           socketsActive: true,
           bindHttpPort: hops.success.bindHttpPort,
@@ -265,23 +260,18 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
       ...(helperForcesFallback(probed, lists, previous) ? helperFallbackNotices : []),
       ...selection.notices,
     ];
-    const persistedNotices = noticesForPersistence(notices);
     if (
       !fingerprintsEqual(previous.fingerprint, lists.fingerprint) ||
       previous.helperInstalled !== helperInstalled ||
       selection.fallbackReasons?.http !== previous.fallbackReasons?.http ||
-      selection.fallbackReasons?.https !== previous.fallbackReasons?.https ||
-      JSON.stringify(previous.notices) !== JSON.stringify(persistedNotices)
+      selection.fallbackReasons?.https !== previous.fallbackReasons?.https
     ) {
-      const refreshed = {
-        fingerprint: lists.fingerprint,
-        notices: persistedNotices,
-      };
+      const refreshed = { fingerprint: lists.fingerprint };
       yield* persist(
         previous.mode === "socket-helper"
           ? { ...previous, ...refreshed }
           : selection.mode === "fallback"
-            ? { ...previous, ...selection, ...refreshed, helperInstalled }
+            ? { ...previous, ...selection, helperInstalled }
             : { ...previous, ...refreshed, helperInstalled },
       );
     } else yield* invalidateStaleRoutingMarker(dependencies, previous);
@@ -313,7 +303,6 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
   yield* persist({
     ...decision,
     ...applied,
-    notices: [...noticesForPersistence(notices)],
     helperInstalled,
     socketsActive: false,
   });

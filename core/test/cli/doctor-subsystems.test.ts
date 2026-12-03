@@ -1,13 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import * as BunFileSystem from "@lando/engine/services/file-system";
 import { makeUnavailableRouter } from "@lando/engine/subsystems/proxy/api";
-import { makeLandoPaths } from "@lando/paths";
 import { ProxyError } from "@lando/sdk/errors";
-import { StreamFrame } from "@lando/sdk/schema";
-import { PathsService, RouterService } from "@lando/sdk/services";
+import { type RouterFallbackReason, type RouterPortSelection, StreamFrame } from "@lando/sdk/schema";
+import { RouterService } from "@lando/sdk/services";
 import { makeTestRouterService } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import type { CertsDoctorStatus } from "../../src/cli/commands/doctor-certs-status.ts";
@@ -32,49 +27,60 @@ const runDefault = (): Promise<DoctorSectionResult> =>
   );
 
 const inspectRouter = async ({
-  state,
+  selection,
   running = true,
   fix = false,
   afterSetup,
 }: {
-  readonly state: object;
+  readonly selection?: RouterPortSelection;
   readonly running?: boolean;
   readonly fix?: boolean;
-  readonly afterSetup?: object;
+  readonly afterSetup?: RouterPortSelection;
 }) => {
-  const root = mkdtempSync(join(tmpdir(), "lando-doctor-acquisition-"));
-  const paths = makeLandoPaths({ userDataRoot: root });
-  const stateFile = join(paths.globalAppRoot, "proxy-traefik", "dynamic", ".lando-port-acquisition.json");
-  const writeState = (state: object) =>
-    writeFileSync(stateFile, `${JSON.stringify({ httpPort: 8080, httpsPort: 8443, ...state })}\n`);
-  mkdirSync(join(stateFile, ".."), { recursive: true });
   const router = makeTestRouterService();
-  try {
-    writeState(state);
-    if (running) await Effect.runPromise(Effect.scoped(router.setup({ defaultDomain: "lndo.site" })));
-    const layer = Layer.mergeAll(
-      Layer.succeed(PathsService, paths),
-      BunFileSystem.layer,
-      Layer.succeed(
-        RouterService,
-        RouterService.of({
-          ...router,
-          id: "traefik",
-          setup: (config, options) =>
-            router
-              .setup(config, options)
-              .pipe(Effect.tap(() => Effect.sync(() => writeState(afterSetup ?? state)))),
-        }),
-      ),
-    );
-    const result = await Effect.runPromise(subsystemDoctor({ fix }).pipe(Effect.provide(layer)));
-    const deferred = result.fixes?.find(({ check }) => check === "router");
-    const checks = deferred === undefined ? result.checks : await Effect.runPromise(deferred.run);
-    return checks.find(({ name }) => name === "router");
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  let selected = selection;
+  if (running) await Effect.runPromise(Effect.scoped(router.setup({ defaultDomain: "lndo.site" })));
+  const layer = Layer.succeed(
+    RouterService,
+    RouterService.of({
+      ...router,
+      id: "traefik",
+      portSelection: Effect.sync(() => selected),
+      setup: (config, options) =>
+        router.setup(config, options).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              selected = afterSetup ?? selection;
+            }),
+          ),
+        ),
+    }),
+  );
+  const result = await Effect.runPromise(
+    subsystemDoctor({ fix }).pipe(Effect.provide(Layer.merge(layer, doctorPathsLayer))),
+  );
+  const deferred = result.fixes?.find(({ check }) => check === "router");
+  const checks = deferred === undefined ? result.checks : await Effect.runPromise(deferred.run);
+  return checks.find(({ name }) => name === "router");
 };
+
+const needsHelper: RouterPortSelection = {
+  mode: "needs-helper",
+  bindAddress: "127.0.0.1",
+  http: { port: 8080, preferredPort: 80, fallbackReason: "unknown" },
+  https: { port: 8443, preferredPort: 443, fallbackReason: "unknown" },
+};
+
+const fallbackSelection = (
+  http: RouterFallbackReason | undefined,
+  https: RouterFallbackReason | undefined,
+): RouterPortSelection => ({
+  mode: "fallback",
+  bindAddress: "127.0.0.1",
+  http: http === undefined ? { port: 80, preferredPort: 80 } : { ...needsHelper.http, fallbackReason: http },
+  https:
+    https === undefined ? { port: 443, preferredPort: 443 } : { ...needsHelper.https, fallbackReason: https },
+});
 
 describe("meta:doctor subsystem checks", () => {
   test("names ingress and host DNS checks distinctly", () => {
@@ -310,8 +316,8 @@ describe("meta:doctor subsystem checks", () => {
     },
   );
 
-  test("surfaces needs-helper remediation from persisted acquisition state", async () => {
-    const proxy = await inspectRouter({ state: { mode: "needs-helper" } });
+  test("surfaces needs-helper remediation from the router's selection", async () => {
+    const proxy = await inspectRouter({ selection: needsHelper });
     expect(proxy?.context.acquisitionMode).toBe("needs-helper");
     expect(proxy?.status).toBe("warn");
     expect(proxy?.solutions[0]?.command).toBe("lando doctor --fix");
@@ -326,14 +332,18 @@ describe("meta:doctor subsystem checks", () => {
     { http: "retained", https: undefined, running: true, fix: false },
     { http: "occupied", https: "unknown", running: true, fix: true },
     { http: "permission-denied", https: "retained", running: true, fix: false },
-  ])("warns for fallback ($http/$https, running=$running, fix=$fix)", async (fixture) => {
+  ] as const)("warns for fallback ($http/$https, running=$running, fix=$fix)", async (fixture) => {
     const { http, https, running, fix } = fixture;
-    const state = { mode: "fallback", fallbackReasons: { http, https } };
-    const proxy = await inspectRouter({ state, running, fix });
+    const proxy = await inspectRouter({ selection: fallbackSelection(http, https), running, fix });
     expect(proxy).toMatchObject({
       status: "warn",
       recovery: "manual",
-      context: { acquisitionMode: "fallback", ready: String(running), httpPort: "8080", httpsPort: "8443" },
+      context: {
+        acquisitionMode: "fallback",
+        ready: String(running),
+        httpPort: http === undefined ? "80" : "8080",
+        httpsPort: https === undefined ? "443" : "8443",
+      },
       solutions: [{ kind: "manual", command: "lando setup" }],
     });
     expect(proxy?.context.httpFallbackReason).toBe(http);
@@ -344,7 +354,7 @@ describe("meta:doctor subsystem checks", () => {
 
   test("passes permission-only fallback without remediation even with --fix", async () => {
     const proxy = await inspectRouter({
-      state: { mode: "fallback", httpsPort: 443, fallbackReasons: { http: "permission-denied" } },
+      selection: fallbackSelection("permission-denied", undefined),
       fix: true,
     });
     expect(proxy).toMatchObject({
@@ -361,8 +371,8 @@ describe("meta:doctor subsystem checks", () => {
     expect(proxy?.context.urlHint).toContain("lando info");
   });
 
-  test("does not report a fallback acquisition without a reason", async () => {
-    const proxy = await inspectRouter({ state: { mode: "fallback", fallbackReasons: {} } });
+  test("does not report an acquisition mode when the router has no recorded selection", async () => {
+    const proxy = await inspectRouter({});
     expect(proxy?.context).not.toHaveProperty("acquisitionMode");
   });
 
@@ -371,12 +381,18 @@ describe("meta:doctor subsystem checks", () => {
     ["fallback", "occupied", "warn", "failed"],
     ["fallback", "permission-denied", "warn", "failed"],
     ["direct", undefined, "pass", "recovered"],
+    ["helper", undefined, "pass", "recovered"],
   ] as const)("settles needs-helper repair after %s (%s)", async (mode, reason, status, outcome) => {
-    const afterSetup =
-      reason === undefined
-        ? { mode, ...(mode === "direct" ? { httpPort: 80, httpsPort: 443 } : {}) }
-        : { mode, httpPort: 8880, httpsPort: 8843, fallbackReasons: { http: reason } };
-    const proxy = await inspectRouter({ state: { mode: "needs-helper" }, fix: true, afterSetup });
+    const afterSetup: RouterPortSelection =
+      reason !== undefined
+        ? {
+            ...fallbackSelection(reason, undefined),
+            http: { port: 8880, preferredPort: 80, fallbackReason: reason },
+          }
+        : mode === "needs-helper"
+          ? needsHelper
+          : { ...fallbackSelection(undefined, undefined), mode };
+    const proxy = await inspectRouter({ selection: needsHelper, fix: true, afterSetup });
     expect(proxy).toMatchObject({ status, context: { acquisitionMode: mode, fixOutcome: outcome } });
     expect(proxy?.context.httpFallbackReason).toBe(reason);
     if (reason === "occupied") {
@@ -384,7 +400,7 @@ describe("meta:doctor subsystem checks", () => {
         recovery: "automatic",
         context: {
           httpPort: "8880",
-          httpsPort: "8843",
+          httpsPort: "443",
           ready: "true",
           state: "running",
           fixExitCode: "1",

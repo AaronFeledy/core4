@@ -340,7 +340,6 @@ describe("setup router lists", () => {
     // Then: chosen ports come from config.router, not compiled defaults.
     expect(readJson(store.files).httpPort).toBe(9090);
     expect(readJson(store.files).httpsPort).toBe(9443);
-    expect(readJson(store.files).notices).toEqual([]);
   });
 
   test("Given httpPort without fallbacks, When setup runs, Then acquisition prefers that port not 80", async () => {
@@ -367,7 +366,6 @@ describe("setup router lists", () => {
     // Then: httpPort replaced the preferred candidate; 80 was not chosen.
     expect(readJson(store.files).httpPort).toBe(9080);
     expect(readJson(store.files).httpsPort).toBe(9443);
-    expect(readJson(store.files).notices).toEqual([]);
   });
 });
 

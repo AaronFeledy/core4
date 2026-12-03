@@ -1,5 +1,5 @@
+import type { RouterFallbackReason } from "@lando/sdk/schema";
 import type { AcquisitionNotice } from "./port-acquisition-notices.ts";
-import type { FallbackReason } from "./port-acquisition-record.ts";
 import {
   type OccupancyHolderIdentity,
   type OccupancyHolderKind,
@@ -127,7 +127,7 @@ export const warningFromHolder = (preferred: number, chosen: number, probe: Occu
 type SchemePortSelection = {
   readonly preferred: number;
   readonly chosen: number;
-  readonly reason: FallbackReason | undefined;
+  readonly reason: RouterFallbackReason | undefined;
   readonly holder: OccupiedPortProbe;
   readonly skipPermissionDetail?: boolean;
 };

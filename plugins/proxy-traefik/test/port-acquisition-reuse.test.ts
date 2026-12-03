@@ -730,7 +730,7 @@ describe("fallback notice", () => {
     expect(readJson(store.files).fallbackReasons).toEqual({ http: "occupied", https: "permission-denied" });
   });
 
-  test("Given unchanged persisted fallback pair, When ensure setup runs, Then message.warn is suppressed and notices stay persisted", async () => {
+  test("ensure suppresses the warning and does not rewrite a selection solely to refresh notice text", async () => {
     const store = memoryFiles();
     const persistedNotice =
       "Port 80 is occupied by nginx. Lando is using 8080 instead.\nRun lando info for the alternate URL.";
@@ -740,6 +740,7 @@ describe("fallback notice", () => {
       mode: "fallback",
       notices: [persistedNotice],
     });
+    const before = store.files.get(acquisitionStateFile(paths));
     const warnings: LandoEvent[] = [];
     const service = makeTraefikRouterService(
       makeDeps(store, own8080Override(), {
@@ -765,8 +766,7 @@ describe("fallback notice", () => {
     expect(persisted.mode).toBe("fallback");
     expect(persisted.httpPort).toBe(8080);
     expect(persisted.httpsPort).toBe(8443);
-    expect(JSON.stringify(persisted.notices)).toContain("8080");
-    expect(JSON.stringify(persisted.notices)).toContain("lando info");
+    expect(store.files.get(acquisitionStateFile(paths))).toBe(before);
   });
 
   test("Given changed persisted pair, When ensure setup runs, Then message.warn publishes the new fallback", async () => {
@@ -814,7 +814,6 @@ describe("fallback notice", () => {
         remediation: expect.stringContaining("lando info"),
       },
     ]);
-    expect(JSON.stringify(persisted.notices)).toContain("8000");
   });
 
   test("Given unchanged fallback pair, When configure setup runs, Then message.warn always publishes", async () => {
@@ -855,7 +854,6 @@ describe("fallback notice", () => {
         remediation: expect.stringContaining("lando info"),
       },
     ]);
-    expect(JSON.stringify(readJson(store.files).notices)).toContain("8080");
   });
 });
 

@@ -16,7 +16,6 @@ import { makeHarness } from "./proxy-tls-harness.ts";
 const common = {
   httpPort: 80,
   httpsPort: 443,
-  notices: [],
   fingerprint: defaultAcquisitionFingerprint(),
 };
 const direct = { ...common, mode: "direct" } as const;
@@ -79,7 +78,7 @@ test.each([
   const state = await Effect.runPromise(readAcquisitionState(dependencies.fileSystem, dependencies.paths));
 
   expect(previous).toBeUndefined();
-  expect(decision).toEqual(direct);
+  expect(decision).toEqual({ ...direct, notices: [] });
   expect(state).toEqual({ ...direct, helperInstalled: false, socketsActive: false });
   expect(resolveTraefikPublication(state, "127.0.0.1")).toEqual({
     http: 80,
@@ -122,61 +121,58 @@ test.each([
 });
 
 test.each([
-  { expected: direct, denied: [], noticeKinds: [], notices: [] },
+  { expected: direct, denied: [], noticeKinds: [] },
   {
     expected: { ...fallback, fallbackReasons: { http: "permission-denied", https: "permission-denied" } },
     denied: [80, 443],
     noticeKinds: ["info"],
-    notices: [expect.any(String)],
   },
-] as const)(
-  "round-trips fresh $expected.mode acquisition",
-  async ({ expected, denied, noticeKinds, notices }) => {
-    const harness = makeHarness();
-    const dependencies = {
-      ...harness.dependencies,
-      probeBind: (_host: string, port: number) =>
-        Effect.succeed(
-          denied.some((deniedPort) => deniedPort === port)
-            ? { kind: "EACCES" as const, code: "EACCES" as const }
-            : { kind: "success" as const },
-        ),
-    };
+] as const)("round-trips fresh $expected.mode acquisition", async ({ expected, denied, noticeKinds }) => {
+  const harness = makeHarness();
+  const dependencies = {
+    ...harness.dependencies,
+    probeBind: (_host: string, port: number) =>
+      Effect.succeed(
+        denied.some((deniedPort) => deniedPort === port)
+          ? { kind: "EACCES" as const, code: "EACCES" as const }
+          : { kind: "success" as const },
+      ),
+  };
 
-    const decision = await Effect.runPromise(persistPortAcquisition(dependencies));
-    const state = await Effect.runPromise(readAcquisitionState(dependencies.fileSystem, dependencies.paths));
+  const decision = await Effect.runPromise(persistPortAcquisition(dependencies));
+  const state = await Effect.runPromise(readAcquisitionState(dependencies.fileSystem, dependencies.paths));
 
-    expect(decision).toEqual({
-      ...expected,
-      notices: noticeKinds.map((kind) => expect.objectContaining({ kind })),
-    });
-    expect(state).toEqual({
-      ...expected,
-      notices,
-      helperInstalled: false,
-      socketsActive: false,
-    });
-    expect(resolveTraefikPublication(state, "127.0.0.1")).toEqual({
-      http: expected.httpPort,
-      https: expected.httpsPort,
-      bindAddress: "127.0.0.1",
-    });
-  },
-);
+  expect(decision).toEqual({
+    ...expected,
+    notices: noticeKinds.map((kind) => expect.objectContaining({ kind })),
+  });
+  expect(state).toEqual({
+    ...expected,
+    helperInstalled: false,
+    socketsActive: false,
+  });
+  const raw = harness.files.get(acquisitionStateFile(dependencies.paths));
+  expect(JSON.parse(raw ?? "null")).not.toHaveProperty("notices");
+  expect(resolveTraefikPublication(state, "127.0.0.1")).toEqual({
+    http: expected.httpPort,
+    https: expected.httpsPort,
+    bindAddress: "127.0.0.1",
+  });
+});
 
 test.each([
-  { record: direct, expected: direct, notices: [] },
+  { record: direct, expected: direct },
   {
     record: fallback,
     expected: { ...fallback, fallbackReasons: { http: "retained", https: "retained" } },
-    notices: [expect.any(String)],
   },
-  { record: needsHelper, expected: needsHelper, notices: [] },
+  { record: needsHelper, expected: needsHelper },
 ] as const)(
   "round-trips an owned $record.mode pair through the reuse writer",
-  async ({ record, expected, notices }) => {
+  async ({ record, expected }) => {
     const harness = makeHarness();
-    harness.files.set(acquisitionStateFile(harness.dependencies.paths), JSON.stringify(record));
+    const path = acquisitionStateFile(harness.dependencies.paths);
+    harness.files.set(path, JSON.stringify({ ...record, notices: ["Old port notice"] }));
     const ownedPorts = new Set<number>([record.httpPort, record.httpsPort]);
     const dependencies = {
       ...harness.dependencies,
@@ -202,9 +198,9 @@ test.each([
     });
     expect(state).toEqual({
       ...expected,
-      notices,
       helperInstalled: false,
     });
+    expect(JSON.parse(harness.files.get(path) ?? "null")).toEqual(state);
   },
 );
 
