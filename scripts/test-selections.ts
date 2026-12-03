@@ -233,9 +233,12 @@ export const TEST_SELECTIONS = [
   },
   {
     id: "providers-listener-observation",
-    paths: ["container-runtime/test/listener-observation.integration.test.ts"],
+    paths: [
+      "container-runtime/test/listener-observation.integration.test.ts",
+      "container-runtime/test/publish-refusal.integration.test.ts",
+    ],
     jobs: live,
-    needs: "LANDO_TEST_PODMAN_SOCKET",
+    needs: "LANDO_TEST_PODMAN_SOCKET and LANDO_TEST_DOCKER_SOCKET in Linux engine CI",
   },
   {
     id: "proxy-traefik-certificate-live",

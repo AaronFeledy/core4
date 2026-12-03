@@ -127,6 +127,7 @@ const logsQuery = (path: string): URLSearchParams => new URLSearchParams(path.sp
 
 const makeApi = (options: {
   readonly failedStarts?: ReadonlyArray<string>;
+  readonly startFailureBody?: string;
   readonly healthExitCode?: number;
   readonly completionExitCode?: number;
   readonly createStatus?: number;
@@ -220,7 +221,7 @@ const makeApi = (options: {
         }
         if (request.method === "POST" && request.path.endsWith("/start") && name !== undefined) {
           if (failedStartNames.has(name)) {
-            return { status: 500, body: '{"message":"synthetic start failure"}' };
+            return { status: 500, body: options.startFailureBody ?? '{"message":"synthetic start failure"}' };
           }
           running.add(name);
           return { status: 204, body: "" };
@@ -566,6 +567,45 @@ describe("bringUp start-failure log tail", () => {
     // Diagnostic capture only — no compensation teardown.
     expect(requests.filter((request) => request.endsWith("/stop"))).toEqual([]);
     expect(requests.filter((request) => request.startsWith("DELETE /containers/"))).toEqual([]);
+  });
+
+  test("retains a pinned-port refusal after log enrichment and provider redaction", async () => {
+    const base = standalonePlan();
+    const web = serviceContainerName(base, webName);
+    const plan: AppPlan = {
+      ...base,
+      services: {
+        [webName]: servicePlan(webName, true, {
+          endpoints: [
+            {
+              kind: "published",
+              protocol: "tcp",
+              port: 80,
+              primary: true,
+              publication: { bindAddress: "127.0.0.1", hostPort: 80 },
+            },
+          ],
+        }),
+      },
+    };
+    const { api } = makeApi({
+      failedStarts: [web],
+      startFailureBody: JSON.stringify({
+        message: "listen tcp 127.0.0.1:80: bind: permission denied; APP_SECRET=port-canary",
+      }),
+      logsFor: { [web]: [rawConsole("startup output")] },
+    });
+
+    const error = expectServiceStartError(
+      redactProviderError(await flipBringUp(plan, api), createRedactor("secrets")),
+    );
+
+    expect(error).toMatchObject({
+      publishRefusal: { reason: "permission-denied", hostPorts: [80] },
+      logTail: { lines: ["startup output"] },
+    });
+    expect(error.message).toContain("APP_SECRET=[redacted]");
+    expect(error.message).not.toContain("port-canary");
   });
 
   test("omits an empty tail from create and start HTTP failures", async () => {

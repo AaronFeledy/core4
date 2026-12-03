@@ -41,6 +41,7 @@ import {
   LandofileImportRefMisuseError,
   LandofileLoadLimitError,
   LandofileLoadOutsideRootError,
+  PublishRefusal,
   RouteInputError,
   RouteProviderMismatchError,
   SubscriberLevelMismatchError,
@@ -809,6 +810,7 @@ const basePublicSchemaRegistry = schemaRegistry({
   PublishedEndpoint,
   EndpointPlan,
   EndpointDeclaration,
+  PublishRefusal,
   RouteRef,
   RoutePlan,
   ProxyCapabilities,
@@ -1316,6 +1318,7 @@ const PUBLIC_SCHEMA_DESCRIPTIONS = {
   PortNumber: "Integer network port in the inclusive range 1 through 65535.",
   InternalEndpoint: "Service-facing endpoint that is never published on the host.",
   PublishedEndpoint: "Service endpoint carrying explicit nested host-publication intent.",
+  PublishRefusal: "Container engine refusal to publish one or more pinned service host ports.",
   RouteFilterKind: "Supported provider-neutral route filter kinds.",
   RouteFilter:
     "Provider-neutral route filter discriminated by kind, shared by Landofile routes and route plans.",

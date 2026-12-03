@@ -188,7 +188,7 @@ Rules:
 - When a root Landofile already exists as the `lando` step runs in a new project, because a generator produced one, the template's `recipe` is skipped and reported, and its `fragment` is still applied.
 - For an editable YAML root, append the project-relative fragment path at the end of `includes:`, creating the list if it is absent. If the root already has an equivalent unconditional native include for the same normalized relative path, leave its bytes unchanged. A declaration for that path with a condition, a different kind, or different options is a conflict, including the Compose and tooling shorthands. A literal `when: true` is equivalent to an omitted condition. The editor MUST preserve existing entries, comments, and formatting and MUST refuse an edit whose source form cannot be safely preserved, including unsupported directives on `includes:`. Its verdict describes the authored root and leaves effective configuration validation and publication to the caller.
 - When the root Landofile is TypeScript or uses a template directive, the editor returns a manual edit receipt with the root path, root form, and relative fragment path. Lando writes the fragment, prints the include line for the user to add, reports `included: false`, and skips the steps that need the app.
-- The Lando part MUST NOT contain host code as defined by §7.9: `:host` execution sites, `.lando/scripts` files, or a TypeScript layer. This holds for every source and fails with `TemplatePolicyError` at planning. A template that needs host work depends on a plugin (§23.14).
+- The Lando part MUST NOT contain host code as defined by §7.9: `:host` execution sites, host-targeted readiness commands, `.lando/scripts` files, or a TypeScript layer. This holds for every source and fails with `TemplatePolicyError` at planning. A template that needs host work depends on a plugin (§23.14).
 - The Lando part MAY contain host exposure as defined by §7.9, such as a mount outside the project. Each such item is listed in the consent prompt, requires trust (§23.11), and is recorded as approved for the project when the user consents.
 - Configuration that a step produced is not template-authored. Before `apps:create` starts an app, §7.9 applies to the whole project: an interactive run asks, and a non-interactive run without `--trust` stops before the start and names the command that approves and starts it.
 
@@ -239,7 +239,7 @@ Without a terminal, `--yes` is consent for a plan with no trust reasons. A plan 
 1. Resolve the locator and acquire the source in one source session.
 2. Compile the manifest with its parent and required templates.
 3. Check `requires`.
-4. Resolve the mode, destination, and instance; take the run lock; detect an unfinished run.
+4. Resolve the mode, destination, and instance and inspect unfinished-run state. Mutating runs recheck the journal and inputs under the canonical app mutation lock before changing the destination.
 5. Resolve answers and values.
 6. Build the `TemplatePlan`: the resolved step list, file inventory with digests, merges, the Lando part preview, environments, and consent items. `--dry-run` and `--describe` stop here. Output that only an upstream generator can produce is reported as unknown.
 7. Evaluate `detect`, `conflicts`, and `checks`, validate policy, and report statically known conflicts.
@@ -250,13 +250,13 @@ Without a terminal, `--yes` is consent for a plan with no trust reasons. A plan 
 
 **Snapshots.** Steps work on the real destination. Before the first step and before each later step, Lando records a checkpoint of the destination in a private repository outside the project, using the bundled git implementation with the destination as its work tree. It MUST NOT read or write the project's own `.git`, index, or configuration, and it does not require the project to use git or to be clean. A checkpoint holds the files the project's ignore rules do not exclude, plus any ignored file Lando itself writes or merges into, stored privately with its mode. The journal records file modes and empty directories, which the repository does not. Nested repositories and ignored paths that steps change, such as dependency folders, are not captured; a rollback names them in `notRestored`.
 
-**Failure.** When a step fails or the run is interrupted, Lando restores the destination to the checkpoint before that step, records the run as failed, and stops. Steps that share a `group` are undone together. `--keep-failed` leaves the failed state in place for inspection.
+**Failure.** When a step fails or the run is interrupted, Lando records the failure and restores the destination to the checkpoint before that step when recovery is verified. A failure in a `group` restores its first step’s checkpoint. Restoration also undoes intervening steps, and resume replays the whole affected suffix. `--keep-failed` leaves the failed state in place for inspection. The next matching resume first requests restoration of the same checkpoint. Recovery leaves the destination untouched when post-failure edits are found or their absence cannot be verified.
 
-**Resume.** Running the same command again, with the same template digest, destination, and answers, continues at the failed step. Different inputs fail with `TemplateRunStateError` naming `--abort`.
+**Resume.** Running the same command again, with the same template digest, destination, answers, mode, and durable plan identity, continues at the first step that was undone. Different inputs fail with `TemplateRunStateError` naming `--abort`. The durable plan identity represents the declared work for the invocation, so changes made by completed steps must not change that identity on rerun.
 
 **Rollback.** `--abort` rolls the whole unfinished run back to its first checkpoint. For a new project it also destroys the app and volumes the run created and removes a destination directory the run created. For an existing project it restores files only, states that service data is not undone, and names the command that rebuilds the app from the restored configuration.
 
-One run at a time is allowed per destination, serialized by the app mutation lock on its canonical path. Snapshots exist only while a run is unfinished. After success, undoing a template is the user's own version control.
+One run at a time is allowed per destination, serialized by the app mutation lock on its canonical path. Private snapshots are removed during retryable terminal cleanup. After success, undoing a template is the user's own version control.
 
 ### 23.13 Results, events, and machine use
 
@@ -285,11 +285,17 @@ Plugin step kinds and commands run as trusted host code, which is the only way a
 | Name | Location | Contract |
 |---|---|---|
 | `template-consents` | `<userConfRoot>/template-consents.json` | `StateStore` bucket of `TemplateConsent` records keyed by source identity and runnable digest |
-| `template-run` | `<userDataRoot>/template-runs/<destination-key>/journal.json` | Owner-only `StateStore` bucket: plan digest, answer digest, step states, created paths, modes, and checkpoints, with a declared lifecycle (`planned`, `running`, `failed`, `completed`, `aborted`); removed on completion or abort |
+| `template-run` | `<userDataRoot>/template-runs/<destination-key>/journal.json` | Owner-only `StateStore` bucket: plan digest, answer digest, step states, created paths, modes, and checkpoints, with a declared lifecycle for planning, step execution, kept or pending failure, active restoration, restored failure, abort, and terminal cleanup |
 | run snapshot | `<userDataRoot>/template-runs/<destination-key>/snapshot.git/` | Private checkpoint repository; removed with its journal |
 | `source-index` | `<userCacheRoot>/source-index.json` | Cached reviewed index with its fetch time |
 
 `<destination-key>` is `appIdentityKey("owner", <canonical destination>)`. Journals and consents carry digests, paths, and modes, never file bytes or secrets. An unfinished run found by `lando doctor` is reported with the commands that resume or abort it.
+
+The journal issues one action at a time under the canonical app lock. Each journal session acquires and owns its app lock. Callers open the session outside other app mutations. Reads and transitions enforce the same journal invariants. An inconsistent or unsupported record stops recovery and remains available for inspection. Checkpoint preparation precedes durable step intent. An active step found after lock reacquisition is interrupted. Before issuing an effect, the journal commits its intent and returns a receipt token tied to the lock session, run, revision, and action. A missing receipt leaves the same recovery target pending. The snapshot adapter must verify whether repeating or confirming that effect is safe and recheck its worktree evidence before writing. A receipt names excluded paths in `notRestored`. An error restoring covered paths leaves recovery pending.
+
+An explicit resume or abort request identifies the recovery scope. Recovery of captured paths requires evidence from the current lock session for the journal revision and requested scope that the worktree can be restored without overwriting post-failure edits. A fresh inspection supersedes earlier evidence. Missing, stale, inconclusive, or changed evidence leaves the journal and destination untouched. A kept failure retains its checkpoint while the caller preserves or reconciles the edits. Whole-run teardown ownership is recorded independently of the completed step prefix, so group rewind does not discard it. Terminal state blocks new execution while private snapshots are removed. Cleanup can be retried before deleting the journal.
+
+The snapshot integration must stage ignored paths in Lando’s own write and merge set even if those paths are already tracked by the project, without consulting its Git metadata. It must account for skipped nested repositories and ignored paths and restore captured modes and empty directories from the journal. The runtime must verify ownership before teardown and recover ownership evidence if it is interrupted after creating the app, volumes, or directory and before recording their receipts. It must test interruption after intent is durable, during a step or restoration, and after an effect succeeds but before its receipt is durable. Read-only doctor discovery will use journal identity and phase without exposing answer digests. The runtime must also project skipped steps, such as a redundant `gitInit`, into the result. The runtime must derive secret-bearing answer identity with a durable per-user keyed digest so the journal does not offer an offline guess check.
 
 ### 23.16 Errors
 
