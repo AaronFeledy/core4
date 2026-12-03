@@ -29,7 +29,7 @@ The generated `.lando/php/craft.ini` sets a 512M PHP memory limit for the Craft 
 
 After start, create Craft 5. `--no-scripts` skips the starter's Composer hooks, which would start its interactive installer:
 
-{/* lando-lint: not-e2e create-project is covered by the Craft CMS workflow e2e scenario */}
+{/* lando-lint: not-e2e create-project runs in the install-path e2e scenario of docs/guides/recipes/craft-workflow.mdx */}
 
 ```sh
 lando create-project craftcms/craft "^5" --no-scripts
