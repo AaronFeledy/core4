@@ -1,15 +1,8 @@
-import { join } from "node:path";
 import { resolveProxyDefaultDomain } from "@lando/engine/config/proxy-default-domain";
 import { resolveRouterConfigForApp } from "@lando/engine/config/router-config";
 import { unavailableRouterReason } from "@lando/engine/subsystems/proxy/api";
-import { PortNumber, ROUTER_LAST_RESORT_HTTPS_PORT, ROUTER_LAST_RESORT_HTTP_PORT } from "@lando/sdk/schema";
-import {
-  FileSystem,
-  InteractionService,
-  PathsService,
-  PrivilegeService,
-  type RouterService,
-} from "@lando/sdk/services";
+import type { RouterFallbackReason, RouterPortSelection } from "@lando/sdk/schema";
+import { InteractionService, PrivilegeService, type RouterService } from "@lando/sdk/services";
 import { Effect, Option, Result, Schema } from "effect";
 import { approveHostChanges, askingInteraction } from "../host-changes/approve";
 import type { DoctorFinding } from "./doctor-contract";
@@ -21,28 +14,6 @@ import {
   isReadySubsystemId,
   passCheck,
 } from "./doctor-subsystem-checks";
-
-const FallbackReason = Schema.Literals(["occupied", "permission-denied", "unknown", "retained"]);
-const FallbackSnapshot = Schema.Struct({
-  mode: Schema.Literal("fallback"),
-  httpPort: PortNumber,
-  httpsPort: PortNumber,
-  fallbackReasons: Schema.Union([
-    Schema.Struct({ http: FallbackReason, https: Schema.optionalKey(FallbackReason) }),
-    Schema.Struct({ http: Schema.optionalKey(FallbackReason), https: FallbackReason }),
-  ]),
-});
-const AcquisitionSnapshot = Schema.Union([
-  FallbackSnapshot,
-  Schema.Struct({
-    mode: Schema.Literal("needs-helper"),
-    httpPort: Schema.optionalKey(PortNumber),
-    httpsPort: Schema.optionalKey(PortNumber),
-  }),
-  Schema.Struct({ mode: Schema.Literals(["direct", "socket-helper"]) }),
-]);
-type AcquisitionSnapshot = typeof AcquisitionSnapshot.Type;
-const decodeAcquisition = Schema.decodeUnknownOption(Schema.fromJsonString(AcquisitionSnapshot));
 
 class RouterPortsNotRestored extends Schema.TaggedError<RouterPortsNotRestored>()("RouterPortsNotRestored", {
   message: Schema.String,
@@ -59,57 +30,39 @@ const fallbackExplanation = {
     `Lando could not determine why the preferred ${protocol} port was unavailable.`,
   retained: (protocol: string) =>
     `The preferred ${protocol} port was free when Lando last checked, but Lando kept its previous selection.`,
-} satisfies Record<typeof FallbackReason.Type, (protocol: string) => string>;
+} satisfies Record<RouterFallbackReason, (protocol: string) => string>;
 
-const fallbackNeedsAttention = ({ fallbackReasons }: typeof FallbackSnapshot.Type): boolean =>
-  Object.values(fallbackReasons).some((reason) => reason !== "permission-denied");
-
-const readAcquisitionSnapshot = Effect.fnUntraced(function* (): Effect.fn.Return<
-  AcquisitionSnapshot | undefined
-> {
-  const paths = yield* Effect.serviceOption(PathsService);
-  const fileSystem = yield* Effect.serviceOption(FileSystem);
-  if (paths._tag === "None" || fileSystem._tag === "None") return undefined;
-  const stateFile = join(
-    paths.value.globalAppRoot,
-    "proxy-traefik",
-    "dynamic",
-    ".lando-port-acquisition.json",
+const fallbackNeedsAttention = ({ http, https }: RouterPortSelection): boolean =>
+  [http.fallbackReason, https.fallbackReason].some(
+    (reason) => reason !== undefined && reason !== "permission-denied",
   );
-  const text = yield* fileSystem.value
-    .readText(stateFile)
-    .pipe(Effect.catch(() => Effect.succeed(undefined)));
-  if (text === undefined) return undefined;
-  return Option.getOrUndefined(decodeAcquisition(text));
-});
 
-const acquisitionContext = (snapshot: AcquisitionSnapshot | undefined): Record<string, string> => {
-  if (snapshot === undefined) return {};
-  if (snapshot.mode !== "fallback") return { acquisitionMode: snapshot.mode };
-  const { http, https } = snapshot.fallbackReasons;
+const acquisitionContext = (selection: RouterPortSelection | undefined): Record<string, string> => {
+  if (selection === undefined) return {};
+  if (selection.mode !== "fallback") return { acquisitionMode: selection.mode };
+  const { http, https } = selection;
   return {
-    acquisitionMode: snapshot.mode,
-    httpPort: String(snapshot.httpPort),
-    httpsPort: String(snapshot.httpsPort),
-    ...(http === undefined ? {} : { httpFallbackReason: http }),
-    ...(https === undefined ? {} : { httpsFallbackReason: https }),
+    acquisitionMode: selection.mode,
+    httpPort: String(http.port),
+    httpsPort: String(https.port),
+    ...(http.fallbackReason === undefined ? {} : { httpFallbackReason: http.fallbackReason }),
+    ...(https.fallbackReason === undefined ? {} : { httpsFallbackReason: https.fallbackReason }),
   };
 };
 
-const specForMode = (snapshot: AcquisitionSnapshot | undefined, running: boolean): SubsystemSpec => {
-  if (snapshot === undefined) return PROXY_SPEC;
-  const { mode } = snapshot;
+const specForMode = (selection: RouterPortSelection | undefined, running: boolean): SubsystemSpec => {
+  if (selection === undefined) return PROXY_SPEC;
+  const { mode, http, https } = selection;
   switch (mode) {
     case "needs-helper":
       return {
         ...PROXY_SPEC,
         manualRemediation: RESTORE_PORTS_REMEDIATION,
-        automaticRemediation: `URLs carry :${snapshot.httpPort ?? ROUTER_LAST_RESORT_HTTP_PORT}/:${snapshot.httpsPort ?? ROUTER_LAST_RESORT_HTTPS_PORT}; run lando doctor --fix to enable 80/443 (admin access may be requested)`,
+        automaticRemediation: `URLs carry :${http.port}/:${https.port}; run lando doctor --fix to enable 80/443 (admin access may be requested)`,
       };
     case "fallback": {
-      if (!fallbackNeedsAttention(snapshot)) return PROXY_SPEC;
-      const { http, https } = snapshot.fallbackReasons;
-      const reasons = [http, https];
+      if (!fallbackNeedsAttention(selection)) return PROXY_SPEC;
+      const reasons = [http.fallbackReason, https.fallbackReason];
       const steps = [
         ...(reasons.includes("occupied") ? ["free any occupied preferred ports"] : []),
         ...(reasons.includes("unknown") ? ["check whether the unverified preferred ports can be bound"] : []),
@@ -118,9 +71,9 @@ const specForMode = (snapshot: AcquisitionSnapshot | undefined, running: boolean
         ...PROXY_SPEC,
         recovery: "manual",
         manualRemediation: [
-          http === undefined ? undefined : fallbackExplanation[http]("HTTP"),
-          https === undefined ? undefined : fallbackExplanation[https]("HTTPS"),
-          `Lando ${running ? "is serving on" : "last selected"} HTTP :${snapshot.httpPort} and HTTPS :${snapshot.httpsPort}.`,
+          http.fallbackReason === undefined ? undefined : fallbackExplanation[http.fallbackReason]("HTTP"),
+          https.fallbackReason === undefined ? undefined : fallbackExplanation[https.fallbackReason]("HTTPS"),
+          `Lando ${running ? "is serving on" : "last selected"} HTTP :${http.port} and HTTPS :${https.port}.`,
           URL_HINT,
           `To switch back to the preferred ports, ${steps.length === 0 ? "" : `${steps.join(" and ")}, then `}run lando setup.`,
         ]
@@ -129,7 +82,7 @@ const specForMode = (snapshot: AcquisitionSnapshot | undefined, running: boolean
       };
     }
     case "direct":
-    case "socket-helper":
+    case "helper":
       return PROXY_SPEC;
     default: {
       const exhaustive: never = mode;
@@ -165,7 +118,9 @@ export const buildProxyCheck = Effect.fnUntraced(function* (
     };
   const status = yield* Effect.result(proxy.status);
   const state = Result.isSuccess(status) ? status.success.state : undefined;
-  const snapshot = yield* readAcquisitionSnapshot();
+  const readSelection =
+    proxy.portSelection?.pipe(Effect.catch(() => Effect.succeed(undefined))) ?? Effect.succeed(undefined);
+  const selection = yield* readSelection;
   const running = isReadySubsystemId(proxy.id) && state === "running";
   const context = {
     subsystem: "router",
@@ -173,19 +128,19 @@ export const buildProxyCheck = Effect.fnUntraced(function* (
     ready: String(running),
     ...(state === undefined ? {} : { state }),
   };
-  const spec = specForMode(snapshot, running);
-  if (running && spec.recovery === "automatic" && snapshot?.mode !== "needs-helper") {
+  const spec = specForMode(selection, running);
+  if (running && spec.recovery === "automatic" && selection?.mode !== "needs-helper") {
     return {
       finding: passCheck(spec, {
         ...context,
-        ...acquisitionContext(snapshot),
-        ...(snapshot?.mode === "fallback" ? { urlHint: URL_HINT } : {}),
+        ...acquisitionContext(selection),
+        ...(selection?.mode === "fallback" ? { urlHint: URL_HINT } : {}),
       }),
     };
   }
   const finding = yield* buildDegradedCheck(
     spec,
-    { ...context, ...acquisitionContext(snapshot) },
+    { ...context, ...acquisitionContext(selection) },
     fix && spec.recovery === "manual",
     undefined,
     spec.recovery === "automatic" && Result.isFailure(status) ? status.failure : undefined,
@@ -193,7 +148,7 @@ export const buildProxyCheck = Effect.fnUntraced(function* (
   if (!fix || spec.recovery !== "automatic") return { finding };
 
   const repair = Effect.fnUntraced(function* () {
-    let after: AcquisitionSnapshot | undefined;
+    let after: RouterPortSelection | undefined;
     let liveState: string | undefined;
     const finding = yield* buildDegradedCheck(spec, context, true, () =>
       Effect.gen(function* () {
@@ -217,14 +172,15 @@ export const buildProxyCheck = Effect.fnUntraced(function* (
             yield* proxy.setup(config, { intent: "configure", hostChanges: run.applier });
           }),
         );
-        after = yield* readAcquisitionSnapshot();
+        after = yield* readSelection;
         const live = yield* Effect.result(proxy.status);
         liveState = Result.isSuccess(live) ? live.success.state : undefined;
         const fallbackStopped = after?.mode === "fallback" && liveState !== "running";
         if (
           fallbackStopped ||
           after?.mode === "needs-helper" ||
-          (after?.mode === "fallback" && (snapshot?.mode === "needs-helper" || fallbackNeedsAttention(after)))
+          (after?.mode === "fallback" &&
+            (selection?.mode === "needs-helper" || fallbackNeedsAttention(after)))
         ) {
           return yield* new RouterPortsNotRestored({
             message: fallbackStopped
@@ -237,7 +193,7 @@ export const buildProxyCheck = Effect.fnUntraced(function* (
     );
     const settledContext = {
       ...finding.context,
-      ...acquisitionContext(after ?? snapshot),
+      ...acquisitionContext(after ?? selection),
       ...(liveState === undefined ? {} : { state: liveState }),
     };
     if (after?.mode !== "fallback") return { ...finding, context: settledContext };

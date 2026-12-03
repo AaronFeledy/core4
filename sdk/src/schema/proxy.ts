@@ -20,6 +20,29 @@ export const ROUTER_LAST_RESORT_HTTPS_PORT = 38443;
 export const RouterPortPair = Schema.Struct({ httpPort: PortNumber, httpsPort: PortNumber });
 export type RouterPortPair = typeof RouterPortPair.Type;
 
+export const RouterFallbackReason = Schema.Literals(["occupied", "permission-denied", "unknown", "retained"]);
+export type RouterFallbackReason = typeof RouterFallbackReason.Type;
+
+export const RouterPortMode = Schema.Literals(["direct", "fallback", "needs-helper", "helper"]);
+export type RouterPortMode = typeof RouterPortMode.Type;
+
+export const RouterSchemeSelection = Schema.Struct({
+  port: PortNumber.annotateKey({ description: "Selected externally visible host port." }),
+  preferredPort: PortNumber.annotateKey({ description: "First-choice host port for this scheme." }),
+  fallbackReason: Schema.optionalKey(RouterFallbackReason).annotateKey({
+    description: "Reason the selected port differs from the preferred port; absent when they match.",
+  }),
+});
+export type RouterSchemeSelection = typeof RouterSchemeSelection.Type;
+
+export const RouterPortSelection = Schema.Struct({
+  mode: RouterPortMode.annotateKey({ description: "How the router selected its public ports." }),
+  bindAddress: Schema.String.annotateKey({ description: "Host bind address used for port selection." }),
+  http: RouterSchemeSelection.annotateKey({ description: "Recorded HTTP port selection." }),
+  https: RouterSchemeSelection.annotateKey({ description: "Recorded HTTPS port selection." }),
+});
+export type RouterPortSelection = typeof RouterPortSelection.Type;
+
 // ==== App route ownership (rename-stable key for durable router artifacts)
 
 /**

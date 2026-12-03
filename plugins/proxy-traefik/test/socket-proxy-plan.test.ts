@@ -203,7 +203,7 @@ describe("its own helper whose sockets are down", () => {
         {
           code: "LANDO_ROUTER_HELPER_UNAVAILABLE",
           context: { httpPort: "8080", httpsPort: "8443", reason: expect.stringContaining("code 4") },
-          remediation: expect.stringContaining("doctor --fix"),
+          remediation: expect.stringContaining("lando doctor --fix"),
         },
       ]);
     }
@@ -212,7 +212,6 @@ describe("its own helper whose sockets are down", () => {
     const acquisition = files.get(
       acquisitionStateFile({ platform: "linux", globalAppRoot: "/lando/global" }),
     );
-    expect(acquisition).toContain("Run `lando doctor --fix` to repair it, after asking.");
     expect(acquisition).not.toContain('"mode":"socket-helper"');
   });
 });
@@ -237,7 +236,7 @@ describe("applying the router's port helper", () => {
   });
 
   test("app start never installs the helper and names lando setup instead", async () => {
-    const { router, elevations, elevate, events, files } = harness();
+    const { router, elevations, elevate, events } = harness();
     const hostChanges = await Effect.runPromise(approvedRouterHelper(router, config, elevate));
 
     const exit = await Effect.runPromiseExit(
@@ -250,12 +249,9 @@ describe("applying the router's port helper", () => {
       {
         code: "LANDO_ROUTER_HELPER_UNAVAILABLE",
         context: { httpPort: "8080", httpsPort: "8443", reason: "setup-needed" },
-        remediation: expect.stringContaining("lando setup"),
+        remediation: expect.stringMatching(/(?=.*\blando setup\b)(?=.*\blando doctor --fix\b)/s),
       },
     ]);
-    expect(files.get(acquisitionStateFile({ platform: "linux", globalAppRoot: "/lando/global" }))).toContain(
-      "Only `lando setup` or `lando doctor --fix` installs",
-    );
   });
 
   test("a helper that changed after planning is stale and nothing runs", async () => {

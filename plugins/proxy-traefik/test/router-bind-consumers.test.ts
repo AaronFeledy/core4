@@ -234,7 +234,6 @@ test("helper unit forwarding retains a private backend", () => {
       {
         httpPort: acquisition.httpPort,
         httpsPort: acquisition.httpsPort,
-        notices: acquisition.notices,
         mode: "socket-helper",
         helperInstalled: true,
         socketsActive: true,

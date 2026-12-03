@@ -40,6 +40,7 @@ import {
   readAcquisitionState,
   writeAcquisitionState,
 } from "./port-acquisition-state.ts";
+import { portSelectionFromState } from "./port-selection.ts";
 import {
   ROUTE_FILE_PREFIX,
   ROUTE_FILE_SUFFIX,
@@ -303,6 +304,10 @@ export const makeTraefikRouterService = (
   return {
     ...RouterService.of({
       ...ROUTER_IDENTITY,
+      portSelection: Effect.map(
+        Effect.suspend(() => readAcquisitionState(dependencies.fileSystem, dependencies.paths)),
+        portSelectionFromState,
+      ),
       observeRoutes: makeRouteObserver(dependencies, pendingReload),
       // Only a recorded acquisition proves the ports; a guessed default could name the wrong port.
       routeAuthorities: Effect.fn("RouterService.routeAuthorities")(function* (routes) {

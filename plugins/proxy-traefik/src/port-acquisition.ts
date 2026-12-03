@@ -1,8 +1,13 @@
 import { RouterPortsExhausted } from "@lando/sdk/errors";
-import { DEFAULT_ROUTER_HTTPS_PORTS, DEFAULT_ROUTER_HTTP_PORTS, type PortNumber } from "@lando/sdk/schema";
+import {
+  DEFAULT_ROUTER_HTTPS_PORTS,
+  DEFAULT_ROUTER_HTTP_PORTS,
+  type PortNumber,
+  type RouterFallbackReason,
+} from "@lando/sdk/schema";
 import { fallbackPortNotices } from "./occupied-port-warning.ts";
 import type { AcquisitionNotice } from "./port-acquisition-notices.ts";
-import type { AcquisitionState, FallbackReason } from "./port-acquisition-record.ts";
+import type { AcquisitionState } from "./port-acquisition-record.ts";
 import type { ProxyPaths } from "./proxy-types.ts";
 
 export const DESIRED_HTTP_PORT = 80;
@@ -106,7 +111,7 @@ const firstAvailablePort = (
     (port, index) => (binds?.[port] ?? (index === 0 ? preferredBind : undefined))?.kind === "success",
   );
 
-const preferredFallbackReason = (bind: BindOutcome): FallbackReason => {
+const preferredFallbackReason = (bind: BindOutcome): RouterFallbackReason => {
   switch (bind.kind) {
     case "success":
       return "retained";
