@@ -472,6 +472,8 @@ bun run scripts/build-compiled-binary.ts --target=bun-${TARGET} --outfile=dist/l
 
 The wrapper keeps the programmatic equivalent of `--bytecode` enabled for every target, including Windows cross-compilation, and attaches the OpenTUI native-root pruning plugin. The pinned Bun version includes the cross-platform bytecode fix from 1.4.1; do not disable bytecode to work around an older compiler. The wrapper also enables `--disallow-code-generation-from-strings=strict`. Nightly repeats this build for `linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`, `windows-x64`, and `windows-arm64`. Each platform job then runs the relocated acceptance with `LANDO_RELEASE_TARGET=<target> LANDO_OPENTUI_ACCEPTANCE_BINARY=<binary> bun test core/test/build/opentui-compiled-acceptance.integration.test.ts`.
 
+The wrapper enables `package.json` loading for author-module resolution and disables autoloading for `.env`, `bunfig.toml`, and `tsconfig.json`. Keep `.env` autoload off: it would make Bun read the working directory's package manifest at startup, even for commands that never load author code.
+
 ## Local Bun profiling
 
 Keep these off the default PR gate. Use them locally when hunting cold-start or compile-graph regressions against the `core/test/cli/fast-path.test.ts` budget.
