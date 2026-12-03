@@ -5,6 +5,7 @@ import { appAgentSkillsInstallSpec } from "./command-specs/app/agent/skills/inst
 import { appAgentSkillsRemoveSpec } from "./command-specs/app/agent/skills/remove";
 import { appAgentSkillsUpdateSpec } from "./command-specs/app/agent/skills/update";
 import { appCacheRefreshSpec } from "./command-specs/app/cache/refresh";
+import { checkSpec } from "./command-specs/app/check";
 import { appConfigSpec } from "./command-specs/app/config";
 import { appConfigDescribeSpec } from "./command-specs/app/config/describe";
 import { appConfigExplainSpec } from "./command-specs/app/config/explain";
@@ -41,6 +42,7 @@ import { appShellSpec } from "./command-specs/app/shell";
 import { sshSpec } from "./command-specs/app/ssh";
 import { startSpec } from "./command-specs/app/start";
 import { stopSpec } from "./command-specs/app/stop";
+import { storageResetSpec } from "./command-specs/app/storage/reset";
 import { appsGcSpec } from "./command-specs/apps/gc";
 import { initSpec } from "./command-specs/apps/init";
 import { listSpec } from "./command-specs/apps/list";
@@ -153,6 +155,7 @@ export const builtInCommandCatalog: Readonly<Record<string, BuiltInCommandEntry>
       appAgentSkillsUpdateSpec,
       appAgentSkillsRemoveSpec,
       appCacheRefreshSpec,
+      checkSpec,
       appConfigSpec,
       appConfigDescribeSpec,
       appConfigLintSpec,
@@ -187,6 +190,7 @@ export const builtInCommandCatalog: Readonly<Record<string, BuiltInCommandEntry>
       sshSpec,
       startSpec,
       stopSpec,
+      storageResetSpec,
       embeddingExempt(
         initSpec,
         "App initialization owns host filesystem creation and interactive recipe acquisition outside an existing runtime.",

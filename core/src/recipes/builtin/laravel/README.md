@@ -43,15 +43,21 @@ and it starts on its own once installation finishes. Check `lando logs --service
 
 ## Generated tooling
 
-The appserver and worker receive `DB_CONNECTION` (`mysql`, `pgsql`, or `sqlite`).
-MariaDB and PostgreSQL also supply `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`,
-and `DB_PASSWORD` from the database service's planned port and credentials.
-Laravel's immutable dotenv repository gives these environment values precedence
-over `.env`. SQLite sets only `DB_CONNECTION` and has no database dependency.
+The appserver and worker keep their database settings in a fenced block of the
+app's `.env` (the service-level `dotenv` field), not in the container environment:
+`DB_CONNECTION` (`mysql`, `pgsql`, or `sqlite`), and for MariaDB and PostgreSQL
+`DB_HOST`, `DB_PORT`, `DB_DATABASE`, and `DB_USERNAME` from the database service's
+planned port and credentials. `DB_PASSWORD` stays a runtime binding in the service
+environment, because a `creds.password` secret reference cannot be written to disk;
+a stock `phpunit.xml` never sets it, so tests inherit the password but not the
+development database. A missing `.env` starts from `.env.example`. Because Laravel
+reads the other values from `.env`, a test runner that sets its own `DB_*` (a stock
+`phpunit.xml`) wins and never inherits the development database. SQLite sets only
+`DB_CONNECTION` and has no database dependency.
 
 - `lando artisan`: Laravel Artisan, through `:php-local`, from any directory in the app.
 - `lando composer`: Composer.
-- `lando create-project <package> [<version>]`: Stage a Composer project (for example `laravel/laravel`) outside the app root, promote it into `/app` without overwriting `.lando.yml`, install `vendor` in place, then run the root package's `post-root-package-install` and `post-create-project-cmd` hooks. `--no-scripts` skips both hooks and install scripts.
+- `lando create-project <package> [<version>]`: Stage a Composer project (for example `laravel/laravel`) outside the app root, and promote it into `/app` without overwriting `.lando.yml`. If `.env` holds only Lando's settings block, put `.env.example` above it. Then run the root package's `post-root-package-install` hook, `composer install`, and its `post-create-project-cmd` hook, in that order. `--no-scripts` skips both hooks and install scripts.
 - `lando npm`: npm inside the `node` service.
 
 The container helper mounts `lando-create-project` on the service PATH, so this recipe declares the task rather than the program; disabling Composer removes the tool entry.

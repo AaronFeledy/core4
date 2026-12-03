@@ -94,7 +94,9 @@ describe("CLI flag-value validation", () => {
   });
 
   test("accepts an explicitly allowed empty option value", () => {
-    expect(validateCliFlagValues(["--provider="], flags, ["provider"])).toBeUndefined();
+    expect(
+      validateCliFlagValues(["--provider="], { provider: Flags.string({ allowEmpty: true }) }),
+    ).toBeUndefined();
   });
 
   test("rejects an unknown flag without retaining its attached value", () => {
@@ -125,7 +127,6 @@ describe("CLI flag-value validation", () => {
   test("allows forwarded flags for non-strict passthrough commands", () => {
     expect(
       validateCommandCliFlags({
-        commandId: "app:exec",
         argv: [],
         definitions: flags,
         allowUnknownFlags: true,
@@ -139,7 +140,6 @@ describe("CLI flag-value validation", () => {
     ["--typo", ["--provider", "podman", "--typo"]],
   ])("rejects the unknown prefix flag %s before a command tail", (flag, argv) => {
     const error = validateCommandCliFlags({
-      commandId: "app:exec",
       argv,
       definitions: flags,
       allowUnknownFlags: true,
@@ -154,7 +154,6 @@ describe("CLI flag-value validation", () => {
     (argv) => {
       expect(
         validateCommandCliFlags({
-          commandId: "app:exec",
           argv,
           definitions: flags,
           allowUnknownFlags: true,

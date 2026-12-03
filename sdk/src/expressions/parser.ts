@@ -1,5 +1,4 @@
 import { Effect, Result } from "effect";
-
 import { LandofileExpressionParseError } from "../errors/index.ts";
 import type {
   ArrayLiteralExpressionNode,
@@ -12,6 +11,8 @@ import type {
   ObjectLiteralExpressionNode,
   PathSegment,
 } from "./ast.ts";
+import { matchLiteralEscape } from "./literal-escapes.ts";
+import { scanInterpolationEnd, scanLiteralExpressionEnd, startsWithBlockKeyword } from "./tag-scanner.ts";
 
 export interface ParseExpressionOptions {
   readonly filePath: string;
@@ -41,6 +42,7 @@ const NAMESPACES = new Set(["path", "fs", "url", "semver"]);
 const REMEDIATION = "Fix the {{ }} expression, or write {{{{ to keep {{ as text.";
 const SHELL_PARAMETER_REMEDIATION =
   "Lando reads ${...} as an expression. Write $${...} to keep the text as written.";
+const UNTERMINATED_LITERAL_EXPRESSION = "Unterminated literal expression.";
 
 const isIdentifierStart = (char: string | undefined): boolean =>
   char !== undefined && IDENTIFIER_START.test(char);
@@ -48,6 +50,9 @@ const isIdentifierPart = (char: string | undefined): boolean =>
   char !== undefined && IDENTIFIER_PART.test(char);
 const isNumberStart = (char: string | undefined): boolean => char !== undefined && NUMBER_START.test(char);
 const isNamespace = (name: string): boolean => NAMESPACES.has(name);
+const LITERAL_WORDS = new Set(["true", "false", "null"]);
+export const isReservedValueIdentifier = (name: string): boolean =>
+  isNamespace(name) || LITERAL_WORDS.has(name);
 
 const toReportedPosition = (position: Position, context: ParserContext): Position => ({
   line: position.line + (context.line ?? 1) - 1,
@@ -62,17 +67,21 @@ const parseError = (
   cause?: unknown,
 ): LandofileExpressionParseError => {
   const reported = toReportedPosition(position, context);
+  let remediation = REMEDIATION;
+  if (message === UNTERMINATED_LITERAL_EXPRESSION)
+    remediation = "Close the literal expression with }}, or write $${ to keep an incomplete opener as text.";
+  else if (
+    message === "Unterminated shell parameter expression." ||
+    message === "Shell parameter names must be identifiers." ||
+    message.startsWith("Unsupported shell parameter operator ")
+  )
+    remediation = SHELL_PARAMETER_REMEDIATION;
   return new LandofileExpressionParseError({
     message,
     filePath: context.filePath,
     line: reported.line,
     column: reported.column,
-    remediation:
-      message === "Unterminated shell parameter expression." ||
-      message === "Shell parameter names must be identifiers." ||
-      message.startsWith("Unsupported shell parameter operator ")
-        ? SHELL_PARAMETER_REMEDIATION
-        : REMEDIATION,
+    remediation,
     ...(expression === undefined ? {} : { expression }),
     ...(cause === undefined ? {} : { cause }),
   });
@@ -718,20 +727,29 @@ class TemplateParser {
   parse(literalSeparator?: ParseExpressionOptions["literalSeparator"]): ExpressionTemplate {
     let separator = literalSeparator;
     while (!this.cursor.isDone()) {
-      if (this.cursor.startsWith("{{{{")) {
-        this.literal += "{{";
-        this.cursor.advance(4);
-        continue;
-      }
-
-      if (this.cursor.startsWith("$${")) {
-        this.literal += "${";
-        this.cursor.advance(3);
+      const escapedOpener = matchLiteralEscape(this.context.source, this.cursor.offset());
+      if (escapedOpener !== undefined) {
+        this.literal += escapedOpener.opener;
+        this.cursor.advance(escapedOpener.escaped.length);
         continue;
       }
 
       if (this.cursor.startsWith("{{")) {
         this.parseTemplateTag();
+        continue;
+      }
+
+      if (this.cursor.startsWith("${{")) {
+        const start = this.cursor.offset();
+        const end = scanLiteralExpressionEnd(this.context.source, start + 3);
+        if (end === undefined)
+          throw parseError(
+            this.context,
+            UNTERMINATED_LITERAL_EXPRESSION,
+            this.cursor.position(),
+            this.context.source,
+          );
+        this.literal += this.cursor.advance(end - start);
         continue;
       }
 
@@ -781,6 +799,14 @@ class TemplateParser {
     const expressionStart = this.cursor.offset();
     const expressionPosition = this.cursor.position();
     const { expression, trimRight } = this.readInterpolationExpression(start, expressionStart);
+    if (startsWithBlockKeyword(expression)) {
+      throw parseError(
+        this.context,
+        "Block tags are only supported in whole-file templates.",
+        start,
+        expression,
+      );
+    }
     const parser = new ExpressionParser(expression, this.context, expressionPosition);
     this.segments.push({
       kind: "InterpolationSegment",
@@ -811,59 +837,12 @@ class TemplateParser {
     start: Position,
     expressionStart: number,
   ): { readonly expression: string; readonly trimRight: boolean } {
-    let quote: '"' | "'" | undefined;
-    let parenDepth = 0;
-    let bracketDepth = 0;
-    let braceDepth = 0;
-
-    while (!this.cursor.isDone()) {
-      const char = this.cursor.current();
-      if (char === undefined) break;
-
-      if (quote !== undefined) {
-        if (char === "\\") {
-          this.cursor.advance(1);
-          if (!this.cursor.isDone()) {
-            this.cursor.advance(1);
-          }
-          continue;
-        }
-        if (char === quote) {
-          quote = undefined;
-        }
-        this.cursor.advance(1);
-        continue;
-      }
-
-      if (char === '"' || char === "'") {
-        quote = char;
-        this.cursor.advance(1);
-        continue;
-      }
-
-      if (parenDepth === 0 && bracketDepth === 0 && braceDepth === 0) {
-        if (this.cursor.startsWith("-}}")) {
-          const expression = this.cursor.slice(expressionStart, this.cursor.offset());
-          this.cursor.advance(3);
-          return { expression, trimRight: true };
-        }
-        if (this.cursor.startsWith("}}")) {
-          const expression = this.cursor.slice(expressionStart, this.cursor.offset());
-          this.cursor.advance(2);
-          return { expression, trimRight: false };
-        }
-      }
-
-      if (char === "(") parenDepth += 1;
-      if (char === ")" && parenDepth > 0) parenDepth -= 1;
-      if (char === "[") bracketDepth += 1;
-      if (char === "]" && bracketDepth > 0) bracketDepth -= 1;
-      if (char === "{") braceDepth += 1;
-      if (char === "}" && braceDepth > 0) braceDepth -= 1;
-      this.cursor.advance(1);
-    }
-
-    throw parseError(this.context, "Unterminated interpolation expression.", start, this.context.source);
+    const result = scanInterpolationEnd(this.context.source, expressionStart);
+    if (result === undefined)
+      throw parseError(this.context, "Unterminated interpolation expression.", start, this.context.source);
+    const expression = this.cursor.slice(expressionStart, result.end);
+    this.cursor.advance(result.end - this.cursor.offset() + (result.trimRight ? 3 : 2));
+    return { expression, trimRight: result.trimRight };
   }
 
   private parseBracedShellSegment(): void {
@@ -941,6 +920,25 @@ const parseShellSegment = (
   if (rest.startsWith(":+")) return { kind: "ShellParamSegment", name, operator: "alt", word: rest.slice(2) };
 
   throw parseError(context, `Unsupported shell parameter operator "${rest}".`, position, content);
+};
+
+/** Parse one tag body with the same grammar and source positions as Landofile interpolation. */
+export const parseExpressionNodeEither = (
+  source: string,
+  options: ParseExpressionOptions,
+): Result.Result<ExpressionNode, LandofileExpressionParseError> => {
+  try {
+    const context: ParserContext = {
+      filePath: options.filePath,
+      line: options.line,
+      column: options.column,
+      bareShellParameters: options.bareShellParameters ?? "evaluate",
+      source,
+    };
+    return Result.succeed(new ExpressionParser(source, context, { line: 1, column: 1 }).parse());
+  } catch (cause) {
+    return Result.fail(wrapUnknownParseError(source, options, cause));
+  }
 };
 
 const parseExpressionSync = (source: string, options: ParseExpressionOptions): ExpressionTemplate =>

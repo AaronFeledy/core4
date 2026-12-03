@@ -33,7 +33,10 @@ export const ledgerTransitions = defineTransitions<"absent" | LedgerEntry["state
 });
 
 type LedgerCommand =
-  | { readonly operation: "manage" | "detect-adoption"; readonly body: Omit<LedgerEntry, "state"> }
+  | {
+      readonly operation: "manage" | "detect-adoption";
+      readonly body: Omit<LedgerEntry, "state">;
+    }
   | { readonly operation: "adopt" | "release"; readonly updatedAt: string }
   | { readonly operation: "remove" };
 

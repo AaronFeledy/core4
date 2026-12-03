@@ -99,12 +99,14 @@ test.each(
         (event) => event.body.includes("previous-home") && event.body.includes("new-home"),
       );
       expect(notices).toHaveLength(1);
-      expect(notices[0]?.body).toContain('storage: [{ store: "previous-home", target: "/home/node" }]');
+      expect(notices[0]?.remediation).toContain(
+        'storage: [{ store: "previous-home", target: "/home/node" }]',
+      );
       const dataNotices = byTag(harness.events, "message.warn").filter(
         (event) => event.body.includes("previous-data") && event.body.includes("new-data"),
       );
       expect(dataNotices).toHaveLength(1);
-      expect(dataNotices[0]?.body).toContain('storage: [{ store: "previous-data", target: "/data" }]');
+      expect(dataNotices[0]?.remediation).toContain('storage: [{ store: "previous-data", target: "/data" }]');
       expect(applied.map((plan) => plan.id)).toEqual([desired.id]);
     } finally {
       rmSync(harness.userDataRoot, { recursive: true, force: true });

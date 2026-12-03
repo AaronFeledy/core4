@@ -1,12 +1,13 @@
 import { failureOutcomeFromCause, mapFailures, normalizeDefect } from "@lando/sdk/command-result";
 import { LandofileVersionConstraintError, ScratchAppError, ServiceNotReadyError } from "@lando/sdk/errors";
-import { MessageWarnEvent } from "@lando/sdk/events";
 import type { AbsolutePath, AppPlan } from "@lando/sdk/schema";
 import type { EventService, FileSystem } from "@lando/sdk/services";
-import { type Cause, DateTime, Effect } from "effect";
+import { type Cause, Effect } from "effect";
 import { compensateFailure } from "../lifecycle/failure-compensation.ts";
 import { HeldAppLockKeys } from "../operations/app-mutation-lock.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import type { makeScratchReaper } from "./destroy.ts";
+import { ScratchForkPolicyChanged } from "./fork-policy.ts";
 import type { makeScratchLifecycleLock } from "./lifecycle-lock.ts";
 import type { ScratchRegistry, ScratchRegistryEntry } from "./registry.ts";
 
@@ -56,21 +57,25 @@ export const withScratchAcquisition = <A, E, R>(
           Effect.tapError((error) =>
             Effect.sync(() => {
               // This top-level refusal has no scratch identity to hand back to the caller.
-              if (error instanceof LandofileVersionConstraintError) retain = false;
+              if (
+                error instanceof LandofileVersionConstraintError ||
+                (error instanceof ScratchAppError && error.cause instanceof ScratchForkPolicyChanged)
+              )
+                retain = false;
             }),
           ),
           mapFailures((error) => {
             if (!(error instanceof ScratchAppError)) return error;
             const readiness = error.cause instanceof ServiceNotReadyError ? error.cause : undefined;
-            if (readiness === undefined && !keepOnFailure) return error;
+            if (readiness === undefined && !retain) return error;
             return new ScratchAppError({
               operation: error.operation,
               message: readiness === undefined ? error.message : `${error.message} ${readiness.message}`,
               remediation:
-                readiness !== undefined && !keepOnFailure
+                readiness !== undefined && !retain
                   ? "Correct the source Landofile and retry scratch acquisition. Use --keep-on-failure to retain a failing instance for inspection."
                   : error.remediation,
-              ...(keepOnFailure ? { scratchId: id } : {}),
+              ...(retain ? { scratchId: id } : {}),
               cause: error.cause,
             });
           }),
@@ -118,14 +123,17 @@ export const withScratchAcquisition = <A, E, R>(
                 Effect.catchCause((cause) =>
                   Effect.gen(function* () {
                     const failure = cleanupFailure(cause);
-                    yield* services.events
-                      .publish(
-                        MessageWarnEvent.make({
-                          body: `${failure.message} ${failure.remediation}`,
-                          timestamp: yield* DateTime.now,
-                        }),
-                      )
-                      .pipe(Effect.ignoreCause);
+                    yield* publishCommandWarnings(
+                      [
+                        {
+                          code: "LANDO_SCRATCH_CLEANUP_FAILED",
+                          message: failure.message,
+                          remediation: failure.remediation,
+                          context: { scratch: id },
+                        },
+                      ],
+                      { events: services.events },
+                    ).pipe(Effect.catchCause(() => Effect.void));
                   }),
                 ),
               ),

@@ -85,12 +85,11 @@ export type SecretFieldRedaction =
  * A value the schema fixes to a finite literal describes the schema, not the
  * user, so it survives. A number survives only when the schema types this
  * position as a number, because masking it would turn a typed number into a
- * string and break schema decoding; without that proof it is data. A published
- * development default is public only as authored bytes, so it takes the
- * ordinary string path. Everything else under a secret-named key is masked
- * unless its position is proven harmless: a schema-annotated position that
- * holds no credential bytes (`{_tag: "SecretRef", ...}`), or an array/object
- * whose every own key the schema declares or indexes.
+ * string and break schema decoding; without that proof it is data. Mask a
+ * published development default whole if any of its bytes need redaction.
+ * Everything else is masked unless the schema proves the position holds no
+ * credential bytes (`{_tag: "SecretRef", ...}`) or declares or indexes every
+ * own key of the value.
  */
 export const redactSecretField = (
   redactString: (text: string) => string,
@@ -105,7 +104,8 @@ export const redactSecretField = (
     if (isProvenHarmless(scope, value)) return { kind: "ordinary" };
     if (typeof value === "string") {
       if (scope?.stringIsExempt(value) === true) return { kind: "ordinary" };
-      if (isPublicDefaultCredential(value)) return { kind: "replace", text: redactString(value) };
+      if (isPublicDefaultCredential(value) && redactString(value) === value)
+        return { kind: "replace", text: value };
       return { kind: "replace", text: REDACTED };
     }
     if (typeof value === "number")
@@ -249,7 +249,9 @@ export const redactValueWith = (
         }
         try {
           const field = Reflect.get(current, key);
-          const fieldMode = mode === "secret" || isSecretKey(key) ? "secret" : "ordinary";
+          // Re-encoding sees the projected key, not the original.
+          const fieldMode =
+            mode === "secret" || isSecretKey(key) || isSecretKey(outputKey) ? "secret" : "ordinary";
           output[outputKey] = visit(field, childScope, fieldMode);
         } catch {
           output[outputKey] = REDACTED;

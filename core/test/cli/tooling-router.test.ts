@@ -279,6 +279,28 @@ test("Given a fresh cached Bun script, when resolving it, then it selects the sc
   });
 });
 
+test("Given a fresh cached task named check, when resolving check, then the built-in check wins", async () => {
+  await withApp(async (root, cacheRoot) => {
+    // Given — a Landofile task shares the built-in `app:check` id and `check` alias.
+    await writeFreshCache(root, cacheRoot, [
+      {
+        id: "app:check",
+        summary: "Run lint checks",
+        _tag: "Ready",
+        sourceKind: "tooling",
+        visibility: "public",
+        input: emptyToolingInput(),
+      },
+    ]);
+
+    // When
+    const route = await Effect.runPromise(resolveToolingRoute("check", { cwd: root, cacheRoot }));
+
+    // Then — `lando check` runs the built-in URL checks, never the task.
+    expect(route).toMatchObject({ _tag: "built-in", commandId: "app:check" });
+  });
+});
+
 test("Given a fresh cached app task, when resolving its bare name, then it routes to the canonical task", async () => {
   await withApp(async (root, cacheRoot) => {
     // Given

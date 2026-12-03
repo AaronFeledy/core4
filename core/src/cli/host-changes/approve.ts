@@ -7,10 +7,9 @@
 import { type HostChangeRun, makeHostChangeApplier } from "@lando/engine/host-changes/apply";
 import { privilegePurpose } from "@lando/engine/host-changes/plan";
 import { makeHostChangeReceiptStore } from "@lando/engine/host-changes/receipts";
-import { MessageWarnEvent } from "@lando/sdk/events";
+import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import type { HostChange } from "@lando/sdk/schema";
 import {
-  EventService,
   type HostChangeProposal,
   type InteractionServiceShape,
   type PrivilegeService,
@@ -18,7 +17,7 @@ import {
   ProcessRunner,
   StateStore,
 } from "@lando/sdk/services";
-import { type Context, DateTime, Effect, Option } from "effect";
+import { type Context, Effect, Option } from "effect";
 
 import { CliInvocation } from "../../runtime/invocation-context";
 import { resolveSecretsRedactor } from "../commands/secrets-redactor";
@@ -35,16 +34,6 @@ export interface HostChangeApprovalInput {
   readonly interaction: InteractionServiceShape | undefined;
   readonly privilege: Context.Service.Shape<typeof PrivilegeService> | undefined;
 }
-
-const publishWarnings = Effect.fnUntraced(function* (warnings: ReadonlyArray<string>) {
-  const events = yield* Effect.serviceOption(EventService);
-  if (Option.isNone(events)) return;
-  for (const body of warnings) {
-    yield* events.value
-      .publish(MessageWarnEvent.make({ body, timestamp: yield* DateTime.now }))
-      .pipe(Effect.ignore);
-  }
-});
 
 const sessionPurpose = (changes: ReadonlyArray<HostChange>): string =>
   privilegePurpose(changes.map((change) => change.summary));
@@ -68,7 +57,7 @@ export const approveHostChanges = Effect.fn("HostChanges.approve")(function* (
     optInFlags: input.optInFlags,
     interaction: input.interaction,
   });
-  yield* publishWarnings(consent.warnings);
+  yield* publishCommandWarnings(consent.warnings);
   const privileged = changes.filter(
     (change) => consent.approved.has(change.id) && change.steps.some((step) => step.privileged),
   );

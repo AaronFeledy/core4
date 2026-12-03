@@ -4,6 +4,8 @@ import { Context, type Effect } from "effect";
 export class ConfirmationPrompt extends Context.Service<
   ConfirmationPrompt,
   {
-    readonly confirm: (request: { readonly message: string }) => Effect.Effect<"accepted" | "declined">;
+    readonly confirm: (request: {
+      readonly message: string;
+    }) => Effect.Effect<"accepted" | "declined" | "unavailable">;
   }
 >()("@lando/engine/ConfirmationPrompt") {}

@@ -353,6 +353,8 @@ const makeFakeApi = () => {
             body: JSON.stringify(
               Array.from(existing).map((name) => ({
                 Id: `${name}-id`,
+                Names: [`/${name}`],
+                Mounts: inspectNamedVolumeBinds(configs.get(name), createdVolumes),
                 State: running.has(name) ? "running" : "exited",
                 Labels: Schema.decodeUnknownSync(
                   Schema.Struct({ Labels: Schema.Record(Schema.String, Schema.String) }),
@@ -742,6 +744,7 @@ const makeFakeApiWithHooks = (hooks: FakePodmanApiHooks = {}) => {
   const volumeLabels = new Map<string, Readonly<Record<string, string>>>();
   const calls: EngineHttpRequest[] = [];
   const failStartFor = new Set<string>(hooks.failStartFor ?? []);
+  const refusedStarts = new Set<string>();
   let abortAfterStarts = 0;
   let abortController: AbortController | undefined;
   let successfulStarts = 0;
@@ -754,8 +757,10 @@ const makeFakeApiWithHooks = (hooks: FakePodmanApiHooks = {}) => {
   const retentionHooks = {
     setFailStartFor: (containerNames: ReadonlyArray<string>) => {
       failStartFor.clear();
+      refusedStarts.clear();
       for (const name of containerNames) failStartFor.add(name);
     },
+    didRefuseStartFor: (name: string) => refusedStarts.has(name),
     setAbortAfterStarts: (count: number, controller?: AbortController) => {
       abortAfterStarts = count;
       abortController = controller;
@@ -856,6 +861,7 @@ const makeFakeApiWithHooks = (hooks: FakePodmanApiHooks = {}) => {
             decodeURIComponent(request.path.slice("/containers/".length, -"/start".length)),
           );
           if (failStartFor.has(name)) {
+            refusedStarts.add(name);
             return { status: 500, body: `forced start failure for ${name}` };
           }
           if (running.has(name)) {

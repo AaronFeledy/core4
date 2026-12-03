@@ -1,66 +1,120 @@
-import { causeRemediation } from "@lando/sdk/command-result";
-import { ServiceNotFoundError } from "@lando/sdk/errors";
+import {
+  causeRemediation,
+  failureOutcomeFromCause,
+  storageResetStartRemediation,
+} from "@lando/sdk/command-result";
+import { ServiceNotFoundError, ServiceStorageResetError } from "@lando/sdk/errors";
 import type { AppPlan } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
-import { Cause, Context, Effect, Exit, Option, Ref } from "effect";
-import { CommandWarnings } from "../landofile/command-warnings.ts";
+import { Context, Effect, Exit, Option, Ref } from "effect";
+import { CommandWarnings } from "../services/command-warnings.ts";
+import { shellArg } from "../services/shell-quote.ts";
 import { type ServiceObservation, observeServices } from "./service-observation.ts";
+
+interface IncompleteStartState {
+  readonly plan?: AppPlan;
+}
 
 /**
  * Set by the outermost start-like operation. Nested starts (restart and rebuild run start)
  * share its first mutated plan instead of reporting twice or narrowing inventory to a subset.
  */
-const IncompleteStartAttempt = Context.Reference<Ref.Ref<AppPlan | undefined> | undefined>(
+const IncompleteStartAttempt = Context.Reference<Ref.Ref<IncompleteStartState> | undefined>(
   "@lando/engine/IncompleteStartAttempt",
   { defaultValue: () => undefined },
 );
 
+const markAttempt = (update: (state: IncompleteStartState) => IncompleteStartState): Effect.Effect<void> =>
+  Effect.flatMap(IncompleteStartAttempt, (attempt) =>
+    attempt === undefined ? Effect.void : Ref.update(attempt, update),
+  );
+
 /** Records that this attempt is about to change app resources. */
 export const markStartMutation = (plan: AppPlan): Effect.Effect<void> =>
-  Effect.flatMap(IncompleteStartAttempt, (attempt) =>
-    attempt === undefined ? Effect.void : Ref.update(attempt, (first) => first ?? plan),
-  );
+  markAttempt((state) => (state.plan === undefined ? { ...state, plan } : state));
 
 const listed = (names: ReadonlyArray<string>): string => (names.length === 0 ? "none" : names.join(", "));
 
-export type IncompleteStartVerb = "start" | "restart" | "rebuild";
+export type IncompleteStartVerb = "start" | "restart" | "rebuild" | "storage:reset";
 
-/** The command the user ran. `services` is set only for a selected start, restart, or rebuild. */
 export interface IncompleteStartCommand {
   readonly verb: IncompleteStartVerb;
   readonly services?: readonly string[];
+  /** A reset's container paths, repeated as shell-quoted `--path` arguments in rerun advice. */
+  readonly paths?: readonly string[];
 }
 
 const VERB_LABEL: Readonly<Record<IncompleteStartVerb, string>> = {
   start: "Start",
   restart: "Restart",
   rebuild: "Rebuild",
+  "storage:reset": "Storage reset",
 };
 
-const rerunCommand = (command: IncompleteStartCommand): string => {
-  const services = command.services ?? [];
-  if (services.length === 0) return `lando ${command.verb}`;
-  return `lando ${command.verb} ${services.map((service) => `-s ${service}`).join(" ")}`;
-};
+const rerunCommand = (command: IncompleteStartCommand): string =>
+  [
+    `lando ${command.verb}`,
+    ...(command.services ?? []).map((service) => `-s ${shellArg(service)}`),
+    ...(command.paths ?? []).map((path) => `--path ${shellArg(path)}`),
+  ].join(" ");
 
 /**
  * Nothing changed, so the error's own remedy is the advice. The rerun hint is added only when that
- * remedy names no other Lando command, so the footer never contradicts it.
+ * remedy names no other Lando command and the refusal did not come from a storage reset, whose every
+ * reason is pre-mutation and whose own remedy says what to fix.
  */
-const unchangedNotice = (command: IncompleteStartCommand, failure: unknown): string => {
+const permittedRerun = (command: IncompleteStartCommand, failure: unknown): string | undefined => {
   const rerun = rerunCommand(command);
   const remediation = causeRemediation(failure);
   const hasOtherCommand = [...(remediation ?? "").matchAll(/`(lando [^`]+)`/gu)].some(
     ([, named]) => named !== undefined && named !== rerun,
   );
-  const summary = `${VERB_LABEL[command.verb]} did not complete. No app resources changed.`;
   const invalidSelection = failure instanceof ServiceNotFoundError && failure.operation === "selectServices";
-  return hasOtherCommand || invalidSelection
-    ? summary
-    : `${summary} Fix the reported error, then run \`${rerun}\`.`;
+  const resetRefusal = failure instanceof ServiceStorageResetError;
+  return hasOtherCommand || invalidSelection || resetRefusal ? undefined : rerun;
 };
 
-const inventoryNotice = Effect.fnUntraced(function* (plan: AppPlan, command: IncompleteStartCommand) {
+const unchangedNotice = (command: IncompleteStartCommand, failure: unknown): string => {
+  const rerun = permittedRerun(command, failure);
+  return `${VERB_LABEL[command.verb]} did not complete. No app resources changed.${
+    rerun === undefined ? "" : ` Fix the reported error, then run \`${rerun}\`.`
+  }`;
+};
+
+type FailureContext = ReturnType<typeof failureOutcomeFromCause>["failureContext"];
+
+const contextStores = (context: FailureContext, key: string): ReadonlyArray<string> => {
+  const value = context?.[key];
+  return value === undefined ? [] : typeof value === "string" ? [value] : value;
+};
+
+// The reset ledger annotates its failure with this evidence. Repeating a partial reset could
+// delete a fresh volume again.
+const storageAdvice = (context: FailureContext): string | undefined => {
+  const deleted = contextStores(context, "storageDeleted");
+  const unconfirmed = contextStores(context, "storageDeleteUnconfirmed");
+  const created = contextStores(context, "storageCreated");
+  if (deleted.length === 0 && unconfirmed.length === 0 && created.length === 0) return undefined;
+  return [
+    ...(deleted.length === 0 ? [] : [`Storage already deleted: ${listed(deleted)}.`]),
+    ...(unconfirmed.length === 0 ? [] : [`Storage may already be deleted: ${listed(unconfirmed)}.`]),
+    ...(created.length === 0 ? [] : [`New volumes exist for: ${listed(created)}.`]),
+    storageResetStartRemediation,
+  ].join(" ");
+};
+
+const inventoryNotice = Effect.fnUntraced(function* (
+  plan: AppPlan,
+  {
+    command,
+    failure,
+    context,
+  }: {
+    readonly command: IncompleteStartCommand;
+    readonly failure: unknown;
+    readonly context: FailureContext;
+  },
+) {
   const services = Object.values(plan.services).map((service) => service.name);
   // Anything unobserved within the shared budget, provider selection included, is unverified.
   const registry = yield* Effect.serviceOption(RuntimeProviderRegistry);
@@ -105,7 +159,16 @@ const inventoryNotice = Effect.fnUntraced(function* (plan: AppPlan, command: Inc
       }
     }
   }
-  return `${VERB_LABEL[command.verb]} did not complete. Resources were left in place. Running: ${listed(running)}; created/stopped: ${listed(stopped)}; unverified: ${listed(unverified)}. Agent forwarding/file sync remain active where established. Inspect \`lando info\` and \`lando logs\`; fix the reported error, then run \`${rerunCommand(command)}\`. Run \`lando stop\` to shut down or \`lando destroy\` to remove resources; named volumes require \`--volumes\`.`;
+  const inspection = "Inspect `lando info` and `lando logs`";
+  const storage = storageAdvice(context);
+  const rerun = permittedRerun(command, failure);
+  const advice =
+    storage !== undefined
+      ? `${inspection}. ${storage}`
+      : rerun === undefined
+        ? `${inspection}.`
+        : `${inspection}; fix the reported error, then run \`${rerun}\`.`;
+  return `${VERB_LABEL[command.verb]} did not complete. Resources were left in place. Running: ${listed(running)}; created/stopped: ${listed(stopped)}; unverified: ${listed(unverified)}. Agent forwarding/file sync remain active where established. ${advice} Run \`lando stop\` to shut down or \`lando destroy\` to remove resources; named volumes require \`--volumes\`.`;
 });
 
 /**
@@ -117,23 +180,21 @@ export const withIncompleteStartNotice = Effect.fnUntraced(function* <A, E, R>(
   command: IncompleteStartCommand,
 ): Effect.fn.Return<A, E, R> {
   const owner = yield* IncompleteStartAttempt;
-  const warnings = yield* Effect.serviceOption(CommandWarnings);
-  if (owner !== undefined || Option.isNone(warnings) || warnings.value.machineOutput) return yield* effect;
-  const notices = warnings.value;
-  const mutated = yield* Ref.make<AppPlan | undefined>(undefined);
+  const notices = Option.getOrUndefined(yield* Effect.serviceOption(CommandWarnings));
+  if (owner !== undefined || notices === undefined || !notices.printsFailureNotices) return yield* effect;
+  const mutated = yield* Ref.make<IncompleteStartState>({});
   return yield* effect.pipe(
     Effect.provideService(IncompleteStartAttempt, mutated),
     Effect.onExit((exit) =>
       Exit.isSuccess(exit)
         ? Effect.void
         : Ref.get(mutated).pipe(
-            Effect.flatMap((plan) =>
-              plan !== undefined
-                ? inventoryNotice(plan, command)
-                : Effect.succeed(
-                    unchangedNotice(command, Option.getOrUndefined(Cause.findErrorOption(exit.cause))),
-                  ),
-            ),
+            Effect.flatMap((state) => {
+              const { error: failure, failureContext: context } = failureOutcomeFromCause(exit.cause);
+              return state.plan === undefined
+                ? Effect.succeed(unchangedNotice(command, failure))
+                : inventoryNotice(state.plan, { command, failure, context });
+            }),
             Effect.flatMap(notices.addFailureNotice),
             // Even a defective notice sink must not append to the original command cause.
             Effect.ignoreCause,

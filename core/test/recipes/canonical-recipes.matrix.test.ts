@@ -7,7 +7,7 @@ import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { makeLandoPaths } from "@lando/paths";
-import type { LoadScopedLandofile } from "@lando/sdk/schema";
+import { type LoadScopedLandofile, ServiceName } from "@lando/sdk/schema";
 import { Effect, Layer } from "effect";
 import { BUILTIN_RECIPE_DECOMPOSERS } from "../../src/recipes/builtin/decomposers.ts";
 import { BUNDLED_RECIPES } from "../../src/recipes/bundled.ts";
@@ -268,6 +268,31 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
 
           const appPlan = await planLandofile(landofile);
           if (sqlite) expectSqliteRecipePlan(appPlan, recipeId);
+          if (recipeId === "laravel") {
+            const appserver = appPlan.services[ServiceName.make("appserver")];
+            const worker = appPlan.services[ServiceName.make("worker")];
+            expect(appserver?.dotenv).toBeDefined();
+            expect(worker?.dotenv).toEqual(appserver?.dotenv);
+            for (const planned of [appserver, worker]) {
+              if (sqlite) {
+                expect(
+                  Object.keys(planned?.environment ?? {}).filter((key) => key.startsWith("DB_")),
+                ).toEqual([]);
+                expect(planned?.dotenv?.values).toEqual({ DB_CONNECTION: "sqlite" });
+                continue;
+              }
+              // The password stays a runtime binding; every other DB_* name lives in .env.
+              expect(Object.keys(planned?.environment ?? {}).filter((key) => key.startsWith("DB_"))).toEqual([
+                "DB_PASSWORD",
+              ]);
+              expect(Object.hasOwn(planned?.dotenv?.values ?? {}, "DB_PASSWORD")).toBe(false);
+              expect(
+                Object.keys(planned?.dotenv?.values ?? {})
+                  .filter((key) => key.startsWith("DB_"))
+                  .sort(),
+              ).toEqual(["DB_CONNECTION", "DB_DATABASE", "DB_HOST", "DB_PORT", "DB_USERNAME"]);
+            }
+          }
           if (recipeId === "hugo" || recipeId === "jekyll") {
             const builder = Object.values(appPlan.services).find((service) => service.name === "builder");
             expect(builder?.command).toBe(

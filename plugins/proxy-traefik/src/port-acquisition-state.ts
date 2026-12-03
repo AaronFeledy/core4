@@ -4,6 +4,7 @@ import {
   type AcquisitionDecision,
   DESIRED_HTTPS_PORT,
   DESIRED_HTTP_PORT,
+  type SchemeProbe,
   chooseHelperBindPorts,
   isOurSocketHelperHolder,
 } from "./port-acquisition.ts";
@@ -18,7 +19,11 @@ import {
   resolveTryLists,
   stillOwnPersisted,
 } from "./port-acquisition-helpers.ts";
-import { displayAcquisitionNotices, noticesForPersistence } from "./port-acquisition-notices.ts";
+import {
+  type AcquisitionNotice,
+  type HelperNotice,
+  noticesForPersistence,
+} from "./port-acquisition-notices.ts";
 import {
   ownedRouterPorts,
   reclaimRouterPorts,
@@ -29,9 +34,8 @@ import {
   readAcquisitionState,
   writeAcquisitionState,
 } from "./port-acquisition-record.ts";
-import { routingStateFile } from "./proxy-paths.ts";
 import type { TraefikProxyDependencies } from "./proxy-types.ts";
-import { foreignSocketProxyNotice } from "./socket-proxy-helper.ts";
+import { foreignHelperNotice } from "./socket-proxy-helper.ts";
 import {
   classifySocketProxy,
   isSocketProxyInstalled,
@@ -39,19 +43,52 @@ import {
 } from "./socket-proxy-install.ts";
 import { SOCKET_HELPER_CHANGE } from "./socket-proxy-plan.ts";
 import { resolveNeedsHelper } from "./socket-proxy-setup.ts";
+import { invalidateStaleRoutingMarker, observeTraefikState } from "./status.ts";
 
 export { AcquisitionState, readAcquisitionState, writeAcquisitionState } from "./port-acquisition-record.ts";
 
-const OWNED_HELPER_ELSEWHERE_NOTICE =
-  "Lando's port helper forwards ports 80 and 443 to ports this Lando cannot use, so Lando leaves it running and keeps its fallback ports. `lando setup` or `lando doctor --fix` points it here, after asking.";
-
-const isOurPreferredHolder = (probe: {
-  readonly holder?: string;
-  readonly holderSystemdUnit?: string;
-}): boolean => isOurSocketHelperHolder(probe);
+const OWNED_HELPER_ELSEWHERE_NOTICE: HelperNotice = {
+  kind: "helper",
+  reason: "wrong-hops",
+  message:
+    "Lando's port helper forwards ports 80 and 443 to ports this Lando cannot use, so Lando leaves it running and keeps its fallback ports.",
+  remediation: "`lando setup` or `lando doctor --fix` points it here, after asking.",
+};
 
 const helperOwnsPreferred = (probed: ProbedAcquisition): boolean =>
-  isOurPreferredHolder(probed.http) && isOurPreferredHolder(probed.https);
+  probed.http.bind.kind === "EADDRINUSE" &&
+  probed.https.bind.kind === "EADDRINUSE" &&
+  isOurSocketHelperHolder(probed.http) &&
+  isOurSocketHelperHolder(probed.https);
+
+/** The helper's public listeners are fixed at 80 and 443, so it can serve no other preferred port. */
+const helperServes = (path: "http" | "https", port: number): boolean =>
+  port === (path === "http" ? DESIRED_HTTP_PORT : DESIRED_HTTPS_PORT);
+
+const helperBlocksPreferred = (
+  path: "http" | "https",
+  port: number,
+  probe: Pick<SchemeProbe, "bind" | "holder" | "holderSystemdUnit">,
+): boolean =>
+  helperServes(path, port) &&
+  (probe.bind.kind === "EACCES" || (probe.bind.kind === "EADDRINUSE" && isOurSocketHelperHolder(probe)));
+
+/**
+ * A helper notice is only true when the helper is what kept Lando off its preferred port:
+ * the platform refused that privileged bind, or Lando's own helper holds it.
+ */
+const helperForcesFallback = (
+  probed: ProbedAcquisition,
+  lists: ReturnType<typeof resolveTryLists>,
+  pair: Pick<AcquisitionDecision, "httpPort" | "httpsPort">,
+): boolean => {
+  const preferredHttp = lists.httpTryList[0] ?? DESIRED_HTTP_PORT;
+  const preferredHttps = lists.httpsTryList[0] ?? DESIRED_HTTPS_PORT;
+  return (
+    (pair.httpPort !== preferredHttp && helperBlocksPreferred("http", preferredHttp, probed.http)) ||
+    (pair.httpsPort !== preferredHttps && helperBlocksPreferred("https", preferredHttps, probed.https))
+  );
+};
 
 const compatibleOwnedPair = (
   previous: AcquisitionState,
@@ -71,7 +108,6 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
   const previous = yield* readAcquisitionState(dependencies.fileSystem, dependencies.paths);
   const applied =
     previous?.appliedFingerprint === undefined ? {} : { appliedFingerprint: previous.appliedFingerprint };
-  const routingExists = yield* dependencies.fileSystem.exists(routingStateFile(dependencies.paths));
   const pin = dependencies.routerPin;
   const previousPair =
     previous === undefined
@@ -81,9 +117,14 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
           helperInstalled: previous.helperInstalled === true,
           socketsActive: previous.mode === "socket-helper",
         };
-  if (routingExists && pin !== undefined && previousPair !== undefined && pinDiffers(previousPair, pin)) {
-    return yield* Effect.fail(pinMismatch(previousPair, pin));
+  if (pin !== undefined && previousPair !== undefined && pinDiffers(previousPair, pin)) {
+    const observation = yield* observeTraefikState(dependencies);
+    if (observation !== "stopped") return yield* Effect.fail(pinMismatch(previousPair, pin, observation));
   }
+  const persist = (state: AcquisitionState) =>
+    invalidateStaleRoutingMarker(dependencies, state).pipe(
+      Effect.andThen(writeAcquisitionState(dependencies.fileSystem, dependencies.paths, state)),
+    );
   let helperInstalled =
     dependencies.socketProxy === undefined ? false : yield* isSocketProxyInstalled(dependencies.socketProxy);
   const probed = yield* probeCurrent(dependencies, lists);
@@ -99,7 +140,7 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
         notices: [],
         fingerprint: lists.fingerprint,
       };
-      yield* writeAcquisitionState(dependencies.fileSystem, dependencies.paths, {
+      yield* persist({
         ...decision,
         ...applied,
         helperInstalled: true,
@@ -119,14 +160,14 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
   const helperMarked =
     helperOwnership.kind === "owned" ||
     (helperOwnership.kind === "foreign" && helperOwnership.reason !== "mixed");
-  let helperFallbackNotices: readonly string[] =
+  let helperFallbackNotices: readonly AcquisitionNotice[] =
     canUseHelper && helperForeign
       ? [
-          foreignSocketProxyNotice(
+          foreignHelperNotice(
             helperOwnership,
             dependencies.socketProxy?.intent === "configure" ? "commands" : "brief",
           ),
-        ].filter((notice) => notice.length > 0)
+        ]
       : [];
   const ownedHelperOnOtherHops =
     helperOwnership.kind === "owned" && helperInstalled && helperOwnsPreferred(probed);
@@ -137,7 +178,7 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
     dependencies.socketProxy?.intent === "configure" &&
     dependencies.socketProxy.hostChanges?.approved(SOCKET_HELPER_CHANGE) !== undefined;
   const repairOwnedHelper = ownedHelperOnOtherHops && helperApproved;
-  if (canUseHelper && ownedHelperOnOtherHops && !helperApproved) {
+  if (canUseHelper && ownedHelperOnOtherHops) {
     helperFallbackNotices = [...helperFallbackNotices, OWNED_HELPER_ELSEWHERE_NOTICE];
   }
   if (
@@ -173,7 +214,7 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
       helperInstalled = resolved.helperInstalled;
       if (resolved.decision.mode === "socket-helper" && resolved.socketsActive) {
         const decision = { ...resolved.decision, fingerprint: lists.fingerprint };
-        yield* writeAcquisitionState(dependencies.fileSystem, dependencies.paths, {
+        yield* persist({
           ...decision,
           mode: "socket-helper",
           ...applied,
@@ -196,20 +237,31 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
     compatibleOwnedPair(previous, lists) &&
     (yield* stillOwnPersisted(dependencies, previousPair, probed, lists.bindAddress))
   ) {
-    const notices = displayAcquisitionNotices(
-      previous.mode === "occupied-hop"
+    const notices = [
+      ...(helperForcesFallback(probed, lists, previous) ? helperFallbackNotices : []),
+      ...(previous.mode === "occupied-hop"
         ? occupiedHopNotices({
             preferredHttp: lists.httpTryList[0] ?? previous.httpPort,
             preferredHttps: lists.httpsTryList[0] ?? previous.httpsPort,
             httpPort: previous.httpPort,
             httpsPort: previous.httpsPort,
-            http: { ...probed.http, socketProxyMarked: helperMarked },
-            https: { ...probed.https, socketProxyMarked: helperMarked },
+            http: {
+              ...probed.http,
+              occupied:
+                (probed.httpBinds[lists.httpTryList[0] ?? previous.httpPort] ?? probed.http.bind).kind ===
+                "EADDRINUSE",
+              socketProxyMarked: helperMarked,
+            },
+            https: {
+              ...probed.https,
+              occupied:
+                (probed.httpsBinds[lists.httpsTryList[0] ?? previous.httpsPort] ?? probed.https.bind).kind ===
+                "EADDRINUSE",
+              socketProxyMarked: helperMarked,
+            },
           })
-        : [],
-      helperFallbackNotices,
-      dependencies.socketProxy?.intent,
-    );
+        : []),
+    ];
     const persistedNotices = noticesForPersistence(notices);
     if (
       !fingerprintsEqual(previous.fingerprint, lists.fingerprint) ||
@@ -220,14 +272,12 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
         fingerprint: lists.fingerprint,
         notices: persistedNotices,
       };
-      yield* writeAcquisitionState(
-        dependencies.fileSystem,
-        dependencies.paths,
+      yield* persist(
         previous.mode === "socket-helper"
           ? { ...previous, ...refreshed }
           : { ...previous, ...refreshed, helperInstalled },
       );
-    }
+    } else yield* invalidateStaleRoutingMarker(dependencies, previous);
     return {
       mode: previous.mode,
       httpPort: previous.httpPort,
@@ -252,16 +302,15 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
     httpsTryList: lists.httpsTryList,
     bindAddress: lists.bindAddress,
   });
-  const notices = displayAcquisitionNotices(
-    classified.notices,
-    helperFallbackNotices,
-    dependencies.socketProxy?.intent,
-  );
+  const notices = [
+    ...(helperForcesFallback(available, lists, classified) ? helperFallbackNotices : []),
+    ...classified.notices,
+  ];
   const decision = {
     ...classified,
     notices,
   };
-  yield* writeAcquisitionState(dependencies.fileSystem, dependencies.paths, {
+  yield* persist({
     ...decision,
     ...applied,
     notices: [...noticesForPersistence(notices)],

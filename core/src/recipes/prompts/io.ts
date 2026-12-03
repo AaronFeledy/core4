@@ -7,6 +7,7 @@
  */
 
 import { ReadStream } from "node:tty";
+import { writePromptToStream } from "@lando/renderer/io";
 
 import { PromptCancelledError } from "./driver";
 
@@ -49,7 +50,7 @@ export interface PromptIO {
   /** Read a single line of input (newline-stripped). */
   readonly readLine: (options?: PromptReadOptions) => Promise<string>;
   /** Write to the user-visible prompt transcript on stderr. */
-  readonly write: (chunk: PromptIOWriteChunk) => void;
+  readonly write: (chunk: PromptIOWriteChunk) => void | Promise<void>;
   /** Write to the diagnostic surface (stderr-equivalent) — validation messages, banners. */
   readonly writeError: (chunk: PromptIOWriteChunk) => void;
   /** True when the user-facing transcript is a real terminal. */
@@ -187,9 +188,7 @@ export const createStdioPromptIO = (options: StdioPromptIOOptions = {}): PromptI
 
   return {
     readLine,
-    write: (chunk) => {
-      stderr.write(chunk);
-    },
+    write: (chunk) => raceAbort(writePromptToStream(stderr, chunk), signal),
     writeError: (chunk) => {
       stderr.write(chunk);
     },

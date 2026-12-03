@@ -141,6 +141,78 @@ test("final plan validation rejects verified backend TLS intent only on a plain 
   expect(Result.isSuccess(await decode("http", "https"))).toBe(true);
 });
 
+test("final plan validation refuses a route hostname a URL reads as a number, from any producer", async () => {
+  const landofile = Schema.decodeUnknownSync(LandofileShape)({
+    name: "route-plan",
+    services: { web: { type: "nginx", routes: ["app.lndo.site"] } },
+  });
+  const plan = await Effect.runPromise(
+    Effect.flatMap(AppPlanner, (planner) =>
+      planTestLandofile(planner, landofile, TestRuntimeProvider.capabilities),
+    ).pipe(
+      Effect.provide(
+        AppPlannerLayer.layer.pipe(
+          Layer.provide(Layer.mergeAll(PluginRegistryLayer.layer, pathsServiceLayer())),
+        ),
+      ),
+    ),
+  );
+  const encoded = Schema.encodeSync(CurrentExecutableAppPlan)(plan);
+  const contributed = { ...encoded.routes[0], hostname: "web.123" };
+  const decode = (scheme: "http" | "https") =>
+    Effect.runPromise(
+      decodeAppPlan(plan.root, { ...encoded, routes: [...encoded.routes, { ...contributed, scheme }] }).pipe(
+        Effect.result,
+      ),
+    );
+
+  for (const scheme of ["http", "https"] as const) {
+    const result = await decode(scheme);
+    if (Result.isSuccess(result)) throw new Error(`Expected ${scheme} hostname to fail`);
+    expect(result.failure.issues).toMatchObject([
+      { rule: "landofile.route", path: ["routes", encoded.routes.length, "hostname"] },
+    ]);
+  }
+});
+
+test("a cached plan whose route hostname is read as a number is rejected on the cache hit", async () => {
+  const landofile = Schema.decodeUnknownSync(LandofileShape)({
+    name: "route-plan",
+    services: { web: { type: "nginx", routes: ["app.lndo.site"] } },
+  });
+  const planner = AppPlannerLayer.layer.pipe(
+    Layer.provide(Layer.mergeAll(PluginRegistryLayer.layer, pathsServiceLayer())),
+  );
+  const fresh = await Effect.runPromise(
+    Effect.flatMap(AppPlanner, (planner) =>
+      planTestLandofile(planner, landofile, TestRuntimeProvider.capabilities),
+    ).pipe(Effect.provide(planner), Effect.result),
+  );
+  if (Result.isFailure(fresh)) throw new Error("Expected the fresh plan to succeed");
+  const route = fresh.success.routes[0];
+  if (route === undefined) throw new Error("Expected a planned route");
+  const cached = {
+    ...fresh.success,
+    routes: [...fresh.success.routes, { ...route, hostname: "web.123", scheme: "http" as const }],
+  };
+  const read = spyOn(PlanCache, "readCachedAppPlan").mockReturnValue(Effect.succeed(cached));
+  try {
+    const result = await Effect.runPromise(
+      Effect.flatMap(AppPlanner, (planner) =>
+        planTestLandofile(planner, landofile, TestRuntimeProvider.capabilities),
+      ).pipe(Effect.provide(planner.pipe(Layer.provide(Cache.layer))), Effect.result),
+    );
+
+    if (Result.isSuccess(result) || !(result.failure instanceof LandofileValidationError))
+      throw new Error("Expected the cache hit to fail validation");
+    expect(result.failure.issues).toMatchObject([
+      { rule: "landofile.route", path: ["routes", fresh.success.routes.length, "hostname"] },
+    ]);
+  } finally {
+    read.mockRestore();
+  }
+});
+
 test("a cached plan whose HTTPS route no certificate can cover is rejected on the cache hit", async () => {
   const landofile = Schema.decodeUnknownSync(LandofileShape)({
     name: "route-plan",

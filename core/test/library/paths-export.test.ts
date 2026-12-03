@@ -112,9 +112,13 @@ describe("@lando/core/paths package export", () => {
     expect(pathsPackage.exports).toEqual({
       ".": "./src/paths.ts",
       "./config-sources": "./src/config-sources.ts",
+      "./exclusion-matcher": "./src/exclusion-matcher.ts",
       "./overlay": "./src/overlay.ts",
       "./yaml-min": "./src/yaml-min.ts",
     });
+    expect(await realpath(Bun.resolveSync("@lando/paths/exclusion-matcher", repoRoot))).toBe(
+      await realpath(join(pathsRoot, "src/exclusion-matcher.ts")),
+    );
     expect(await realpath(Bun.resolveSync("@lando/paths", repoRoot))).toBe(
       await realpath(join(pathsRoot, "src/paths.ts")),
     );

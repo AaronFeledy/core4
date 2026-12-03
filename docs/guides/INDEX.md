@@ -68,7 +68,7 @@ affected-test selection, and a row needs a scenario that exercises its sources.
 | PRD-04 | US-102 | CertificateAuthority via @lando/ca-mkcert | `docs/guides/subsystems/certificates-mkcert.mdx` | Shipped |
 | PRD-04 | US-103 | SshService sidecar (default) plus host-agent forwarding opt-in | `docs/guides/subsystems/ssh-sidecar.mdx` | Shipped |
 | PRD-04 | US-104 | native health, lifecycle command readiness, attempt execution, and inspection truth | `docs/guides/subsystems/healthcheck-runner.mdx` | Shipped |
-| PRD-04 | US-105 | ScannerService endpoint discovery + port-collision detection | `docs/guides/subsystems/scanner-service.mdx` | Shipped |
+| PRD-04 | US-105 | URL scanner targets and endpoint scan policy | `docs/guides/subsystems/scanner-service.mdx` | Shipped |
 | PRD-04 | US-106 | Host DNS for `lndo.site`-style hostnames | `docs/guides/subsystems/host-dns.mdx` | Shipped |
 | PRD-04 | US-106 | Open host URLs and reveal app files from containers | `docs/guides/subsystems/host-open.mdx` | Shipped |
 | PRD-04 | US-108 | `lando doctor` subsystem walkthrough | `docs/guides/subsystems/doctor-walkthrough.mdx` | Shipped |
@@ -78,7 +78,7 @@ affected-test selection, and a row needs a scenario that exercises its sources.
 | PRD-06 | US-122 | fork mode (`apps:scratch:start --fork`) | `docs/guides/scratch/fork-existing-app.mdx` | Shipped |
 | PRD-06 | US-123 | scratch mode (`apps:scratch:start --from=<recipe-ref>`) | `docs/guides/scratch/scratch-from-recipe.mdx` | Shipped |
 | PRD-06 | US-126 | scratch registry garbage collection (`apps:scratch:gc`) | `docs/guides/scratch/scratch-gc.mdx` | Shipped |
-| PRD-06 | US-127 | `--mount-cwd` + `--share-global-storage` flags | `docs/guides/scratch/mount-and-share-flags.mdx` | Shipped |
+| PRD-06 | US-127 | `--mount-cwd=<path>` targeted bind + `--share-global-storage` flags | `docs/guides/scratch/mount-and-share-flags.mdx` | Shipped |
 | PRD-06 | US-128 | `apps:scratch:list` + `apps:scratch:info` | `docs/guides/scratch/list-and-info.mdx` | Shipped |
 | PRD-06 | US-129 | disposable tool runner (`apps:scratch:run`) | `docs/guides/scratch/disposable-tool-runner.mdx` | Shipped |
 | PRD-07 | US-129 | remote recipe sources (git, tarball, npm, registry) | `docs/guides/recipes/remote-sources.mdx` | Shipped |
@@ -87,7 +87,7 @@ affected-test selection, and a row needs a scenario that exercises its sources.
 | PRD-07 | US-136 | programmatic recipe.ts | `docs/guides/recipes/programmatic-recipe.mdx` | Shipped |
 | PRD-08 | US-139 | `includes:` + .lando.lock.yml | `docs/guides/landofile/includes-and-lockfile.mdx` | Shipped |
 | PRD-08 | US-142 | configuration expressions (parser + evaluator) | `docs/guides/landofile/expressions.mdx` | Shipped |
-| PRD-08 | US-144 | bundled template engines: Handlebars + Mustache | `docs/guides/landofile/template-engines.mdx` | Shipped |
+| PRD-08 | US-144 | whole-file template engines: Lando + Mustache | `docs/guides/landofile/template-engines.mdx` | Shipped |
 | PRD-08 | US-145 | env overrides | `docs/guides/landofile/env-overrides.mdx` | Shipped |
 | PRD-08 | US-148 | `app:config:translate` command | `docs/guides/landofile/config-translate.mdx` | Shipped |
 | PRD-08 | US-195 | `app:config:lint` command, including numeric route HTTP binding | `docs/guides/landofile/config-lint.mdx` | Shipped |
@@ -143,6 +143,7 @@ the PRD-owned guides above.
 |---|---|---|---|---|
 | - | - | php service type (runtime + framework presets) | `docs/guides/services/php.mdx` | Shipped |
 | - | - | node service type | `docs/guides/services/node.mdx` | Shipped |
+| - | - | stop a service cleanly (signal, grace period, exit code) | `docs/guides/services/stop-cleanly.mdx` | Shipped |
 | - | - | TypeScript toolchain on a Node service | `docs/guides/services/node-typescript.mdx` | Shipped |
 | - | - | TanStack Start with Drizzle on Postgres | `docs/guides/services/node-tanstack-start.mdx` | Shipped |
 | - | - | Nuxt on Node with Nitro routes and Vitest | `docs/guides/services/node-nuxt.mdx` | Shipped |
@@ -227,6 +228,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 |---|---|---|---|---|
 | - | - | Landofile intro: services, tooling, and proxy | `docs/guides/landofile/your-landofile.mdx` | Shipped |
 | - | - | everyday CLI loop map | `docs/guides/cli/everyday-commands.mdx` | Shipped |
+| - | - | reset selected service volumes | `docs/guides/cli/storage.mdx` | Shipped |
 | - | - | import a SQL dump with exec plus client | `docs/guides/tooling/import-a-database.mdx` | Shipped |
 | - | - | develop against PlanetScale with local MySQL and DATABASE_URL | `docs/guides/tooling/planetscale.mdx` | Shipped |
 | - | - | `lando ssh` service shell and host keys | `docs/guides/cli/ssh.mdx` | Shipped |
@@ -240,6 +242,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | offline / air-gapped development | `docs/guides/config/offline-dev.mdx` | Shipped |
 | - | - | service timezone configuration | `docs/guides/services/timezone.mdx` | Shipped |
 | - | - | per-service scheduled jobs | `docs/guides/services/schedule.mdx` | Shipped |
+| - | - | service `dotenv` field: settings written into a block of the app's dotenv file | `docs/guides/services/dotenv-files.mdx` | Shipped |
 | - | - | switching database service types | `docs/guides/services/switching-databases.mdx` | Shipped |
 | - | - | Xdebug with PhpStorm | `docs/guides/tooling/xdebug-phpstorm.mdx` | Shipped |
 | - | - | VS Code integration | `docs/guides/tooling/vscode.mdx` | Shipped |
@@ -281,6 +284,8 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | Laravel Reverb websockets behind the proxy | `docs/guides/recipes/laravel-reverb.mdx` | Shipped |
 | - | - | Laravel Horizon queues on Redis | `docs/guides/recipes/laravel-horizon.mdx` | Shipped |
 | - | - | Laravel Vite HMR through the proxy | `docs/guides/recipes/laravel-vite.mdx` | Shipped |
+| - | - | Laravel tests on SQLite in memory, off the dev database | `docs/guides/recipes/laravel-testing.mdx` | Shipped |
+| - | - | Statamic site on the Laravel recipe | `docs/guides/recipes/statamic-workflow.mdx` | Shipped |
 | - | - | SvelteKit recipe day-to-day workflow | `docs/guides/recipes/sveltekit-workflow.mdx` | Shipped |
 | - | - | Next.js recipe day-to-day workflow | `docs/guides/recipes/nextjs-workflow.mdx` | Shipped |
 | - | - | Node API recipe day-to-day workflow | `docs/guides/recipes/node-api-workflow.mdx` | Shipped |
@@ -323,7 +328,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | home persistence and host reachability | `docs/guides/services/home-and-host.mdx` | Shipped |
 | - | - | project user, app-file ownership, execution identity, and platform limits | `docs/guides/services/file-ownership.mdx` | Shipped |
 | - | - | service locale via build step and `LANG` | `docs/guides/services/locale.mdx` | Shipped |
-| - | - | router enablement, endpoint-aware URL scans and scanner overrides | `docs/guides/services/router-and-scanner.mdx` | Shipped |
+| - | - | router enablement, endpoint-aware URL scans, scanner overrides, and `lando check` | `docs/guides/services/router-and-scanner.mdx` | Shipped |
 | - | - | unmatched proxy host diagnostic pages | `docs/guides/subsystems/proxy-traefik.mdx` | Shipped |
 | - | - | host SSH agent forwarding for 1Password and YubiKey keys | `docs/guides/subsystems/ssh-host-agent.mdx` | Shipped |
 | - | - | secret stores: env and 1Password `${secret:...}` references | `docs/guides/config/secret-stores.mdx` | Shipped |

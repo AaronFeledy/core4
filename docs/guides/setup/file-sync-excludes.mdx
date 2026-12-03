@@ -130,6 +130,8 @@ The warning names the service, the path (such as `/app/vendor`), and the volume.
 
 If the service has no `build.app` steps, the warning also tells you to rerun the dependency install, such as `lando composer install`. A service with `build.app` steps gets no such advice: Lando replaces its container, and the steps run again against the app mount.
 
+With `--format=json`, the warning is in `warnings` with code `LANDO_VOLUME_REPLACED_BY_APP_MOUNT`. Its `context` holds the `service`, the `target` path, and the volume as `store`, and the rerun advice, when it applies, is the entry's `remediation`.
+
 ## Keep Git metadata available
 
 Accelerated app mounts exclude `.git` from sync by default. On ordinary bind mounts, whether from a provider that needs no acceleration, an opt-out, or no compatible engine, Lando does not hide `.git`, so the container sees the directory. `git status`, `git log`, and anything that shells out to git work at `/app` there. If you need `.git` with Mutagen, `includes: [.git]` turns the exclusion off; synchronizing a large repository can be slow.
@@ -222,7 +224,7 @@ Lint the excludes before you start. The check reads the Landofile. It does not b
     </Step>
     <Step name="remove-the-exclude">
       <Run command="lando app:config:unset services.app.appMount.excludes" />
-      <Verify command="lando start --format=json" expect={{ stdout: { regex: "Service app will see app-mount contents at /app/vendor instead of volume [^\"]*vendor[^\"]*untouched and did not copy[^\"]*Rerun the dependency install" } }} />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"code\":\\s*\"LANDO_VOLUME_REPLACED_BY_APP_MOUNT\",\\s*\"message\":\\s*\"Service app will see app-mount contents at /app/vendor instead of volume [^\"]*vendor[^\"]*untouched and did not copy its contents to the host[.]\",\\s*\"remediation\":\\s*\"Rerun the dependency install or other setup the service needs there[.]\",\\s*\"context\":\\s*\\{\\s*\"service\":\\s*\"app\",\\s*\"target\":\\s*\"/app/vendor\",\\s*\"store\":\\s*\"[^\"]*vendor[^\"]*\"\\s*\\}" } }} />
     </Step>
     <Step name="warn-only-for-the-change">
       <Verify command="lando start --format=json" expect={{ stdout: { not: { regex: "will see app-mount contents" } } }} />
@@ -239,7 +241,7 @@ Lint the excludes before you start. The check reads the Landofile. It does not b
     </Step>
     <Step name="remove-the-exclude">
       <Run command="lando app:config:unset services.app.appMount.excludes" />
-      <Verify command="lando start --format=json" expect={{ stdout: { regex: "Service app will see app-mount contents at /app/vendor instead of volume (?![\\s\\S]*Rerun the dependency install)" } }} />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"code\":\\s*\"LANDO_VOLUME_REPLACED_BY_APP_MOUNT\",\\s*\"message\":\\s*\"Service app will see app-mount contents at /app/vendor instead of volume [^\"]*untouched and did not copy its contents to the host[.]\",\\s*\"context\":(?![\\s\\S]*Rerun the dependency install)" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />

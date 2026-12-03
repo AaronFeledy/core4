@@ -6,17 +6,31 @@ const decodeDefault = Schema.decodeUnknownSync(GlobalConfig);
 const decodeStrict = Schema.decodeUnknownSync(GlobalConfig, { onExcessProperty: "error" });
 
 describe("GlobalConfig.proxy.defaultDomain", () => {
-  test.each(["x.test:80/a", "https://lndo.site", "*.lndo.site", "lndo.site/path", "a".repeat(64)])(
-    "rejects invalid defaultDomain %j",
-    (defaultDomain) => {
-      // Given / When
-      const global = Schema.decodeUnknownResult(GlobalConfig)({ proxy: { defaultDomain } });
-      const proxy = Schema.decodeUnknownResult(ProxyConfig)({ defaultDomain });
-      // Then
-      expect(Result.isFailure(global)).toBe(true);
-      expect(Result.isFailure(proxy)).toBe(true);
-    },
-  );
+  test.each([
+    "x.test:80/a",
+    "https://lndo.site",
+    "*.lndo.site",
+    "lndo.site/path",
+    "a".repeat(64),
+    "lndo.123",
+    "1.2.3.4",
+  ])("rejects invalid defaultDomain %j", (defaultDomain) => {
+    // Given / When
+    const global = Schema.decodeUnknownResult(GlobalConfig)({ proxy: { defaultDomain } });
+    const proxy = Schema.decodeUnknownResult(ProxyConfig)({ defaultDomain });
+    // Then
+    expect(Result.isFailure(global)).toBe(true);
+    expect(Result.isFailure(proxy)).toBe(true);
+  });
+  test.each(["Dev.Example.Test", "lndo.test"])("decodes defaultDomain %s", (defaultDomain) => {
+    // Given / When
+    const decoded = decodeDefault({ proxy: { defaultDomain } });
+    const proxy = Schema.decodeUnknownSync(ProxyConfig)({ defaultDomain });
+
+    // Then
+    expect(decoded.proxy?.defaultDomain).toBe(defaultDomain);
+    expect(proxy.defaultDomain).toBe(defaultDomain);
+  });
   test("decodes an explicit defaultDomain", () => {
     // Given / When
     const decoded = decodeDefault({ proxy: { defaultDomain: "example.test" } });

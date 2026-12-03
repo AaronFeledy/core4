@@ -119,6 +119,36 @@ call: calls running at the same time and earlier calls in the session never add
 to it, and a later call that uses the same surface lists it again. MCP calls
 print no deprecation warnings, so read this array to find what to migrate.
 
+`warnings` is scoped to the current call, even if it fails. Lando reports
+each warning once per call, including when calls run concurrently or a later
+call raises the same warning. Entries have the same fields as
+`lando <command> --format=json`: `code`, `message`, and optional `remediation`
+and string-valued `context`. Uncoded warnings use `LANDO_MESSAGE_WARN`.
+
+For example, `app:exec` can succeed even when a Node service was built with
+a different Yarn version than `package.json` declares:
+
+```json
+[
+  {
+    "code": "LANDO_NODE_PACKAGE_MANAGER_STALE",
+    "message": "Service app was built with yarn@4.18.1, but package.json now selects yarn@4.17.0.",
+    "remediation": "Run `lando start` to rebuild it.",
+    "context": {
+      "service": "app",
+      "built": "yarn@4.18.1",
+      "declared": "yarn@4.17.0"
+    }
+  }
+]
+```
+
+The `warnings` array holds at most 100 entries and 64 KiB of JSON. A warning
+that doesn't fit is left out whole, never cut short. If any are left out, the
+last entry is `LANDO_WARNINGS_OMITTED`. It counts toward both limits, and its
+`context.omitted` includes warnings left out to fit the whole response. The
+`text` block and `structuredContent` carry the same list.
+
 Rejections that never reach the command (bad input, `Server busy`) also come
 back as a tool result with `isError: true`. Read the same envelope in
 `structuredContent` or the first `text` block: `apiVersion` is `"v4"`, `command`
@@ -344,9 +374,16 @@ with a `{ confirm: boolean }` form; the message names the tool, the app's
 directory, and what the command is about to do. Accept with `confirm: true` and the command runs.
 Decline, cancel, answer `confirm: false`, or say nothing for 120 seconds and the
 call returns `isError: true` with a `CommandConfirmationError` whose `reason` is
-`declined`. A client without elicitation gets the same error with `reason`
-`non-interactive`. Elicitation never lifts a deny: a tool outside the effective
+`declined`. If the client lacks elicitation or the elicitation request fails, the
+reason is `non-interactive`. Elicitation never lifts a deny: a tool outside the effective
 allowlist is still unknown to the session.
+
+`app:storage:reset` is destructive and isn't exposed by default. Add it to
+`mcp.allow` to expose it. An entry in `mcp.deny` still wins. The same confirmation
+rules apply: the elicitation message lists the volumes by service and path, the
+containers Lando may remove, the services it will start, and how to export
+database data first. It warns that Lando takes no snapshot and that removing
+containers can discard their anonymous volumes.
 
 Send this request only if you intend to recreate the app's containers:
 
@@ -427,6 +464,10 @@ envelope JSON, and `structuredContent` stays the envelope. The notice appears
 even if the command fails or its call is rejected after publication. It only
 reports contracts published by that call; a later call with no catalog changes
 has no notice.
+
+The notice omits app paths longer than 8 KiB. Its JSON-encoded content block
+fits within 64 KiB. If it leaves out tool names, it says how many and tells
+you to request `tools/list` for the rest.
 
 Clients that support tool list updates refresh automatically. If yours does
 not, request `tools/list` to read the tools named in the notice. Review changed
@@ -575,6 +616,7 @@ Schema resources return full public JSON Schema documents on demand.
 | `lando://app/info` | Services, connections, and routes for that app |
 | `lando://apps` | Known apps and their services |
 | `lando://doctor` | Host-safe diagnostics, no fixes applied |
+| `lando://warning-codes` | Lando warning codes, remediation, context keys, and owners |
 | `lando://diagnostics` | Commands this session could not publish as tools, and why |
 | `lando://schemas/{name}` | A public Lando JSON schema by name |
 
@@ -632,6 +674,66 @@ expect(yield* child.result).toMatchObject({ exitCode: 0, stderr: "" });`} />
     </Step>
   </Scenario>
 
+  <Scenario id="call-warnings" render={false} reason="A plugin command's warnings reach each call's result once, and a rejected call has none">
+    <Step name="read-call-warnings">
+      <UseFixture name="session-app" />
+      <Run runtime="library" displayCode="" code={`const { mkdir, realpath } = yield* Effect.promise(() => import("node:fs/promises"));
+const root = yield* Effect.promise(() => realpath(join(context.testDir, "session-app")));
+const plugin = join(root, ".lando", "plugins", "guide");
+const name = "@example/warnings-guide";
+const write = (path: string, text: string) => Effect.promise(() => Bun.write(path, text));
+yield* Effect.promise(() => mkdir(plugin, { recursive: true }));
+yield* write(join(plugin, "..", "registry.json"), JSON.stringify({ [name]: { name, version: "1.0.0", path: plugin } }));
+yield* write(join(plugin, "package.json"), JSON.stringify({ landoPlugin: {
+  name, version: "1.0.0", api: 4, entry: "index.ts",
+  contributes: { commands: [{ id: "fixture:warn", summary: "Warn without failing" }] },
+} }));
+yield* write(join(plugin, "index.ts"), 'export const commands = new Map([["fixture:warn", async () => (await import("./warn.ts")).spec]]);');
+yield* write(join(plugin, "warn.ts"), [
+  'import { EventService } from "@lando/sdk/services";',
+  'import { DateTime, Effect, Schema } from "effect";',
+  'export const spec = { id: "fixture:warn", namespace: "fixture", bootstrap: "app", resultSchema: Schema.String, run: Effect.fn("Quota.check")(function* () {',
+  '  const events = yield* EventService;',
+  '  for (const _ of [1, 2]) yield* events.publish({ _tag: "message.warn", code: "GUIDE_QUOTA_LOW", body: "Quota is nearly used.", remediation: "Run \`lando quota:raise\`.", context: { used: "95" }, timestamp: DateTime.nowUnsafe() });',
+  '  yield* events.publish({ _tag: "message.warn", body: "Free-form notice.", timestamp: DateTime.nowUnsafe() });',
+  '  return "checked";',
+  '}) };',
+].join("\n"));
+const child = yield* context.startCli("lando mcp --allow fixture:warn", { stdin: "pipe" });
+const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
+let id = 0;
+const send = (frame: Schema.JsonObject) => child.write(JSON.stringify({ jsonrpc: "2.0", ...frame }) + "\n");
+const request = (method: string, params: Schema.JsonObject = {}) => Effect.gen(function* () {
+  const next = ++id;
+  yield* send({ id: next, method, params });
+  return decode(yield* child.stdoutLine((line) => decode(line).id === next)).result;
+});
+const call = (args: Schema.JsonObject) => Effect.map(
+  request("tools/call", { name: "fixture:warn", arguments: args }),
+  Schema.decodeUnknownSync(Schema.Struct({
+    isError: Schema.Boolean,
+    structuredContent: Schema.StructWithRest(Schema.Struct({ warnings: Schema.Array(Schema.Json) }), [Schema.JsonObject]),
+  })),
+);
+yield* request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "guide", version: "1" } });
+yield* send({ method: "notifications/initialized" });
+const raised = [
+  { code: "GUIDE_QUOTA_LOW", message: "Quota is nearly used.", remediation: "Run \`lando quota:raise\`.", context: { used: "95" } },
+  { code: "LANDO_MESSAGE_WARN", message: "Free-form notice." },
+];
+for (const _ of [1, 2]) {
+  const result = yield* call({});
+  expect(result).toMatchObject({ isError: false, structuredContent: { ok: true, result: "checked" } });
+  expect(result.structuredContent.warnings).toEqual(raised);
+}
+const rejected = yield* call({ flags: { format: "json" } });
+expect(rejected).toMatchObject({ isError: true, structuredContent: { error: { _tag: "McpToolInputError", path: "flags.format" } } });
+expect(rejected.structuredContent.warnings).toEqual([]);
+yield* child.closeInput;
+const result = yield* child.result;
+expect(result.exitCode, result.stderr).toBe(0);`} />
+    </Step>
+  </Scenario>
   <Scenario id="named-script-sparse-boolean-input" render={false} reason="MCP preserves explicit false and a later named argument without synthesizing argv">
     <Step name="call-script-through-mcp">
       <UseFixture name="named-inputs" />
@@ -741,7 +843,7 @@ const listed = Schema.decodeUnknownSync(Schema.Struct({
   resources: Schema.Array(Schema.Struct({ uri: Schema.String, mimeType: Schema.String })),
 }))((yield* receive(3)).result);
 expect(listed.resources).toEqual([
-  "lando://app/config", "lando://app/info", "lando://apps", "lando://doctor", "lando://diagnostics",
+  "lando://app/config", "lando://app/info", "lando://apps", "lando://doctor", "lando://warning-codes", "lando://diagnostics",
 ].map((uri) => ({ uri, mimeType: "application/json" })));
 yield* child.write('{"jsonrpc":"2.0","id":4,"method":"resources/templates/list"}\n');
 expect(yield* receive(4)).toMatchObject({
@@ -758,6 +860,26 @@ const read = Schema.decodeUnknownSync(Schema.Struct({
 expect(read.contents.map((content) => content.uri)).toEqual(["lando://diagnostics"]);
 expect(JSON.parse(read.contents[0]?.text ?? "null")).toEqual({
   revision: expect.any(Number), diagnostics: [], omittedDiagnosticCount: 0,
+});
+yield* child.closeInput;
+expect(yield* child.result).toMatchObject({ exitCode: 0, stderr: "" });`} />
+    </Step>
+  </Scenario>
+  <Scenario id="warning-codes" render={false} reason="Look up a warning descriptor before making any tool calls">
+    <Step name="read-warning-codes">
+      <Run runtime="library" displayCode="" code={`const child = yield* context.startCli("lando mcp", { stdin: "pipe" });
+const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
+const receive = (id: number) => child.stdoutLine((line) => decode(line).id === id).pipe(Effect.map(decode));
+yield* child.write('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"guide","version":"1"}}}\n');
+yield* receive(1);
+yield* child.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
+yield* child.write('{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"lando://warning-codes"}}\n');
+const { contents: [catalog] } = Schema.decodeUnknownSync(Schema.Struct({
+  contents: Schema.Tuple([Schema.Struct({ text: Schema.String })]),
+}))((yield* receive(2)).result);
+expect(decode(catalog.text).LANDO_WARNINGS_OMITTED).toEqual({
+  owner: "@lando/sdk", summary: expect.any(String), remediation: expect.any(String),
+  context: { omitted: expect.any(String) },
 });
 yield* child.closeInput;
 expect(yield* child.result).toMatchObject({ exitCode: 0, stderr: "" });`} />

@@ -363,7 +363,7 @@ describe("Traefik RouterService", () => {
     expect("ports" in stopped).toBe(false);
   });
 
-  test("stop durably disables routing and clears configured apps", async () => {
+  test("stop durably disables routing and clears configured apps while Traefik is still running", async () => {
     const harness = makeHarness();
     await Effect.runPromise(Effect.scoped(harness.service.setup({ defaultDomain: "lndo.site" })));
     await Effect.runPromise(harness.service.applyRoutes(routes, app));
@@ -548,6 +548,7 @@ describe("watcher diagnostics", () => {
   const failureText =
     'level=error msg="Cannot start the provider *file.Provider" error="error adding file watcher for /etc/traefik/dynamic: no space left on device"';
   const readFailure = () => Effect.succeed({ providerId: "lando", text: failureText });
+  const failureClasses = Schema.Literals(["inotify-limit", "disk", "permission", "other"]);
   const previousRecord = JSON.stringify({
     version: 1,
     providerId: "lando",
@@ -559,7 +560,7 @@ describe("watcher diagnostics", () => {
   const diagnosticRecord = Schema.Struct({
     version: Schema.Literal(1),
     providerId: Schema.Literal("lando"),
-    failureClass: Schema.Literal("inotify-limit"),
+    failureClass: failureClasses,
     observedAt: Schema.String,
     watcherHost: Schema.String,
     detail: Schema.String,
@@ -574,7 +575,8 @@ describe("watcher diagnostics", () => {
     return Schema.decodeUnknownSync(
       Schema.Struct({
         _tag: Schema.Literal("RouterWatcherError"),
-        failureClass: Schema.Literal("inotify-limit"),
+        failureClass: failureClasses,
+        message: Schema.String,
         proxyId: Schema.Literal("traefik"),
         watcherHost: Schema.Trimmed.check(Schema.isNonEmpty()),
         detail: Schema.Trimmed.check(Schema.isNonEmpty()),
@@ -604,23 +606,42 @@ describe("watcher diagnostics", () => {
     expect(harness.files.has(markerPath)).toBe(false);
   });
 
-  test("persists versioned evidence when the file watcher fails", async () => {
-    // Given
-    const harness = makeHarness(undefined, { readTraefikLogs: readFailure });
-    // When
-    const exit = await Effect.runPromiseExit(
-      Effect.scoped(harness.service.setup({ defaultDomain: "lndo.site" })),
-    );
-    // Then
-    const record = readRecord(harness.files);
-    expect(record).toMatchObject({ version: 1, providerId: "lando", failureClass: "inotify-limit" });
-    expect(record.observedAt).toEqual(expect.any(String));
-    expect(record.watcherHost).toEqual(expect.any(String));
-    expect(record.detail).toEqual(expect.any(String));
-    expect(exit._tag).toBe("Failure");
-  });
+  test.each([
+    ["inotify-limit", "no space left on device", /inotify/u],
+    ["permission", "permission denied", /access|denied/u],
+    ["disk", "input/output error", /filesystem/u],
+    ["other", "exec format error", /watcher/u],
+  ] as const)(
+    "describes a %s failure in a sentence and persists plain-text evidence",
+    async (failureClass, reason, summary) => {
+      const detail = `ERR Cannot start the provider *file.Provider error="error adding file watcher: ${reason}"`;
+      const harness = makeHarness(undefined, {
+        readTraefikLogs: () => Effect.succeed({ providerId: "lando", text: `\u001b[31m${detail}\u001b[0m` }),
+      });
 
-  test("removes a stale routing marker when the file watcher fails", async () => {
+      const exit = await Effect.runPromiseExit(
+        Effect.scoped(harness.service.setup({ defaultDomain: "lndo.site" })),
+      );
+
+      const failure = watcherFailure(exit);
+      expect(failure).toMatchObject({ failureClass, detail });
+      expect(failure.message).toMatch(/^[A-Z].+\.$/u);
+      expect(failure.message).toMatch(summary);
+      expect(failure.message).toContain(failure.watcherHost);
+      expect(failure.message).not.toContain(failureClass);
+      expect(failure.message).not.toContain("\u001b");
+      expect(readRecord(harness.files)).toMatchObject({
+        version: 1,
+        providerId: "lando",
+        observedAt: expect.any(String),
+        watcherHost: failure.watcherHost,
+        failureClass,
+        detail,
+      });
+    },
+  );
+
+  test("keeps the routing marker when the running router's file watcher fails", async () => {
     // Given
     const harness = makeHarness(undefined, { readTraefikLogs: readFailure });
     harness.files.set(markerPath, "http://127.0.0.1:8080\nhttps://127.0.0.1:8443");
@@ -628,9 +649,9 @@ describe("watcher diagnostics", () => {
     const exit = await Effect.runPromiseExit(
       Effect.scoped(harness.service.setup({ defaultDomain: "lndo.site" })),
     );
-    // Then: leaving it would let the router report running while the doctor check reports failure.
-    expect(harness.files.has(markerPath)).toBe(false);
-    expect(exit._tag).toBe("Failure");
+    // Then: doctor has a separate diagnostic; the marker still names the same pair.
+    expect(watcherFailure(exit).failureClass).toBe("inotify-limit");
+    expect(harness.files.get(markerPath)).toBe("http://127.0.0.1:8080\nhttps://127.0.0.1:8443");
   });
 
   test("clears prior evidence and enables routing when logs are healthy", async () => {

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +16,8 @@ import {
   PortablePath,
   ProviderCapabilities,
   ProviderId,
+  type VolumeRef,
+  planDataId,
 } from "../schema/index.ts";
 import type { LogChunk, RuntimeProviderShape } from "../services/index.ts";
 import { ProviderStatus } from "../services/provider.ts";
@@ -58,11 +61,24 @@ export const runProviderContract = Effect.fnUntraced(function* (
   digestQualifiedRef?: string,
 ): Effect.fn.Return<void, ContractFailure> {
   const providerId = ProviderId.make(provider.id);
+  const store = provider.capabilities.persistentStorage ? `lando-contract-${randomUUID()}` : undefined;
   const testAppPlan = {
     ...makeTestAppPlan(providerId),
+    stores: store === undefined ? [] : [{ name: store, scope: "app" as const, kind: "data" as const }],
     services: {
       [TEST_SERVICE_NAME]: {
         ...makeTestServicePlan(providerId),
+        mounts:
+          store === undefined
+            ? []
+            : [
+                {
+                  type: "volume" as const,
+                  store,
+                  target: PortablePath.make("/contract-data"),
+                  readOnly: false,
+                },
+              ],
         environment: { REQUESTED: "contract=requested", UNREQUESTED: "contract-unrequested" },
       },
     },
@@ -226,6 +242,7 @@ export const runProviderContract = Effect.fnUntraced(function* (
     Effect.isEffect(provider.listVolumes({ app: TEST_APP_ID })),
     "listVolumes is Effect-typed",
   );
+  yield* requireContract(typeof provider.volumeHolders === "function", "volumeHolders is callable");
   yield* requireContract(
     typeof provider.removeVolume === "function",
     "removeVolume is callable",
@@ -445,7 +462,11 @@ export const runProviderContract = Effect.fnUntraced(function* (
     .pipe(mapFailures(mapProviderFailure("list resolves for the contract fixture")));
   yield* requireContract(Array.isArray(listed), "list returns an array of service runtime snapshots", listed);
 
-  yield* checkBringDownDispositions(provider, testAppPlan);
+  yield* checkBringDownDispositions(
+    provider,
+    testAppPlan,
+    store === undefined ? undefined : { app: planDataId(testAppPlan), store },
+  );
 
   const declaresConfigs =
     (provider.capabilities.composeProjectFields?.supported.includes("configs") ?? false) &&
@@ -666,6 +687,7 @@ const receiptFor = (outcome: BringDownOutcome) =>
 const checkBringDownDispositions = Effect.fnUntraced(function* (
   provider: RuntimeProviderShape,
   plan: AppPlan,
+  volume: VolumeRef | undefined,
 ): Effect.fn.Return<void, ContractFailure> {
   const target = { app: TEST_APP_ID, service: TEST_SERVICE_NAME };
   const before = yield* provider
@@ -691,6 +713,16 @@ const checkBringDownDispositions = Effect.fnUntraced(function* (
     "bringDown stop keeps the stopped container",
     { before, after },
   );
+  if (volume !== undefined) {
+    const holders = yield* provider
+      .volumeHolders(volume)
+      .pipe(mapFailures(mapProviderFailure("volumeHolders observes the stopped service")));
+    yield* requireContract(
+      holders.length === 1 && holders[0]?.id === before.containerId && isNonEmptyString(holders[0]?.name),
+      "a stopped container is still a holder of its mounted volume",
+      holders,
+    );
+  }
   const again = yield* provider
     .bringDown({ app: TEST_APP_ID }, { containers: "stop" })
     .pipe(mapFailures(mapProviderFailure("bringDown stop is idempotent")));
@@ -751,6 +783,12 @@ const checkBringDownDispositions = Effect.fnUntraced(function* (
     "bringDownObserved remove reports the container it removed",
     observedRemove,
   );
+  if (volume !== undefined) {
+    const unmounted = yield* provider
+      .volumeHolders(volume)
+      .pipe(mapFailures(mapProviderFailure("volumeHolders observes the volume after container removal")));
+    yield* requireContract(unmounted.length === 0, "an unmounted volume has no holders", unmounted);
+  }
   const observedAbsent = yield* provider
     .bringDownObserved(row, "remove")
     .pipe(mapFailures(mapProviderFailure("bringDownObserved resolves for a removed container")));

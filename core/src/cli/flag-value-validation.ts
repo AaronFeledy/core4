@@ -1,6 +1,5 @@
 import { MalformedCliFlagValueError, UnknownCliFlagError } from "@lando/sdk/errors";
-import { BARE_VALUE_FLAGS_BY_COMMAND } from "./flag-claims";
-import { flagDefinitionsByToken, normalizeCliFlagTokens } from "./flag-tokens";
+import { type FlagDefinition, flagDefinitionsByToken, normalizeCliFlagTokens } from "./flag-tokens";
 import { matchLandoFlag } from "./lando-flags";
 
 type FlagValueIssue = MalformedCliFlagValueError["issue"];
@@ -24,7 +23,7 @@ export const validateUnknownCliFlags = (
     const token = flagToken(arg);
     const definition = byToken.get(token);
     if (definition !== undefined) {
-      if (!definition.boolean && !arg.includes("=")) index += 1;
+      if (!definition.boolean && definition.attachedValue === undefined && !arg.includes("=")) index += 1;
       continue;
     }
     const reportedToken = token.startsWith("--") ? token : token.slice(0, 2);
@@ -38,11 +37,10 @@ export const validateUnknownCliFlags = (
 };
 
 const malformedFlagValue = (
-  flag: string,
+  definition: FlagDefinition,
   issue: FlagValueIssue,
-  options: ReadonlyArray<string> = [],
-  min?: number,
 ): MalformedCliFlagValueError => {
+  const { name: flag, min, options, attachedValue } = definition;
   const option = `--${flag}`;
   const remediation =
     issue === "invalid_integer"
@@ -57,7 +55,7 @@ const malformedFlagValue = (
           ? `Do not supply a value for ${option}.`
           : issue === "repeated"
             ? `Supply ${option} only once.`
-            : `Supply a non-empty value for ${option}.`;
+            : (attachedValue?.remediation ?? `Supply a non-empty value for ${option}.`);
   return new MalformedCliFlagValueError({
     message: `${option} has a malformed value.`,
     flag,
@@ -69,7 +67,6 @@ const malformedFlagValue = (
 export const validateCliFlagValues = (
   argv: ReadonlyArray<string>,
   definitions: Readonly<Record<string, unknown>>,
-  allowedEmptyFlags: ReadonlyArray<string> = [],
 ): MalformedCliFlagValueError | undefined => {
   const byToken = flagDefinitionsByToken(definitions);
   const normalizedArgv = normalizeCliFlagTokens(argv, definitions);
@@ -81,26 +78,29 @@ export const validateCliFlagValues = (
     if (definition === undefined) continue;
     const equalsIndex = arg.indexOf("=");
     if (definition.boolean) {
-      if (equalsIndex !== -1) return malformedFlagValue(definition.name, "unexpected");
+      if (equalsIndex !== -1) return malformedFlagValue(definition, "unexpected");
       continue;
     }
     if (seen.has(definition.name) && !definition.multiple) {
-      return malformedFlagValue(definition.name, "repeated");
+      return malformedFlagValue(definition, "repeated");
     }
     seen.add(definition.name);
 
+    if (equalsIndex === -1 && definition.attachedValue !== undefined) {
+      return malformedFlagValue(definition, "missing");
+    }
     const value = equalsIndex === -1 ? normalizedArgv[index + 1] : arg.slice(equalsIndex + 1);
-    if (value === undefined) return malformedFlagValue(definition.name, "missing");
-    if (value === "" && !allowedEmptyFlags.includes(definition.name)) {
-      return malformedFlagValue(definition.name, "empty");
+    if (value === undefined) return malformedFlagValue(definition, "missing");
+    if (value === "" && (definition.attachedValue !== undefined || !definition.allowEmpty)) {
+      return malformedFlagValue(definition, "empty");
     }
     if (equalsIndex === -1 && byToken.has(flagToken(value))) {
-      return malformedFlagValue(definition.name, "missing");
+      return malformedFlagValue(definition, "missing");
     }
     // A flag-shaped Lando occurrence in the value slot is a missing value: the
     // walker gave the adjacent token to this flag, never to Lando.
     if (equalsIndex === -1 && matchLandoFlag(value, undefined) !== undefined) {
-      return malformedFlagValue(definition.name, "missing");
+      return malformedFlagValue(definition, "missing");
     }
     if (
       definition.integer &&
@@ -108,25 +108,17 @@ export const validateCliFlagValues = (
         !Number.isInteger(Number(value)) ||
         (definition.min !== undefined && Number(value) < definition.min))
     ) {
-      return malformedFlagValue(definition.name, "invalid_integer", [], definition.min);
+      return malformedFlagValue(definition, "invalid_integer");
     }
     if (definition.options.length > 0 && !definition.options.includes(value)) {
-      return malformedFlagValue(definition.name, "invalid_option", definition.options);
+      return malformedFlagValue(definition, "invalid_option");
     }
     if (equalsIndex === -1) index += 1;
   }
   return undefined;
 };
 
-export const validateCommandFlagValues = (
-  commandId: string,
-  argv: ReadonlyArray<string>,
-  definitions: Readonly<Record<string, unknown>>,
-): MalformedCliFlagValueError | undefined =>
-  validateCliFlagValues(argv, definitions, BARE_VALUE_FLAGS_BY_COMMAND[commandId]);
-
 export const validateCommandCliFlags = (input: {
-  readonly commandId: string;
   /** The command's lead only: every token before its verbatim tail or first `--`. */
   readonly argv: ReadonlyArray<string>;
   readonly definitions: Readonly<Record<string, unknown>>;
@@ -147,5 +139,5 @@ export const validateCommandCliFlags = (input: {
       remediation: `Put the command after \`--\`: \`lando ${commandTail.commandName} -- <command>\`. Run \`lando ${commandTail.commandName} --help\` for its flags.`,
     });
   }
-  return validateCommandFlagValues(input.commandId, input.argv, input.definitions);
+  return validateCliFlagValues(input.argv, input.definitions);
 };

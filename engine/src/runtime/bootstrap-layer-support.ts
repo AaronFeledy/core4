@@ -114,6 +114,7 @@ export const runtimeProviderService: Context.Service.Shape<typeof RuntimeProvide
   removeVolumeSnapshot: () => Effect.fail(unsupportedProviderOperation("removeVolumeSnapshot")),
   restoreVolume: () => Effect.fail(unsupportedProviderOperation("restoreVolume")),
   locateVolume: () => Effect.fail(unsupportedProviderOperation("locateVolume")),
+  volumeHolders: () => Effect.fail(unsupportedProviderOperation("volumeHolders")),
   listVolumes: () => Effect.fail(unsupportedProviderOperation("listVolumes")),
   removeVolume: () => Effect.fail(unsupportedProviderOperation("removeVolume")),
   copyToService: () => Effect.fail(unsupportedProviderOperation("copyToService")),

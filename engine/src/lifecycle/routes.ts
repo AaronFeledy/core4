@@ -6,15 +6,15 @@ import type {
   RouterPortsExhausted,
   RouterWatcherError,
 } from "@lando/sdk/errors";
-import { MessageWarnEvent } from "@lando/sdk/events";
 import type { AppPlan, ProxyApplyResult, RouterConfig } from "@lando/sdk/schema";
 import type { RouterServiceShape } from "@lando/sdk/services";
 import type { ProgressEmitter } from "@lando/sdk/task-progress";
-import { DateTime, Effect, Result } from "effect";
+import { Effect, Result } from "effect";
 
 import { resolveProxyDefaultDomain } from "../config/proxy-default-domain.ts";
 import { resolveRouterConfigForApp, routerEnabled } from "../config/router-config.ts";
 import { verifyGlobalConsumerAdmission } from "../operations/global-consumer-lease.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { unavailableRouterReason } from "../subsystems/proxy/api.ts";
 import { routeOwnerFromPlan } from "./route-owner.ts";
 
@@ -35,17 +35,21 @@ export const applyAppRoutes = Effect.fn("Lifecycle.applyAppRoutes")(function* (
 > {
   if (!routerEnabled(plan) || plan.routes.length === 0) {
     // Best-effort: a disabled or route-free plan must withdraw previously published hostnames.
-    const withdrawn = yield* Effect.result(proxy.removeRoutes(routeOwnerFromPlan(plan)));
+    const owner = routeOwnerFromPlan(plan);
+    const withdrawn = yield* Effect.result(proxy.removeRoutes(owner));
     // A host with no router published nothing, so only a router that tried and failed is worth a warning.
     if (Result.isFailure(withdrawn) && withdrawn.failure !== unavailableRouterReason(proxy)) {
-      yield* events
-        .publish(
-          MessageWarnEvent.make({
-            body: `Routes that ${plan.name} published earlier were not withdrawn, so its old URLs may still resolve. ${withdrawn.failure.message} ${withdrawn.failure.remediation}`,
-            timestamp: DateTime.nowUnsafe(),
-          }),
-        )
-        .pipe(Effect.ignore);
+      yield* publishCommandWarnings(
+        [
+          {
+            code: "LANDO_ROUTES_NOT_WITHDRAWN",
+            message: `Routes that ${plan.name} published earlier were not withdrawn, so its old URLs may still resolve. ${withdrawn.failure.message}`,
+            remediation: withdrawn.failure.remediation,
+            context: { owner: String(owner.id), cause: "router-failed" },
+          },
+        ],
+        { events },
+      );
     }
     return { app: plan.id, appliedRoutes: [], authorities: [] };
   }

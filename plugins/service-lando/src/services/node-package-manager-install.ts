@@ -7,6 +7,8 @@ import {
   type NodePackageManagerSelection,
 } from "./node-package-manager.ts";
 
+export const PACKAGE_MANAGER_INSTALL_ROOT = "/usr/local/lib/lando/package-managers";
+
 export const validatePackageManagerDistribution = (selection: NodePackageManagerSelection): void => {
   const [major, minor, patch] = selection.version.split(/[.-]/u).map(Number);
   if (selection.name === "yarn" && major === 2 && (Number(minor) < 4 || (minor === 4 && patch === 0))) {
@@ -50,7 +52,7 @@ export const packageManagerBuildStep = (selection: NodePackageManagerConfig): Se
   const major = Number(version.split(".")[0]);
   const berry = name === "yarn" && major >= 2;
   const npmName = berry ? "@yarnpkg/cli-dist" : name;
-  const destination = `/usr/local/lib/lando/package-managers/${name}/${version}`;
+  const destination = `${PACKAGE_MANAGER_INSTALL_ROOT}/${name}/${version}`;
   const [algorithm, hex] = selection.integrity?.split(".") ?? [];
   const acquisition = Schema.decodeUnknownSync(ServiceBuildAcquisition)({
     kind: "npm",

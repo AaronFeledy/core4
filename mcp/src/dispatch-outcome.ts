@@ -1,4 +1,4 @@
-/** Rejections and failure envelopes a dispatched call can end with before or instead of running. */
+import type { CommandWarningsShape } from "@lando/engine/services/command-warnings";
 import {
   type CommandResultOutcome,
   buildCommandResultEnvelope,
@@ -6,11 +6,12 @@ import {
   mapFailures,
 } from "@lando/sdk/command-result";
 import { McpToolNotAllowedError, McpTransportError } from "@lando/sdk/errors";
-import { CommandResultEnvelope, type DeprecationUse } from "@lando/sdk/schema";
+import { CommandOutput, CommandResultEnvelope, CommandWarning, type DeprecationUse } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
 import { Effect, Predicate, Schema } from "effect";
 
-import { redactBoundedJsonValue, stringifyBoundedJson } from "./bounded-json";
+import { redactBoundedJsonValue } from "./bounded-json";
+import { fitEnvelope } from "./fit-envelope";
 import type { OutputCapture } from "./output-capture";
 
 /** The allowlist rejection for `toolId`, naming the session's effective allowlist and its source. */
@@ -34,11 +35,8 @@ export const envelopeTag = (envelope: unknown): string | undefined => {
   return typeof tag === "string" ? tag : undefined;
 };
 
-/**
- * The wire form of a built envelope. Building decodes it, so each deprecation record carries its
- * timestamp as an instant until this encodes it back to the ISO string the client reads.
- */
-export const envelopeWire = (envelope: CommandResultEnvelope): Effect.Effect<unknown, McpTransportError> =>
+/** Deprecation timestamps are instants in the model and ISO strings on the wire. */
+const envelopeWire = (envelope: CommandResultEnvelope) =>
   Schema.encodeEffect(CommandResultEnvelope)(envelope).pipe(
     mapFailures(
       () =>
@@ -49,44 +47,59 @@ export const envelopeWire = (envelope: CommandResultEnvelope): Effect.Effect<unk
     ),
   );
 
-/** Encode a failed outcome as the redacted, bounded command envelope an MCP client receives. */
-export const encodeFailureEnvelope = Effect.fnUntraced(function* (
+const isProjectedEnvelope = Schema.is(
+  Schema.Struct({
+    ok: Schema.Boolean,
+    warnings: Schema.Array(CommandWarning),
+    output: CommandOutput,
+  }),
+);
+
+export const encodeCallResult = Effect.fnUntraced(function* (
   command: string,
   outcome: CommandResultOutcome,
   output: {
+    readonly resultSchema: Schema.Codec<unknown, unknown>;
+    readonly warnings: CommandWarningsShape;
     readonly redactor: Redactor;
     readonly capture: OutputCapture;
-    /** The deprecated surfaces the call used before it failed. */
     readonly deprecations: ReadonlyArray<DeprecationUse>;
   },
-): Effect.fn.Return<Schema.Json, McpTransportError> {
+) {
   const encoded = yield* envelopeWire(
     yield* buildCommandResultEnvelope({
       command,
-      resultSchema: Schema.Unknown,
+      resultSchema: output.resultSchema,
       outcome,
       redactor: output.redactor,
+      warnings: yield* output.warnings.list,
       deprecations: output.deprecations,
     }),
   );
   const safeEnvelope = yield* redactBoundedJsonValue(
-    encoded,
+    { ...encoded, output: output.capture.snapshot(output.redactor) },
     output.redactor,
-    "MCP tool failure",
-    commandResultEnvelopePolicy(Schema.Unknown),
+    "MCP tool result",
+    commandResultEnvelopePolicy(output.resultSchema),
+    encoded.warnings,
   );
-  if (!Predicate.isObject(safeEnvelope))
+  if (!isProjectedEnvelope(safeEnvelope))
     return yield* Effect.fail(
       new McpTransportError({
-        message: "MCP failure encoding did not produce an object envelope.",
-        remediation: "Return a schema-valid command failure.",
+        message: "MCP command encoding did not produce an object envelope.",
+        remediation: "Return a schema-valid command result.",
       }),
     );
-  const envelope: Schema.Json = JSON.parse(
-    yield* stringifyBoundedJson(
-      output.capture.fitEnvelope(safeEnvelope, output.redactor),
-      "MCP tool failure",
-    ),
-  );
-  return envelope;
+  const omitted = yield* output.warnings.omitted;
+  const envelope = yield* Effect.try({
+    try: () => fitEnvelope(safeEnvelope, omitted),
+    catch: (cause) =>
+      cause instanceof McpTransportError
+        ? cause
+        : new McpTransportError({
+            message: "MCP final output could not be bounded safely.",
+            remediation: "Return schema-valid bounded command data.",
+          }),
+  });
+  return { envelope, ok: envelope.ok, text: JSON.stringify(envelope) };
 });

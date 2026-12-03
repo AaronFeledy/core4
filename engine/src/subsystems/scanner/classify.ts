@@ -1,5 +1,6 @@
+import type { TransportFailure } from "@lando/http-client/transport-failure";
 import type { Redactor } from "@lando/sdk/secrets";
-import type { ScanVerdict } from "@lando/sdk/services";
+import type { ScanFailureCause, ScanVerdict } from "@lando/sdk/services";
 
 export type AttemptStatus =
   | {
@@ -8,12 +9,16 @@ export type AttemptStatus =
       readonly routerMarker?: string;
       readonly location?: string;
     }
-  | { readonly _tag: "transport"; readonly message: string; readonly refused?: boolean }
+  | { readonly _tag: "transport"; readonly message: string; readonly failure: TransportFailure }
   | { readonly _tag: "timeout" };
 
 export interface ScanClassification {
   readonly verdict: ScanVerdict;
   readonly detail?: string;
+  /** Redacted next step the user can take, such as starting an idle service's server. */
+  readonly next?: string;
+  readonly cause?: ScanFailureCause;
+  readonly trustKind?: TransportFailure["trustKind"];
 }
 
 const redirect = (
@@ -51,7 +56,72 @@ const redirect = (
   };
 };
 
-export const classify = (
+const trustCause = (kind: TransportFailure["trustKind"]): ScanFailureCause | undefined => {
+  switch (kind) {
+    case "missing-custom-ca":
+    case "certificate-invalid":
+    case "tls-interception":
+      return "tls";
+    case "proxy-authentication":
+    case "proxy-tunnel-refused":
+      return "proxy";
+    case "blocked-endpoint":
+      // A blocked path does not identify a proxy; the trust kind carries the remedy instead.
+      return undefined;
+    case undefined:
+      return undefined;
+  }
+};
+
+const transportCause = (failure: TransportFailure): ScanFailureCause | undefined => {
+  switch (failure.reason) {
+    case "host-not-found":
+    case "dns-temporary":
+      return "dns";
+    case "connection-refused":
+    case "connection-reset":
+    case "network-unreachable":
+      return "connection";
+    case "tls-handshake":
+      return "tls";
+    case "timeout":
+      return "timeout";
+    case "trust":
+      return trustCause(failure.trustKind);
+    case "transport":
+      return undefined;
+  }
+};
+
+export const routerMarkerCause = (marker: string | undefined): ScanFailureCause | undefined => {
+  switch (marker) {
+    case "upstream-unreachable":
+      return "upstream";
+    case "no-route":
+      return "no-route";
+    default:
+      return undefined;
+  }
+};
+
+const scanFailureCause = (observation: AttemptStatus, verdict: ScanVerdict): ScanFailureCause | undefined => {
+  if (verdict !== "lando-error") return undefined;
+  switch (observation._tag) {
+    case "transport":
+      return transportCause(observation.failure);
+    case "timeout":
+      return "timeout";
+    case "response":
+      return routerMarkerCause(observation.routerMarker);
+  }
+};
+
+const trustKindOf = (observation: AttemptStatus): TransportFailure["trustKind"] =>
+  observation._tag === "transport" && observation.failure.reason === "trust"
+    ? observation.failure.trustKind
+    : undefined;
+
+const classifyVerdict = (
   observation: AttemptStatus,
   okCodes: readonly number[],
   context: { readonly url: string; readonly idlePort?: number; readonly redactor: Redactor },
@@ -59,13 +129,14 @@ export const classify = (
   const { idlePort } = context;
   const expected = (): ScanClassification => ({
     verdict: "expected",
-    detail: `nothing is listening on port ${idlePort} yet; start your server or set \`command:\` in your Landofile`,
+    detail: `nothing is listening on port ${idlePort} yet`,
+    next: "Start your server or set `command:` in your Landofile.",
   });
   switch (observation._tag) {
     case "transport": {
       const host = URL.parse(context.url)?.hostname;
       return idlePort !== undefined &&
-        observation.refused &&
+        observation.failure.reason === "connection-refused" &&
         (host === "localhost" || host === "127.0.0.1" || host === "[::1]")
         ? expected()
         : { verdict: "lando-error" };
@@ -89,4 +160,20 @@ export const classify = (
       return { verdict: gateway ? "service-error" : "app-error" };
     }
   }
+};
+
+export const classify = (
+  observation: AttemptStatus,
+  okCodes: readonly number[],
+  context: { readonly url: string; readonly idlePort?: number; readonly redactor: Redactor },
+): ScanClassification => {
+  const classified = classifyVerdict(observation, okCodes, context);
+  const cause = scanFailureCause(observation, classified.verdict);
+  // A classified trust failure keeps its kind even when it names no cause, such as a blocked path.
+  const trustKind = classified.verdict === "lando-error" ? trustKindOf(observation) : undefined;
+  return {
+    ...classified,
+    ...(cause === undefined ? {} : { cause }),
+    ...(trustKind === undefined ? {} : { trustKind }),
+  };
 };

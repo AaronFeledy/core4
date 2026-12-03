@@ -88,18 +88,13 @@ describe("@lando/service-lando package", () => {
     });
   });
 
-  test("keeps packaged plugin.yaml service type contributions in sync", async () => {
-    const manifest = await readFile(new URL("../plugin.yaml", import.meta.url), "utf8");
+  test("keeps packaged plugin.yaml contributions in sync with the manifest", async () => {
+    const plugin = await import("@lando/service-lando");
+    const packaged = Bun.YAML.parse(await readFile(new URL("../plugin.yaml", import.meta.url), "utf8"));
 
-    for (const serviceType of expectedServiceTypes) {
-      expect(manifest).toContain(`- "${serviceType}"`);
-    }
-  });
-
-  test("publishes lando.boot and lando.security through packaged plugin.yaml", async () => {
-    const manifest = await readFile(new URL("../plugin.yaml", import.meta.url), "utf8");
-
-    expect(manifest).toContain('- "lando.boot"');
-    expect(manifest).toContain('- "lando.security"');
+    expect(packaged).toMatchObject({ contributes: plugin.manifest.contributes });
+    expect(Object.keys((packaged as { contributes: object }).contributes).sort()).toEqual(
+      Object.keys(plugin.manifest.contributes ?? {}).sort(),
+    );
   });
 });

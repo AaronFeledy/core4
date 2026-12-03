@@ -59,14 +59,18 @@ test.each(["replacement", "host include", "authored mount"] as const)(
             )
           : dataPlan([]);
     const [notice] = await runNotice(managed("old-env"), desired);
+    expect(notice).toMatchObject({
+      code: "LANDO_DATA_VOLUME_NOT_CARRIED",
+      context: { service: String(web.name), target: "/app/.venv", store: "old-env" },
+    });
     expect(notice?.body).toContain("Lando leaves old-env untouched");
     expect(notice?.body).not.toContain("storage:");
     if (change === "replacement") {
       expect(notice?.body).toContain("new-env");
-      expect(notice?.body).toContain("prepares a fresh dependency environment");
+      expect(notice?.remediation).toContain("prepares a fresh dependency environment");
     } else {
       expect(notice?.body).toContain("will no longer use its managed dependency environment");
-      expect(notice?.body).not.toContain("fresh dependency environment");
+      expect(notice?.remediation).toBeUndefined();
     }
   },
 );
@@ -86,7 +90,7 @@ for (const path of paths) {
       const { warnings, timeline } = await runTransition(path, previous, desired);
       expect(warnings).toHaveLength(1);
       expect(warnings[0]?.body).toContain("catalog-data-new");
-      expect(warnings[0]?.body).toContain(
+      expect(warnings[0]?.remediation).toContain(
         'storage: [{ store: "catalog-data-old", target: "/var/lib/mysql" }]',
       );
       expect(timeline.indexOf("warn")).toBeLessThan(timeline.indexOf("apply"));
@@ -102,7 +106,9 @@ for (const path of paths) {
     expect(warnings).toHaveLength(1);
     expect(warnings[0]?.body).toContain("removed-data");
     expect(warnings[0]?.body).toContain("/var/lib/mysql");
-    expect(warnings[0]?.body).toContain('storage: [{ store: "removed-data", target: "/var/lib/mysql" }]');
+    expect(warnings[0]?.remediation).toContain(
+      'storage: [{ store: "removed-data", target: "/var/lib/mysql" }]',
+    );
   });
 
   test.each([
@@ -146,7 +152,8 @@ for (const path of paths) {
     expect(warnings).toHaveLength(1);
     expect(warnings[0]?.body).toContain("mysql-data");
     expect(warnings[0]?.body).toContain("mariadb-data");
-    expect(warnings[0]?.body).not.toContain("storage:");
+    expect(warnings[0]?.remediation).toContain("Export the data from the old service first");
+    expect(warnings[0]?.remediation).not.toContain("storage:");
   });
 }
 
@@ -198,9 +205,9 @@ test.each([
     },
   );
   expect(warnings).toHaveLength(1);
-  expect(warnings[0]?.body.includes('storage: [{ store: "old-data", target: "/var/lib/mysql" }]')).toBe(
-    reattach,
-  );
+  expect(
+    warnings[0]?.remediation?.includes('storage: [{ store: "old-data", target: "/var/lib/mysql" }]'),
+  ).toBe(reattach);
 });
 
 test.each(["selected rebuild", "selected restart"] as const)(
@@ -246,6 +253,6 @@ test("nested rebuild deduplicates each target separately and resets for a later 
   ]);
   const { warnings } = await runTransition("rebuild", previous, desired, 2);
   expect(warnings).toHaveLength(4);
-  expect(warnings.filter((event) => event.body.includes('store: "database-old"'))).toHaveLength(2);
-  expect(warnings.filter((event) => event.body.includes('store: "files-old"'))).toHaveLength(2);
+  expect(warnings.filter((event) => event.remediation?.includes('store: "database-old"'))).toHaveLength(2);
+  expect(warnings.filter((event) => event.remediation?.includes('store: "files-old"'))).toHaveLength(2);
 });

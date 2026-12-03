@@ -3,7 +3,7 @@ import { planRedactionValues } from "@lando/redaction/plan-values";
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
 import { LandofileEventsSkippedError } from "@lando/sdk/errors";
-import { MessageInfoEvent, MessageWarnEvent } from "@lando/sdk/events";
+import { MessageInfoEvent } from "@lando/sdk/events";
 import type { AppPlan, LandofileEventsOutcome } from "@lando/sdk/schema";
 import {
   AppPlanner,
@@ -14,6 +14,7 @@ import {
 } from "@lando/sdk/services";
 import { DateTime, Effect, Option, Result } from "effect";
 import { type ResolvedAppTarget, loadUserLandofileAt } from "../landofile/app-resolution.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 
 type LandofileEventSource =
   | { readonly kind: "plan"; readonly plan: AppPlan }
@@ -131,13 +132,19 @@ export const resolveLandofileEventPlan = Effect.fnUntraced(function* (
   const reason = `${source.reason}${detail}`;
   const body = `Skipping Landofile events for ${target.plan.name}: ${reason}.`;
   const timestamp = DateTime.nowUnsafe();
-  yield* events
-    .publish(
-      source.level === "warn"
-        ? MessageWarnEvent.make({ body, timestamp })
-        : MessageInfoEvent.make({ body, timestamp }),
-    )
-    .pipe(Effect.ignore);
+  if (source.level === "warn") {
+    yield* publishCommandWarnings([
+      {
+        code: "LANDO_EVENTS_SKIPPED",
+        message: body,
+        remediation:
+          "Check the reported reason and the Landofile at the recorded app root before retrying the lifecycle command.",
+        context: { app: String(target.plan.id), reason },
+      },
+    ]);
+  } else {
+    yield* events.publish(MessageInfoEvent.make({ body, timestamp })).pipe(Effect.ignore);
+  }
   return {
     plan: { ...target.plan, events: {} },
     outcome: { status: "skipped", reason },

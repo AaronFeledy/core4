@@ -12,6 +12,36 @@ const dataTarget = PortablePath.make("/var/lib/mysql");
 const store = "version-test-data";
 const digest = `sha256:${"1".repeat(64)}`;
 
+/** A service whose contract mount is a data store, versioned to `image`. */
+export const versionedService = (
+  base: ServicePlan,
+  input: { readonly image: string; readonly store?: string; readonly upgrade?: "in-place" | "unsupported" },
+): ServicePlan => ({
+  ...base,
+  serviceTypeId: `mariadb:${input.image}`,
+  artifact: { kind: "ref", ref: `mariadb:${input.image}`, digest },
+  mounts: [
+    ...base.mounts,
+    { type: "volume", target: dataTarget, store: input.store ?? store, readOnly: false },
+  ],
+  dataVersion: {
+    target: dataTarget,
+    label: "MariaDB",
+    series: {
+      image: input.image,
+      depth: 2,
+      records: [
+        {
+          path: PortablePath.make(`${dataTarget}/mariadb_upgrade_info`),
+          pattern: String.raw`^(\d+\.\d+\.\d+)`,
+        },
+      ],
+      upgrade: input.upgrade ?? "in-place",
+    },
+    refusals: [],
+  },
+});
+
 export const versionedPlan = (
   plan: AppPlan,
   base: ServicePlan,
@@ -19,31 +49,7 @@ export const versionedPlan = (
   upgrade: "in-place" | "unsupported" = "in-place",
 ): AppPlan => ({
   ...plan,
-  services: {
-    ...plan.services,
-    [base.name]: {
-      ...base,
-      serviceTypeId: `mariadb:${image}`,
-      artifact: { kind: "ref", ref: `mariadb:${image}`, digest },
-      mounts: [...base.mounts, { type: "volume", target: dataTarget, store, readOnly: false }],
-      dataVersion: {
-        target: dataTarget,
-        label: "MariaDB",
-        series: {
-          image,
-          depth: 2,
-          records: [
-            {
-              path: PortablePath.make(`${dataTarget}/mariadb_upgrade_info`),
-              pattern: String.raw`^(\d+\.\d+\.\d+)`,
-            },
-          ],
-          upgrade,
-        },
-        refusals: [],
-      },
-    },
-  },
+  services: { ...plan.services, [base.name]: versionedService(base, { image, upgrade }) },
   stores: [...plan.stores, { kind: "data", scope: "service", name: store }],
 });
 

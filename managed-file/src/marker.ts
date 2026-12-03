@@ -183,3 +183,93 @@ export const removeBlock = (location: BlockLocation): string => {
   if (after === "") return `${before}\n`;
   return `${before}\n${after}\n`;
 };
+
+/** A byte range inside a file, located for an opt-in block write. */
+export interface BlockSpan {
+  /**
+   * `absent` when neither fence occurs, `found` when exactly one opening fence
+   * precedes exactly one closing fence, and `malformed` for any other fence
+   * arrangement (incomplete, reversed, or duplicated).
+   */
+  readonly kind: "absent" | "found" | "malformed";
+  /** Offset of the opening fence line, or 0 when the block is absent. */
+  readonly start: number;
+  /** Offset just past the closing fence line's terminator, or 0 when absent. */
+  readonly end: number;
+  /** Exact fence-to-fence text without the closing line's terminator, when found. */
+  readonly text: string;
+}
+
+interface LineSpan {
+  readonly start: number;
+  readonly end: number;
+  readonly text: string;
+}
+
+const lineSpans = (content: string): ReadonlyArray<LineSpan> => {
+  const lines: Array<LineSpan> = [];
+  let start = 0;
+  while (start < content.length) {
+    const newline = content.indexOf("\n", start);
+    const end = newline === -1 ? content.length : newline + 1;
+    const raw = content.slice(start, newline === -1 ? content.length : newline);
+    lines.push({ start, end, text: raw.endsWith("\r") ? raw.slice(0, -1) : raw });
+    start = end;
+  }
+  return lines;
+};
+
+/**
+ * Locate the managed block by byte offset for the opt-in ensured-block path.
+ * Unlike `findBlock` this reports a malformed fence arrangement instead of
+ * treating it as absent, so a half-deleted block never gets a second copy.
+ */
+export const locateBlockSpan = (prefix: string, marker: string, content: string): BlockSpan => {
+  const openLine = fenceOpen(prefix, marker);
+  const closeLine = fenceClose(prefix, marker);
+  // A leading byte-order mark is outside the block: it survives a splice, and a
+  // block that starts right after it is still the file's only content.
+  const byteOrderMark = content.startsWith("\uFEFF") ? 1 : 0;
+  const lines = lineSpans(content);
+  const opens = lines.filter((line) => line.text.trim() === openLine);
+  const closes = lines.filter((line) => line.text.trim() === closeLine);
+  const absent = { kind: "absent", start: 0, end: 0, text: "" } as const;
+  if (opens.length === 0 && closes.length === 0) return absent;
+  const [open] = opens;
+  const [close] = closes;
+  if (opens.length !== 1 || closes.length !== 1 || open === undefined || close === undefined) {
+    const first = open ?? close;
+    return { kind: "malformed", start: first?.start ?? 0, end: first?.end ?? 0, text: "" };
+  }
+  if (open.start > close.start) {
+    return { kind: "malformed", start: close.start, end: open.end, text: "" };
+  }
+  const start = open.start === 0 ? byteOrderMark : open.start;
+  return {
+    kind: "found",
+    start,
+    end: close.end,
+    text: content.slice(start, close.end).replace(/\r?\n$/u, ""),
+  };
+};
+
+/** Whether any line of `content` is one of this marker's reserved fence lines. */
+export const containsBlockFence = (prefix: string, marker: string, content: string): boolean => {
+  const openLine = fenceOpen(prefix, marker);
+  const closeLine = fenceClose(prefix, marker);
+  return lineSpans(content).some((line) => {
+    const text = line.text.trim();
+    return text === openLine || text === closeLine;
+  });
+};
+
+/** Append a block to file bytes, keeping the existing bytes exactly as written. */
+export const appendBlock = (content: string, block: string): string =>
+  `${content}${content === "" ? "" : content.endsWith("\n") ? "\n" : "\n\n"}${block}\n`;
+
+/** Replace a located block, copying every byte outside the fences verbatim. */
+export const spliceBlock = (content: string, span: BlockSpan, block: string): string =>
+  `${content.slice(0, span.start)}${block}\n${content.slice(span.end)}`;
+
+/** Compare block text across line-ending styles without rewriting the file. */
+export const normalizeBlockText = (text: string): string => text.replace(/\r\n/gu, "\n");

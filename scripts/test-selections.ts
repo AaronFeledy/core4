@@ -64,6 +64,17 @@ export const TEST_SELECTIONS = [
     jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
   },
   {
+    id: "host-tree-copy-portable",
+    paths: [
+      "data-mover/test/host-tree-copy.test.ts",
+      "data-mover/test/host-tree-copy-files.test.ts",
+      "data-mover/test/host-tree-copy-links.test.ts",
+      "data-mover/test/host-tree-projection-windows.test.ts",
+      "data-mover/test/local-provider-free.test.ts",
+    ],
+    jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
+  },
+  {
     id: "native-lock",
     paths: [
       "state-store/test/state/native-lock.test.ts",
@@ -100,6 +111,7 @@ export const TEST_SELECTIONS = [
   {
     id: "compiled-host-execution",
     paths: [
+      "core/test/build/compiled-project-isolation.integration.test.ts",
       "core/test/build/host-execution-compiled.integration.test.ts",
       "core/test/build/host-execution-directory.test.ts",
     ],
@@ -114,6 +126,12 @@ export const TEST_SELECTIONS = [
     ],
     jobs: builds,
     needs: "LANDO_TEST_COMPILED_CLI and native terminal",
+  },
+  {
+    id: "compiled-template-rendering",
+    paths: ["core/test/build/template-rendering-compiled.integration.test.ts"],
+    jobs: builds,
+    needs: "LANDO_TEST_COMPILED_CLI",
   },
   {
     id: "provider-contract-sdk",

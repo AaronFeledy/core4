@@ -145,7 +145,6 @@ describe("confirmation argv and help", () => {
       const spec = appsScratchDestroySpec;
       // When
       const error = validateCommandCliFlags({
-        commandId: spec.id,
         argv: ["scratch-id", flag],
         definitions: flagDefinitionsForCommand(spec),
         allowUnknownFlags: spec.strict === false,

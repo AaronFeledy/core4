@@ -126,7 +126,6 @@ export const rejectUnknownHelpFlags = async (
   context?: CliInvocationContext,
 ): Promise<boolean> => {
   const flagError = validateCommandCliFlags({
-    commandId: "cli:help",
     argv,
     definitions: { all: { type: "boolean" }, help: { type: "boolean", char: "h" } },
     allowUnknownFlags: false,

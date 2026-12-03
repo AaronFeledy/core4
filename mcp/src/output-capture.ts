@@ -5,7 +5,6 @@ import { type Redactor, type TieredRedactionValues, createSecretRedactor } from 
 import { MAX_OUTBOUND_QUEUED_BYTES, stdioTransportError } from "./stdio-limits";
 
 export const DEFAULT_OUTPUT_BYTES = 128 * 1024;
-const RESPONSE_RESERVATION_BYTES = 1024 * 1024;
 const wireBytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value), "utf8");
 const contribution = (chunk: CommandOutputChunk): number => {
   const encoded = JSON.stringify(chunk);
@@ -187,27 +186,5 @@ export class OutputCapture {
       chunks: this.#chunks.map((chunk) => ({ ...chunk })),
       truncated: this.#truncated,
     };
-  }
-
-  fitEnvelope(envelope: object, redactor: Redactor): object {
-    this.#prepare(redactor);
-    const base = {
-      ...envelope,
-      output: { chunks: [], truncated: this.#truncated || this.#chunks.length > 0 },
-    };
-    const responseBytes = (value: object): number => {
-      const text = JSON.stringify(value);
-      return wireBytes({ content: [{ type: "text", text }], structuredContent: value, isError: true });
-    };
-    const budget = MAX_OUTBOUND_QUEUED_BYTES - RESPONSE_RESERVATION_BYTES;
-    this.#fit(Math.min(OUTPUT_CHUNK_BUDGET, Math.max(0, budget - responseBytes(base))));
-    let value = { ...envelope, output: this.snapshot(redactor) };
-    while (responseBytes(value) > budget && this.#chunks.length > 0) {
-      this.#fit(Math.max(0, this.#bytes - (responseBytes(value) - budget) - 128));
-      value = { ...envelope, output: this.snapshot(redactor) };
-    }
-    if (responseBytes(value) > budget)
-      throw stdioTransportError("MCP typed result exceeds the complete response byte budget.");
-    return value;
   }
 }

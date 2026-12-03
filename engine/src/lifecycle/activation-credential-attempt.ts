@@ -21,8 +21,8 @@ import {
   makeCredentialMutationEvidence,
 } from "../operations/database-convergence/mutation-evidence.ts";
 import { prepareReconciliation } from "../operations/database-convergence/reconcile.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import type { CredentialAttempt, CredentialFailure } from "./activation-credential-policy.ts";
-import { warning } from "./activation-credential-warnings.ts";
 import { settleOrdinaryFailure } from "./failure-compensation.ts";
 
 export const credentialBudgetMs = (family: DatabaseConnection["family"]) =>
@@ -89,7 +89,7 @@ export const boundCredentialAttempt = Effect.fnUntraced(function* <E, R>(input: 
                     error.reason === "not-running"
                       ? "Check why the database stopped or failed to start."
                       : error.reason === "unsafe-name"
-                        ? "Correct the database or login name in the Landofile."
+                        ? profile.redactString(error.remediation)
                         : "Check the catalog service, applied placement, and owned database storage.",
                 });
               default:
@@ -173,15 +173,17 @@ export const attemptActivationCredential = Effect.fn("Activation.attemptCredenti
         ? "No other user databases were found."
         : `Other user databases: ${otherDatabases.join(", ")}${omittedCount > 0 ? ` (at least ${omittedCount} more omitted)` : ""}.`;
     const profile = yield* redaction.forProfile("secrets");
-    yield* warning({
-      code: "LANDO_DATABASE_CREATED_ON_EXISTING_STORAGE",
-      message: profile.redactString(
-        `Created the empty database ${desired.creds.database} for ${service.name} on existing storage. ${inventory}`,
-      ),
-      remediation:
-        "Set creds.database back to the previous database name to use its data, or restore a backup into the new database.",
-      context: { service: service.name, family: desired.family, database: desired.creds.database },
-    });
+    yield* publishCommandWarnings([
+      {
+        code: "LANDO_DATABASE_CREATED_ON_EXISTING_STORAGE",
+        message: profile.redactString(
+          `Created the empty database ${desired.creds.database} for ${service.name} on existing storage. ${inventory}`,
+        ),
+        remediation:
+          "Set creds.database back to the previous database name to use its data, or restore a backup into the new database.",
+        context: { service: service.name, family: desired.family, database: desired.creds.database },
+      },
+    ]);
   }
   const events = yield* Effect.serviceOption(EventService);
   if (Option.isSome(events))

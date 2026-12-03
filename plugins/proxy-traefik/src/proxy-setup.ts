@@ -6,8 +6,9 @@ import {
   RouterPortsExhausted,
   RouterWatcherError,
 } from "@lando/sdk/errors";
-import { MessageWarnEvent } from "@lando/sdk/events";
+import { MessageInfoEvent, commandWarningEvent } from "@lando/sdk/events";
 import { runProbe } from "@lando/sdk/probe";
+import type { LandoCommandWarning } from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
 import { DateTime, Duration, Effect } from "effect";
 import { type AcquisitionDecision, probeForward } from "./port-acquisition.ts";
@@ -49,27 +50,55 @@ export const advertisedPorts = (decision: AcquisitionDecision): AuthorityPorts =
   https: decision.httpsPort,
 });
 
-export const publishFallbackWarn = Effect.fnUntraced(function* (
+export const publishAcquisitionNotices = Effect.fnUntraced(function* (
   dependencies: TraefikProxyDependencies,
   decision: AcquisitionDecision,
 ) {
-  const body = decision.notices
-    .map((notice) => notice.trim())
-    .filter((notice) => notice.length > 0)
-    .join("\n");
-  if (body.length === 0) return;
+  if (decision.notices.length === 0) return;
   const fromContext = yield* Effect.serviceOption(EventService);
   const events = dependencies.events ?? (fromContext._tag === "Some" ? fromContext.value : undefined);
   if (events === undefined) return;
-  yield* events
-    .publish(
-      MessageWarnEvent.make({
-        _tag: "message.warn",
-        body,
-        timestamp: DateTime.nowUnsafe(),
-      }),
-    )
-    .pipe(Effect.catch(() => Effect.void));
+  const context = { httpPort: String(decision.httpPort), httpsPort: String(decision.httpsPort) };
+  for (const notice of decision.notices) {
+    const timestamp = yield* DateTime.now;
+    switch (notice.kind) {
+      case "info":
+        yield* events.publish(MessageInfoEvent.make({ body: notice.message, timestamp })).pipe(Effect.ignore);
+        break;
+      case "occupied":
+        yield* events
+          .publish(
+            commandWarningEvent(
+              {
+                code: "LANDO_ROUTER_PORT_OCCUPIED",
+                message: notice.message,
+                remediation: notice.remediation,
+                context,
+              } satisfies LandoCommandWarning,
+              timestamp,
+            ),
+          )
+          .pipe(Effect.ignore);
+        break;
+      case "helper":
+        yield* events
+          .publish(
+            commandWarningEvent(
+              {
+                code: "LANDO_ROUTER_HELPER_UNAVAILABLE",
+                message: notice.message,
+                ...(notice.remediation === undefined ? {} : { remediation: notice.remediation }),
+                context: { ...context, reason: notice.reason },
+              } satisfies LandoCommandWarning,
+              timestamp,
+            ),
+          )
+          .pipe(Effect.ignore);
+        break;
+      default:
+        return notice satisfies never;
+    }
+  }
 });
 
 export const assertAdvertisedForward = Effect.fn("TraefikRouter.assertAdvertisedForward")(function* (
@@ -110,11 +139,19 @@ export const assertAdvertisedForward = Effect.fn("TraefikRouter.assertAdvertised
   if (events === undefined) return false;
   yield* events
     .publish(
-      MessageWarnEvent.make({
-        _tag: "message.warn",
-        body: `Advertised proxy ports ${String(advertised.http)}/${String(advertised.https)} did not answer HTTP. ${remediation}`,
-        timestamp: DateTime.nowUnsafe(),
-      }),
+      commandWarningEvent(
+        {
+          message: `At least one advertised proxy port did not answer HTTP (${String(advertised.http)}/${String(advertised.https)}).`,
+          code: "LANDO_ROUTER_PORTS_UNANSWERED",
+          remediation,
+          context: {
+            httpPort: String(advertised.http),
+            httpsPort: String(advertised.https),
+            check: context,
+          },
+        },
+        DateTime.nowUnsafe(),
+      ),
     )
     .pipe(Effect.catch(() => Effect.void));
   return false;

@@ -2,8 +2,8 @@ import { engineEndpointDisplay } from "@lando/sdk/engine-placement";
 import type {
   AppPlan,
   AppliedAppPlan,
-  CommandWarning,
   EngineIdentity,
+  LandoCommandWarning,
   ServicePlan,
   VolumeCreationFact,
   VolumeMountPlan,
@@ -14,9 +14,12 @@ import {
   planAppIdentity,
 } from "@lando/sdk/schema";
 import { Schema } from "effect";
+import { catalogDatabaseDataMount } from "../operations/database-convergence/target.ts";
 import { isDependencyEnvironmentStore } from "../planner/dependency-environments.ts";
 
 export const RECREATED_DATA_VOLUME_CODE = "LANDO_DATA_VOLUME_RECREATED";
+
+type VolumeContext = Extract<LandoCommandWarning, { code: typeof RECREATED_DATA_VOLUME_CODE }>["context"];
 
 export type RecreatedVolumeBaseline = AppPlan & Pick<AppliedAppPlan, "engineIdentity">;
 
@@ -44,30 +47,36 @@ const mountingService = (
   return undefined;
 };
 
-const remediation = (service: ServicePlan): string =>
-  service.connection === undefined
-    ? "Re-import its data if you still have it; Lando cannot recover a removed volume's previous contents."
-    : `If a snapshot of its data exists, run \`lando db:snapshots\` and then \`lando db:restore <snapshot> --service ${service.name}\`. Otherwise re-import its data.`;
+const remediation = (database: ServicePlan | undefined, replacedEngine: string | undefined): string => {
+  if (database === undefined)
+    return "Re-import its data if you still have it; Lando cannot recover a removed volume's previous contents.";
+  if (replacedEngine !== undefined)
+    return `\`lando db:restore\` cannot load a snapshot into a recreated volume, and a snapshot stored in the previous engine is unavailable from this one. Re-import an export with \`lando db:import <file> --service ${database.name}\`.`;
+  return `\`lando db:restore\` cannot load a snapshot into a recreated volume. If \`lando db:snapshots --service ${database.name}\` lists a snapshot taken on this database version and image, run \`lando db:seed --snapshot <id> --service ${database.name}\` before anything writes to the new database. Otherwise re-import an export with \`lando db:import <file> --service ${database.name}\`.`;
+};
 
 /**
  * Warns about each data volume the baseline recorded that apply created again. A cache or
  * dependency-environment store is managed state, and an adopted volume produces no creation fact,
  * so neither can claim the user's data was lost.
  */
-export const recreatedVolumeWarnings = (input: RecreatedVolumeInput): readonly CommandWarning[] => {
+export const recreatedVolumeWarnings = (input: RecreatedVolumeInput): readonly LandoCommandWarning[] => {
   const root = planAppIdentity(input.baseline).appRoot;
   const recorded = input.baseline.engineIdentity;
   const replacedEngine =
     recorded !== undefined && input.engine !== undefined && recorded.fingerprint !== input.engine.fingerprint
       ? recorded
       : undefined;
-  const warnings: CommandWarning[] = [];
+  const warnings: LandoCommandWarning[] = [];
   for (const fact of input.facts) {
     if (fact.ownerRoot !== root) continue;
     const store = input.baseline.stores.find(({ name, kind }) => name === fact.nativeName && kind === "data");
     if (store === undefined) continue;
     const mounted = mountingService(input.baseline, store.name);
     if (mounted === undefined) continue;
+    const database = Object.values(input.baseline.services).find(
+      (service) => catalogDatabaseDataMount(service)?.store === store.name,
+    );
     const recordedEngine =
       replacedEngine === undefined ? undefined : engineEndpointDisplay(replacedEngine.endpoint);
     warnings.push({
@@ -77,14 +86,14 @@ export const recreatedVolumeWarnings = (input: RecreatedVolumeInput): readonly C
           ? ` The engine now answering at ${recordedEngine} is not the one this app last ran on there; resetting or reinstalling an engine removes its volumes.`
           : ""
       }`,
-      remediation: remediation(mounted.service),
+      remediation: remediation(database, recordedEngine),
       context: {
         app: input.baseline.id,
         service: mounted.service.name,
         volume: store.name,
         target: mounted.mount.target,
         engineReplaced: recordedEngine === undefined ? "false" : "true",
-        ...(recordedEngine === undefined ? {} : { recordedEngine }),
+        ...(recordedEngine === undefined ? {} : ({ recordedEngine } satisfies Partial<VolumeContext>)),
       },
     });
   }

@@ -97,7 +97,7 @@ describe("formatOccupiedPortWarning", () => {
 });
 
 describe("occupiedHopNotices", () => {
-  test("emits one notice per hopped protocol", () => {
+  test("aggregates both occupied ports with one remediation", () => {
     // Given: both preferred ports hop to fallbacks.
     // When: occupiedHopNotices runs.
     const notices = occupiedHopNotices({
@@ -105,32 +105,76 @@ describe("occupiedHopNotices", () => {
       preferredHttps: 443,
       httpPort: 8080,
       httpsPort: 8443,
-      http: { holder: "caddy" },
-      https: { holder: "caddy" },
+      http: { occupied: true, holder: "caddy" },
+      https: { occupied: true, holder: "caddy" },
     });
     // Then: both fallbacks are named.
-    expect(notices).toHaveLength(2);
-    expect(notices[0]).toContain("8080");
-    expect(notices[1]).toContain("8443");
-    expect(notices.join("\n").match(/alternate URL is available/gu)).toHaveLength(1);
-    expect(notices[1]).toContain("\nThe alternate URL");
+    expect(notices).toMatchObject([
+      {
+        kind: "occupied",
+        message: expect.stringMatching(/80.*8080[\s\S]*443.*8443/),
+        remediation: expect.stringContaining("alternate URL is available"),
+      },
+    ]);
   });
 
-  test("omits a protocol that stayed on the preferred port", () => {
-    // Given: only HTTP hopped.
+  test("names the unchanged port without calling it occupied", () => {
+    // Given: only HTTP hopped, so HTTPS keeps its preferred port.
     // When: occupiedHopNotices runs.
     const notices = occupiedHopNotices({
       preferredHttp: 80,
       preferredHttps: 443,
       httpPort: 8080,
       httpsPort: 443,
-      http: { holder: "nginx" },
-      https: {},
+      http: { occupied: true, holder: "nginx" },
+      https: { occupied: false },
     });
-    // Then: only the HTTP notice is present.
+    // Then: one warning names both chosen ports and claims only 80 is in use.
     expect(notices).toHaveLength(1);
-    expect(notices[0]).toContain("80");
-    expect(notices[0]).not.toContain("443");
+    const message = notices[0]?.message ?? "";
+    expect(message).toContain("Port 80 is in use");
+    expect(message).toContain("using 8080");
+    expect(message).toContain("HTTPS stays on port 443");
+    expect(message).not.toContain("Port 443 is in use");
+  });
+
+  test("names the unchanged HTTP port when only HTTPS hopped", () => {
+    // Given: only HTTPS hopped, so HTTP keeps its preferred port.
+    // When: occupiedHopNotices runs.
+    const notices = occupiedHopNotices({
+      preferredHttp: 80,
+      preferredHttps: 443,
+      httpPort: 80,
+      httpsPort: 8443,
+      http: { occupied: false },
+      https: { occupied: true, holder: "caddy" },
+    });
+    // Then: the warning names both chosen ports and claims only 443 is in use.
+    expect(notices).toHaveLength(1);
+    const message = notices[0]?.message ?? "";
+    expect(message).toContain("Port 443 is in use");
+    expect(message).toContain("using 8443");
+    expect(message).toContain("HTTP stays on port 80");
+    expect(message).not.toContain("Port 80 is in use");
+  });
+
+  test("names a protocol that hopped without occupancy evidence", () => {
+    // Given: HTTP hopped because nginx holds 80, and HTTPS hopped because 443 refused the bind.
+    // When: occupiedHopNotices runs.
+    const notices = occupiedHopNotices({
+      preferredHttp: 80,
+      preferredHttps: 443,
+      httpPort: 8080,
+      httpsPort: 8443,
+      http: { occupied: true, holder: "nginx" },
+      https: { occupied: false },
+    });
+    // Then: the one warning names the occupied port and both chosen ports.
+    expect(notices).toHaveLength(1);
+    const message = notices[0]?.message ?? "";
+    expect(message).toContain("80");
+    expect(message).toContain("Using HTTPS port 8443");
+    expect(message).not.toContain("Port 443 is in use");
   });
 });
 

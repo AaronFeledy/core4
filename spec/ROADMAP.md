@@ -62,13 +62,13 @@ Built and not listed below: the Effect runtime and SDK contracts; the service-ty
 | Remote protection | §10.12.8 | Partial | Environment-level `protected`/`protectedByDefault` and push `--force` exist; target-bound approval does not. |
 | Tethered sessions | §10.12.5 | Not started | Only an MCP never-allow entry for `app:remote:tether`. |
 | Vendor tools | §10.12.4 | Contract only | `RemoteToolMissingError` and `capabilities.tool`; the engine never runs a vendor tool. |
-| Bundled `dotenv` config `Dataset` | §10.12.7 | Not started | `dotenv` appears only as an unsupported tooling key. |
+| Bundled `dotenv` config `Dataset` | §10.12.7 | Not started | The config Dataset is distinct from service `dotenv` (§6.2) and tooling `dotenv` (§8.5). |
 | `lando` and `lando-session` secret stores, durable grants | §9.5.1 | Not started | |
 | SSH identities for remotes | §10.4 | Not started | Host agent forwarding is built. |
 | Hoster init sources | §8.8.13 | Not started | Git, tarball, npm, and registry recipe init are built. |
 | Local-snapshot translation and `remote-metadata` cache | §7.4.2, §12.1 | Not started | The `ConfigTranslator` framework is built. |
 | Pantheon, Acquia, and Upsun connectors; hoster recipes | §10.12, §8.8 | Not started | |
-| `TunnelService` and `lando share` | §10.2.2 | Partial | Share, list, stop, and the tunnel registry are wired; no bundled `TunnelService`. |
+| `TunnelService` and `lando share` | §10.2.2, §24.6 | Partial | Share, list, stop, and the tunnel registry are wired; no bundled `TunnelService`; `TunnelVisibility` (`private`/`public`), sensitive-target `--allow-public` guard, and optional `@lando/tunnel-tailscale` plugin are not started. |
 
 ### Renderer and CLI
 
@@ -80,7 +80,7 @@ Built and not listed below: the Effect runtime and SDK contracts; the service-ty
 | Interactive `app:logs --follow` viewer | §8.9.8 | Not started | Line-mode follow works; `--no-viewer` is a no-op. |
 | `meta:events:follow` | §8.2 | Contract only | Registered deferred command returning `NotImplementedError`. |
 | Task-tree `--tail`, `--expand`, and `--collapse` flags | §8.9 | Not started | Flags fail with remediation; Enter/Esc expand and collapse keybindings are built. |
-| MCP streamable HTTP transport | §10.14 | Not started | Stdio only; needs a §10.14 transport contract first. |
+| MCP streamable HTTP transport | §10.14, §24.5 | Not started | Stdio only; host loopback `--transport http` and per-app sandbox-bridged Unix-socket MCP are specified in §10.14 and §24.5. |
 | `registry:<id>` includes | §7.7.1 | Not started | Local, `user:`, git, and `npm:` includes are built. |
 | `meta:plugin:add` from Git, `file:`, or tarball | §9.6 | Not started | npm sources are built. |
 | Live MCP tooling catalog replacement | §8.5.1, §10.14 | Partial | Tooling descriptors are captured at session start. Reading `lando://diagnostics` refreshes the session app's tooling tools and unavailable-command records, including removal (§10.14); freshness checks on `tools/list` and before a tooling call are not built, so a client that does not read the resource still reconnects. Mid-session plugin tool additions and same-id variants are built (§10.14); atomic whole-catalog replacement remains open. |
@@ -90,11 +90,11 @@ Built and not listed below: the Effect runtime and SDK contracts; the service-ty
 | Capability | Spec | Status | Notes |
 | --- | --- | --- | --- |
 | HTTP scanner verdicts | §10.5.2 | Done | The HTTP scanner classifies redirects by origin, distinguishes router and server failures, and reports idle application listeners as neutral `expected`. |
-| Declarative app checks | §10.5.2 | Partial | HTTP scanning ships through `scanner`; the Landofile `checks` replacement, `command` and `tcp` check kinds, and `app:check` are not implemented. |
+| Declarative app checks | §10.5.2 | Partial | HTTP scanning ships through `scanner`, and `app:check` reruns those HTTP checks through the URL scanner (opt-out `scanner: false`); the Landofile `checks` replacement, rules, and `command` and `tcp` kinds are not implemented. |
 | Programmable execution | §22 | Not started | The §22 contracts are on `main`, so nothing blocks implementation. Build in dependency order: contracts and retained runtime; configuration-backed scratch and admission; environment, process, and artifact integration; public access, guides, and performance proof. Each slice includes its tests. |
-| Templates and `lando create` | §23 | Not started | Depends on programmable execution (§22) and configuration-backed scratch (§21.4.3). Tracked in #2469. Until then, the `lando-drupal-scaffold` and `lando-drupal-cms-scaffold` helpers run as the Drupal site recipes' first-start `build.app` step and produce the §8.8.10 Drupal project contract, including the chosen fresh-site webroot and optional test dependencies and directories (§8.8.16). |
+| Templates and `lando create` | §23 | Partial | The whole-file engine, private include editor, run journal, reviewed-index decoder, and consent decisions are implemented. Still missing: the `lando create` command, source locator and index lookup, step execution, consent prompts and persistence, and run snapshots and rollback. Container steps depend on programmable execution (§22) and configuration-backed scratch (§21.4.3). Tracked in #2469. The Drupal site recipes still use their first-start scaffold helpers (§8.8.10, §8.8.16). |
 | Recipes that run nothing; one source locator for `init` | §8.8, §23.3 | Not started | Recipes still accept `postInit` actions and `init` still uses `--source` flags. |
-| `lando` whole-file blocks; interpreter-only bundled engines | §7.3 | Not started | The Handlebars engine compiles with `new Function` and fails in the compiled binary (#2381). |
+| `lando` whole-file blocks; interpreter-only bundled engines | §7.3 | Partial | The core engine and bundled Mustache run in the compiled CLI. Handlebars is no longer bundled. The project-template file consumer is tracked separately below. |
 | Project host approval | §7.9 | Not started | Tracked in #2498. |
 | Git over HTTPS without host git | §12.8 | Not started | Source acquisition spawns host `git`. |
 | Readiness scheduler extraction | §5.3, §10.5.1 | Not started | Providers still run readiness attempts inline. |
@@ -106,7 +106,23 @@ Built and not listed below: the Effect runtime and SDK contracts; the service-ty
 | Home guides own feature tests | §19.1, §19.9, §19.10, §19.12 | Partial | The home-guide map, its coverage gate, the guide drift gate, and affected selection of home-guide scenarios are built. The map has rows only where a scenario exercises the source, with one documented exception: `data-helper-reclaim` is owned by `docs/guides/tutorial/app-lifecycle.mdx` because that page documents the behavior, although its scenarios do not exercise reclamation. Shared and unexercised sources are unmapped. Case files neither satisfy drift nor select a guide until they compile (#2523). Duplicate live suites: #2526. Migration of `core/test/live`: #2528. |
 | `<Run shell>` | §19.3 | Contract only | The harness fails it with `NotImplementedError`; build or remove it in #2527. |
 | Multi-provider apps | §5.9 | Not started | One provider per app. |
+| Whole-app storage reset | §6.5.2, §6.15 | Not started | `lando storage:reset` requires named services. `lando destroy --volumes` followed by `lando start` is the whole-app path. |
+| `storage:*` commands | §6.5.2 | Not started | Listing and pruning volumes no plan mounts (#2315). The reset is keyed by store, so these commands can call it. |
+| Recovery snapshot before a storage reset | §6.5.2, §10.11.2 | Not started | The reset takes no snapshot; the follow-up is #2898. A design must settle: capture that fails closed, including with no container to prove the mount; a retention budget that does not evict SQL recovery points; seeding judged against the server version observed on the fresh volume; which credentials win after a physical seed; and stores with no series contract. |
 | §14.2 extension constraints: OS-keychain store, persistent agent, explicit `global:` dependencies, service-type `topLevelAlias` | §14.2 | Not started | Each has its trigger condition in §14.2. |
 | Install surfaces beyond GitHub Releases and `get.lando.dev` | §17.7 | Not started | Outside the current install contract; adding one extends §17.7 and §17.8. |
+
+### Agent-based development
+
+| Capability | Spec | Status | Notes |
+| --- | --- | --- | --- |
+| Service profiles (`services.<name>.profiles`, `--profile`, `LANDO_PROFILES`) | §6.2.4, §24.2 | Not started | On-demand profile-gated services and dependency-closure validation. |
+| `AgentProvider` plugin abstraction, `agent:` config, and `app:agent:*` sandbox lifecycle | §4.2, §9.5, §24.3 | Not started | Vendor-neutral contract; individual coding-agent providers (OpenCode, T3, Claude, Codex, etc.) ship as plugins. |
+| Sandboxed `EgressProxy`, `internalNetwork` capability, and host-side `SecretStore` header injection | §5.4, §7.9, §24.4 | Not started | Core-owned detached per-app egress worker with §7.9 host approval. |
+| Multi-store app checkpoints (`app:checkpoint:*`) | §10.11.3, §24.7 | Not started | Composes existing `DataMover` snapshots (§10.11). |
+| Parallel git worktree environments (`app:worktree:*`) | §24.8 | Not started | Automates isolated `.lando.local.yml`, data seeding, listing, and teardown over git worktrees. |
+| Pre-trusted verification browser (`cdp`/`bidi` internal-only endpoint) | §24.9 | Not started | CA-trusted internal-only CDP/BiDi browser sidecar or global service contract sharing sandbox egress policy. |
+| Agent observability (`app:logs` structured filters, `MailCaptureInspector` + `app:mail:list`/`read`, MCP `app:check`) | §24.10 | Partial | Extends existing logs, app-scoped Mailpit inspection, and app-check surfaces. MCP default-allowed `app:check` is built for HTTP checks. |
+| One-command team & agent onboarding (`app:agent:setup`, `app:agent:status`) | §24.11 | Not started | Reconciles plugins, managed skills, secrets, §7.9 approvals, and opt-in client MCP snippets. |
 
 Smaller deferred items are noted inline in their spec sections and in GitHub issues. The same rule applies to them: deferred means not built, not out of scope.

@@ -13,9 +13,10 @@ import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { DateTime, Effect, Layer } from "effect";
-import { CommandWarnings, makeCommandWarnings } from "../../src/landofile/command-warnings.ts";
 import { destroyAppAtRoot } from "../../src/operations/destroy.ts";
 import { EngineRecords } from "../../src/providers/engine-records.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
+import * as Events from "../../src/services/event-service.ts";
 import { makeHarness as makeDestroyHarness } from "./destroy-progress-topology-support.ts";
 
 const providerId = ProviderId.make("podman");
@@ -91,10 +92,12 @@ const fixture = async (options: { readonly mixed?: boolean } = {}) => {
         volumesRemoved: { data: 0, cache: 0 },
       }),
   };
-  const warnings = makeCommandWarnings(false);
+  const warnings = makeCommandWarnings();
   const layer = Layer.mergeAll(
     harness.layer,
     Layer.succeed(CommandWarnings, warnings),
+    // The real event service is the invocation's only admission point.
+    Events.layerRuntime,
     Layer.succeed(
       EngineRecords,
       EngineRecords.of({

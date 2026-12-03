@@ -16,7 +16,7 @@ services:
     type: mysql
 ```
 
-Set a member under `creds:` when you want an explicit value. A member you leave out keeps its default. By default, the username, password, and root password are `lando`, and the database is named after the app. `lando info` prints those published defaults. `creds.user` is the database username. Container `user:` is not.
+Set a member under `creds:` when you want an explicit value. A member you leave out keeps its default. By default, the username, password, and root password are `lando`, and the database is named after the app. An app named after a MySQL system database, such as `sys`, gets `sys_db` instead. `lando info` prints those published defaults. `creds.user` is the database username. Container `user:` is not.
 
 ```yaml
 services:
@@ -39,6 +39,20 @@ Start it. Lando puts the database on the app network:
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="system-name-default-database" render={false} reason="An app named after a MySQL system database gets a _db default database">
+    <Step name="scaffold">
+      <UseFixture name="mysql-demo" />
+      <Run command="lando app:config:set name sys" />
+      <Run command="lando app:cache:refresh" />
+    </Step>
+    <Step name="inspect">
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"database\":\\s*\"sys_db\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
     </Step>
   </Scenario>
 
@@ -198,14 +212,25 @@ Check that the server reports 8.0 and that your app can read the recovered data.
 
 MySQL may not leave a readable version record. If the point is listed as unverified, add `--any-series` to `db:restore` only if you independently know the series of the saved data. If you start on the old series before restoring, Lando refuses a downgrade it can verify and names a matching verified point if one exists. Otherwise, the server's own downgrade refusal can appear under `ServiceNotReadyError`.
 
-If you have no restore point, use a verified export taken before the upgrade. To make one before changing versions, run `lando db:export before-upgrade.sql.gz --service db` while 8.0 still runs. Importing an export made on 8.4 into 8.0 isn't guaranteed to work. **Back up other services first:** `--volumes` deletes every service's data in the app. Run `lando destroy -y --volumes`, `lando start` on 8.0, then `lando db:import before-upgrade.sql.gz --service db --yes`.
+If you have no restore point, use a verified export taken before the upgrade. To make one before changing versions, run `lando db:export before-upgrade.sql.gz --service db` while 8.0 still runs. Importing an export made on 8.4 into 8.0 isn't guaranteed to work.
 
-  <Scenario id="change-versions" layer="e2e" timeout={600000} render={false} reason="Verify MySQL upgrade, rollback, and the native stopped-service refusal">
+Verify the export before resetting: Lando deletes `db`'s data volume without a snapshot. Set the old version, reset `db`, then import the export:
+
+```sh
+lando app:config:set services.db.type mysql:8.0
+lando storage:reset -s db -y
+lando db:import before-upgrade.sql.gz --service db --yes
+```
+
+Then check the version with `lando mysql -N -e 'SELECT VERSION()'` and that your app can read its data. Other services keep their data. See [Give one service fresh storage](../tutorial/app-lifecycle.mdx#give-one-service-fresh-storage).
+
+  <Scenario id="change-versions" layer="e2e" timeout={600000} render={false} reason="Verify MySQL upgrade, rollback, the native stopped-service refusal, and the export, reset, and import fallback">
     <Hidden reason="Start with an existing MySQL 8.0 database">
       <Step name="seed">
         <UseFixture name="mysql-demo" />
         <Run command="lando start" />
         <Run command={`lando mysql -e "CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('still here');"`} />
+        <Run command="lando db:export before-upgrade.sql.gz --service db" />
       </Step>
     </Hidden>
     <Step name="upgrade">
@@ -235,6 +260,12 @@ If you have no restore point, use a verified export taken before the upgrade. To
         <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"ServiceDataVersionError")(?=.*"direction":"downgrade")(?=.*"dataVersion":"8[.]4")(?=.*"imageVersion":"8[.]0")(?=.*"evidence":"record")' } }} />
       </Step>
     </Hidden>
+    <Step name="export-fallback">
+      <Verify command="lando storage:reset -s db -y --format=json" expect={{ stdout: { regex: '"store":\\s*"[^"]*db--mysql-data"(?:(?!"store")[\\s\\S])*?"previous":\\s*"removed",\\s*"fresh":\\s*"created"' } }} />
+      <Run command="lando db:import before-upgrade.sql.gz --service db --yes" />
+      <Verify command="lando mysql -N -e 'SELECT VERSION()'" expect={{ stdout: { regex: "^8[.]0[.]" } }} />
+      <Verify command="lando mysql -N -e 'SELECT body FROM notes'" expect={{ stdout: { regex: "still here" } }} />
+    </Step>
     <Step name="cleanup"><Cleanup /><Run command="lando destroy -y --volumes" /></Step>
   </Scenario>
 

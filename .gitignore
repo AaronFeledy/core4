@@ -19,9 +19,11 @@ test/scenarios/generated/guides/**
 /docs/reference/service-types.mdx
 /docs/reference/service-listeners.mdx
 /docs/reference/config-lint-rules.mdx
+/docs/reference/warning-codes.mdx
 /mcp/src/generated/
 /container-runtime/src/generated/provider-images.ts
 /engine/src/deprecation/generated/
+/landofile/src/generated/author-dependency-worker.ts
 /core/src/plugins/generated/
 /core/src/recipes/bundled.ts
 /core/src/recipes/generated/

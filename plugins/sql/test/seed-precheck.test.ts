@@ -1,11 +1,47 @@
 import { afterEach, expect, test } from "bun:test";
-import { StateStoreError } from "@lando/sdk/errors";
+import { SqlSeedStateError, StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { Cause, Effect, Exit, Option, Stream } from "effect";
 import { executeDbCommand } from "../src/execute.ts";
+import { seedStateError } from "../src/seed-state.ts";
 import { cleanupSqlTestDeps, makeSqlTestDeps } from "./support/fakes.ts";
 
 afterEach(cleanupSqlTestDeps);
+
+test.each([true, false])(
+  "failed seed recovery scopes import and only suggests a proven reset (%s)",
+  async (eligible) => {
+    const harness = makeSqlTestDeps({ password: "test-only", seedStatus: "failed" });
+    const exit = await Effect.runPromiseExit(
+      executeDbCommand(
+        {
+          ...harness.deps,
+          failedSeedResetTarget: (service, store) =>
+            Effect.succeed(
+              eligible && service === "database" && store === "sql-app_database_data"
+                ? "/var/lib/mysql"
+                : undefined,
+            ),
+        },
+        { action: "seed", file: "-", yes: false, stdio: { stdin: Stream.empty } },
+      ),
+    );
+    const error = Exit.isFailure(exit) ? Option.getOrUndefined(Cause.findErrorOption(exit.cause)) : undefined;
+    if (!(error instanceof SqlSeedStateError)) throw new Error("expected a failed seed");
+    expect(error.status).toBe("failed");
+    expect(error.remediation).toContain("lando db:import <file> --service database --yes");
+    if (eligible) {
+      expect(error.remediation).toMatch(
+        /lando storage:reset -s database --path \/var\/lib\/mysql.*no snapshot.*lando db:seed <file> --service database/su,
+      );
+    } else {
+      expect(error.remediation).not.toContain("lando storage:reset");
+      expect(error.remediation).toMatch(
+        /lando destroy --volumes --yes.*no snapshot.*lando start.*lando db:seed <file> --service database/su,
+      );
+    }
+  },
+);
 
 test.each(["seeded", "in-progress", "failed", "adopted", "foreign-owner"] as const)(
   "refuses %s stdin seed without pulling stdin or touching the database",
@@ -126,9 +162,9 @@ test.each([
   expect(harness.lifecycle()).toEqual(["lock"]);
 });
 
-test("refuses a stdin seed into a non-empty database before pulling stdin", async () => {
+test.each(["mysql:8.0", "postgres:16"])("refuses a stdin seed into a non-empty %s database", async (type) => {
   // Given a fresh initialization record but a database that already has tables.
-  const harness = makeSqlTestDeps({ password: "test-only", countStdout: "3" });
+  const harness = makeSqlTestDeps({ type, password: "test-only", countStdout: "1" });
   let pulled = false;
   const stdin = Stream.fromEffect(
     Effect.sync(() => {
@@ -165,3 +201,14 @@ test("defers a failed early count to the locked check and still seeds", async ()
   expect(harness.countAttempts()).toBe(2);
   expect(harness.transfers()).toHaveLength(1);
 });
+
+test.each(["seeded", "in-progress", "failed", "unknown", "fresh"] as const)(
+  "every %s seed refusal quotes the service in each suggested command",
+  (status) => {
+    const { remediation } = seedStateError("my db", status);
+    const commands = [...remediation.matchAll(/`(lando [^`]+)`/gu)].flatMap(([, command]) => command ?? []);
+    expect(commands.length).toBeGreaterThan(0);
+    for (const command of commands.filter((candidate) => candidate.includes("--service")))
+      expect(command).toContain("--service 'my db'");
+  },
+);

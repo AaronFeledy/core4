@@ -5,8 +5,10 @@ import { TaggedErrorJson } from "../schema/machine-output.ts";
 import { ValidationIssue } from "../schema/validation-issue.ts";
 import { isJsonSafe } from "./json-safe.ts";
 
-export const internalErrorRemediation =
-  "Rerun the command with --debug --trace. Debug diagnostics are written to stderr; runtime worker logs are in the reported logsDir. Include the command and diagnostics when reporting this failure at https://github.com/AaronFeledy/core4/issues. Remove secrets before sharing diagnostics.";
+export const internalErrorReportGuidance =
+  "Debug diagnostics are written to stderr; runtime worker logs are in the reported logsDir. Include the command and diagnostics when reporting this failure at https://github.com/AaronFeledy/core4/issues. Remove secrets before sharing diagnostics.";
+
+export const internalErrorRemediation = `Rerun the command with --debug --trace. ${internalErrorReportGuidance}`;
 
 const ownValue = (value: object | undefined, key: string): unknown => {
   if (value === undefined || types.isProxy(value)) return undefined;
@@ -53,6 +55,7 @@ const reserved = new Set([
   "cause",
   "remediation",
   "reason",
+  "duplicateKey",
   "issues",
   "steps",
   "redactionTokens",
@@ -94,7 +97,7 @@ const projectTaggedError = (error: unknown, ancestors: readonly unknown[]): type
     if (key === "service" && text(value) === undefined) continue;
     extra[key] = value;
   }
-  for (const key of ["reason", "steps"] as const) {
+  for (const key of ["reason", "steps", "duplicateKey"] as const) {
     const value = ownValue(record, key);
     if (!isJsonSafe(value)) continue;
     const decoded = Schema.decodeUnknownResult(TaggedErrorJson.schema.fields[key])(value);

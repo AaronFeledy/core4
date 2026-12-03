@@ -54,12 +54,16 @@ export const coordinationFailure = (providerId: string, message: string) =>
     remediation: "Retry after the concurrent volume operation completes, then inspect volume ownership.",
   });
 
+type VolumeLocation = Pick<VolumeLocator, "coordinationKey" | "nativeName">;
+
+export const sameVolumeLocation = (left: VolumeLocation, right: VolumeLocation): boolean =>
+  left.coordinationKey === right.coordinationKey && left.nativeName === right.nativeName;
+
 const sameIdentity = (left: VolumeIdentity | undefined, right: VolumeIdentity | undefined): boolean =>
   left === undefined
     ? right === undefined
     : right !== undefined &&
-      left.coordinationKey === right.coordinationKey &&
-      left.nativeName === right.nativeName &&
+      sameVolumeLocation(left, right) &&
       left.generation === right.generation &&
       left.ownerRoot === right.ownerRoot &&
       left.origin === right.origin;
@@ -153,10 +157,36 @@ const dataRootScratchDir = (dataRoot: string): string =>
     sources: { user: false, env: false },
   }).scratchDir;
 
+/**
+ * Adoption receipts that can stand in for a missing data-root label on a located plan volume. Only
+ * a present, non-cache volume without the label needs them; every other location is its own proof.
+ */
+export const planAdoptionReceipts = Effect.fnUntraced(function* (
+  plan: AppPlan,
+  store: Pick<DataStorePlan, "scope" | "kind">,
+  locator: VolumeLocator,
+  providerId: string,
+) {
+  if (
+    locator.presence !== "present" ||
+    locator.labels?.[LANDO_DATA_ROOT_LABEL] !== undefined ||
+    plan.identity?.dataRoot === undefined ||
+    isGlobalCache(store)
+  )
+    return [];
+  const registry = yield* Effect.serviceOption(RuntimeProviderRegistry);
+  if (Option.isNone(registry) || registry.value.resourceOwnership === undefined) return [];
+  const ownership = yield* registry.value
+    .resourceOwnership(plan.provider, plan.root)
+    .pipe(mapFailures((cause) => coordinationFailure(providerId, cause.message)));
+  return adoptionReceiptsFromSummary(ownership);
+});
+
 const locatePlanVolumes = (
   plan: AppPlan,
   provider: Pick<RuntimeProviderShape, "id" | "locateVolume">,
   includeCaches: boolean,
+  ownershipTolerantStores: ReadonlySet<string>,
 ): Effect.Effect<ReadonlyArray<LocatedPlanVolume>, ProviderError> =>
   Effect.forEach(
     plan.stores.filter((store) => includeCaches || !isGlobalCache(store)),
@@ -165,23 +195,13 @@ const locatePlanVolumes = (
       return provider.locateVolume(ref).pipe(
         Effect.flatMap(
           Effect.fnUntraced(function* (locator) {
-            let receipts: readonly AdoptionReceipt[] = [];
-            if (
-              locator.presence === "present" &&
-              locator.labels?.[LANDO_DATA_ROOT_LABEL] === undefined &&
-              plan.identity?.dataRoot !== undefined &&
-              !isGlobalCache(store)
-            ) {
-              const registry = yield* Effect.serviceOption(RuntimeProviderRegistry);
-              if (Option.isSome(registry) && registry.value.resourceOwnership !== undefined) {
-                const ownership = yield* registry.value
-                  .resourceOwnership(plan.provider, plan.root)
-                  .pipe(mapFailures((cause) => coordinationFailure(provider.id, cause.message)));
-                receipts = adoptionReceiptsFromSummary(ownership);
-              }
+            const receipts = yield* planAdoptionReceipts(plan, store, locator, provider.id);
+            // The caller's own proof refuses a mismatched volume with a store-specific error, so
+            // coordination binds it instead of failing first with a generic one.
+            if (!ownershipTolerantStores.has(store.name)) {
+              const mismatch = ownerRootMismatch(plan, provider.id, store, { locator, receipts });
+              if (mismatch !== undefined) return yield* mismatch;
             }
-            const mismatch = ownerRootMismatch(plan, provider.id, store, { locator, receipts });
-            if (mismatch !== undefined) return yield* mismatch;
             const tier = volumeLockTierFor(plan, store);
             return { ref, store, locator, ...(tier === undefined ? {} : { tier }) };
           }),
@@ -200,16 +220,24 @@ export const locateCoordinatedVolumes = (
     readonly plan: AppPlan;
     readonly additionalPlans?: ReadonlyArray<AppPlan>;
     readonly cachePolicy?: "apply" | "purge" | undefined;
+    /** Stores whose ownership mismatch the caller's own proof refuses after coordination. */
+    readonly ownershipTolerantStores?: ReadonlySet<string> | undefined;
   },
   provider: Pick<RuntimeProviderShape, "id" | "locateVolume">,
 ): Effect.Effect<ReadonlyArray<LocatedPlanVolume>, ProviderError> =>
   Effect.forEach([input.plan, ...(input.additionalPlans ?? [])], (plan) =>
-    locatePlanVolumes(plan, provider, input.cachePolicy !== undefined),
+    locatePlanVolumes(
+      plan,
+      provider,
+      input.cachePolicy !== undefined,
+      input.ownershipTolerantStores ?? new Set(),
+    ),
   ).pipe(Effect.map((volumes) => volumes.flat()));
 
 export const verifyLocatedVolumes = (
   expected: ReadonlyArray<LocatedPlanVolume>,
   provider: Pick<RuntimeProviderShape, "id" | "locateVolume">,
+  allowedAbsent?: (volume: LocatedPlanVolume) => boolean,
 ): Effect.Effect<void, ProviderError> =>
   Effect.forEach(
     expected,
@@ -218,9 +246,9 @@ export const verifyLocatedVolumes = (
         .locateVolume(volume.ref)
         .pipe(
           Effect.flatMap((current) =>
-            current.coordinationKey === volume.locator.coordinationKey &&
-            current.nativeName === volume.locator.nativeName &&
-            sameIdentity(current.identity, volume.locator.identity)
+            sameVolumeLocation(current, volume.locator) &&
+            (sameIdentity(current.identity, volume.locator.identity) ||
+              (current.presence === "absent" && allowedAbsent?.(volume) === true))
               ? Effect.void
               : Effect.fail(
                   coordinationFailure(

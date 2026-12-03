@@ -1,5 +1,9 @@
+import type { AttachedFlagValue } from "./spec/metadata";
+
 export type FlagDefinition = {
   readonly name: string;
+  readonly allowEmpty: boolean;
+  readonly attachedValue: AttachedFlagValue | undefined;
   readonly boolean: boolean;
   readonly integer: boolean;
   readonly min: number | undefined;
@@ -13,8 +17,17 @@ export const flagDefinitionsByToken = (
   const byToken = new Map<string, FlagDefinition>();
   for (const [name, candidate] of Object.entries(definitions)) {
     if (typeof candidate !== "object" || candidate === null) continue;
+    const attached = "attachedValue" in candidate ? candidate.attachedValue : undefined;
     const definition = {
       name,
+      allowEmpty: "allowEmpty" in candidate && candidate.allowEmpty === true,
+      attachedValue:
+        typeof attached === "object" &&
+        attached !== null &&
+        "remediation" in attached &&
+        typeof attached.remediation === "string"
+          ? { remediation: attached.remediation }
+          : undefined,
       boolean: "type" in candidate && candidate.type === "boolean",
       integer: "valueType" in candidate && candidate.valueType === "integer",
       min: "min" in candidate && typeof candidate.min === "number" ? candidate.min : undefined,
@@ -77,7 +90,11 @@ export const normalizeCliFlagTokens = (
       }
 
       const attached = bundle.slice(offset);
-      if (attached.length > 0) expanded.push(attached.startsWith("=") ? attached.slice(1) : attached);
+      if (definition.attachedValue !== undefined && attached.startsWith("=")) {
+        expanded[expanded.length - 1] = `${token}${attached}`;
+      } else if (attached.length > 0) {
+        expanded.push(attached.startsWith("=") ? attached.slice(1) : attached);
+      }
       offset = bundle.length;
     }
     normalized.push(...(recognized ? expanded : [arg]));

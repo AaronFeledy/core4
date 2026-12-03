@@ -11,9 +11,11 @@ import {
   ProviderUnavailableError,
   type StateStoreError,
 } from "@lando/sdk/errors";
+import { commandWarningEvent } from "@lando/sdk/events";
 import type {
   AbsolutePath,
   AppPlan,
+  ContainerBringDownReceipt,
   OwnedResourcesCleanupResult,
   ServiceShutdownObservation,
   VolumeRemovalCounts,
@@ -55,6 +57,7 @@ export interface OrphanTeardownResult {
   readonly app: string;
   /** Exactly the services whose container the provider stopped and removed. */
   readonly services: ReadonlyArray<string>;
+  readonly containers: readonly ContainerBringDownReceipt[];
   readonly volumesRemoved: VolumeRemovalCounts;
   readonly ownedChanged: boolean;
   /** Provider-contributed shutdown facts; omitted when no removal supplied observations. */
@@ -90,6 +93,48 @@ export const orphanSelectionPlan = (group: AppliedOrphanGroup, root: AbsolutePat
   extensions: {},
 });
 
+/** JSON preserves separate resource identities even when their names contain commas. */
+const orphanGroupResources = (group: AppliedOrphanGroup, includeVolumes: boolean): string => {
+  const identities = new Map<string, { readonly kind: "container" | "volume"; readonly id: string }>();
+  const add = (kind: "container" | "volume", id: string): void => {
+    identities.set(`${kind}\u0000${id}`, { kind, id });
+  };
+  for (const service of group.services)
+    add("container", service.containerId ?? service.nativeName ?? String(service.service));
+  if (includeVolumes)
+    for (const volume of group.volumes) add("volume", volume.identity?.nativeName ?? volume.ref.store);
+  const sorted = [...identities.entries()]
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+    .map(([, identity]) => identity);
+  return JSON.stringify(sorted);
+};
+
+export const publishProtectedOrphanWarning = Effect.fnUntraced(function* (
+  group: AppliedOrphanGroup,
+  error: AppliedStateVersionError | ProviderUnavailableError,
+  includeVolumes: boolean,
+) {
+  const events = yield* Effect.serviceOption(EventService);
+  if (Option.isNone(events)) return;
+  yield* events.value
+    .publish(
+      commandWarningEvent(
+        {
+          code: "LANDO_RESOURCES_SKIPPED",
+          message: `Skipped resources for app ${group.appId}: ${error.message}`,
+          remediation: error.remediation,
+          context: {
+            app: String(group.appId),
+            provider: String(group.providerId),
+            resources: orphanGroupResources(group, includeVolumes),
+          },
+        },
+        now(),
+      ),
+    )
+    .pipe(orDieWithRole("cleanup"));
+});
+
 /**
  * Removes the runtime resources recorded against an app root that no applied plan accounts for.
  * Containers and volumes alike go by observed identity, never through provider state looked up by
@@ -113,6 +158,7 @@ export const tearDownOrphans = Effect.fnUntraced(function* (input: {
       const removeVolumes = input.options.volumes || input.options.purgeCaches;
       const volumeClasses = teardownVolumeClasses(input.options);
       const services: string[] = [];
+      const containers: ContainerBringDownReceipt[] = [];
       const observationSources: Array<readonly ServiceShutdownObservation[] | undefined> = [];
       const volumesRemoved: { data: number; cache: number } = { ...noVolumesRemoved };
       for (const group of input.groups) {
@@ -124,9 +170,13 @@ export const tearDownOrphans = Effect.fnUntraced(function* (input: {
           Effect.gen(function* () {
             const provider = yield* registry.select(plan);
             for (const service of group.services) {
-              const removal = yield* provider.bringDownObserved(service, "remove");
-              observationSources.push(removal.shutdownObservations);
-              if (removal.action === "removed") services.push(String(service.service));
+              const { shutdownObservations, ...receipt } = yield* provider.bringDownObserved(
+                service,
+                "remove",
+              );
+              observationSources.push(shutdownObservations);
+              containers.push(receipt);
+              if (receipt.action === "removed") services.push(String(service.service));
             }
             if (!removeVolumes) return;
             const candidates = group.volumes.flatMap((volume) => {
@@ -178,17 +228,7 @@ export const tearDownOrphans = Effect.fnUntraced(function* (input: {
           ),
         ).pipe(
           Effect.catchIf(isProtectedAppliedState, (error) =>
-            Effect.gen(function* () {
-              const events = yield* Effect.serviceOption(EventService);
-              if (Option.isSome(events))
-                yield* events.value
-                  .publish({
-                    _tag: "message.warn",
-                    body: `Skipped resources for app ${group.appId}: ${error.message} ${error.remediation}`,
-                    timestamp: now(),
-                  })
-                  .pipe(orDieWithRole("cleanup"));
-            }),
+            publishProtectedOrphanWarning(group, error, removeVolumes),
           ),
         );
       }
@@ -197,6 +237,7 @@ export const tearDownOrphans = Effect.fnUntraced(function* (input: {
         {
           app: String(input.groups[0]?.appId ?? ""),
           services: [...new Set([...services, ...owned.servicesRemoved])],
+          containers,
           volumesRemoved: addVolumeRemovalCounts(volumesRemoved, owned.volumesRemoved),
           ownedChanged: ownedCleanupChanged(owned),
         },

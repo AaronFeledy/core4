@@ -18,6 +18,7 @@ import type {
   ServiceExecError,
   ServiceNotFoundError,
   ServiceStartError,
+  StateStoreError,
   VolumeOperationError,
 } from "../errors/index.ts";
 import type { PublicationObservation } from "../schema/endpoint.ts";
@@ -425,14 +426,46 @@ export type AppliedTeardownEvidence =
  */
 export type AppliedPlanLookup = "ancestor" | "exact";
 
-/** Read-only host-wide evidence; an unobserved runtime contributes only applied plans. */
+/** Host-level observation state of a provider runtime from `observeRuntime`. */
+export type ProviderRuntimeObservation =
+  | { readonly state: "running" }
+  | { readonly state: "idle" }
+  | { readonly state: "unavailable"; readonly error?: ProviderError }
+  | { readonly state: "unobserved" };
+
+/** Read-only host-wide evidence; a non-running runtime contributes only applied plans. */
 export interface ProviderRuntimeSnapshot {
   readonly providerId: ProviderId;
-  readonly runtimeObserved: boolean;
+  readonly runtimeObservation: ProviderRuntimeObservation;
   readonly appliedPlans: ReadonlyArray<AppPlan>;
   readonly services: ReadonlyArray<ServiceRuntimeInfo>;
   readonly volumes: ReadonlyArray<VolumeInfo>;
 }
+
+/** Target identity for pruning an applied-plan record owned by a provider plugin. */
+export interface PruneAppliedPlanTarget {
+  readonly appId: AppId;
+  readonly appRoot: AbsolutePath;
+}
+
+/** Structured prune skip when a provider's persisted state was stamped by a newer Lando. */
+export interface ProtectedAppliedPlanRecord {
+  readonly reason: "newer-version";
+  readonly providerId: ProviderId;
+  readonly path: string;
+  readonly appId?: AppId;
+  readonly storedVersion: number;
+  readonly supportedVersion: number;
+  readonly writtenBy?: string;
+  readonly message: string;
+  readonly remediation: string;
+}
+
+/** Outcome of attempting to prune one applied-plan record from provider storage. */
+export type PruneAppliedPlanOutcome =
+  | { readonly status: "removed" }
+  | { readonly status: "kept" }
+  | { readonly status: "protected"; readonly failure: ProtectedAppliedPlanRecord };
 
 export class RuntimeProviderRegistry extends Context.Service<
   RuntimeProviderRegistry,
@@ -469,6 +502,11 @@ export class RuntimeProviderRegistry extends Context.Service<
       AppPlan | undefined,
       ProviderUnavailableError | AppliedStateVersionError | NoProviderInstalledError
     >;
+    /** Prunes one stale applied-plan record owned by `providerId` when id and root match. */
+    readonly pruneAppliedPlan?: (
+      providerId: ProviderId,
+      target: PruneAppliedPlanTarget,
+    ) => Effect.Effect<PruneAppliedPlanOutcome, ProviderError | StateStoreError | NoProviderInstalledError>;
     readonly select: (
       target?: AppPlan | ProviderId,
     ) => Effect.Effect<RuntimeProviderShape, ProviderSelectionError>;
@@ -715,7 +753,22 @@ export class RuntimeProvider extends Context.Service<
       spec: VolumeArchiveImportSpec<E, R>,
     ) => Effect.Effect<void, ProviderError | E, Scope.Scope | R>;
     readonly listVolumes: (filter: VolumeFilter) => Effect.Effect<ReadonlyArray<VolumeInfo>, ProviderError>;
-    readonly locateVolume: (ref: VolumeRef) => Effect.Effect<VolumeLocator, ProviderError>;
+    /** Metadata-only lookup never runs a witness. Omitted presence means the engine could not establish it. */
+    readonly locateVolume: (
+      ref: VolumeRef,
+      options?: { readonly metadataOnly?: boolean },
+    ) => Effect.Effect<VolumeLocator, ProviderError>;
+    /**
+     * Every holder, including unmanaged and stopped containers. Fails if unknown.
+     * Read-only unless the caller holds the exclusive volume lock and opts into stale helper cleanup.
+     */
+    readonly volumeHolders: (
+      ref: VolumeRef,
+      options?: { readonly reclaimStaleHelpers?: true },
+    ) => Effect.Effect<
+      ReadonlyArray<{ readonly id: string; readonly name: string; readonly helper?: true }>,
+      ProviderError
+    >;
     readonly adoptDataRoot?: (
       plan: AppPlan,
       volumeWitness: (coordinationKey: string) => Effect.Effect<string | undefined, ProviderError>,

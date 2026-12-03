@@ -73,6 +73,7 @@ if (!isCodegenCatalogModule(importedCatalogModule)) {
 const { CODEGEN_CATALOG, groupCodegenWaves, resolveCodegenCommand } = importedCatalogModule;
 const catalog = CODEGEN_CATALOG;
 const expectedCatalogRows = [
+  ["author-dependency-worker", "derived", "build-author-dependency-worker.ts", "repo"],
   ["build-guide-scenarios", "derived", "build-guide-scenarios.ts", "repo", ["core-service-env-catalog"]],
   ["build-recipe-readmes", "derived", "build-recipe-readmes.ts", "repo"],
   [
@@ -81,6 +82,7 @@ const expectedCatalogRows = [
     "build-bundled-plugins.ts",
     "repo",
     [
+      "author-dependency-worker",
       "mutagen-versions",
       "docker-cli-versions",
       "php-msmtp-pins",
@@ -110,6 +112,7 @@ const expectedCatalogRows = [
     "build-setup-plugin-flags.ts",
     "repo",
     [
+      "author-dependency-worker",
       "mutagen-versions",
       "docker-cli-versions",
       "php-msmtp-pins",
@@ -140,7 +143,13 @@ const expectedCatalogRows = [
     ["setup-plugin-flags", "mcp-allowlist"],
   ],
   ["core-service-env-catalog", "derived", "build-core-service-env-catalog.ts", "repo"],
-  ["schema-deprecations", "derived", "build-schema-deprecations.ts", "repo", ["core-service-env-catalog"]],
+  [
+    "schema-deprecations",
+    "derived",
+    "build-schema-deprecations.ts",
+    "repo",
+    ["core-service-env-catalog", "author-dependency-worker"],
+  ],
   [
     "command-registry-manifest",
     "derived",
@@ -204,6 +213,13 @@ const expectedCatalogRows = [
     "config-lint-rule-reference",
     "derived",
     "build-config-lint-rule-reference.ts",
+    "repo",
+    ["core-service-env-catalog"],
+  ],
+  [
+    "warning-code-reference",
+    "derived",
+    "build-warning-code-reference.ts",
     "repo",
     ["core-service-env-catalog"],
   ],

@@ -115,11 +115,6 @@ export const buildConfig: BuildConfig = {
       contributes: { secretStores: ["1password"] },
     },
     {
-      name: "@lando/template-handlebars",
-      path: "plugins/template-handlebars",
-      contributes: { templateEngines: ["handlebars"] },
-    },
-    {
       name: "@lando/template-mustache",
       path: "plugins/template-mustache",
       contributes: { templateEngines: ["mustache"] },

@@ -95,6 +95,7 @@ export const memberCalls = {
   restoreVolume: (p) => p.restoreVolume({ snapshot, target: volume, expectedTargetGeneration: "generation" }),
   listVolumes: (p) => p.listVolumes({}),
   locateVolume: (p) => p.locateVolume(volume),
+  volumeHolders: (p) => p.volumeHolders(volume),
   adoptDataRoot: (p) => required(p.adoptDataRoot)(plan, () => Effect.succeed(undefined)),
   inspectResourceNames: (p) => required(p.inspectResourceNames)({ kind: "volume", limit: 1 }),
   observeVolume: (p) => required(p.observeVolume)(target, destination),
