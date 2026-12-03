@@ -1100,6 +1100,10 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
       await writeFile(join(dir, "debug.log"), "top-level log");
       await writeFile(join(dir, "logs", "app.log"), "nested log");
       await writeFile(join(dir, "logs", "keep.txt"), "kept");
+      await mkdir(join(dir, "build"), { recursive: true });
+      await mkdir(join(dir, "packages", "build"), { recursive: true });
+      await writeFile(join(dir, "build", "out.js"), "root build");
+      await writeFile(join(dir, "packages", "build", "out.js"), "nested build");
       const local = "services:\n  appserver:\n    environment:\n      LOCAL_LAYER: local\n";
       const user = `export default { services: { appserver: { environment: { USER_LAYER: "user" } } } };`;
       const conflictingLocal = "export default false;";
@@ -1115,7 +1119,7 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
               source: { kind: "fork", path: "../source-app/src" },
               detached: true,
               isolate: "full",
-              excludes: ["coverage/", "*.log"],
+              excludes: ["coverage/", "*.log", "/build"],
               noLocalOverrides: true,
             }),
           );
@@ -1143,6 +1147,10 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
       expect(await pathExists(join(String(appliedPlan.root), "debug.log"))).toBe(false);
       expect(await pathExists(join(String(appliedPlan.root), "logs", "app.log"))).toBe(false);
       expect(await readFile(join(String(appliedPlan.root), "logs", "keep.txt"), "utf8")).toBe("kept");
+      expect(await pathExists(join(String(appliedPlan.root), "build"))).toBe(false);
+      expect(await readFile(join(String(appliedPlan.root), "packages", "build", "out.js"), "utf8")).toBe(
+        "nested build",
+      );
       expect(await pathExists(join(String(appliedPlan.root), ".lando.local.yml"))).toBe(false);
       expect(await pathExists(join(String(appliedPlan.root), ".lando.local.ts"))).toBe(false);
       expect(await pathExists(join(String(appliedPlan.root), ".lando.user.ts"))).toBe(false);

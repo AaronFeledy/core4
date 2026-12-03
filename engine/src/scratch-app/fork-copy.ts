@@ -14,12 +14,12 @@ const DEFAULT_SCRATCH_EXCLUDES = [".git/", "node_modules/", "vendor/", ".lando/c
 
 const excludeMatcher = (patterns: readonly string[]) => {
   const rules = patterns.map((pattern) => {
-    const normalized = pattern.replace(/^\.\//u, "");
+    const normalized = pattern.replace(/^\.?\//u, "");
     const directoryOnly = normalized.endsWith("/");
     const key = directoryOnly ? normalized.slice(0, -1) : normalized;
-    // Like .gitignore: a pattern with a slash is anchored at the app root; one without
-    // matches an entry name at any depth.
-    const anchored = key.includes("/");
+    // Like .gitignore: a pattern with a leading or inner slash is anchored at the app
+    // root; one without matches an entry name at any depth.
+    const anchored = normalized !== pattern || key.includes("/");
     const glob = anchored || /[*?[{]/u.test(key) ? new Bun.Glob(key) : undefined;
     return { key, glob, anchored, directoryOnly };
   });
