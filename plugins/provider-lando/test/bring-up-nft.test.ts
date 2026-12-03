@@ -165,9 +165,9 @@ describe("startFailureRemediation", () => {
     expect(remediation).toContain("lando global:stop");
   });
 
-  test("pairFromAcquisition uses advertised occupied-hop ports", () => {
+  test("pairFromAcquisition uses advertised fallback ports", () => {
     // Given / When / Then
-    expect(pairFromAcquisition({ mode: "occupied-hop", httpPort: 8080, httpsPort: 8443 })).toEqual({
+    expect(pairFromAcquisition({ mode: "fallback", httpPort: 8080, httpsPort: 8443 })).toEqual({
       httpPort: 8080,
       httpsPort: 8443,
     });

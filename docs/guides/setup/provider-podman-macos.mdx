@@ -28,6 +28,8 @@ LANDO_PODMAN_MACHINE=podman-machine-default-root
 
 Bind mounts are VM-mediated on macOS Podman Desktop, so `bindMountPerformance` reports `slow`.
 
+When macOS won't let Lando bind ports 80 and 443 on the default address, `127.0.0.1`, Lando falls back to the next free ports, usually 8080 for HTTP and 8443 for HTTPS. Run `lando info` from the app directory and use the URLs it prints, such as `https://web.myapp.lndo.site:8443`. See [Router ports on macOS](../subsystems/proxy-traefik.mdx#router-ports-on-macos) for details.
+
 If the machine socket is unreachable, Lando raises `PodmanMachineNotRunningError`. Start the machine from the CLI:
 
 ```sh
