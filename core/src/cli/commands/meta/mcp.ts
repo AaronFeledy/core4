@@ -13,6 +13,7 @@
  * import cycle.
  */
 
+import { RuntimeShutdownSignal } from "@lando/engine/runtime/interrupt";
 import { MCP_DEFAULT_ALLOWLIST } from "@lando/mcp/generated-allowlist";
 import { McpRuntimeConfig, type McpRuntimeConfigShape, McpService } from "@lando/mcp/service";
 import { mcpServeStartupError } from "@lando/mcp/stdio-limits";
@@ -35,7 +36,6 @@ import type { RendererMode } from "../../bug-report";
 import { BuiltInCommandCatalog } from "../../built-in-command-catalog-service";
 import type { CliInvocationSnapshot } from "../../command-lifecycle";
 import type { ResultFormat } from "../../format-flags";
-import { interruptOnAbort } from "../../interrupt-on-abort";
 import { runWithRendererHandling } from "../../renderer-boundary";
 import type { McpAppGenerations } from "./mcp-app-generations";
 import { type McpListResult, McpListResultSchema, renderMcpListResult } from "./mcp-list";
@@ -217,7 +217,7 @@ export const dispatchMcpCommand = async (params: {
       const session = yield* openMcpSession(params.sessionRuntime, builtIns);
       const registry = yield* sessionAppRegistry(builtIns, session, tooling);
       return yield* mcpListResult(registry, params.flags);
-    }).pipe(Effect.scoped);
+    }).pipe(Effect.scoped, Effect.provideService(RuntimeShutdownSignal, params.signal));
     // Lazy on purpose: a static import would pull compiled-session (and its
     // renderer plugin graph) into every consumer of this command module.
     const { activeJq, activeProjectResultKeys } = await import("../../compiled-session");
@@ -233,7 +233,6 @@ export const dispatchMcpCommand = async (params: {
       ...(jqExpression === undefined ? {} : { jqExpression }),
       command: "meta:mcp",
       invocation: params.invocation,
-      ...(params.signal === undefined ? {} : { signal: params.signal }),
       resultSchema: McpListResultSchema,
       render: renderMcpListResult,
       formatError: params.formatError,
@@ -242,7 +241,6 @@ export const dispatchMcpCommand = async (params: {
   }
 
   const startupError = mcpServeStartupError(params.resultFormat);
-  const signal = params.signal;
   const serveEffect =
     startupError === undefined
       ? Effect.gen(function* () {
@@ -254,9 +252,22 @@ export const dispatchMcpCommand = async (params: {
           const sessionApp = yield* Effect.exit(sessionAppRegistry(builtIns, session, tooling));
           const registry = Exit.isSuccess(sessionApp) ? sessionApp.value : builtIns;
           yield* serveMcp(registry, params.flags, session.apps);
-        }).pipe(Effect.scoped)
+        }).pipe(Effect.scoped, Effect.provideService(RuntimeShutdownSignal, params.signal))
       : Effect.fail(startupError);
-  await runWithRendererHandling(interruptOnAbort(serveEffect, signal), {
+  const signal = params.signal;
+  const interrupted =
+    signal === undefined
+      ? Effect.never
+      : Effect.callback<never>((resume) => {
+          const abort = () => resume(Effect.interrupt);
+          if (signal.aborted) {
+            abort();
+            return;
+          }
+          signal.addEventListener("abort", abort, { once: true });
+          return Effect.sync(() => signal.removeEventListener("abort", abort));
+        });
+  await runWithRendererHandling(Effect.raceFirst(interrupted, serveEffect), {
     setExitCode,
     context: params.context,
     runtime: params.commandRuntime,

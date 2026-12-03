@@ -4,7 +4,7 @@ import { AppPlanCacheWriter } from "@lando/engine/cache/service";
 import { CommandWarnings } from "@lando/engine/services/command-warnings";
 import { createBufferedRendererIO, createStdioRendererIO } from "@lando/renderer/io";
 import { prepareImportDump } from "@lando/sql/dump-file";
-import { Deferred, Effect, Exit, Layer, Schema } from "effect";
+import { Deferred, Effect, Layer, Schema } from "effect";
 import { runWithProcessAbortSignal } from "../../../src/cli/compiled-runtime";
 import { runWithProcessSignalReraise } from "../../../src/cli/process-signals";
 import { runWithRendererHandling } from "../../../src/cli/renderer-boundary";
@@ -99,7 +99,7 @@ try {
             );
           }
           record("ready", { pid: process.pid });
-          if (mode.startsWith("cache-")) {
+          if (mode === "cache-wait" || mode === "cache-drain") {
             const writer = yield* AppPlanCacheWriter;
             const pending = yield* Deferred.make<void>();
             yield* writer.submit(
@@ -109,11 +109,8 @@ try {
               ),
             );
             yield* Deferred.await(pending);
-            if (mode === "cache-failed")
-              return yield* new CleanupError({
-                message: "Command failed",
-                remediation: "Inspect the owned fixture",
-              });
+            record("cache-write-started");
+            if (mode === "cache-wait") return yield* Effect.never;
             return {};
           }
           if (mode === "complete" || mode === "ignored") {
@@ -134,7 +131,7 @@ try {
                 record("runtime-finalizing");
                 yield* Effect.sleep(180);
               }
-              record("runtime-finalized", Exit.hasInterrupts(exit) ? "Interrupted" : exit._tag);
+              record("runtime-finalized", exit._tag);
               if (mode === "boot-cleanup-error") {
                 return yield* Effect.die(
                   new CleanupError({
@@ -160,7 +157,7 @@ try {
         io,
         extraRedactionTokens: ["private-signal-token"],
         resultSchema: Schema.Struct({}),
-        completion: () => (mode === "cache-nonzero" ? { ok: false, exitCode: 7 } : { ok: true, exitCode: 7 }),
+        completion: () => ({ ok: true, exitCode: 7 }),
         render: () => "completed",
         formatError: (failure) => JSON.stringify(failure),
       });

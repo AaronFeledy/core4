@@ -86,7 +86,6 @@ export const runCommandInScope = <A, E, R, RE>(
     Effect.withErrorReporting({ defectsOnly: true }),
   );
   let finishStream: Effect.Effect<void> = Effect.void;
-  let commandFailure: Cause.Cause<unknown> | undefined;
   const runCommand = Effect.useSpan("CommandLifecycle.run", (span) =>
     withStageParent(
       commandEffect.pipe(Effect.scoped, Effect.ensuring(Effect.suspend(() => finishStream))),
@@ -145,9 +144,6 @@ export const runCommandInScope = <A, E, R, RE>(
                 ? 0
                 : commandInterruptionExitCode(options.signal),
           });
-    // Rendering turns command failure into data, but runtime finalizers still need its Exit.
-    if (Exit.isFailure(commandExit)) commandFailure = commandExit.cause;
-    else if (commandExit.value._tag === "failure") commandFailure = Cause.fail(commandExit.value.error);
     yield* finishFrames;
     yield* finishCommandProgress();
     scope.onCommandExit(commandExit);
@@ -217,12 +213,7 @@ export const runCommandInScope = <A, E, R, RE>(
     const { runExit, teardownExit } = yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const runExit = yield* Effect.exit(restore(runInScope(runtimeScope)));
-        let scopeExit: Exit.Exit<unknown, unknown> = runExit;
-        if (Exit.isSuccess(runExit)) {
-          if (commandFailure !== undefined) scopeExit = Exit.failCause(commandFailure);
-          else if (options.signal?.aborted) scopeExit = Exit.interrupt(yield* Effect.fiberId);
-        }
-        const teardownExit = yield* Effect.exit(Scope.close(runtimeScope, scopeExit));
+        const teardownExit = yield* Effect.exit(Scope.close(runtimeScope, runExit));
         return { runExit, teardownExit };
       }),
     );
