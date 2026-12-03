@@ -415,6 +415,20 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "expressions",
+    guide: "docs/guides/landofile/expressions.mdx",
+    sources: ["sdk/src/expressions/parser.ts", "sdk/src/expressions/tag-scanner.ts"],
+  },
+  {
+    feature: "recipe-compiled-serialization",
+    guide: "docs/guides/recipes/remote-sources.mdx",
+    sources: [
+      "core/src/recipes/compiled-decomposer.ts",
+      "landofile/src/expression-source.ts",
+      "landofile/src/serializer.ts",
+    ],
+  },
+  {
     feature: "cli-poweroff",
     guide: "docs/guides/cli/poweroff.mdx",
     sources: ["core/src/cli/command-specs/apps/poweroff.ts"],

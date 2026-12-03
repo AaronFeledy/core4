@@ -1170,6 +1170,7 @@
       "concatenateEnvironmentValues",
       "containsReservedBinding",
       "encodeEnvironmentComponent",
+      "encodeExpressionLiteral",
       "evaluateExpression",
       "evaluateExpressionEither",
       "evaluateTemplate",
