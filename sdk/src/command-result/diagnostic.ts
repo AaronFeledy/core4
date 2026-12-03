@@ -1,6 +1,7 @@
 import { types } from "node:util";
 import { Result, Schema } from "effect";
 import { LandoInternalError } from "../errors/internal.ts";
+import { PublishRefusal } from "../errors/provider.ts";
 import { TaggedErrorJson } from "../schema/machine-output.ts";
 import { ValidationIssue } from "../schema/validation-issue.ts";
 import { isJsonSafe } from "./json-safe.ts";
@@ -22,6 +23,26 @@ const text = (value: unknown): string | undefined =>
 export const causeRemediation = (cause: unknown): string | undefined => {
   if (cause === null || typeof cause !== "object" || !("remediation" in cause)) return undefined;
   return text(cause.remediation);
+};
+
+const isPublishRefusal = Schema.is(PublishRefusal);
+
+/** Read a service's publish refusal from a tagged failure or one of its wrapped causes. */
+export const causePublishRefusal = (cause: unknown, service?: string): PublishRefusal | undefined => {
+  let current = cause;
+  const seen = new Set<object>();
+  while (current !== null && typeof current === "object" && seen.size <= 8 && !seen.has(current)) {
+    seen.add(current);
+    if (
+      ownValue(current, "_tag") === "ServiceStartError" &&
+      (service === undefined || ownValue(current, "service") === service)
+    ) {
+      const refusal = ownValue(current, "publishRefusal");
+      if (isJsonSafe(refusal) && isPublishRefusal(refusal)) return refusal;
+    }
+    current = ownValue(current, "cause");
+  }
+  return undefined;
 };
 
 const decodeIssue = Schema.decodeUnknownResult(ValidationIssue);
