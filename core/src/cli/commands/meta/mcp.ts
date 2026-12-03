@@ -221,7 +221,7 @@ export const dispatchMcpCommand = async (params: {
     // renderer plugin graph) into every consumer of this command module.
     const { activeJq, activeProjectResultKeys } = await import("../../compiled-session");
     const projectResultKeys = activeProjectResultKeys();
-    const jqExpression = activeJq;
+    const jqExpression = activeJq();
     return runWithRendererHandling(listEffect, {
       setExitCode,
       context: params.context,
