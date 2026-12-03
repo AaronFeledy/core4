@@ -31,7 +31,11 @@ import {
   type ServiceRuntimeInfo,
   StateStore,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  makeTestRouterService,
+  makeTestRuntimeProvider,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { DateTime, Effect, Layer, Schema, Stream } from "effect";
@@ -117,7 +121,7 @@ export const globalTeardownHarness = async (
   const routeOwners: AppRouteOwner[] = [];
   let prepared = false;
   const provider = {
-    ...TestRuntimeProvider,
+    ...makeTestRuntimeProvider(),
     ...(input.engineIdentity === undefined ? {} : { engineIdentity: input.engineIdentity }),
     id: "lando",
     appliedPlans: input.appliedPlans ?? Effect.succeed(input.plan === undefined ? [] : [input.plan]),
