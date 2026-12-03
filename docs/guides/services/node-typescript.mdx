@@ -45,7 +45,7 @@ With the default proxy domain, `lando info` lists `app` at `https://app.node-typ
 
 The Node service adds `lando npm` and `lando npx` without a tooling block. This Landofile declares them anyway for one reason: `dir: /app` runs them at the mounted app root even when you invoke them from a subdirectory. `lando node` isn't added for you, so it needs its entry. `service: app` selects the container. `cmd: [npm]` executes npm directly, with caller arguments appended. `primary: true` makes `app` the default service for tasks without `service:`; it doesn't start a server or choose the proxy hostname.
 
-If Lando can't use ports 80 and 443, on macOS or when another program holds them, it picks the next free port (usually `:8080` / `:8443`) and `lando info` shows it.
+When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
 ## Drop a tiny TypeScript app
 

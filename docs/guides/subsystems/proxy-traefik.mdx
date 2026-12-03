@@ -49,10 +49,12 @@ lando doctor
 
 The Traefik dashboard is at `traefik.lndo.site/dashboard/` over HTTP and HTTPS, and global Mailpit is at `https://mailpit.lndo.site`. Both follow global `proxy.defaultDomain`. Add the selected port when it is not 80 or 443.
 
-When Lando serves HTTP on 80 and HTTPS on 443, those URLs omit the port. Lando finds out by binding each port on `router.bindAddress` itself. When it cannot bind a preferred port, it falls back to the next free port in the list under [Set router ports](#set-router-ports) and tells you why:
+## Fallback ports
+
+When Lando serves HTTP on 80 and HTTPS on 443, routed URLs omit the port. Lando finds out by binding each port on `router.bindAddress` itself. When it cannot bind a preferred port, it falls back to the next free port in the list under [Set router ports](#set-router-ports) and tells you why:
 
 - Another program holds the port. Lando warns with the occupied ports, any holder it can identify, and the chosen ports, for example `Port 80 is in use by nginx; using 8080.` With `--format=json`, look for `LANDO_ROUTER_PORT_OCCUPIED` in `warnings`; `context.httpPort` and `context.httpsPort` are the chosen ports.
-- The host refused the bind. Nothing else holds the port; your account is not allowed to bind it. Lando reports this as information, not a warning: `The host refused to let Lando bind HTTP port 80 on 127.0.0.1; using 8080.` If the other preferred port is occupied, the one occupied-port warning carries this line too.
+- The host refused the bind. Nothing else holds the port; your account is not allowed to bind it. This is the usual case on macOS, covered in [Router ports on macOS](#router-ports-on-macos). Lando reports this as information, not a warning: `The host refused to let Lando bind HTTP port 80 on 127.0.0.1; using 8080.` If the other preferred port is occupied, the one occupied-port warning carries this line too.
 - Lando could not tell why. It reports only the ports it chose.
 
 Run `lando info` to see the bound URLs, such as `http://app.myapp.lndo.site:8080` and `https://app.myapp.lndo.site:8443`.
