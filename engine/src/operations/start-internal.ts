@@ -16,7 +16,6 @@ import type { AppPlan, PreparedFileSyncTarget, ServiceName } from "@lando/sdk/sc
 import type { EnvironmentValueResolver } from "@lando/sdk/services";
 import {
   type AppPlanner,
-  type ApplyResult,
   type BuildOptions,
   BuildOrchestrator,
   EventService,
@@ -448,7 +447,7 @@ const completeAppLaunch = Effect.fnUntraced(function* (input: {
   readonly runtimePlan: AppPlan;
   readonly options: StartAppOptions;
   readonly initial: ReadonlyMap<string, ServiceRuntimeInfo>;
-  readonly applyOutcome: ApplyResult | undefined;
+  readonly applyOutcome: Effect.Success<ReturnType<typeof applyActivation>> | undefined;
   readonly routeUrls: PreparedRouteUrls | undefined;
   readonly forceAppBuild?: boolean;
 }) {
@@ -472,6 +471,7 @@ const completeAppLaunch = Effect.fnUntraced(function* (input: {
     plan: runtimePlan,
     services: services.map((service) => service.name),
     initial,
+    credentialUnready: applyOutcome?.credentialUnready,
     ...(options.signal === undefined ? {} : { signal: options.signal }),
   });
   const servicesStarted = startedServices(
