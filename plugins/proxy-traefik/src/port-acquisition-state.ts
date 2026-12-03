@@ -276,6 +276,7 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
       verdicts.get(preferredHttps) ??
       (retained?.refusedBy?.https === "engine" ? retained.fallbackReasons?.https : undefined);
     return {
+      platform: dependencies.paths.platform,
       http: {
         ...http,
         ...(httpRefusal === undefined || httpRefusal === "retained" ? {} : { engineRefusal: httpRefusal }),
@@ -363,14 +364,10 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
   const available = yield* reclaimRouterPorts(
     dependencies,
     probed,
-    {
-      http: preferredHttp,
-      https: preferredHttps,
-    },
+    { http: preferredHttp, https: preferredHttps },
     verdicts,
   );
   const classified = yield* classifyOrFail({
-    platform: dependencies.paths.platform,
     helperInstalled,
     socketsActive: false,
     ...selectionProbes(available),

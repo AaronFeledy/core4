@@ -1,8 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { makeUnavailableRouter } from "@lando/engine/subsystems/proxy/api";
+import { makeLandoPaths } from "@lando/paths";
 import { ProxyError } from "@lando/sdk/errors";
-import { type RouterFallbackReason, type RouterPortSelection, StreamFrame } from "@lando/sdk/schema";
-import { RouterService } from "@lando/sdk/services";
+import {
+  HostChangeId,
+  type RouterFallbackReason,
+  type RouterPortSelection,
+  StreamFrame,
+} from "@lando/sdk/schema";
+import { InteractionService, PathsService, RouterService } from "@lando/sdk/services";
 import { makeTestRouterService } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import type { CertsDoctorStatus } from "../../src/cli/commands/doctor-certs-status.ts";
@@ -370,6 +376,85 @@ describe("meta:doctor subsystem checks", () => {
     expect(proxy?.context).not.toHaveProperty("httpsFallbackReason");
     expect(proxy?.context.urlHint).toContain("lando info");
   });
+
+  test.each([true, false])(
+    "macOS doctor --fix asks before applying the available forwarder (answer=%s)",
+    async (answer) => {
+      const router = makeTestRouterService();
+      await Effect.runPromise(Effect.scoped(router.setup({ defaultDomain: "lndo.site" })));
+      const id = HostChangeId.make("proxy-traefik:install-loopback-forwarder");
+      let selection = fallbackSelection("permission-denied", "permission-denied");
+      let asked = 0;
+      const service = RouterService.of({
+        ...router,
+        id: "traefik",
+        portSelection: Effect.sync(() => selection),
+        planHostChanges: () =>
+          Effect.succeed([
+            {
+              change: {
+                id,
+                owner: "@lando/proxy-traefik",
+                stage: "proxy",
+                summary: "Install macOS port forwarder",
+                reason: "Restore preferred ports",
+                consent: "standard",
+                requirement: "recommended",
+                persistent: true,
+                undo: { _tag: "none", detail: "Test change." },
+                steps: [
+                  {
+                    id: "install",
+                    summary: "Install",
+                    argv: ["/usr/bin/true"],
+                    when: "always",
+                    privileged: false,
+                  },
+                ],
+              },
+              apply: () =>
+                Effect.sync(() => {
+                  selection = { ...fallbackSelection(undefined, undefined), mode: "helper" };
+                  return { changed: true };
+                }),
+            },
+          ]),
+        setup: (_config, options) =>
+          options?.hostChanges?.apply(id).pipe(Effect.orDie, Effect.asVoid) ?? Effect.void,
+      });
+      const result = await Effect.runPromise(
+        subsystemDoctor({ fix: true }).pipe(
+          Effect.provideService(PathsService, makeLandoPaths({ platform: "darwin" })),
+          Effect.provideService(RouterService, service),
+          Effect.provideService(InteractionService, {
+            id: "test",
+            isInteractive: Effect.succeed(true),
+            confirm: () =>
+              Effect.sync(() => {
+                asked++;
+                return answer;
+              }),
+            prompt: () => Effect.die("unused"),
+            promptAll: () => Effect.die("unused"),
+            select: () => Effect.die("unused"),
+            secret: () => Effect.die("unused"),
+          }),
+        ),
+      );
+      expect(asked).toBe(0);
+      const repair = result.fixes?.find(({ check }) => check === "router");
+      if (repair === undefined) throw new Error("Expected a deferred router repair.");
+      const [finding] = await Effect.runPromise(repair.run);
+      expect(asked).toBe(1);
+      expect(finding).toMatchObject({
+        status: answer ? "pass" : "warn",
+        context: {
+          acquisitionMode: answer ? "helper" : "fallback",
+          fixOutcome: answer ? "recovered" : "failed",
+        },
+      });
+    },
+  );
 
   test("does not report an acquisition mode when the router has no recorded selection", async () => {
     const proxy = await inspectRouter({});

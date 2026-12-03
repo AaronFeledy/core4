@@ -332,7 +332,7 @@ jobs:
         run: |
           BINARY="$GITHUB_WORKSPACE/dist/lando"
           (cd "${{ runner.temp }}/rails-app/rails-journey" && "$BINARY" destroy -y) || true
-          "$BINARY" poweroff || true
+          "$BINARY" uninstall --purge --yes || true
 
       - name: Upload evidence
         if: always()
@@ -400,7 +400,7 @@ jobs:
         run: |
           BINARY="$GITHUB_WORKSPACE/dist/lando"
           (cd "${{ runner.temp }}/rails-app/rails-journey" && "$BINARY" destroy -y) || true
-          "$BINARY" poweroff || true
+          "$BINARY" uninstall --purge --yes || true
 
       - name: Upload evidence
         if: always()

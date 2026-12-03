@@ -472,7 +472,7 @@ describe("ci workflow codegen", () => {
   );
 
   test(
-    "runs signal and exec umask suites on both hosted Darwin architectures for runtime PRs",
+    "runs native suites on both hosted Darwin architectures for runtime PRs",
     async () => {
       await runCodegen();
       const workflow = Schema.decodeUnknownSync(
@@ -515,6 +515,7 @@ describe("ci workflow codegen", () => {
       expect(commands.filter((command) => command.startsWith("bun run test:selection"))).toEqual([
         "bun run test:selection process-signals",
         "bun run test:selection exec-umask",
+        "bun run test:selection loopback-forwarder-darwin",
       ]);
       expect(commands).toContain("bun install --frozen-lockfile");
       expect(commands.indexOf("bun run codegen")).toBeLessThan(

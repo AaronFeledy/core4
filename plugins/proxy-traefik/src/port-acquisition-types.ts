@@ -1,6 +1,7 @@
 import type { PortNumber, RouterFallbackReason } from "@lando/sdk/schema";
 import type { AcquisitionNotice } from "./port-acquisition-notices.ts";
 import type { AcquisitionState } from "./port-acquisition-record.ts";
+import type { ProxyPaths } from "./proxy-types.ts";
 
 export type BindOutcome =
   | { readonly kind: "success" }
@@ -32,7 +33,11 @@ type SelectionProbe = SchemeProbe & {
   readonly skipPermissionDetail?: boolean;
   readonly engineRefusal?: EngineVerdict;
 };
-export type SelectionProbes = { readonly http: SelectionProbe; readonly https: SelectionProbe };
+export type SelectionProbes = {
+  readonly http: SelectionProbe;
+  readonly https: SelectionProbe;
+  readonly platform?: ProxyPaths["platform"];
+};
 
 export type PortPair = { readonly httpPort: PortNumber; readonly httpsPort: PortNumber };
 type SelectionFields<T extends AcquisitionState> = T extends AcquisitionState

@@ -1,16 +1,14 @@
-import { causePublishRefusal } from "@lando/sdk/command-result";
-import { runProbe } from "@lando/sdk/probe";
-import { Cause, Duration, Effect, Exit } from "effect";
-import { TRAEFIK_DIAGNOSTICS_ID } from "./diagnostics.ts";
-import {
-  DEFAULT_BACKEND_HTTPS_TRY_LIST,
-  DEFAULT_BACKEND_HTTP_TRY_LIST,
-  type EngineVerdict,
-} from "./port-acquisition.ts";
-import { probeTcpOpen } from "./port-acquisition-bind.ts";
+import { RouterPortsExhausted } from "@lando/sdk/errors";
+import type { HostChangeApplier } from "@lando/sdk/services";
+import { Effect, Result } from "effect";
+import { LOOPBACK_FORWARDER_CHANGE, usesDefaultForwarderPorts } from "./loopback-forwarder-plan.ts";
+import { configureLoopbackForwarder, reuseLoopbackForwarder } from "./loopback-forwarder-setup.ts";
+import type { AcquisitionDecision, EngineVerdict } from "./port-acquisition.ts";
+import { resolveTryLists } from "./port-acquisition-helpers.ts";
+import type { AcquisitionNotice } from "./port-acquisition-notices.ts";
 import { persistPortAcquisition } from "./port-acquisition-state.ts";
 import type { PublishEngine, TraefikProxyDependencies } from "./proxy-types.ts";
-import { routerProbeHost } from "./router-bind-address.ts";
+import { tryRouterPublication } from "./try-router-publication.ts";
 
 export const serveRouterPorts = Effect.fn("TraefikRouter.servePorts")(function* (
   dependencies: TraefikProxyDependencies,
@@ -18,62 +16,71 @@ export const serveRouterPorts = Effect.fn("TraefikRouter.servePorts")(function* 
     readonly rescan: boolean;
     readonly engine: PublishEngine | undefined;
     readonly prepareConfig: Effect.Effect<void, unknown>;
+    readonly forwarderApproval?: HostChangeApplier;
   },
 ) {
-  const { engine, rescan } = options;
-  // Every failed attempt excludes at least one publication for this run only.
+  const { engine, rescan, forwarderApproval: approval } = options;
+  const { loopbackForwarder: host, paths } = dependencies;
+  const mac =
+    paths.platform === "darwin" &&
+    paths.userDataRoot !== undefined &&
+    host !== undefined &&
+    usesDefaultForwarderPorts(resolveTryLists(dependencies))
+      ? { dependencies, host, root: paths.userDataRoot }
+      : undefined;
+  if (mac !== undefined) {
+    const serving = yield* reuseLoopbackForwarder(dependencies, mac.host, mac.root);
+    yield* options.prepareConfig;
+    if (serving !== undefined) return serving;
+  }
+  const reconsiderPreferred =
+    mac !== undefined &&
+    engine?.rootless === false &&
+    approval?.approved(LOOPBACK_FORWARDER_CHANGE) !== undefined;
+  // Every failed publication excludes at least one port for this invocation only.
   const verdicts = new Map<number, EngineVerdict>();
+  let forwarderPending = mac;
+  let forwarderNotices: readonly AcquisitionNotice[] = [];
   while (true) {
-    const decision = yield* persistPortAcquisition(dependencies, {
+    const acquisition = yield* persistPortAcquisition(dependencies, {
       ...(engine === undefined ? {} : { engine }),
-      rescan: rescan || verdicts.size > 0,
+      rescan: rescan || reconsiderPreferred || verdicts.size > 0,
       verdicts,
-    });
-    if (verdicts.size === 0) yield* options.prepareConfig;
-    if (decision.routerServing) return decision;
-    const started = yield* Effect.exit(
-      dependencies.globalApp.ensureRunning(["traefik", TRAEFIK_DIAGNOSTICS_ID]),
-    );
-    if (Exit.isSuccess(started)) {
-      const probe = dependencies.probeTcpOpen ?? probeTcpOpen;
-      const unanswered = yield* Effect.filter(decision.speculative, (port) =>
-        runProbe(
-          {
-            id: "proxy-traefik-engine-publication",
-            policy: { maxAttempts: 20, delay: Duration.millis(50), timeout: Duration.seconds(5) },
-            classify: { success: (open) => (open === true ? "green" : "yellow"), failure: () => "red" },
-          },
-          probe(routerProbeHost(decision.fingerprint.bindAddress), port),
-        ).pipe(Effect.map((result) => result.outcome !== "green")),
-      );
-      if (unanswered.length === 0) return decision;
-      for (const port of unanswered) verdicts.set(port, "unknown");
-      continue;
-    }
+    }).pipe(Effect.result);
+    const decision = Result.isSuccess(acquisition) ? acquisition.success : undefined;
+    if (mac === undefined && verdicts.size === 0 && decision !== undefined) yield* options.prepareConfig;
 
-    const [failure, extra] = started.cause.reasons;
-    if (failure === undefined || !Cause.isFailReason(failure) || extra !== undefined) {
-      return yield* Effect.failCause(started.cause);
+    let routerServing = decision?.routerServing === true;
+    let forwarderFallback: AcquisitionDecision | undefined;
+    if (
+      forwarderPending !== undefined &&
+      (decision?.mode === "fallback" ||
+        (Result.isFailure(acquisition) && acquisition.failure instanceof RouterPortsExhausted))
+    ) {
+      const forwarder = forwarderPending;
+      forwarderPending = undefined;
+      const { decision: fallback, reuseSafe } = yield* configureLoopbackForwarder({
+        ...forwarder,
+        ...(decision === undefined ? {} : { fallback: decision }),
+        ...(engine === undefined ? {} : { engine }),
+        ...(approval === undefined ? {} : { approval }),
+        verdicts,
+      });
+      if (fallback?.mode === "socket-helper") return fallback;
+      forwarderNotices = fallback?.notices.filter(({ kind }) => kind === "helper") ?? [];
+      if (decision?.publishPorts.some((port) => verdicts.has(port))) continue;
+      // The forwarder may have displaced a previously running pair even after restoring its state file.
+      routerServing = reuseSafe && routerServing;
+      forwarderFallback = fallback ?? decision;
     }
-    const refusal = causePublishRefusal(failure.error, "traefik");
-    const refused = refusal?.hostPorts.filter((port) => decision.publishPorts.includes(port)) ?? [];
-    if (refusal !== undefined && refused.length > 0) {
-      for (const port of refused) verdicts.set(port, refusal.reason);
-      const threshold = refusal.unprivilegedPortStart;
-      if (threshold !== undefined) {
-        for (const port of [
-          ...decision.fingerprint.http,
-          ...decision.fingerprint.https,
-          ...DEFAULT_BACKEND_HTTP_TRY_LIST,
-          ...DEFAULT_BACKEND_HTTPS_TRY_LIST,
-        ]) {
-          if (port < threshold) verdicts.set(port, "permission-denied");
+    if (Result.isFailure(acquisition)) return yield* Effect.fail(acquisition.failure);
+    if (routerServing || (yield* tryRouterPublication(dependencies, acquisition.success, verdicts))) {
+      return (
+        forwarderFallback ?? {
+          ...acquisition.success,
+          notices: [...forwarderNotices, ...acquisition.success.notices],
         }
-      }
-    } else if (refusal === undefined && decision.speculative.length > 0) {
-      for (const port of decision.speculative) verdicts.set(port, "unknown");
-    } else {
-      return yield* Effect.failCause(started.cause);
+      );
     }
   }
 });

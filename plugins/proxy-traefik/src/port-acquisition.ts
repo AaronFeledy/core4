@@ -137,6 +137,7 @@ export const describePortSelection = (
       : {}),
     notices: fallbackPortNotices({
       bindAddress: fingerprint.bindAddress,
+      ...(probes.platform === undefined ? {} : { platform: probes.platform }),
       http: {
         preferred: preferredHttp,
         chosen: pair.httpPort,
@@ -198,6 +199,7 @@ export const classifyAcquisition = (input: ClassifyAcquisitionInput): DirectOrFa
     {
       http: { ...input.http, bind: httpBind },
       https: { ...input.https, bind: httpsBind },
+      platform: input.platform,
     },
   );
 };

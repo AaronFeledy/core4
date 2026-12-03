@@ -33,6 +33,9 @@ import { ensureDashboardFile } from "./dashboard.ts";
 import { deferredRouter } from "./deferred-router.ts";
 import { renderTraefikFallbackConfig } from "./diagnostics.ts";
 import { migrateLegacyRoutes } from "./legacy-routes.ts";
+import { stopLoopbackForwarder, userForwarderHost } from "./loopback-forwarder-host.ts";
+import { planLoopbackForwarder } from "./loopback-forwarder-plan.ts";
+import { FORWARDER_PORTS } from "./loopback-forwarder-plist.ts";
 import { makeRouteObserver } from "./observe-routes.ts";
 import { fingerprintsEqual } from "./port-acquisition-helpers.ts";
 import { readAcquisitionState, writeAcquisitionState } from "./port-acquisition-state.ts";
@@ -56,6 +59,7 @@ import {
   assertAdvertisedForward,
   mapSetupError,
   publishAcquisitionNotices,
+  publishHelperWarning,
 } from "./proxy-setup.ts";
 import type { TraefikProxyDependencies, TraefikRouterLists, TraefikRouterPin } from "./proxy-types.ts";
 import { isOwnerRouteFileName } from "./route-file-metadata.ts";
@@ -238,6 +242,25 @@ const resolveSocketProxy = (dependencies: TraefikProxyDependencies) =>
   dependencies.socketProxy !== undefined ? Effect.succeed(dependencies.socketProxy) : resolveLiveSocketProxy;
 
 const releaseHelperSockets = Effect.fnUntraced(function* (dependencies: TraefikProxyDependencies) {
+  const { loopbackForwarder, paths } = dependencies;
+  if (loopbackForwarder !== undefined && paths.userDataRoot !== undefined) {
+    const stopped = yield* stopLoopbackForwarder(loopbackForwarder, paths.userDataRoot).pipe(
+      Effect.catch(() => Effect.succeed(false)),
+    );
+    if (!stopped)
+      yield* publishHelperWarning(
+        dependencies,
+        {
+          kind: "helper",
+          reason: "stop-failed",
+          message:
+            "Lando could not unload the macOS loopback forwarder. Its listeners might still be active.",
+          remediation: "Inspect the forwarder with `lando doctor`, then run `lando setup` to repair it.",
+        },
+        { httpPort: String(FORWARDER_PORTS.http), httpsPort: String(FORWARDER_PORTS.https) },
+      );
+    return;
+  }
   const previous = yield* readAcquisitionState(dependencies.fileSystem, dependencies.paths);
   if (previous?.mode !== "socket-helper" || previous.helperInstalled !== true) return;
   const socketProxy = yield* resolveSocketProxy(dependencies);
@@ -285,6 +308,10 @@ export const makeTraefikRouterService = (
       wait: "operation",
       resource: "the router configuration",
     });
+  const { loopbackForwarder, paths } = dependencies;
+  const root = paths.platform === "darwin" ? paths.userDataRoot : undefined;
+  const mac =
+    loopbackForwarder === undefined || root === undefined ? undefined : { host: loopbackForwarder, root };
 
   const acquire = Effect.fn("TraefikRouter.acquirePorts")(function* (
     config: ProxyConfig,
@@ -316,6 +343,9 @@ export const makeTraefikRouterService = (
       },
       {
         engine,
+        ...(intent !== "configure" || options?.hostChanges === undefined
+          ? {}
+          : { forwarderApproval: options.hostChanges }),
         rescan: options?.reacquirePorts === true,
         prepareConfig: Effect.gen(function* () {
           yield* migrateLegacyRoutes(dependencies);
@@ -360,6 +390,16 @@ export const makeTraefikRouterService = (
       ),
       planHostChanges: Effect.fn("RouterService.planHostChanges")(
         function* (config) {
+          if (mac !== undefined) {
+            const proposal = yield* planLoopbackForwarder({
+              ...mac,
+              dependencies: {
+                ...dependencies,
+                ...(config.router === undefined ? {} : { router: routerListsFromConfig(config.router) }),
+              },
+            }).pipe(Effect.catch(() => Effect.succeed(undefined)));
+            return proposal === undefined ? [] : [proposal];
+          }
           const socketProxy = yield* resolveSocketProxy(dependencies);
           if (socketProxy === undefined) return [];
           const planning = {
@@ -490,6 +530,9 @@ export const layer = (stateStore: PluginStateStore) =>
       const events = yield* Effect.serviceOption(EventService);
       const registry = yield* Effect.serviceOption(RuntimeProviderRegistry);
       const socketProxy = yield* resolveLiveSocketProxy;
+      const runner = yield* Effect.serviceOption(ProcessRunner);
+      const loopbackForwarder =
+        paths.platform === "darwin" ? userForwarderHost(Option.getOrUndefined(runner)) : undefined;
       const httpClient = yield* HttpClient.HttpClient;
       return yield* deferredRouter(
         ROUTER_IDENTITY,
@@ -520,6 +563,7 @@ export const layer = (stateStore: PluginStateStore) =>
               globalApp,
               stateStore,
               ...(socketProxy === undefined ? {} : { socketProxy }),
+              ...(loopbackForwarder === undefined ? {} : { loopbackForwarder }),
               ...(events._tag === "Some" ? { events: events.value } : {}),
               ...Option.match(registry, {
                 onNone: () => ({}),
