@@ -78,7 +78,7 @@ affected-test selection, and a row needs a scenario that exercises its sources.
 | PRD-06 | US-122 | fork mode (`apps:scratch:start --fork`) | `docs/guides/scratch/fork-existing-app.mdx` | Shipped |
 | PRD-06 | US-123 | scratch mode (`apps:scratch:start --from=<recipe-ref>`) | `docs/guides/scratch/scratch-from-recipe.mdx` | Shipped |
 | PRD-06 | US-126 | scratch registry garbage collection (`apps:scratch:gc`) | `docs/guides/scratch/scratch-gc.mdx` | Shipped |
-| PRD-06 | US-127 | `--mount-cwd` + `--share-global-storage` flags | `docs/guides/scratch/mount-and-share-flags.mdx` | Shipped |
+| PRD-06 | US-127 | `--mount-cwd=<path>` targeted bind + `--share-global-storage` flags | `docs/guides/scratch/mount-and-share-flags.mdx` | Shipped |
 | PRD-06 | US-128 | `apps:scratch:list` + `apps:scratch:info` | `docs/guides/scratch/list-and-info.mdx` | Shipped |
 | PRD-06 | US-129 | disposable tool runner (`apps:scratch:run`) | `docs/guides/scratch/disposable-tool-runner.mdx` | Shipped |
 | PRD-07 | US-129 | remote recipe sources (git, tarball, npm, registry) | `docs/guides/recipes/remote-sources.mdx` | Shipped |
@@ -87,7 +87,7 @@ affected-test selection, and a row needs a scenario that exercises its sources.
 | PRD-07 | US-136 | programmatic recipe.ts | `docs/guides/recipes/programmatic-recipe.mdx` | Shipped |
 | PRD-08 | US-139 | `includes:` + .lando.lock.yml | `docs/guides/landofile/includes-and-lockfile.mdx` | Shipped |
 | PRD-08 | US-142 | configuration expressions (parser + evaluator) | `docs/guides/landofile/expressions.mdx` | Shipped |
-| PRD-08 | US-144 | bundled template engines: Handlebars + Mustache | `docs/guides/landofile/template-engines.mdx` | Shipped |
+| PRD-08 | US-144 | whole-file template engines: Lando + Mustache | `docs/guides/landofile/template-engines.mdx` | Shipped |
 | PRD-08 | US-145 | env overrides | `docs/guides/landofile/env-overrides.mdx` | Shipped |
 | PRD-08 | US-148 | `app:config:translate` command | `docs/guides/landofile/config-translate.mdx` | Shipped |
 | PRD-08 | US-195 | `app:config:lint` command, including numeric route HTTP binding | `docs/guides/landofile/config-lint.mdx` | Shipped |
@@ -143,6 +143,7 @@ the PRD-owned guides above.
 |---|---|---|---|---|
 | - | - | php service type (runtime + framework presets) | `docs/guides/services/php.mdx` | Shipped |
 | - | - | node service type | `docs/guides/services/node.mdx` | Shipped |
+| - | - | stop a service cleanly (signal, grace period, exit code) | `docs/guides/services/stop-cleanly.mdx` | Shipped |
 | - | - | TypeScript toolchain on a Node service | `docs/guides/services/node-typescript.mdx` | Shipped |
 | - | - | TanStack Start with Drizzle on Postgres | `docs/guides/services/node-tanstack-start.mdx` | Shipped |
 | - | - | Nuxt on Node with Nitro routes and Vitest | `docs/guides/services/node-nuxt.mdx` | Shipped |

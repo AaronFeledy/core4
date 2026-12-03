@@ -4,7 +4,23 @@ import type { HostPlatform } from "@lando/sdk/schema";
 import type { RootOverrides } from "@lando/sdk/services";
 import { ROOT_ENV_VARIABLES, envOverlayWithVariables } from "./overlay.ts";
 import { nonEmpty, normalizeHostPlatform, platformDefaults } from "./paths-platform.ts";
-import { parseMinimalYaml } from "./yaml-min.ts";
+import { DuplicateYamlKeyError, parseMinimalYaml } from "./yaml-min.ts";
+
+/** Effect-free diagnostic for consumers that have to select state before runtime bootstrap. */
+export class AmbiguousConfigFile extends Error {
+  readonly remediation: string;
+  constructor(
+    readonly path: string,
+    override readonly cause: DuplicateYamlKeyError,
+  ) {
+    super(`Invalid YAML in config file ${path}: ${cause.message}`);
+    this.remediation = `Edit ${path}. ${cause.remediation}`;
+  }
+
+  override toString(): string {
+    return `${this.message} ${this.remediation}`;
+  }
+}
 
 export interface ConfigSourcePolicy {
   readonly user: boolean;
@@ -30,7 +46,7 @@ export type ConfigLayer =
       readonly layer: "config-file" | "config-drop-in";
       readonly file: string;
       readonly tree: Record<string, unknown>;
-      readonly error?: string;
+      readonly error?: string | AmbiguousConfigFile;
     };
 
 export const configRecord = (value: unknown): value is Record<string, unknown> =>
@@ -40,6 +56,8 @@ const readLayer = (file: string, layer: "config-file" | "config-drop-in"): Confi
   try {
     return { layer, file, tree: parseMinimalYaml(readFileSync(file, "utf8")) };
   } catch (error) {
+    if (error instanceof DuplicateYamlKeyError)
+      return { layer, file, tree: {}, error: new AmbiguousConfigFile(file, error) };
     if (error instanceof Error && "code" in error && error.code === "ENOENT") {
       return { layer, file, tree: {} };
     }
@@ -55,7 +73,11 @@ const readLayer = (file: string, layer: "config-file" | "config-drop-in"): Confi
 export const readGlobalConfigSources = (inputs: ConfigSourceInputs): readonly ConfigLayer[] => {
   const overrides = inputs.rootOverrides ?? {};
   const defaults = platformDefaults(
-    inputs.platform ?? normalizeHostPlatform({ platform: overrides.platform, env: inputs.env }),
+    inputs.platform ??
+      normalizeHostPlatform({
+        platform: overrides.platform,
+        env: overrides.platform === undefined ? inputs.env : overrides.env,
+      }),
     {
       ...overrides,
       env: inputs.env,

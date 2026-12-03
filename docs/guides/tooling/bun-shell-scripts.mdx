@@ -862,6 +862,30 @@ lando stamp abc1234
       <Cleanup />
     </Step>
   </Scenario>
+  <Scenario id="duplicate-front-matter-key" render={false} reason="Lint locates both repeated keys in the script, not its extracted YAML.">
+    <Step name="report-physical-script-coordinates">
+      <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
+const scripts = join(context.testDir, ".lando", "scripts");
+yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: shell-duplicate\n"));
+yield* Effect.promise(() => Bun.write(join(scripts, "hello.bun.sh"), [
+  "#!/usr/bin/env bun", "", "# ---", "# description: first", "# description: second", "# ---", "echo hello", "",
+].join("\n")));
+const lint = yield* context.runCli("lando app:config:lint --format=json");
+expect(lint.exitCode, lint.stdout).toBe(1);
+expect(JSON.parse(lint.stdout).result.violations).toMatchObject([{
+  rule: "script.front-matter",
+  reason: "invalid-yaml",
+  line: 5,
+  column: 3,
+  duplicateKey: {
+    coordinateSpace: "authored",
+    first: { line: 4, column: 3 },
+    repeated: { line: 5, column: 3 },
+  },
+}]);
+}`} />
+    </Step>
+  </Scenario>
   <Scenario id="built-in-command-conflict" render={false} reason="Regression: cache refresh rejects scripts that collide with built-in commands">
     <Step name="reject-info-script">
       <UseFixture name="command-conflict" />

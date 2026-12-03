@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { ServiceName } from "@lando/sdk/schema";
 import { HealthcheckRunner, type RuntimeProviderShape } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { makeTestRuntimeProvider } from "@lando/sdk/test";
 import { DateTime, Effect, Fiber, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { waitForServiceReadiness } from "../../src/operations/service-readiness.ts";
@@ -33,10 +33,11 @@ test.each([false, true])(
       ...plan,
       services: { [web.name]: { ...web, ...(healthcheck ? { healthcheck: check } : {}) } },
     };
-    await Effect.runPromise(Effect.scoped(TestRuntimeProvider.apply(planned, { reconcile: true })));
+    const provider = makeTestRuntimeProvider();
+    await Effect.runPromise(Effect.scoped(provider.apply(planned, { reconcile: true })));
     await Effect.runPromise(
       waitForServiceReadiness({
-        provider: { ...TestRuntimeProvider, inspect: running },
+        provider: { ...provider, inspect: running },
         plan: planned,
         services: [web.name],
       }).pipe(Effect.provide(harness.layer), Effect.provide(TestClock.layer())),
@@ -68,7 +69,7 @@ test("delayed readiness shows waiting services and completes their rows independ
     Effect.gen(function* () {
       const fiber = yield* Effect.forkChild(
         waitForServiceReadiness({
-          provider: { ...TestRuntimeProvider, inspect: running },
+          provider: { ...makeTestRuntimeProvider(), inspect: running },
           plan: planned,
           services: [web.name, slow],
           runner,
@@ -100,7 +101,7 @@ test("an exit during a healthcheck reports the readiness reason and stopped exit
   const harness = makeHarness();
   let exited = false;
   const provider = {
-    ...TestRuntimeProvider,
+    ...makeTestRuntimeProvider(),
     inspect: (target) =>
       exited
         ? Effect.succeed({

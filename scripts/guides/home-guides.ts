@@ -29,6 +29,17 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  */
 export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
+    feature: "global-config-file",
+    guide: "docs/guides/config/global-config.mdx",
+    sources: [
+      "paths/src/yaml-min.ts",
+      "paths/src/yaml-keys.ts",
+      "paths/src/config-sources.ts",
+      "engine/src/config/global-config.ts",
+      "engine/src/operations/config.ts",
+    ],
+  },
+  {
     feature: "data-helper-reclaim",
     guide: "docs/guides/tutorial/app-lifecycle.mdx",
     sources: [
@@ -36,6 +47,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "container-runtime/src/helper-owner.ts",
       "container-runtime/src/stale-data-helpers.ts",
     ],
+  },
+  {
+    feature: "service-stop-order",
+    guide: "docs/guides/tutorial/app-lifecycle.mdx",
+    sources: ["container-runtime/src/service-stop-schedule.ts"],
   },
   {
     feature: "storage-reset",
@@ -55,7 +71,15 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "scratch-fork",
     guide: "docs/guides/scratch/fork-existing-app.mdx",
-    sources: ["engine/src/scratch-app/fork-copy.ts", "engine/src/scratch-app/fork-source.ts"],
+    sources: [
+      "engine/src/scratch-app/fork-author-dependencies.ts",
+      "engine/src/scratch-app/fork-author-layout.ts",
+      "engine/src/scratch-app/fork-copy.ts",
+      "engine/src/scratch-app/fork-copy-warning.ts",
+      "engine/src/scratch-app/fork-input-exclusions.ts",
+      "engine/src/scratch-app/fork-policy.ts",
+      "engine/src/scratch-app/fork-source.ts",
+    ],
   },
   {
     feature: "scratch-gc",
@@ -78,7 +102,12 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "scratch-mounts-hostnames",
     guide: "docs/guides/scratch/mount-and-share-flags.mdx",
-    sources: ["engine/src/scratch-app/mount-isolation.ts", "engine/src/scratch-app/hostnames.ts"],
+    sources: [
+      "core/src/cli/command-specs/apps/scratch/start.ts",
+      "engine/src/scratch-app/hostnames.ts",
+      "engine/src/scratch-app/isolation-options.ts",
+      "engine/src/scratch-app/mount-isolation.ts",
+    ],
   },
   {
     feature: "scratch-run",
@@ -195,6 +224,18 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/service-lando/src/services/node-tooling.ts",
       "plugins/service-lando/src/services/node-versions.ts",
       "plugins/service-lando/src/services/node-yarn-linker.ts",
+    ],
+  },
+  {
+    feature: "service-stop-signals",
+    guide: "docs/guides/services/stop-cleanly.mdx",
+    sources: [
+      "container-runtime/src/command-supervision.ts",
+      "container-runtime/src/stop-signal.ts",
+      "engine/src/planner/command-supervision.ts",
+      "core/container-helper/service_run_args_linux.go",
+      "core/container-helper/service_run_linux.go",
+      "core/container-helper/service_run_shutdown_linux.go",
     ],
   },
   {
@@ -377,12 +418,27 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/github-actions/src/language/errors.ts",
       "plugins/github-actions/src/language/parse.ts",
       "plugins/github-actions/src/language/preflight.ts",
+      "plugins/github-actions/src/language/yaml-reader.ts",
       "plugins/github-actions/src/list.ts",
       "plugins/github-actions/src/operations.ts",
       "plugins/github-actions/src/preflight.ts",
       "plugins/github-actions/src/projection.ts",
       "plugins/github-actions/src/schema.ts",
       "plugins/github-actions/src/source-context.ts",
+    ],
+  },
+  {
+    feature: "expressions",
+    guide: "docs/guides/landofile/expressions.mdx",
+    sources: ["sdk/src/expressions/parser.ts", "sdk/src/expressions/tag-scanner.ts"],
+  },
+  {
+    feature: "recipe-compiled-serialization",
+    guide: "docs/guides/recipes/remote-sources.mdx",
+    sources: [
+      "core/src/recipes/compiled-decomposer.ts",
+      "landofile/src/expression-source.ts",
+      "landofile/src/serializer.ts",
     ],
   },
   {
@@ -429,6 +485,21 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "secret-literal-lint",
     guide: "docs/guides/config/secret-stores.mdx",
     sources: ["landofile/src/lint-secret-literals.ts"],
+  },
+  {
+    feature: "landofile-duplicate-keys",
+    guide: "docs/guides/landofile/your-landofile.mdx",
+    sources: ["sdk/src/landofile/mapping-entry.ts", "sdk/src/landofile/parse-diagnostic.ts"],
+  },
+  {
+    feature: "landofile-author-packages",
+    guide: "docs/guides/landofile/your-landofile.mdx",
+    sources: ["landofile/src/author-modules.ts", "landofile/src/ts-loader.ts"],
+  },
+  {
+    feature: "bun-shell-front-matter",
+    guide: "docs/guides/tooling/bun-shell-scripts.mdx",
+    sources: ["engine/src/operations/app-config-lint-scripts.ts", "landofile/src/bun-sh-frontmatter.ts"],
   },
   {
     feature: "cli-config-translate",

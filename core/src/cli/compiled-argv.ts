@@ -61,9 +61,7 @@ export const commandStructureExample = (commandId: string): string | undefined =
 export const landoSpecForId = (commandId: string): LandoCommandSpec | undefined =>
   commandSpecForId(commandId);
 
-export const flagDefinitionsForCommand = (
-  command: CompiledCommand,
-): Readonly<Record<string, OclifFlagDefinition>> => formatFlagDefsForCommand(command);
+export const flagDefinitionsForCommand = (command: CompiledCommand) => formatFlagDefsForCommand(command);
 
 export const argDefinitionsForCommand = (
   command: CompiledCommand,
@@ -119,8 +117,7 @@ export interface ParsedFlagsAndPositionals {
  *
  * - `--` ends flag parsing; every later token is a positional.
  * - `--flag=value` and `--flag value` both bind `value`; a boolean flag never consumes the next token.
- * - A recognized flag whose inline value is missing at the end of argv is dropped, not errored; the
- *   caller validates values beforehand with `validateCommandFlagValues`.
+ * - Callers validate flag values and require `=` for attached-only options before parsing.
  * - Bare `-` is always kept as a positional (stdio selector), even when `strict` is true.
  * - Other unrecognized `-x` tokens are kept as positionals only when `strict` is false.
  *

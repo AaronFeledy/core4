@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { makeTestCertificateAuthority } from "@lando/sdk/test";
-import { Cause, Effect, type Exit } from "effect";
+import { Cause, Effect, type Exit, Fiber } from "effect";
+import { TestClock } from "effect/testing";
 
 import {
   type BindOutcome,
@@ -198,6 +199,35 @@ const squashedFields = (exit: Exit.Exit<unknown, unknown>): Record<string, unkno
   return {};
 };
 
+const makeStartupService = (store: ReturnType<typeof memoryFiles>, failure: "watcher" | "forward") => {
+  let running = false;
+  const dependencies = makeDeps(store, own8080Override());
+  return makeTraefikRouterService({
+    ...dependencies,
+    globalApp: {
+      ...dependencies.globalApp,
+      ensureRunning: (services) =>
+        dependencies.globalApp.ensureRunning(services).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              running = true;
+            }),
+          ),
+        ),
+    },
+    readTraefikState: () => Effect.sync(() => (running ? "running" : "stopped")),
+    readTraefikLogs: () =>
+      Effect.succeed({
+        providerId: "lando",
+        text:
+          failure === "watcher"
+            ? 'ERR Cannot start the provider *file.Provider error="error adding file watcher: no space left on device"'
+            : "Healthy startup",
+      }),
+    probeForward: () => Effect.succeed({ kind: failure === "forward" ? "failure" : "success" }),
+  });
+};
+
 describe("setup router lists", () => {
   test("Given occupied 80/443 and free 9090/9443, When setup receives router lists, Then acquisition chooses 9090/9443", async () => {
     // Given: 80/443 occupied; custom try lists [9090,9091] and [9443,9444] bind.
@@ -285,40 +315,171 @@ describe("setup routing-state", () => {
     // When: setup fails during ensureRunning.
     const exit = await Effect.runPromiseExit(Effect.scoped(service.setup({ defaultDomain: "lndo.site" })));
 
-    // Then: pin-mismatch must not see a routing-state file from a failed start.
+    // Then: a failed start must not publish ingress readiness.
     expect(exit._tag).toBe("Failure");
     expect(store.files.has(routingStateFile(paths))).toBe(false);
   });
 });
 
 describe("setup router pin", () => {
-  test("Given a persisted running pair, When setup receives a differing routerPin, Then _tag is RouterPortPinMismatch", async () => {
-    // Given: Traefik is running; persisted pair is 8080/8443; Landofile pins 80/443.
+  test.each([
+    { prior: "none", state: "running", routerPin: { httpPort: 80, httpsPort: 443 } },
+    { prior: "revalidateStartup", state: "unknown", routerPin: { httpPort: 8000, httpsPort: 4443 } },
+    { prior: "stop", state: "running", routerPin: { httpPort: 8000, httpsPort: 4443 } },
+    { prior: "stop", state: "unknown", routerPin: { httpPort: 8000, httpsPort: 4443 } },
+  ] as const)(
+    "setup refuses a differing pin when the router is $state after $prior",
+    async ({ prior, state, routerPin }) => {
+      const store = memoryFiles();
+      seedAcquisition(store.files, { httpPort: 8080, httpsPort: 8443 });
+      store.files.set(
+        routingStateFile(paths),
+        `http://127.0.0.1:${TRAEFIK_HTTP_PORT}\nhttps://127.0.0.1:${TRAEFIK_HTTPS_PORT}`,
+      );
+      const service = makeTraefikRouterService({
+        ...makeDeps(store, own8080Override()),
+        readTraefikState: () => Effect.succeed(state),
+      });
+      if (prior !== "none") await Effect.runPromise(service[prior]);
+      if (prior === "stop") {
+        expect(store.files.has(routingStateFile(paths))).toBe(false);
+        expect(readJson(store.files)).toMatchObject({ httpPort: 8080, httpsPort: 8443 });
+      }
+
+      const exit = await Effect.runPromiseExit(
+        Effect.scoped(service.setup({ defaultDomain: "lndo.site", routerPin })),
+      );
+
+      expect(exit._tag).toBe("Failure");
+      expect(failureTag(exit)).toBe("RouterPortPinMismatch");
+      expect(squashedFields(exit).runningHttp).toBe(8080);
+      expect(squashedFields(exit).runningHttps).toBe(8443);
+      if (state === "running") {
+        expect(squashedFields(exit)).toMatchObject({
+          message: "Landofile router pin does not match the persisted host-router pair.",
+          remediation: expect.stringContaining("Align router.httpPort/httpsPort with the running pair"),
+        });
+      }
+    },
+  );
+
+  test.each([
+    { operation: "setup", state: "unknown" },
+    { operation: "prepare", state: "unknown" },
+    { operation: "setup", state: "stopped" },
+    { operation: "prepare", state: "stopped" },
+  ] as const)(
+    "$operation requires a stopped observation for a differing pin without a marker ($state)",
+    async ({ operation, state }) => {
+      const store = memoryFiles();
+      seedAcquisition(store.files, { httpPort: 8080, httpsPort: 8443 });
+      const service = makeTraefikRouterService({
+        ...makeDeps(store, own8080Override()),
+        readTraefikState: () => Effect.succeed(state),
+      });
+
+      const acquire = service[operation];
+      if (acquire === undefined) throw new TypeError(`Missing ${operation}`);
+      const exit = await Effect.runPromiseExit(
+        Effect.scoped(
+          acquire({
+            defaultDomain: "lndo.site",
+            routerPin: { httpPort: 8000, httpsPort: 4443 },
+          }),
+        ),
+      );
+
+      if (state === "unknown") {
+        expect(squashedFields(exit)).toMatchObject({
+          _tag: "RouterPortPinMismatch",
+          message: expect.stringContaining("could not confirm that Traefik is stopped"),
+          remediation: expect.stringContaining("lando global:stop --service=traefik"),
+        });
+        expect(readJson(store.files)).toMatchObject({ httpPort: 8080, httpsPort: 8443 });
+      } else {
+        expect(exit._tag).toBe("Success");
+        expect(readJson(store.files)).toMatchObject({ httpPort: 8000, httpsPort: 4443 });
+      }
+    },
+  );
+
+  test.each([false, true])(
+    "first setup and setup after confirmed stop accept a pin without observing (after stop: %s)",
+    async (afterStop) => {
+      const store = memoryFiles();
+      const dependencies = makeDeps(store, own8080Override());
+      if (afterStop) {
+        seedAcquisition(store.files, { httpPort: 8080, httpsPort: 8443 });
+        const stopped = makeTraefikRouterService({
+          ...dependencies,
+          readTraefikState: () => Effect.succeed("stopped"),
+        });
+        await Effect.runPromise(stopped.stop);
+      }
+      const service = makeTraefikRouterService({
+        ...dependencies,
+        readTraefikState: () => Effect.die("No saved port pair should require a runtime observation"),
+      });
+
+      await Effect.runPromise(
+        Effect.scoped(
+          service.setup({
+            defaultDomain: "lndo.site",
+            routerPin: { httpPort: 8000, httpsPort: 4443 },
+          }),
+        ),
+      );
+
+      expect(readJson(store.files)).toMatchObject({ httpPort: 8000, httpsPort: 4443 });
+    },
+  );
+
+  test("a first-time watcher failure does not let a later pin replace the live pair", async () => {
     const store = memoryFiles();
-    seedAcquisition(store.files, { httpPort: 8080, httpsPort: 8443 });
-    store.files.set(
-      routingStateFile(paths),
-      `http://127.0.0.1:${TRAEFIK_HTTP_PORT}\nhttps://127.0.0.1:${TRAEFIK_HTTPS_PORT}`,
-    );
-    const service = makeTraefikRouterService(makeDeps(store, own8080Override()));
+    const service = makeStartupService(store, "watcher");
+    const first = await Effect.runPromiseExit(Effect.scoped(service.setup({ defaultDomain: "lndo.site" })));
+    expect(failureTag(first)).toBe("RouterWatcherError");
+    expect(store.files.has(routingStateFile(paths))).toBe(false);
 
-    // When: setup is given routerPin, not deps.routerPin.
     const exit = await Effect.runPromiseExit(
-      Effect.scoped(
-        service.setup({
-          defaultDomain: "lndo.site",
-          routerPin: { httpPort: 80, httpsPort: 443 },
-        }),
-      ),
+      Effect.scoped(service.setup({ defaultDomain: "lndo.site", routerPin: { httpPort: 8888 } })),
     );
 
-    // Then: fail closed with the running pair on the mismatch.
-    expect(exit._tag).toBe("Failure");
     expect(failureTag(exit)).toBe("RouterPortPinMismatch");
-    expect(squashedFields(exit).runningHttp).toBe(8080);
-    expect(squashedFields(exit).runningHttps).toBe(8443);
+    expect(readJson(store.files)).toMatchObject({ httpPort: 8000, httpsPort: 4443 });
   });
 });
+
+test.each(["watcher", "forward"] as const)(
+  "setup does not advertise a pair after changing ports and encountering a %s failure",
+  async (failure) => {
+    const store = memoryFiles();
+    seedAcquisition(store.files, { httpPort: 8080, httpsPort: 8443 });
+    const marker = routingStateFile(paths);
+    store.files.set(marker, "http://127.0.0.1:8080\nhttps://127.0.0.1:8443");
+    const service = makeStartupService(store, failure);
+
+    const exit = await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = Effect.scoped(
+          service.setup({
+            defaultDomain: "lndo.site",
+            routerPin: { httpPort: 8000, httpsPort: 4443 },
+          }),
+        );
+        const fiber = yield* Effect.forkChild(Effect.exit(setup));
+        yield* TestClock.adjust(10_000);
+        return yield* Fiber.join(fiber);
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+
+    if (failure === "watcher") expect(failureTag(exit)).toBe("RouterWatcherError");
+    else expect(exit._tag).toBe("Success");
+    expect(readJson(store.files)).toMatchObject({ httpPort: 8000, httpsPort: 4443 });
+    expect(store.files.has(marker)).toBe(false);
+    expect((await Effect.runPromise(service.status)).ports).toBeUndefined();
+  },
+);
 
 describe("setup exhausted lists", () => {
   test("Given every try-list port is occupied, When setup runs, Then _tag is RouterPortsExhausted", async () => {

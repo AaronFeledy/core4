@@ -33,6 +33,10 @@
       "digest": "12c5af155d59e7b36c0f3155c1f967060bd3fdbe686724d4281220bec9b46abc"
     },
     {
+      "fixture": "docs/guides/app-lifecycle/fixtures/app-lifecycle-stop-order",
+      "digest": "65528e5ec2aca0481de3c1d31e90d39859eec6a7bc766b35615b81ade783fe8c"
+    },
+    {
       "fixture": "docs/guides/app-name-edge-cases/fixtures/non-kebab-landofile",
       "digest": "a405b1cb3fd658d7c4e931719704002bdd2a02e25741f3ff034ec708a67e2358"
     },
@@ -1253,17 +1257,6 @@
       "digest": "8058b8279ce6c19da800eeff5c85c7f9ca180a58c23ab2e11ed8b175aaf9d531"
     },
     {
-      "fixture": "docs/guides/node/fixtures/node-init-invalid",
-      "invalid": {
-        "status": "invalid",
-        "tag": "LandofileValidationError"
-      }
-    },
-    {
-      "fixture": "docs/guides/node/fixtures/node-init-off",
-      "digest": "795cfc700131d5e05f3132b1b440405a6bd8f5bfbc7e6ad3158743a1588fe224"
-    },
-    {
       "fixture": "docs/guides/node/fixtures/node-lts",
       "digest": "702a4a3b26097c32ba1d3f21edc2889102afd3abd50daf5c18676031f8bcbdcd"
     },
@@ -1671,6 +1664,41 @@
       "digest": "5426c779ea398ea1eeca6914a46ed9661da7500088e013a9c19f38fca51d7c53"
     },
     {
+      "fixture": "docs/guides/service-stop-signals/fixtures/node-init-invalid",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
+      "fixture": "docs/guides/service-stop-signals/fixtures/node-init-off",
+      "digest": "795cfc700131d5e05f3132b1b440405a6bd8f5bfbc7e6ad3158743a1588fe224"
+    },
+    {
+      "fixture": "docs/guides/service-stop-signals/fixtures/node-stop-cleanly",
+      "digest": "6ea875a0995c6032c56cfcfadceba76682f2de5945bbec9afe5ba70b27f022a5"
+    },
+    {
+      "fixture": "docs/guides/service-stop-signals/fixtures/node-stop-handler",
+      "digest": "ac8c65922e2a8166e7d2f9aba3130e40f1227e1fafbedefef8f322435cf8b886"
+    },
+    {
+      "fixture": "docs/guides/service-stop-signals/fixtures/node-stop-install",
+      "digest": "53f39d5d7bf80c4d3391a9e9a264c65751a1d6703042671a722d259aeb9ac73c"
+    },
+    {
+      "fixture": "docs/guides/service-stop-signals/fixtures/node-stop-matrix",
+      "digest": "27693d76c22a4400efbe504ab518cc72a1ca424f7f81af0f00d053ac77059e6d"
+    },
+    {
+      "fixture": "docs/guides/service-stop-signals/fixtures/node-stop-pnpm",
+      "digest": "1b881a2ba9d52b62cb69a1727ba83e523a70168409c5e3f5267378b36491849d"
+    },
+    {
+      "fixture": "docs/guides/service-stop-signals/fixtures/node-stop-yarn",
+      "digest": "4e13e5b495dd5a1d9037e1c0bfb176508f30afa35755ae57c29d62bf7811573e"
+    },
+    {
       "fixture": "docs/guides/share-target/fixtures/share-target-demo",
       "digest": "75b80e5a92fca57b7e42ea5d9921433e11a0486e97b66a59b1a80649f2ca74dc"
     },
@@ -1951,12 +1979,20 @@
       "digest": "4c084b4b9d168141c77cf669e80c2ee93bf0990725783b5d481bf6c12adfc937"
     },
     {
+      "fixture": "docs/guides/your-landofile/fixtures/selector-index-on-map",
+      "digest": "8b37f9bfdb35474c882506acd35171c3f5e22bb27f0170043cb0693567f0f3af"
+    },
+    {
       "fixture": "docs/guides/your-landofile/fixtures/selector-quoted-key",
       "digest": "1887a31a9d151f844d7f465feed81ade5fd89c46449c74301f158331036719d9"
     },
     {
       "fixture": "docs/guides/your-landofile/fixtures/typescript-local-layer",
       "digest": "51d6daed4c54038988d6f35c326d769d1e8c1ba1e8389f548ac163abcb5be4bc"
+    },
+    {
+      "fixture": "docs/guides/your-landofile/fixtures/typescript-package-exports",
+      "digest": "6dbc4db7c96e146e431aa7ff2e2a5c2af24a671c0d68d1f28e23f835a5d4211c"
     },
     {
       "fixture": "docs/guides/your-landofile/fixtures/your-landofile-demo",

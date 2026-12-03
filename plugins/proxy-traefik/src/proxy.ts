@@ -1,4 +1,7 @@
-import { resolveAppliedGlobalService } from "@lando/container-runtime/applied-global-service";
+import {
+  observeAppliedGlobalService,
+  resolveAppliedGlobalPlan,
+} from "@lando/container-runtime/applied-global-service";
 import { redactString, standaloneSecretsRedactor } from "@lando/container-runtime/redact";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
@@ -67,7 +70,7 @@ import { writeSecretAtomic } from "./secret-file.ts";
 import { isSocketProxyInstalled, stopSockets } from "./socket-proxy-install.ts";
 import { planSocketHelper, socketHelperProposal } from "./socket-proxy-plan.ts";
 import { liveSocketProxy } from "./socket-proxy-setup.ts";
-import { observeTraefikState, persistedStatus } from "./status.ts";
+import { observeTraefikState, persistedStatus, traefikStateFromRun } from "./status.ts";
 import { normalizeDefaultDomain, removeAllCertificates, removeAppCertificates } from "./tls.ts";
 import { clearWatcherDiagnostic, writeWatcherDiagnostic } from "./watcher-diagnostic-state.ts";
 import {
@@ -125,9 +128,6 @@ const observeWatcherStartup = Effect.fn("TraefikRouter.observeWatcherStartup")(f
     failureClass: hit.failureClass,
     detail,
   }).pipe(Effect.catch(() => Effect.void));
-  yield* dependencies.fileSystem
-    .remove(routingStateFile(dependencies.paths))
-    .pipe(Effect.catch(() => Effect.void));
   return yield* Effect.fail(error);
 });
 
@@ -171,19 +171,21 @@ const confirmRouterAcquisition = Effect.fnUntraced(function* (dependencies: Trae
   });
 });
 
-// observeWatcherStartup removes .lando-routing-state on failure; persistedStatus
-// reports stopped without it. Every successful observation must rewrite the
-// fallback config and routing marker together.
 const finalizeRouterStartup = Effect.fn("TraefikRouter.finalizeRouterStartup")(function* (
   dependencies: TraefikProxyDependencies,
   advertised: AuthorityPorts,
   context: "setup" | "revalidation",
 ) {
-  if (context === "revalidation" && (yield* observeTraefikState(dependencies)) !== "running") {
-    yield* dependencies.fileSystem
-      .remove(routingStateFile(dependencies.paths))
-      .pipe(Effect.catch((cause) => (cause instanceof FileNotFoundError ? Effect.void : Effect.fail(cause))));
-    return;
+  if (context === "revalidation") {
+    const state = yield* observeTraefikState(dependencies);
+    if (state === "stopped") {
+      return yield* dependencies.fileSystem
+        .remove(routingStateFile(dependencies.paths))
+        .pipe(
+          Effect.catch((cause) => (cause instanceof FileNotFoundError ? Effect.void : Effect.fail(cause))),
+        );
+    }
+    if (state !== "running") return;
   }
   const ready = yield* assertAdvertisedForward(dependencies, advertised, context);
   yield* observeWatcherStartup(dependencies);
@@ -192,6 +194,7 @@ const finalizeRouterStartup = Effect.fn("TraefikRouter.finalizeRouterStartup")(f
     fallbackConfigFile(dependencies.paths),
     renderTraefikFallbackConfig(),
   );
+  if (!ready) return;
   yield* dependencies.fileSystem.writeAtomic(
     routingStateFile(dependencies.paths),
     [`http://127.0.0.1:${advertised.http}`, `https://127.0.0.1:${advertised.https}`].join("\n"),
@@ -483,7 +486,10 @@ export const makeTraefikRouterService = (
               );
             }
             yield* dependencies.fileSystem.remove(routingStateFile(dependencies.paths));
-            yield* dependencies.fileSystem.remove(acquisitionStateFile(dependencies.paths));
+            // Withdrawing routes does not stop the container or release its port pair.
+            if ((yield* observeTraefikState(dependencies)) === "stopped") {
+              yield* dependencies.fileSystem.remove(acquisitionStateFile(dependencies.paths));
+            }
             yield* dependencies.fileSystem.remove(defaultDomainFile(dependencies.paths));
             yield* dependencies.fileSystem.remove(defaultTlsFile(dependencies.paths));
             yield* dependencies.fileSystem.remove(dashboardConfigFile(dependencies.paths));
@@ -545,46 +551,52 @@ export const layer = (stateStore: PluginStateStore) =>
               ...(events._tag === "Some" ? { events: events.value } : {}),
               ...Option.match(registry, {
                 onNone: () => ({}),
-                onSome: (registry) => ({
-                  readTraefikState: Effect.fn("TraefikRouter.readTraefikState")(function* () {
-                    const appRoot = (yield* globalApp.paths).root;
-                    const owned = yield* resolveAppliedGlobalService(
-                      registry,
-                      { appRoot, dataRoot: paths.roots.userDataRoot },
-                      ServiceName.make("traefik"),
-                    );
-                    return owned?.observed.status === "running" ? ("running" as const) : ("stopped" as const);
-                  }),
-                  readTraefikPublications: Effect.fn("TraefikRouter.readTraefikPublications")(function* () {
-                    const appRoot = (yield* globalApp.paths).root;
-                    const owned = yield* resolveAppliedGlobalService(
-                      registry,
-                      { appRoot, dataRoot: paths.roots.userDataRoot },
-                      ServiceName.make("traefik"),
-                    );
-                    return owned?.observed.status === "running"
-                      ? owned.observed.publications
-                      : { status: "unknown" as const };
-                  }),
-                  readTraefikLogs: Effect.fn("TraefikRouter.readTraefikLogs")(function* () {
-                    const provider = yield* registry.select(yield* globalApp.providerId);
-                    if (provider.capabilities.serviceLogs !== true) {
-                      return yield* Effect.fail(
-                        proxyError("log observation", "Service logs are unavailable."),
+                onSome: (registry) => {
+                  const applied = Effect.flatMap(globalApp.paths, ({ root: appRoot }) =>
+                    resolveAppliedGlobalPlan(registry, { appRoot, dataRoot: paths.roots.userDataRoot }),
+                  );
+                  const traefik = ServiceName.make("traefik");
+                  return {
+                    readTraefikState: Effect.fn("TraefikRouter.readTraefikState")(function* () {
+                      const plan = yield* applied;
+                      if (plan === undefined) return "stopped" as const;
+                      const state = yield* observeAppliedGlobalService(registry, plan, traefik).pipe(
+                        Effect.match({
+                          onFailure: () => "unknown" as const,
+                          onSuccess: (owned) =>
+                            owned === undefined
+                              ? ("stopped" as const)
+                              : traefikStateFromRun(owned.observed.status),
+                        }),
                       );
-                    }
-                    const chunks = yield* provider
-                      .logs(
-                        { app: AppId.make("global"), service: ServiceName.make("traefik") },
-                        { follow: false, tail: 200 },
-                      )
-                      .pipe(Stream.runCollect);
-                    return {
-                      providerId: provider.id,
-                      text: Array.from(chunks, (chunk) => chunk.line).join("\n"),
-                    };
-                  }),
-                }),
+                      return state === "unknown" ? ({ state, providerId: plan.provider } as const) : state;
+                    }),
+                    readTraefikPublications: Effect.fn("TraefikRouter.readTraefikPublications")(function* () {
+                      const owned = yield* observeAppliedGlobalService(registry, yield* applied, traefik);
+                      return owned?.observed.status === "running"
+                        ? owned.observed.publications
+                        : { status: "unknown" as const };
+                    }),
+                    readTraefikLogs: Effect.fn("TraefikRouter.readTraefikLogs")(function* () {
+                      const provider = yield* registry.select(yield* globalApp.providerId);
+                      if (provider.capabilities.serviceLogs !== true) {
+                        return yield* Effect.fail(
+                          proxyError("log observation", "Service logs are unavailable."),
+                        );
+                      }
+                      const chunks = yield* provider
+                        .logs(
+                          { app: AppId.make("global"), service: ServiceName.make("traefik") },
+                          { follow: false, tail: 200 },
+                        )
+                        .pipe(Stream.runCollect);
+                      return {
+                        providerId: provider.id,
+                        text: Array.from(chunks, (chunk) => chunk.line).join("\n"),
+                      };
+                    }),
+                  };
+                },
               }),
             }),
           ),

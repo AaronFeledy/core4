@@ -12,7 +12,7 @@ Load-time `{{ recipe.<option> }}` and `{{ env.* }}` sites resolve when Lando rea
 A whole-file template, includes, and env overlays still exist for the jobs expressions don't cover.
 
 ```yaml
-template: handlebars
+template: lando
 ```
 
 Use the documented `{{ ... }}` expressions rather than shell-style `${VARS}` interpolation; Lando rejects the latter anywhere in a Landofile. To read a host variable into the Landofile, write `{{ env.VAR }}`. To hand `${VAR}` to a container shell untouched, see [Keep `${VAR}` and `{{` as text](#keep-var-and--as-text).
@@ -386,7 +386,11 @@ The invocation scopes `service`, `sources`, `generates`, `checksum`, and `timest
 
 ## Keep `${VAR}` and `{{` as text
 
-Double the opener. `$${HOME}` reaches the container as `${HOME}`, and `{{{{ app.name }}` reaches it as `{{ app.name }}`. Use this for a `command:`, an `environment:` value, or a container tooling `cmd` that needs literal expression-looking text. To expand a variable, invoke a shell explicitly, as the `sh -c` commands below do. An environment value itself is not a shell command and stays literal.
+Paste `${{ github.sha }}` as-is into a Landofile value or [recipe configuration](../recipes/remote-sources.mdx). Lando keeps it as text through the first `}}` outside single quotes, so `${{ fromJSON('a''}}b') }}` stays intact. Put any Lando expression beside the span, not inside it.
+
+This applies to value expressions. A `template: lando` whole-file pass still reads `$` followed by `{{ … }}` as a dollar sign and a Lando tag; use its `{{{{` escape for a literal opener at that stage.
+
+For other literal openers, double the opener. `$${HOME}` reaches the container as `${HOME}`, and `{{{{ app.name }}` reaches it as `{{ app.name }}`. To expand a variable, invoke a shell explicitly, as the `sh -c` commands below do. An environment value itself is not a shell command and stays literal.
 
 ```yaml
 name: escaped-literals
@@ -685,6 +689,25 @@ expect(violations).toContainEqual(expect.objectContaining({
     </Step>
   </Scenario>
 
+  <Scenario id="foreign-value-spans-stay-text" render={false} reason="Verify pasted Actions-style values through config and lint.">
+    <Step name="read-pasted-expression">
+      <Run runtime="library" displayCode="lando app:config --format=json" code={`{
+const literal = "$" + "{{ fromJSON('a''}}b') }}";
+yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), [
+  "name: pasted-expression",
+  "x-ci: " + JSON.stringify(literal),
+  "",
+].join("\n")));
+const config = yield* context.runCli("lando app:config --format=json");
+expect(config.exitCode, config.stdout).toBe(0);
+expect(JSON.parse(config.stdout).result.landofile["x-ci"]).toBe(literal);
+const lint = yield* context.runCli("lando app:config:lint --format=json");
+expect(lint.exitCode, lint.stdout).toBe(0);
+expect(JSON.parse(lint.stdout).result.valid).toBe(true);
+}`} />
+    </Step>
+  </Scenario>
+
   <Scenario id="unescaped-shell-param-fails" render>
     <Step name="scaffold-unescaped-shell">
       <UseFixture name="expressions-unescaped-shell" />
@@ -832,7 +855,7 @@ expect(JSON.parse(result.stdout).result.stdout).toBe("4321\n");
 
 ## When expressions are not enough
 
-Need to template the whole file, not single values? Use `template: handlebars` or `template: mustache`, then write ordinary YAML. See [Template engines](./template-engines.mdx).
+Need to template the whole file, not single values? Use `template: lando` to render blocks before YAML parsing, or `template: mustache` for Mustache templates. See [Template engines](./template-engines.mdx).
 
 Share fragments across apps with `includes:`. See [Includes and the lockfile](./includes-and-lockfile.mdx).
 

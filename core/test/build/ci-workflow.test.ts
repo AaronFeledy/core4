@@ -554,6 +554,9 @@ describe("ci workflow", () => {
     expect(staticChecksPlatform).toContain("      - name: Native Windows private-file ACL tests");
     expect(staticChecksPlatform).toContain("        if: startsWith(matrix.platform, 'windows-')");
     expect(staticChecksPlatform).toContain("        run: bun run test:selection windows-private-file-access");
+    expect(staticChecksPlatform).toContain(
+      "        if: runner.os != 'Linux'\n        run: bun run test:selection host-tree-copy-portable",
+    );
     expect(staticChecksPlatform).toContain("        run: bun run test:selection native-lock");
     expect(staticChecksPlatform).toContain("      - name: Native advisory lock (two-process)");
     expect(staticChecksPlatform.match(/^ {8}run: bun run codegen:check$/gm) ?? []).toHaveLength(1);
@@ -706,7 +709,7 @@ describe("ci workflow", () => {
           fetch-depth: 0`);
     expect(schemaSnapshot).toContain("      - name: Check schema compatibility");
     expect(schemaSnapshot).toContain(
-      "          LANDO_SCHEMA_COMPATIBILITY_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || 'origin/main' }}",
+      "          LANDO_SCHEMA_COMPATIBILITY_BASE_REF: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha || 'origin/main' }}",
     );
     expect(findIndentedBlock(findIndentedBlock(workflow, "on"), "pull_request", 2)).not.toContain(
       "branches:",

@@ -3,8 +3,10 @@ import { argStdioDescription } from "./arg-stdio";
 import type { OclifArgDefinition, OclifFlagDefinition } from "./compiled-argv";
 import { commandOwnedLandoFlags, specOwnerPolicy } from "./flag-claims";
 import {
+  type AdvertisedFlagDefinition,
   type OptInResultFormat,
   UNIVERSAL_FORMAT_FLAG_NAMES,
+  attachedValueSuffix,
   commandResultFormats,
   formatFlagDefsForCommand,
 } from "./format-flags";
@@ -55,7 +57,7 @@ export type CommandHelpSpec = {
         Pick<OclifFlagDefinition, "description" | "options"> & { readonly stdio?: "stdin" | "stdout" }
     >
   >;
-  readonly flags?: Readonly<Record<string, OclifFlagDefinition>>;
+  readonly flags?: Readonly<Record<string, AdvertisedFlagDefinition>>;
   readonly examples?: ReadonlyArray<string>;
   readonly usage?: string;
   readonly strict?: boolean;
@@ -163,11 +165,17 @@ export const selectionOwnershipHint = (match: LandoFlagMatch, taskName: string):
   return `\`${spelling}\` after \`${taskName}\` is read by Lando. To pass it to the command, run \`lando ${taskName} -- ${typed}\`, declare a \`${spelling.replace(/^-+/u, "")}\` flag on the task, or set \`wrapper: true\` if the task wraps one CLI tool.${landoPlacement}`;
 };
 
-export const helpFlagToken = (name: string, definition: OclifFlagDefinition): string => {
-  const short = definition.char === undefined ? "" : `, -${definition.char}`;
+export const helpFlagToken = (name: string, definition: AdvertisedFlagDefinition): string => {
+  const attached = attachedValueSuffix(definition);
+  const long = `--${definition.name ?? name}${attached}`;
+  const short = definition.char === undefined ? "" : `, -${definition.char}${attached}`;
   const value =
-    definition.type === "boolean" ? "" : definition.valueType === "integer" ? " <integer>" : " <value>";
-  return `--${definition.name ?? name}${short}${value}`;
+    definition.type === "boolean" || attached !== ""
+      ? ""
+      : definition.valueType === "integer"
+        ? " <integer>"
+        : " <value>";
+  return `${long}${short}${value}`;
 };
 
 export const helpArgToken = (name: string, definition: OclifArgDefinition, repeatable: boolean): string => {
