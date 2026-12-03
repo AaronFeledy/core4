@@ -28,7 +28,12 @@ const planForwarder = Effect.fnUntraced(function* ({ dependencies, host, root }:
   const lists = resolveTryLists(dependencies);
   if (!usesDefaultForwarderPorts(lists)) return undefined;
   const snapshot = yield* inspectForwarder(host, root);
-  if (snapshot.ownership === "unmarked" || snapshot.ownership === "other-root") return undefined;
+  if (
+    snapshot.ownership === "unmarked" ||
+    snapshot.ownership === "malformed" ||
+    snapshot.ownership === "other-root"
+  )
+    return undefined;
   const probed = yield* probeCurrent(dependencies, lists);
   const bind = dependencies.probeBind ?? probeBind;
   for (const scheme of FORWARDER_SCHEMES) {

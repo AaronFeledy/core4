@@ -3,8 +3,8 @@ import { Effect, Result } from "effect";
 import { TRAEFIK_DIAGNOSTICS_ID, renderTraefikFallbackConfig } from "./diagnostics.ts";
 import {
   type ForwarderHost,
-  type ForwarderSnapshot,
   inspectForwarder,
+  unloadOwnedForwarderJobs,
   withForwarderLock,
 } from "./loopback-forwarder-host.ts";
 import { LOOPBACK_FORWARDER_CHANGE, usesDefaultForwarderPorts } from "./loopback-forwarder-plan.ts";
@@ -14,7 +14,7 @@ import {
   ownsForwarderHops,
   waitForForwarderResponse,
 } from "./loopback-forwarder-readiness.ts";
-import { removeForwarderScript, unloadForwarderScript } from "./loopback-forwarder-script.ts";
+import { removeForwarderScript } from "./loopback-forwarder-script.ts";
 import { type AcquisitionDecision, describePortSelection, probeBind } from "./port-acquisition.ts";
 import { pinDiffers, resolveTryLists } from "./port-acquisition-helpers.ts";
 import type { HelperNotice } from "./port-acquisition-notices.ts";
@@ -38,25 +38,6 @@ const FORWARD_FAILED: HelperNotice = {
   message:
     "Lando's macOS port forwarder did not reach Traefik on both ports, so Lando keeps its fallback ports.",
 };
-
-const stopLoaded = Effect.fnUntraced(function* (host: ForwarderHost, snapshot: ForwarderSnapshot) {
-  const entries = snapshot.entries.filter(
-    ({ job, plist }) => job === "loaded" && plist?.root === snapshot.root,
-  );
-  return (
-    entries.length === 0 ||
-    (yield* host.shell(unloadForwarderScript(host, { ...snapshot, entries }))).exitCode === 0
-  );
-});
-
-export const stopLoopbackForwarder = (host: ForwarderHost, root: string) =>
-  withForwarderLock(
-    host,
-    Effect.gen(function* () {
-      const snapshot = yield* inspectForwarder(host, root);
-      return yield* stopLoaded(host, snapshot);
-    }),
-  );
 
 const fallbackWithNotice = (fallback: AcquisitionDecision | undefined, notice: HelperNotice) =>
   fallback === undefined
@@ -136,7 +117,7 @@ export const configureLoopbackForwarder = Effect.fn("LoopbackForwarder.configure
           cleanupComplete =
             (yield* host.shell(removeForwarderScript(host, { ...current, entries }))).exitCode === 0;
         } else {
-          cleanupComplete = yield* stopLoaded(host, {
+          cleanupComplete = yield* unloadOwnedForwarderJobs(host, {
             ...current,
             entries: current.entries.filter(({ agent }) => bootstrapAttempts.has(agent.label)),
           });

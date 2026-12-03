@@ -45,6 +45,7 @@ export const installForwarderScript = (
     "set -eu",
     "umask 077",
     ...recheckFiles(snapshot),
+    `/bin/mkdir -p ${shQuote(snapshot.directory)}`,
     "http='' https='' committed='' written_http='' written_https=''",
     "cleanup() {",
     ...snapshot.entries.flatMap(({ agent, text }) => {

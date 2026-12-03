@@ -18,6 +18,7 @@ const STATUS = {
   "other-root": "user-owned",
   "missing-root": "manual",
   unmarked: "user-owned",
+  malformed: "user-owned",
 } as const satisfies Record<ForwarderSnapshot["ownership"], HostUninstallStep["status"]>;
 
 export const makeLoopbackForwarderHostMaintainer = (

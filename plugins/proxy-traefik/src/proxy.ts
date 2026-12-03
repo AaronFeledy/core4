@@ -33,13 +33,13 @@ import { ensureDashboardFile } from "./dashboard.ts";
 import { deferredRouter } from "./deferred-router.ts";
 import { TRAEFIK_DIAGNOSTICS_ID, renderTraefikFallbackConfig } from "./diagnostics.ts";
 import { migrateLegacyRoutes } from "./legacy-routes.ts";
-import { userForwarderHost } from "./loopback-forwarder-host.ts";
+import { stopLoopbackForwarder, userForwarderHost } from "./loopback-forwarder-host.ts";
 import { planLoopbackForwarder } from "./loopback-forwarder-plan.ts";
+import { FORWARDER_PORTS } from "./loopback-forwarder-plist.ts";
 import {
   configureLoopbackForwarder,
   forwarderPreparationNotice,
   reuseLoopbackForwarder,
-  stopLoopbackForwarder,
 } from "./loopback-forwarder-setup.ts";
 import { makeRouteObserver } from "./observe-routes.ts";
 import { fingerprintsEqual } from "./port-acquisition-helpers.ts";
@@ -68,6 +68,7 @@ import {
   assertAdvertisedForward,
   mapSetupError,
   publishAcquisitionNotices,
+  publishHelperWarning,
 } from "./proxy-setup.ts";
 import type { TraefikProxyDependencies, TraefikRouterLists, TraefikRouterPin } from "./proxy-types.ts";
 import { isOwnerRouteFileName } from "./route-file-metadata.ts";
@@ -251,8 +252,21 @@ const resolveSocketProxy = (dependencies: TraefikProxyDependencies) =>
 const releaseHelperSockets = Effect.fnUntraced(function* (dependencies: TraefikProxyDependencies) {
   const { loopbackForwarder, paths } = dependencies;
   if (loopbackForwarder !== undefined && paths.userDataRoot !== undefined) {
-    const stopped = yield* stopLoopbackForwarder(loopbackForwarder, paths.userDataRoot);
-    if (!stopped) return yield* proxyError("stop", "Could not unload the owned macOS forwarder.");
+    const stopped = yield* stopLoopbackForwarder(loopbackForwarder, paths.userDataRoot).pipe(
+      Effect.catch(() => Effect.succeed(false)),
+    );
+    if (!stopped)
+      yield* publishHelperWarning(
+        dependencies,
+        {
+          kind: "helper",
+          reason: "stop-failed",
+          message:
+            "Lando could not unload the macOS loopback forwarder. Its listeners might still be active.",
+          remediation: "Inspect the forwarder with `lando doctor`, then run `lando setup` to repair it.",
+        },
+        { httpPort: String(FORWARDER_PORTS.http), httpsPort: String(FORWARDER_PORTS.https) },
+      );
     return;
   }
   const previous = yield* readAcquisitionState(dependencies.fileSystem, dependencies.paths);

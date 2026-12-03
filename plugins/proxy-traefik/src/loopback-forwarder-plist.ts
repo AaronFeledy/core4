@@ -3,6 +3,7 @@ import { isAbsolute, normalize } from "node:path";
 import { Schema } from "effect";
 
 export const FORWARDER_LABEL = "dev.lando.loopback-forwarder";
+export const FORWARDER_PLIST_MARKER = "<!-- lando-loopback-forwarder -->";
 export const FORWARDER_PROGRAM = "/usr/bin/nc";
 export const FORWARDER_PORTS = { http: 80, https: 443 } as const;
 export const FORWARDER_SCHEMES = ["http", "https"] as const;
@@ -27,7 +28,7 @@ export const renderForwarderPlist = (input: {
   readonly hop: number;
 }): string => `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- lando-loopback-forwarder -->
+${FORWARDER_PLIST_MARKER}
 <!-- lando-data-root: ${JSON.stringify(input.root).replaceAll("-", "\\u002d")} -->
 <plist version="1.0">
 <dict>

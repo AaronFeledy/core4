@@ -65,7 +65,7 @@ With the default `router.bindAddress` of `127.0.0.1`, `lando setup` offers to in
 
 If you decline or the forwarder cannot reach the router, `lando start` still works. It never installs the forwarder and uses fallback ports, usually 8080 and 8443. Use `lando info` for the actual URLs.
 
-Run `lando doctor` and look for `loopback-forwarder` to see whether it is forwarding. `lando doctor --fix` can offer to install it and asks before making the change. `lando uninstall --purge` removes the forwarder if this Lando installation owns it.
+Run `lando doctor --all` to check an installed `loopback-forwarder`. An absent forwarder or files that do not belong to Lando get no separate finding. `lando doctor --fix` can offer to install it and asks before making the change. `lando uninstall --purge` removes the forwarder if this Lando installation owns it.
 
 ## Serve ports 80 and 443 on Linux and WSL
 
@@ -292,6 +292,47 @@ Lando starts the proxy. Do not launch Traefik yourself.
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"httpsPort\":\\s*443" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"httpFallbacks\":\\s*\\[\\s*\\]" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"httpsFallbacks\":\\s*\\[\\s*\\]" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="macos-loopback-forwarder" render={false} reason="Read-only preview and diagnosis without assuming who owns the Mac's ports" platforms={["darwin"]} layer="scenario">
+    <Step name="preview-forwarder-installation">
+      <Run runtime="library" displayCode="" code={`const child = yield* context.startCli("lando setup --dry-run --provider=docker --skip-provider --skip-install-ca --skip-file-sync --skip-shell-integration --format=json");
+const preview = yield* child.result;
+expect(preview.exitCode).toBe(0);
+const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({
+  result: Schema.Struct({
+    dryRun: Schema.Boolean,
+    changes: Schema.Array(Schema.Struct({ change: Schema.Struct({
+      id: Schema.String,
+      stage: Schema.String,
+      consent: Schema.String,
+      requirement: Schema.String,
+      persistent: Schema.Boolean,
+      steps: Schema.Array(Schema.Struct({ privileged: Schema.Boolean })),
+    }) })),
+  }),
+})));
+const { result } = decode(preview.stdout);
+expect(result.dryRun).toBe(true);
+const forwarder = result.changes.filter(({ change }) => change.id === "proxy-traefik:install-loopback-forwarder");
+if (forwarder.length > 0) {
+  expect(forwarder).toMatchObject([{ change: {
+    stage: "proxy", consent: "standard", requirement: "recommended", persistent: true,
+    steps: [{ privileged: false }],
+  } }]);
+}`} />
+    </Step>
+    <Step name="inspect-forwarder-without-repairing-it">
+      <Run runtime="library" displayCode="" code={`const doctor = yield* context.runCli([
+  "doctor", "--section", "provider", "--provider=docker", "--format=json",
+  "--jq", '[.result.checks[] | select(.name == "loopback-forwarder") | .status]',
+]);
+expect(doctor.exitCode).toBe(0);
+const statuses = Schema.decodeUnknownSync(Schema.fromJsonString(
+  Schema.Array(Schema.Literals(["pass", "warn"])),
+))(doctor.stdout);
+expect(statuses.length).toBeLessThanOrEqual(1);`} />
     </Step>
   </Scenario>
 </Guide>

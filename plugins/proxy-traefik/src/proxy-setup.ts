@@ -12,6 +12,7 @@ import type { LandoCommandWarning } from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
 import { DateTime, Duration, Effect } from "effect";
 import { type AcquisitionDecision, probeForward } from "./port-acquisition.ts";
+import type { HelperNotice } from "./port-acquisition-notices.ts";
 import type { AcquisitionState } from "./port-acquisition-record.ts";
 import { readAcquisitionState } from "./port-acquisition-state.ts";
 import type { TraefikProxyDependencies } from "./proxy-types.ts";
@@ -49,6 +50,29 @@ export const mapSetupError = (
 export const advertisedPorts = (decision: AcquisitionDecision): AuthorityPorts => ({
   http: decision.httpPort,
   https: decision.httpsPort,
+});
+
+export const publishHelperWarning = Effect.fnUntraced(function* (
+  dependencies: Pick<TraefikProxyDependencies, "events">,
+  notice: HelperNotice,
+  context: Readonly<Record<"httpPort" | "httpsPort", string>>,
+) {
+  const fromContext = yield* Effect.serviceOption(EventService);
+  const events = dependencies.events ?? (fromContext._tag === "Some" ? fromContext.value : undefined);
+  if (events === undefined) return;
+  yield* events
+    .publish(
+      commandWarningEvent(
+        {
+          code: "LANDO_ROUTER_HELPER_UNAVAILABLE",
+          message: notice.message,
+          ...(notice.remediation === undefined ? {} : { remediation: notice.remediation }),
+          context: { ...context, reason: notice.reason },
+        },
+        yield* DateTime.now,
+      ),
+    )
+    .pipe(Effect.ignore);
 });
 
 export const publishAcquisitionNotices = Effect.fnUntraced(function* (
@@ -98,19 +122,7 @@ export const publishAcquisitionNotices = Effect.fnUntraced(function* (
           .pipe(Effect.ignore);
         break;
       case "helper":
-        yield* events
-          .publish(
-            commandWarningEvent(
-              {
-                code: "LANDO_ROUTER_HELPER_UNAVAILABLE",
-                message: notice.message,
-                ...(notice.remediation === undefined ? {} : { remediation: notice.remediation }),
-                context: { ...context, reason: notice.reason },
-              } satisfies LandoCommandWarning,
-              timestamp,
-            ),
-          )
-          .pipe(Effect.ignore);
+        yield* publishHelperWarning({ events }, notice, context);
         break;
       default:
         return notice satisfies never;

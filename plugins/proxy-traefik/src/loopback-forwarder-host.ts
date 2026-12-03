@@ -9,12 +9,14 @@ import { Effect, Scope } from "effect";
 import {
   FORWARDER_GENERATION,
   FORWARDER_LABEL,
+  FORWARDER_PLIST_MARKER,
   FORWARDER_SCHEMES,
   type ForwarderHops,
   type ForwarderScheme,
   forwarderGeneration,
   readForwarderPlist,
 } from "./loopback-forwarder-plist.ts";
+import { unloadForwarderScript } from "./loopback-forwarder-script.ts";
 
 const LAUNCHCTL = "/bin/launchctl";
 
@@ -106,11 +108,12 @@ export const userForwarderHost = (runner?: Pick<typeof ProcessRunner.Service, "r
 };
 
 // The existing native flock works on macOS without a CLI tool and releases on process exit.
-// All data roots use the same sentinel beside the user's two fixed LaunchAgents.
+// All data roots share the sentinel in the user's Library, outside LaunchAgents: only the
+// approved install needs to create the LaunchAgents directory.
 const posixAccess = { enforce: async () => undefined, verify: async () => undefined };
 export const withForwarderLock = <A, E, R>(host: ForwarderHost, body: Effect.Effect<A, E, R>) =>
   Effect.scopedWith((scope) =>
-    acquireAdvisoryLockAt(join(host.directory, `.${host.label}.lck`), "loopback-forwarder", {
+    acquireAdvisoryLockAt(join(dirname(host.directory), `.${host.label}.lck`), "loopback-forwarder", {
       wait: "operation",
       resource: "the macOS loopback forwarder",
       privateFileAccess: posixAccess,
@@ -128,6 +131,21 @@ export const forwarderAgents = (host: ForwarderHost, directory = host.directory)
     const label = `${host.label}.${scheme}`;
     return { label, scheme, path: join(directory, `${label}.plist`), target: `${host.domain}/${label}` };
   });
+
+const readAgent = Effect.fnUntraced(function* (host: ForwarderHost, agent: Agent) {
+  const observed = yield* host.read(agent.path);
+  const text = observed.kind === "file" ? observed.text : undefined;
+  const plist = text === undefined ? undefined : readForwarderPlist(text, agent);
+  return { agent, observed, plist, text };
+});
+
+const hasOwnedForwarderPlist = Effect.fnUntraced(function* (host: ForwarderHost, userDataRoot: string) {
+  const root = yield* host.canonical(userDataRoot);
+  for (const agent of forwarderAgents(host)) {
+    if ((yield* readAgent(host, agent)).plist?.root === root) return true;
+  }
+  return false;
+});
 
 type Job = {
   readonly job: "absent" | "loaded" | "foreign";
@@ -160,15 +178,13 @@ export const inspectForwarder = Effect.fn("LoopbackForwarder.inspect")(function*
   const root = yield* host.canonical(userDataRoot);
   const entries = yield* Effect.forEach(forwarderAgents(host, directory), (agent) =>
     Effect.gen(function* () {
-      const observed = yield* host.read(agent.path);
-      const text = observed.kind === "file" ? observed.text : undefined;
-      const plist = text === undefined ? undefined : readForwarderPlist(text, agent);
-      const job = yield* inspectJob(host, agent, plist);
-      return { agent, observed, ...job, plist, text };
+      const file = yield* readAgent(host, agent);
+      const job = yield* inspectJob(host, agent, file.plist);
+      return { ...file, ...job };
     }),
   );
   const owners = new Set(entries.flatMap(({ plist }) => (plist === undefined ? [] : [plist.root])));
-  let ownership: "absent" | "owned" | "other-root" | "missing-root" | "unmarked";
+  let ownership: "absent" | "owned" | "other-root" | "missing-root" | "unmarked" | "malformed";
   const [owner] = owners;
   if (
     entries.some(
@@ -177,7 +193,9 @@ export const inspectForwarder = Effect.fn("LoopbackForwarder.inspect")(function*
     ) ||
     owners.size > 1
   )
-    ownership = "unmarked";
+    ownership = entries.some(({ text }) => text?.includes(FORWARDER_PLIST_MARKER) === true)
+      ? "malformed"
+      : "unmarked";
   else if (owner === undefined) ownership = "absent";
   else if (owner === root) ownership = "owned";
   else ownership = (yield* host.exists(owner)) ? "other-root" : "missing-root";
@@ -189,3 +207,32 @@ export const inspectForwarder = Effect.fn("LoopbackForwarder.inspect")(function*
 });
 
 export type ForwarderSnapshot = Effect.Success<ReturnType<typeof inspectForwarder>>;
+
+export const unloadOwnedForwarderJobs = Effect.fnUntraced(function* (
+  host: ForwarderHost,
+  snapshot: ForwarderSnapshot,
+) {
+  const entries = snapshot.entries.filter(
+    ({ job, plist }) => job === "loaded" && plist?.root === snapshot.root,
+  );
+  return (
+    entries.length === 0 ||
+    (yield* host.shell(unloadForwarderScript(host, { ...snapshot, entries }))).exitCode === 0
+  );
+});
+
+export const stopLoopbackForwarder = Effect.fnUntraced(function* (host: ForwarderHost, root: string) {
+  // This root installs only inside router setup, which holds the same router mutation lock as stop.
+  if (!(yield* hasOwnedForwarderPlist(host, root))) return true;
+  return yield* withForwarderLock(
+    host,
+    Effect.gen(function* () {
+      const snapshot = yield* inspectForwarder(host, root);
+      const stopped = yield* unloadOwnedForwarderJobs(host, snapshot);
+      return (
+        stopped &&
+        !snapshot.entries.some(({ job, plist }) => job === "foreign" && plist?.root === snapshot.root)
+      );
+    }),
+  );
+});
