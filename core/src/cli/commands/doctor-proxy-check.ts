@@ -29,7 +29,7 @@ class RouterPortsNotRestored extends Schema.TaggedError<RouterPortsNotRestored>(
 
 class RouterPortHelperCleanupPending extends Schema.TaggedError<RouterPortHelperCleanupPending>()(
   "RouterPortHelperCleanupPending",
-  { message: Schema.String },
+  { message: Schema.String, remediation: Schema.NonEmptyString },
 ) {}
 
 const CLEANUP_SPEC: SubsystemSpec = {
@@ -166,7 +166,10 @@ export const buildProxyCheck = Effect.fnUntraced(function* (
           outcomes.some(({ outcome }) => outcome !== "applied" && outcome !== "already-satisfied")
         ) {
           cleanupReported = true;
-          return yield* new RouterPortHelperCleanupPending({ message: "Port helper cleanup is pending." });
+          return yield* new RouterPortHelperCleanupPending({
+            message: "Port helper cleanup is pending.",
+            remediation: CLEANUP_SPEC.manualRemediation,
+          });
         }
         const routerNotRunning =
           liveState !== "running" && (!config.portHelper || after?.mode === "fallback");
