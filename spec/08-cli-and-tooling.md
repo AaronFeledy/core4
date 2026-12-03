@@ -957,7 +957,7 @@ Recipe and init failures preserve these schema-backed `_tag` values:
 | `RecipeExtendsError` | Parent missing, escape from the acquisition root, cycle, or depth (`kind`: `parent-not-found`, `cycle`, `depth`) |
 | `RecipeMissingAnswerError` | Required answer absent; aliases `InteractionRequiredError` |
 | `RecipeInitBlockedError` | Preparation blocked at `secret-prompts`, `translate`, `validate`, `encode`, or `diagnostics`; no scaffold written |
-| `RecipeInitCommitError` | Destination changed or static publication failed (`phase`, `reason`, optional transaction id and state); published files are not rolled back |
+| `RecipeInitCommitError` | Destination changed or static publication failed (`phase`, `reason`, optional transaction id and state, and an optional redacted tagged `cause` naming the underlying managed-file failure, such as a Windows ACL worker timeout, a native lock failure, or a filesystem error, without raw payloads); published files are not rolled back |
 
 Cancellation is Effect interruption, not a tagged error: the in-flight acquisition is awaited to settlement, the source-store lease is released with the scope, and committed files are not rolled back.
 
