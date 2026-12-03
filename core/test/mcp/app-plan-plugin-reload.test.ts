@@ -34,7 +34,7 @@ const planIn = (context: Context.Context<unknown>, root: string) =>
     TestRuntimeProvider.capabilities,
   );
 
-test("#2105 real app planning hits unchanged plugin code and writes a new cache key after a transitive edit", async () => {
+test("#2105 a transitive plugin edit changes the plan cache key, but a warm plan never rewrites the cache", async () => {
   const parent = await fixtureRoot("plan-reload");
   try {
     const app = await writeFixtureApp(parent, "a", { commands: [], serviceType: "implementation-type" });
@@ -42,7 +42,7 @@ test("#2105 real app planning hits unchanged plugin code and writes a new cache 
     const child = join(dirname(app.entry), "implementation.ts");
     await writeFile(child, "export const version = 1;");
     await writeFile(app.entry, `import "./implementation.ts";\n${original}`);
-    await Effect.runPromise(
+    const { cache, beforeWarm, writes } = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const runtime = Result.getOrThrow(
@@ -79,24 +79,29 @@ test("#2105 real app planning hits unchanged plugin code and writes a new cache 
               }),
             ),
           );
-          const first = yield* plan;
-          yield* awaitWrite;
-          const before = yield* Effect.promise(() => Bun.file(cache).bytes());
-          yield* TestClock.adjust("1 second");
-          const unchanged = yield* plan;
-          expect(unchanged.metadata.resolvedAt).toEqual(first.metadata.resolvedAt);
-          yield* Effect.promise(() => writeFile(child, "export const version = 2;"));
           yield* plan;
           yield* awaitWrite;
-          const after = yield* Effect.promise(() => Bun.file(cache).bytes());
+          const before = yield* Effect.promise(() => Bun.file(cache).bytes());
+          yield* Effect.promise(() => writeFile(child, "export const version = 2;"));
+          const edited = yield* plan;
+          yield* awaitWrite;
+          const beforeWarm = yield* Effect.promise(() => Bun.file(cache).bytes());
           const cacheKey = (bytes: Uint8Array) =>
             Schema.decodeUnknownSync(Schema.Struct({ key: Schema.String }))(
               deserialize(bytes.subarray(APP_PLAN_CACHE_HEADER_BYTES)),
             ).key;
-          expect(cacheKey(after)).not.toBe(cacheKey(before));
+          expect(cacheKey(beforeWarm)).not.toBe(cacheKey(before));
+
+          yield* TestClock.adjust("1 second");
+          const warm = yield* plan;
+          expect(warm.metadata.resolvedAt).toEqual(edited.metadata.resolvedAt);
+          return { cache, beforeWarm, writes };
         }),
       ).pipe(Effect.provide(TestClock.layer())),
     );
+    // The host scope has drained the writer, so even a queued rewrite would now be visible.
+    expect(await Bun.file(cache).bytes()).toEqual(beforeWarm);
+    expect(await Effect.runPromise(Queue.clear(writes))).toEqual([]);
   } finally {
     await rm(parent, { recursive: true, force: true });
   }
