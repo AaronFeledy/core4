@@ -20,7 +20,7 @@ const {
   renderBundleSteps,
   renderLinuxLandoPrereqs,
   renderSetupStep,
-} = createJourneyWorkflowBuilder("platform-readiness");
+} = createJourneyWorkflowBuilder("platform-readiness", { dispatchOnBranches: true });
 
 const darwinRouteProof = (cell: PlatformReadinessCell, binary: string): string => `
       - name: Verify the macOS router over HTTP and HTTPS
