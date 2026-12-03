@@ -1481,6 +1481,13 @@
       "digest": "200b07b41524bdf33f3235d490f2870acb6ddec1e937669441e511151d59d00a"
     },
     {
+      "fixture": "docs/guides/proxy-traefik/fixtures/proxy-port-helper-landofile",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
       "fixture": "docs/guides/proxy-traefik/fixtures/proxy-preferred-only",
       "digest": "ad065f85992297bd6e1568a73f9acdfa7a369a6c840acf8af21b6c4c03b473a1"
     },

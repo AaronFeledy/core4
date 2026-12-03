@@ -37,7 +37,8 @@ const setupElevationTerminal = [
   "core/test/live/setup-elevation-pty-live.integration.test.ts",
   "core/test/live/root-ownership-repair-pty-live.integration.test.ts",
 ];
-const separatelySelectedLiveTests = [mssqlActivation, ...setupElevationTerminal];
+const routerEngineRefusal = "core/test/live/router-engine-refusal-live.integration.test.ts";
+const separatelySelectedLiveTests = [mssqlActivation, routerEngineRefusal, ...setupElevationTerminal];
 const helperJobs = [
   "ci.yml",
   "nightly.yml",
@@ -101,6 +102,13 @@ export const TEST_SELECTIONS = [
     id: "exec-umask",
     paths: ["container-runtime/test/exec-umask.test.ts"],
     jobs: [{ workflow: "ci.yml", job: "process-signal-tests-darwin" }],
+  },
+  {
+    id: "loopback-forwarder-darwin",
+    paths: ["plugins/proxy-traefik/test/loopback-forwarder-darwin.integration.test.ts"],
+    unit: "exclude",
+    jobs: [{ workflow: "ci.yml", job: "process-signal-tests-darwin" }],
+    needs: "Unprivileged macOS GUI launchd domain and free TCP ports 80 and 443",
   },
   {
     id: "compiled-opentui",
@@ -245,9 +253,12 @@ export const TEST_SELECTIONS = [
   },
   {
     id: "providers-listener-observation",
-    paths: ["container-runtime/test/listener-observation.integration.test.ts"],
+    paths: [
+      "container-runtime/test/listener-observation.integration.test.ts",
+      "container-runtime/test/publish-refusal.integration.test.ts",
+    ],
     jobs: live,
-    needs: "LANDO_TEST_PODMAN_SOCKET",
+    needs: "LANDO_TEST_PODMAN_SOCKET and LANDO_TEST_DOCKER_SOCKET in Linux engine CI",
   },
   {
     id: "proxy-traefik-certificate-live",
@@ -257,6 +268,13 @@ export const TEST_SELECTIONS = [
     ],
     jobs: live,
     needs: "LANDO_TEST_PODMAN_SOCKET",
+  },
+  {
+    id: "router-refused-ports",
+    paths: [routerEngineRefusal, "container-runtime/test/publish-refusal.integration.test.ts"],
+    jobs: live,
+    needs:
+      "Linux with privileged low ports, rootless Podman, rootful Docker, plain and capability-enabled CLI",
   },
   {
     id: "file-sync-mutagen-live",

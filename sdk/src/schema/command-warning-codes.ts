@@ -396,6 +396,12 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine, @lando/container-runtime",
   },
+  LANDO_ROUTER_HELPER_CLEANUP_PENDING: {
+    summary: "An approved port helper removal did not complete.",
+    remediation: "Run `lando setup` or `lando doctor --fix` to retry port helper cleanup.",
+    context: { reason: "Why removal did not proceed or finish." },
+    owner: "@lando/proxy-traefik",
+  },
   LANDO_ROUTER_HELPER_UNAVAILABLE: {
     summary: "The router cannot use its socket helper on the preferred ports.",
     remediation:
@@ -453,6 +459,12 @@ export const COMMAND_WARNING_CODES = {
     summary: "Lando could not clean up a scoped scratch app when its session closed.",
     remediation: "Follow the scratch cleanup diagnostic.",
     context: { scratch: "Scratch app identifier." },
+    owner: "@lando/engine",
+  },
+  LANDO_SCRATCH_FORK_LARGE_COPY: {
+    summary: "A full scratch fork copied at least 1 GiB of file content.",
+    remediation: "Use .lando/fork-ignore or --exclude to leave out files the fork does not need.",
+    context: { bytes: "Bytes of file content copied into the scratch root." },
     owner: "@lando/engine",
   },
   LANDO_SCRATCH_MOUNT_DROPPED: {

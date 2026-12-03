@@ -23,11 +23,23 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  * engine/src/scratch-app/owned-cleanup.ts, destroy.ts, identity.ts, landofile.ts,
  * lifecycle-lock.ts, plan.ts, registry.ts, scanner.ts, service.ts, and
  * teardown-evidence.ts; the remaining plugins/service-lando/src/services/php-*.ts files;
- * logs-input.ts; plugins/proxy-traefik, plugins/ca-mkcert, plugins/renderer-lando,
+ * logs-input.ts; the remaining plugins/proxy-traefik sources; plugins/ca-mkcert, plugins/renderer-lando,
  * plugins/ssh-agent, plugins/lando3, and plugins/notify-lando; the remaining
  * engine/src/operations files, engine/src/planner, landofile/src; and bundled recipe sources.
  */
 export const HOME_GUIDES: readonly HomeGuideEntry[] = [
+  {
+    feature: "macos-loopback-forwarder-inspection",
+    guide: "docs/guides/subsystems/proxy-traefik.mdx",
+    sources: [
+      "plugins/proxy-traefik/src/doctor-loopback-forwarder.ts",
+      "plugins/proxy-traefik/src/loopback-forwarder-host.ts",
+      "plugins/proxy-traefik/src/loopback-forwarder-plan.ts",
+      "plugins/proxy-traefik/src/loopback-forwarder-plist.ts",
+      "plugins/proxy-traefik/src/loopback-forwarder-readiness.ts",
+      "plugins/proxy-traefik/src/loopback-forwarder-script.ts",
+    ],
+  },
   {
     feature: "global-config-file",
     guide: "docs/guides/config/global-config.mdx",
@@ -75,6 +87,9 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "engine/src/scratch-app/fork-author-dependencies.ts",
       "engine/src/scratch-app/fork-author-layout.ts",
       "engine/src/scratch-app/fork-copy.ts",
+      "engine/src/scratch-app/fork-copy-warning.ts",
+      "engine/src/scratch-app/fork-input-exclusions.ts",
+      "engine/src/scratch-app/fork-policy.ts",
       "engine/src/scratch-app/fork-source.ts",
     ],
   },

@@ -28,12 +28,8 @@ import {
   PluginRegistry,
 } from "@lando/sdk/services";
 import { DateTime, Effect, Option } from "effect";
-import {
-  deriveAppPlanCacheKey,
-  readAppPlanSourceFingerprint,
-  readCachedAppPlan,
-  writeCachedAppPlan,
-} from "../cache/app-plan.ts";
+import { deriveAppPlanCacheKey, readAppPlanSourceFingerprint, readCachedAppPlan } from "../cache/app-plan.ts";
+import { publishAppPlanCache } from "../cache/app-plan-writer.ts";
 import { resolveUserCacheRoot } from "../cache/paths.ts";
 import { routerEnabledFrom } from "../config/router-config.ts";
 import {
@@ -578,7 +574,7 @@ function* assemblePlan(
   yield* validateRouteUrls({ ...routeUrlContext, plan });
   yield* assertProjectUserSupported(provider, providerCapabilities, plan.services);
   if (planCache !== undefined && !hasSkippedUnsatisfiedVersionConstraint(versionConstraints, CORE_VERSION)) {
-    yield* writeCachedAppPlan({
+    yield* publishAppPlanCache(planCache, {
       cacheRoot,
       appName: appSlug,
       appRoot,
@@ -587,10 +583,7 @@ function* assemblePlan(
       versionConstraints,
       shadowHostChecks: finalized.shadowHostChecks,
       gitHostChecks: finalized.gitHostChecks,
-    }).pipe(
-      Effect.provideService(CacheService, planCache),
-      Effect.catch(() => Effect.void),
-    );
+    });
   }
   return attachProjectFileSnapshot(plan, resolvedServices);
 }

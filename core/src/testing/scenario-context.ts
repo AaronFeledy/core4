@@ -56,18 +56,14 @@ import {
   requestScenarioRoute,
   resolveFetchUrl,
 } from "./scenario-fetch.ts";
-import {
-  ScenarioProcessError,
-  errorTagFromStderr,
-  scenarioChild,
-  startScenarioProcess,
-} from "./scenario-process";
+import { errorTagFromStderr, scenarioChild, startScenarioProcess } from "./scenario-process";
+import { ScenarioProcessError } from "./scenario-process-error";
 import { makeScenarioProvider } from "./scenario-provider.ts";
 import { type TestRuntime, makeTestRuntime } from "./test-runtime";
 
 const repoRoot = resolve(dirname(realpathSync(fileURLToPath(import.meta.url))), "../../..");
 
-export { ScenarioProcessError } from "./scenario-process";
+export { ScenarioProcessError } from "./scenario-process-error";
 
 /**
  * Scenario runner layer used by generated guide tests.

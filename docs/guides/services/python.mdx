@@ -79,7 +79,7 @@ lando start
 lando info
 ```
 
-If host ports 80 or 443 are taken, `lando info` shows fallback ports such as `:8080` and `:8443`.
+When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
 <Guide>
   <Scenario id="happy-path" render>
