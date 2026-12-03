@@ -45,7 +45,7 @@ The split is almost one section per file, with these principled merges and addit
 | 16 | [`16-deprecation-and-surface-evolution.md`](./16-deprecation-and-surface-evolution.md) | §18 | Defines one deprecation notice and service model, event propagation, surface ownership matrix, renderer behavior, removal policy, and gates. |
 | 17 | [`17-executable-tutorials.md`](./17-executable-tutorials.md) | §19 | Defines prose-first executable guides, typed components, scenario context, transcripts, codegen, source maps, lint, recipe README generation, and variants. |
 | 18 | [`18-global-app.md`](./18-global-app.md) | §20 | Defines global-app identity and Landofile, plugin contributions, lifecycle and CLI, networking, storage, proxy realization, errors, and non-goals. |
-| 19 | [`19-scratch-apps.md`](./19-scratch-apps.md) | §21 | Defines scratch identity and sources, scoped lifecycle, isolation, storage rewriting, routing, CLI and library access, cleanup, errors, and non-goals. |
+| 19 | [`19-scratch-apps.md`](./19-scratch-apps.md) | §21 | Defines scratch identity and sources, the fork copy content contract, scoped lifecycle, isolation and the independent cwd bind, storage rewriting, routing, CLI and library access, cleanup, errors, and non-goals. |
 | 20 | [`20-programmable-execution.md`](./20-programmable-execution.md) | §22 | Defines opt-in execution sessions, borrowed/owned environments, programmatic configuration, admission, process handles, private artifacts, and local-development compatibility. |
 | 21 | [`21-templates-and-create.md`](./21-templates-and-create.md) | §23 | Defines templates, `lando create`, the shared source locator and reviewed index, questions, file rendering and merges, steps and step environments, composition, consent, run snapshots and rollback, and plugin extension points. |
 | 22 | [`22-agent-development.md`](./22-agent-development.md) | §24 | Defines the vendor-neutral agent-based development foundation: service profiles, `AgentProvider` sandboxes, the secret-injecting `EgressProxy`, Streamable HTTP MCP, private-by-default tunnels, multi-store app checkpoints, parallel worktree environments, pre-trusted verification browsers, observability, and onboarding. |
@@ -277,6 +277,9 @@ If you are looking for a public surface or policy:
 | Global proxy realization, error family, and non-goals | 18 | §20.10 + §20.14 |
 | Scratch identity, roots, sources, service, and applied-plan fallback at teardown | 19 | §21.2 + §21.5 |
 | Scratch lifecycle, isolation, storage, and routes | 19 | §21.6 + §21.9 |
+| Scratch isolation mode and targeted cwd bind independence; attached `--mount-cwd=<path>` value; removal of the bare form, `none`, the conflict error, and the override warning | 08 + 16 + 19 | §8.3 + §18.1 + §21.7 |
+| Full fork copy content contract: pre-descent exclusion, link and hard-link identity, metadata, omitted special entries, and settled interruption | 19 | §21.4.1 |
+| Scratch warnings: dropped escaping mounts and scope-close cleanup failure | 19 | §21.7 + §21.14 |
 | Scratch CLI, registry, library mode, and errors | 19 | §21.10 + §21.14 |
 | Scratch non-goals | 19 | §21.15 |
 | Configuration-backed scratch and retained source provenance | 19 + 20 | §21.4.3 + §22.4 |
@@ -337,6 +340,8 @@ Canonical owners:
 - Core service tags and public service exports: §3.4 plus `@lando/core/services` (§16.2).
 - Secret and PII redaction: `@lando/sdk/secrets` owns the value layer, pattern-class catalog, `secrets`/`telemetry`/`transcript` profiles, and `[redacted]` sentinel, surfaced through `RedactionService` (§3.7, §3.4). This invariant is non-replaceable, has no `redactors:` plugin surface (§4.2), composes into every sensitive emitter, and is protected by the §13.4 boundary gate.
 - Package entry points and public library exports: `package.json#exports` plus the API report gate (§2.7, §16.2, §13.4).
+- Landofile literal expression encoding: `encodeExpressionLiteral` on `@lando/sdk/expressions` ([§7.3.1](./07-landofile-and-config.md#731-configuration-expressions)).
+- Offline GitHub Actions alias diagnostics: [plugin plan, early offline inspection](./github-actions-plugin-plan.md#early-offline-inspection-1856).
 - Template step kinds and the `command` step allowlist: generated from command metadata (§23.7).
 - Acceptance checklist items: stable ids mapped to tests and public surfaces (§15, §17.9).
 - Deprecation notices: schema annotations, contract fields, manifest fields, or TSDoc tags per §18.5, merged by `DeprecationService` (§18.3) and published as `dist/schemas/deprecation-notice.json` (§18.2).

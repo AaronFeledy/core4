@@ -313,7 +313,7 @@ describe("resolveApp", () => {
               },
             }).pipe(
               Effect.flatMap((runtime) =>
-                runtime.scratch({ source: { kind: "fork" }, detached: true, isolate: "none" }),
+                runtime.scratch({ source: { kind: "fork" }, detached: true, isolate: "cwd" }),
               ),
             ),
           ),
@@ -377,7 +377,7 @@ describe("resolveApp", () => {
         const id = await Effect.runPromise(
           Effect.scoped(
             openLandoRuntime({
-              scratch: { source: { kind: "fork" }, detached: true, isolate: "none" },
+              scratch: { source: { kind: "fork" }, detached: true, isolate: "cwd" },
               plugins: { policy: "bundled-only", layers: testProviderLayers() },
             }).pipe(
               Effect.flatMap((runtime) => runtime.app()),
@@ -401,7 +401,7 @@ describe("resolveApp", () => {
           Effect.scoped(
             openLandoRuntime({
               cwd: right,
-              scratch: { source: { kind: "fork" }, detached: true, isolate: "none" },
+              scratch: { source: { kind: "fork" }, detached: true, isolate: "cwd" },
               plugins: { policy: "bundled-only", layers: testProviderLayers() },
             }).pipe(
               Effect.flatMap((runtime) => runtime.app()),
@@ -431,7 +431,7 @@ describe("resolveApp", () => {
             Effect.runPromise(
               Effect.scoped(
                 openLandoRuntime({
-                  scratch: { source: { kind: "fork" }, detached: true, isolate: "none" },
+                  scratch: { source: { kind: "fork" }, detached: true, isolate: "cwd" },
                   plugins: { policy: "bundled-only", layers: testProviderLayers() },
                 }).pipe(
                   Effect.flatMap((runtime) =>

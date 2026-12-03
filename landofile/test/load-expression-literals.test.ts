@@ -16,6 +16,13 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+test("retains an opaque Actions-style extension key and value in ordinary YAML", async () => {
+  const file = join(root, ".lando.yml");
+  await writeFile(file, 'name: literal\n"x-${{ github.sha }}": "${{ github.ref }}"\n');
+  const loaded = await Effect.runPromise(loadLandofileFile(file));
+  expect(loaded.document).toMatchObject({ "x-${{ github.sha }}": "${{ github.ref }}" });
+});
+
 test.each([
   "load('./payload.json')",
   "load('./payload.yml')",

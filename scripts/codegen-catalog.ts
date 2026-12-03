@@ -19,6 +19,12 @@ export type CodegenCommand = {
 /** Ordered source of truth for codegen execution and output ownership. */
 export const CODEGEN_CATALOG = [
   {
+    id: "author-dependency-worker",
+    ownership: "derived",
+    script: "build-author-dependency-worker.ts",
+    workspace: "repo",
+  },
+  {
     id: "build-guide-scenarios",
     dependsOn: ["core-service-env-catalog"],
     ownership: "derived",
@@ -38,6 +44,7 @@ export const CODEGEN_CATALOG = [
     // wave and the import can observe the file mid-truncation (`Bun.write` is
     // not atomic), which surfaces as `JSON Parse error: Unexpected EOF`.
     dependsOn: [
+      "author-dependency-worker",
       "mutagen-versions",
       "docker-cli-versions",
       "php-msmtp-pins",
@@ -113,6 +120,7 @@ export const CODEGEN_CATALOG = [
   {
     // Also imports every bundled plugin; see `bundled-plugins`.
     dependsOn: [
+      "author-dependency-worker",
       "mutagen-versions",
       "docker-cli-versions",
       "php-msmtp-pins",
@@ -154,7 +162,7 @@ export const CODEGEN_CATALOG = [
   },
   {
     // Bake the runtime catalog before command modules import the bootstrap layers.
-    dependsOn: ["core-service-env-catalog"],
+    dependsOn: ["core-service-env-catalog", "author-dependency-worker"],
     id: "schema-deprecations",
     ownership: "derived",
     script: "build-schema-deprecations.ts",

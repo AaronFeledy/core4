@@ -28,7 +28,11 @@ import {
   ToolingEngine,
   type ToolingInvocation,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeTestRuntimeProvider,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, type Context, DateTime, Effect, Layer } from "effect";
 import {
@@ -1074,10 +1078,11 @@ describe("hostEvents runtime", () => {
     "skips a %s container step with an info notice",
     async (status) => {
       const invocations: ToolingInvocation[] = [];
+      const provider = makeTestRuntimeProvider();
       const inspecting = {
-        ...TestRuntimeProvider,
-        inspect: (target: Parameters<typeof TestRuntimeProvider.inspect>[0]) =>
-          TestRuntimeProvider.inspect(target).pipe(
+        ...provider,
+        inspect: (target: Parameters<typeof provider.inspect>[0]) =>
+          provider.inspect(target).pipe(
             Effect.map((info) => ({
               app: info.app,
               service: info.service,
@@ -1088,7 +1093,7 @@ describe("hostEvents runtime", () => {
           ),
       };
       const plan = hostPlan({ "post-start": [{ cmd: "echo web" }] });
-      await Effect.runPromise(Effect.scoped(TestRuntimeProvider.apply(plan, { reconcile: true })));
+      await Effect.runPromise(Effect.scoped(provider.apply(plan, { reconcile: true })));
       const notices = await Effect.runPromise(
         Effect.gen(function* () {
           const events = yield* EventService;
@@ -1223,8 +1228,16 @@ describe("hostEvents runtime", () => {
   test("does not set LANDO_HOST_EVENT on a hostEvents container step", async () => {
     const invocations: ToolingInvocation[] = [];
     const plan = hostPlan({ "post-start": [{ cmd: "echo web" }] });
-    await Effect.runPromise(Effect.scoped(TestRuntimeProvider.apply(plan, { reconcile: true })));
-    await Effect.runPromise(runAppEvent(plan, "post-start").pipe(Effect.provide(eventRuntime(invocations))));
+    const registry = makeTestRuntimeProviderRegistry({ list: Effect.succeed([ProviderId.make("test")]) });
+    const provider = await Effect.runPromise(registry.select(plan));
+    await Effect.runPromise(Effect.scoped(provider.apply(plan, { reconcile: true })));
+    await Effect.runPromise(
+      runAppEvent(plan, "post-start").pipe(
+        Effect.provide(
+          Layer.mergeAll(eventRuntime(invocations), Layer.succeed(RuntimeProviderRegistry, registry)),
+        ),
+      ),
+    );
     expect(invocations).toHaveLength(1);
     expect(invocations[0]?.env?.[LANDO_HOST_EVENT_ENV]).toBeUndefined();
   });
