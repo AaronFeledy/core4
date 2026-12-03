@@ -159,7 +159,7 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
         work,
         new Promise<never>((_, reject) => {
           timer = setTimeout(
-            () => reject(new TypeError("Private file ACL worker timed out.")),
+            () => reject(new DOMException("Private file ACL worker timed out.", "TimeoutError")),
             options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
           );
         }),

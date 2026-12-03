@@ -117,7 +117,10 @@ describe("private-file ACL worker lifecycle", () => {
         const outcome = await Promise.race([acquisition, Bun.sleep(1000).then(() => "stalled" as const)]);
         expect(outcome).not.toBe("stalled");
         if (outcome === "stalled") return;
-        expect(Result.isFailure(outcome) && outcome.failure._tag).toBe("StateStoreError");
+        expect(Result.isFailure(outcome) && outcome.failure).toMatchObject({
+          _tag: "StateStoreError",
+          cause: expect.objectContaining({ name: "TimeoutError" }),
+        });
         expect(spawn.requests[0]?.operation).toBe(operation);
         expect(spawn.killCount()).toBe(1);
         expect(await Bun.file(binary).text()).toBe("old");
