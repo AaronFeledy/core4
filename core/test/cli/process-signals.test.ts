@@ -185,6 +185,7 @@ for (const execution of process.platform === "win32"
               "rendered",
             ]);
             expect(recorded.find((item) => item.event === "abort")?.value).toBe(signal);
+            expect(recorded.find((item) => item.event === "runtime-finalized")?.value).toBe("Interrupted");
             expect(recorded.at(-1)?.value).toMatchObject({
               stderr: expect.stringContaining("Cleanup receipt retained"),
             });
@@ -285,7 +286,38 @@ for (const execution of process.platform === "win32"
               .filter((item) => item.event === "abort")
               .map((item) => item.value),
           ).toEqual(["SIGINT"]);
+          expect(events(root).find((item) => item.event === "runtime-finalized")?.value).toBe("Interrupted");
           expect(events(root).at(-1)?.event).toBe("rendered");
+        });
+      },
+      15000,
+    );
+
+    posix(
+      "SIGINT during successful runtime teardown cancels a pending app-plan cache write",
+      async () => {
+        await withChild("cache-drain", async (root, child) => {
+          expect((await waitFor(root, "runtime-finalized", child)).value).toBe("Success");
+          child.kill("SIGINT");
+          await waitFor(root, "cache-write-canceled", child);
+          await child.exited;
+          expect(child.signalCode).toBe("SIGINT");
+        });
+      },
+      15000,
+    );
+
+    test.each([
+      ["cache-failed", 1],
+      ["cache-nonzero", 7],
+    ] as const)(
+      "%s reaches the runtime scope as failure and cancels a pending app-plan cache write",
+      async (mode, exitCode) => {
+        await withChild(mode, async (root, child) => {
+          expect((await waitFor(root, "runtime-finalized", child)).value).toBe("Failure");
+          await waitFor(root, "cache-write-canceled", child);
+          await child.exited;
+          expect(child.exitCode).toBe(exitCode);
         });
       },
       15000,

@@ -35,6 +35,7 @@ import type { RendererMode } from "../../bug-report";
 import { BuiltInCommandCatalog } from "../../built-in-command-catalog-service";
 import type { CliInvocationSnapshot } from "../../command-lifecycle";
 import type { ResultFormat } from "../../format-flags";
+import { interruptOnAbort } from "../../interrupt-on-abort";
 import { runWithRendererHandling } from "../../renderer-boundary";
 import type { McpAppGenerations } from "./mcp-app-generations";
 import { type McpListResult, McpListResultSchema, renderMcpListResult } from "./mcp-list";
@@ -232,6 +233,7 @@ export const dispatchMcpCommand = async (params: {
       ...(jqExpression === undefined ? {} : { jqExpression }),
       command: "meta:mcp",
       invocation: params.invocation,
+      ...(params.signal === undefined ? {} : { signal: params.signal }),
       resultSchema: McpListResultSchema,
       render: renderMcpListResult,
       formatError: params.formatError,
@@ -240,6 +242,7 @@ export const dispatchMcpCommand = async (params: {
   }
 
   const startupError = mcpServeStartupError(params.resultFormat);
+  const signal = params.signal;
   const serveEffect =
     startupError === undefined
       ? Effect.gen(function* () {
@@ -253,20 +256,7 @@ export const dispatchMcpCommand = async (params: {
           yield* serveMcp(registry, params.flags, session.apps);
         }).pipe(Effect.scoped)
       : Effect.fail(startupError);
-  const signal = params.signal;
-  const interrupted =
-    signal === undefined
-      ? Effect.never
-      : Effect.callback<never>((resume) => {
-          const abort = () => resume(Effect.interrupt);
-          if (signal.aborted) {
-            abort();
-            return;
-          }
-          signal.addEventListener("abort", abort, { once: true });
-          return Effect.sync(() => signal.removeEventListener("abort", abort));
-        });
-  await runWithRendererHandling(Effect.raceFirst(interrupted, serveEffect), {
+  await runWithRendererHandling(interruptOnAbort(serveEffect, signal), {
     setExitCode,
     context: params.context,
     runtime: params.commandRuntime,

@@ -6,7 +6,9 @@ import { CacheError } from "@lando/sdk/errors";
 import { AppPlanner, CacheService } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Deferred, Effect, Exit, Layer, ManagedRuntime } from "effect";
+import { Context, Deferred, Effect, Exit, Layer, ManagedRuntime, Scope } from "effect";
+import { TestClock } from "effect/testing";
+import { AppPlanCacheWriter } from "../../src/cache/app-plan-writer.ts";
 import { appPlanCachePath } from "../../src/cache/paths.ts";
 import * as AppCacheService from "../../src/cache/service.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
@@ -87,6 +89,40 @@ test.each(["success", "failure"] as const)(
     }
   },
 );
+
+test.each([
+  ["interrupted", Exit.interrupt(1)],
+  ["failed", Exit.fail(new Error("command failed"))],
+] as const)("%s runtime shutdown cancels pending cache writes before the drain deadline", async (_, exit) => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const scope = yield* Scope.make();
+      const writer = Context.get(
+        yield* Layer.buildWithScope(AppPlanCacheWriter.layer, scope),
+        AppPlanCacheWriter,
+      );
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const finished = yield* Deferred.make<Exit.Exit<void>>();
+      yield* writer.submit(
+        Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Deferred.await(release)),
+          Effect.onExit((exit) => Deferred.succeed(finished, exit)),
+        ),
+      );
+      yield* Deferred.await(started);
+
+      const closing = yield* Scope.close(scope, exit).pipe(Effect.forkChild({ startImmediately: true }));
+      try {
+        yield* TestClock.adjust("1 second");
+        expect(closing.pollUnsafe()).toEqual(Exit.void);
+        expect(Exit.hasInterrupts(yield* Deferred.await(finished))).toBe(true);
+      } finally {
+        yield* Deferred.succeed(release, undefined);
+      }
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+});
 
 test("planning without the runtime writer still writes the cache inline", async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "lando-inline-plan-")));

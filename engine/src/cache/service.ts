@@ -90,4 +90,4 @@ export const layerWithPrivateFileAccess = Layer.merge(cacheLayer, AppPlanCacheWr
 
 export const layer = cacheLayer.pipe(Layer.provide(PrivateFileAccessService.layer));
 
-export { type AppPlanCacheWriter, CacheService };
+export { AppPlanCacheWriter, CacheService };
