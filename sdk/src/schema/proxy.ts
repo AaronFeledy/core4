@@ -32,6 +32,9 @@ export const RouterSchemeSelection = Schema.Struct({
   fallbackReason: Schema.optionalKey(RouterFallbackReason).annotateKey({
     description: "Reason the selected port differs from the preferred port; absent when they match.",
   }),
+  refusedBy: Schema.optionalKey(Schema.Literals(["host", "engine"])).annotateKey({
+    description: "Source of the preferred port refusal, when known.",
+  }),
 });
 export type RouterSchemeSelection = typeof RouterSchemeSelection.Type;
 

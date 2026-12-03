@@ -264,9 +264,11 @@
       "ensureUserLandofile:Effect.Effect<{ path:AbsolutePath;created:boolean },GlobalAppError|GlobalLandofilePathConflictError>",
       "id:\"global\"",
       "occupiedPublishPorts?:(ports:ReadonlyArray<PortNumber>) => Effect.Effect<ReadonlyArray<PortNumber>,GlobalAppError|AppPlacementError>",
+      "observePublishPorts?:(service:ServiceName,ports:ReadonlyArray<PortNumber>,bindAddress?:string) => Effect.Effect<GlobalPublicationEvidence,GlobalAppError>",
       "ownedPublishPorts?:(service:ServiceName,ports:ReadonlyArray<PortNumber>) => Effect.Effect<ReadonlyArray<PortNumber>,GlobalAppError>",
       "paths:Effect.Effect<GlobalAppPaths,GlobalAppError>",
       "providerId:Effect.Effect<ProviderId,GlobalAppError>",
+      "publishEngine?:(options:{ readonly ready:boolean; }) => Effect.Effect<GlobalPublishEngine,GlobalAppError|AppPlacementError>",
       "regenerateDist:(input?:{ services?:Record<string,ServiceConfig>; content?:string;}) => Effect.Effect<GlobalDistResult,GlobalAppError|GlobalDistConflictError>",
       "restartRunningService?:(service:ServiceName) => Effect.Effect<boolean,GlobalAppError>",
       "root:Effect.Effect<AbsolutePath,GlobalAppError>"

@@ -49,6 +49,7 @@ import { completeStartup } from "../lifecycle/startup-completion.ts";
 import { verifyActiveVolumeCoordination } from "../lifecycle/volume-coordination.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import { withBuildProvider } from "../services/build-orchestrator.ts";
+import { interruptOnAbort } from "../subsystems/healthcheck/attempt.ts";
 import { readPendingAcceleratedStart } from "./accelerated-start-journal.ts";
 import { verifyPendingStartResume } from "./accelerated-start-resume.ts";
 import type { AdmittedApp } from "./app-activation.ts";
@@ -315,17 +316,24 @@ export const announceAppLaunch = Effect.fnUntraced(function* (input: {
   yield* publishAndRunAppEvent(services === undefined ? plan : target.plan, "pre-start", preStart);
 
   const neededGlobalServices = requiredGlobalServicesForPlan(plan);
-  if (
-    routerEnabled(plan) &&
-    plan.routes.length > 0 &&
-    (plan.router?.id ?? proxy.id) === proxy.id &&
-    proxy.prepare !== undefined
-  ) {
-    const defaultDomain = yield* resolveProxyDefaultDomain;
-    const { router, routerPin } = yield* resolveRouterConfigForApp(target.landofile?.document.router);
-    yield* proxy.prepare({ defaultDomain, router, routerPin });
-  }
-  if (neededGlobalServices.length > 0) {
+  const prepare = interruptOnAbort(
+    Effect.gen(function* () {
+      if (
+        !routerEnabled(plan) ||
+        plan.routes.length === 0 ||
+        (plan.router?.id ?? proxy.id) !== proxy.id ||
+        proxy.prepare === undefined
+      )
+        return;
+      const defaultDomain = yield* resolveProxyDefaultDomain;
+      const { router, routerPin } = yield* resolveRouterConfigForApp(target.landofile?.document.router);
+      yield* proxy.prepare({ defaultDomain, router, routerPin });
+    }),
+    options.signal,
+  );
+  if (neededGlobalServices.length === 0) {
+    yield* prepare;
+  } else {
     const ensureGlobals = ensureGlobalServicesRunning({
       services: neededGlobalServices,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
@@ -344,7 +352,12 @@ export const announceAppLaunch = Effect.fnUntraced(function* (input: {
             }),
       ),
     );
-    yield* withGlobalStartProgress({ events, plan, serviceIds: neededGlobalServices, work: ensureGlobals });
+    yield* withGlobalStartProgress({
+      events,
+      plan,
+      serviceIds: neededGlobalServices,
+      work: prepare.pipe(Effect.andThen(ensureGlobals)),
+    });
   }
 });
 
