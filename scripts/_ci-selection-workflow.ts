@@ -36,17 +36,14 @@ export const applyCiSelection = (workflow: string): string => {
             .split(",")
             .map((value) => value.trim())
         : [];
-      // A missing or cancelled matrix result is not a successful prerequisite.
-      // Allow an explicit skip only when selection never asked for that job.
+      // Accept a skipped prerequisite only when its tier is outside the selected profile.
       const prerequisites = needs.map((need) => {
         const needTier = CI_JOB_TIERS[need];
         if (!needTier) throw new TypeError(`CI prerequisite has no selection tier: ${need}`);
         const result = `needs['${need}'].result`;
         const success = `${result} == 'success'`;
-        return tier === "broad" ||
-          jobSelected(needTier, { broad: false, profile: tier, reason: "prerequisite" })
-          ? success
-          : `(${success} || (${result} == 'skipped' && !(${jobCondition(needTier)})))`;
+        if (tier === "broad" || jobSelected(needTier, { broad: false, profile: tier })) return success;
+        return `(${success} || (${result} == 'skipped' && !(${jobCondition(needTier)})))`;
       });
       const body = block.replace(/^ {4}needs: .+\n/m, "").replace(/^ {4}if: .+\n/m, "");
       return body.replace(

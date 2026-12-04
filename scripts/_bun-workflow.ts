@@ -9,7 +9,6 @@ export const setupBunAction = `uses: ${pinnedAction("oven-sh/setup-bun")}
 export const setupBunStep = `      - name: Setup Bun
         ${setupBunAction}`;
 
-// Keep the Bun version and install policy consistent across workflow jobs.
 export const setupBunSteps = `${setupBunStep}
 
       - name: Install dependencies

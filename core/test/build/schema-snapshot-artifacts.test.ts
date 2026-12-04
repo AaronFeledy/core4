@@ -61,8 +61,7 @@ test("publishes the SDK metadata index with its documented deprecation entry", a
 
 test("publishes the deprecation notice reference as rendered", async () => {
   const expected = renderPublicSchemaReferencePages().find(({ id }) => id === "DeprecationNotice");
-  expect(expected).toBeDefined();
-  expect(await file("docs/reference/schemas/deprecation-notice.mdx").text()).toBe(expected?.content);
+  expect(expected?.content).toBe(await file("docs/reference/schemas/deprecation-notice.mdx").text());
 });
 
 test("publishes the deprecation notice artifact with its title", async () => {

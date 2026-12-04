@@ -58,18 +58,18 @@ export const expandGuideSelection = async (
     const selected = nonLive ? !hasExplicitE2eLayer(prefix) : isSmokeE2eScenario(prefix);
     if (selected) files.push(`./${path}`);
   }
+  files.sort();
   if (nonLive) {
     if (files.length === 0) {
       throw new Error(
         `${NON_LIVE_FLAG} found no non-live scenarios under ${GENERATED_GUIDES}; run bun run codegen first.`,
       );
     }
-    return files.sort();
+    return files;
   }
   const shardFlags = args.filter((arg) => arg === "--shard" || arg.startsWith("--shard="));
   const shardFlag = shardFlags[0] ?? "";
   const ciShard = /^--shard=([12])\/2$/.exec(shardFlag)?.[1];
-  const ordered = files.sort();
   const bunArgs = args.filter((arg) => arg !== SMOKE_E2E_FLAG);
 
   if (ciShard !== undefined) {
@@ -80,8 +80,9 @@ export const expandGuideSelection = async (
         `Pinned scenarios missing from the @smoke [e2e] inventory: ${missing.join(", ")}. Regenerate guides or update the shard overrides.`,
       );
     }
-    const selected = ordered.filter(
-      (file, index) => (smokeE2eShardOverrides.get(file) ?? (index % 2) + 1) === Number(ciShard),
+    const shard = Number(ciShard);
+    const selected = files.filter(
+      (file, index) => (smokeE2eShardOverrides.get(file) ?? (index % 2) + 1) === shard,
     );
     return [...selected, SMOKE_E2E_TEST_NAME_PATTERN, ...bunArgs.filter((arg) => arg !== shardFlag)];
   }
@@ -98,7 +99,7 @@ export const expandGuideSelection = async (
       `${SMOKE_E2E_FLAG} found ${files.length} @smoke [e2e] scenarios for ${shardCount} shards; lower the shard count`,
     );
   }
-  return [...ordered, SMOKE_E2E_TEST_NAME_PATTERN, ...bunArgs];
+  return [...files, SMOKE_E2E_TEST_NAME_PATTERN, ...bunArgs];
 };
 
 // Response.text() owns the buffered read: a hand-rolled getReader() loop over a

@@ -27,10 +27,9 @@ export const CI_JOB_TIERS: Readonly<Record<string, CiTier>> = {
   "runtime-bundle-win32-x64": "broad",
   "bun-install-isolated-experiment": "broad",
   ...Object.fromEntries(
-    CI_PLATFORMS.flatMap(({ id }) => [
-      ...(id === "linux-x64" ? [] : [`build-${id}`, `guide-scenarios-${id}`]),
-      ...(id === "linux-x64" ? [] : [`provider-integration-${id}`]),
-    ]).map((id) => [id, "broad" as const]),
+    CI_PLATFORMS.filter(({ id }) => id !== "linux-x64")
+      .flatMap(({ id }) => [`build-${id}`, `guide-scenarios-${id}`, `provider-integration-${id}`])
+      .map((id) => [id, "broad" as const]),
   ),
   "provider-integration-linux-x64-runner": "providers",
   "guide-scenarios-windows-x64": "guides",
@@ -139,7 +138,7 @@ export const selectPaths = (paths: readonly string[]): CiPathSelection => {
   return { profile, broad: false, reason: "changed paths", providerChanges };
 };
 
-export const jobSelected = (tier: CiTier, selection: CiSelection): boolean =>
+export const jobSelected = (tier: CiTier, selection: Pick<CiSelection, "broad" | "profile">): boolean =>
   selection.broad || (tier !== "broad" && PROFILES.indexOf(selection.profile) >= PROFILES.indexOf(tier));
 
 export const jobCondition = (tier: CiTier): string => {
