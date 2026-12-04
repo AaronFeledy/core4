@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { setupBunSteps } from "./_bun-workflow.ts";
+import { setupBunStep, setupBunSteps } from "./_bun-workflow.ts";
 import { podmanImagePullCommands, podmanPullFunctionCommands } from "./_ci-podman-images.ts";
 import { applyCiSelection, ciResultSteps } from "./_ci-selection-workflow.ts";
 import { formatGeneratedPaths } from "./_codegen-output.ts";
@@ -675,10 +675,7 @@ export const linuxRuntimeBundleJob = (hostKey: "linux-x64" | "linux-arm64"): str
 
 ${timingStartStep}
 
-      - name: Setup Bun
-        uses: ${pinnedAction("oven-sh/setup-bun")}
-        with:
-          bun-version-file: .bun-version
+${setupBunStep}
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -986,10 +983,7 @@ const renderIsolatedInstallExperiment = (): string => `  bun-install-isolated-ex
 
 ${timingStartStep}
 
-      - name: Setup Bun
-        uses: ${pinnedAction("oven-sh/setup-bun")}
-        with:
-          bun-version-file: .bun-version
+${setupBunStep}
 
       - name: Isolated global-store install experiment
         run: BUN_INSTALL_GLOBAL_STORE=1 bun install --linker=isolated --frozen-lockfile

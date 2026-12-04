@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { pinnedAction } from "../../../scripts/action-pins.ts";
+import * as Schema from "effect/Schema";
+import { pinnedAction, pinnedActionRef } from "../../../scripts/action-pins.ts";
 import { CI_PLATFORMS } from "../../../scripts/ci-platforms.ts";
 import { collectTestFiles, resolveTestSelection } from "../../../scripts/test-selection-files.ts";
 import { TEST_SELECTIONS } from "../../../scripts/test-selections.ts";
@@ -140,6 +141,38 @@ describe("ci workflow", () => {
       "workflow-performance.yml",
       "xdebug-bump.yml",
     ]);
+  });
+
+  test("disables the Bun executable cache in every generated workflow", async () => {
+    const workflowSteps = Schema.decodeUnknownSync(
+      Schema.Struct({
+        jobs: Schema.Record(
+          Schema.String,
+          Schema.Struct({
+            steps: Schema.optionalKey(
+              Schema.Array(
+                Schema.Struct({
+                  uses: Schema.optionalKey(Schema.String),
+                  with: Schema.optionalKey(Schema.Struct({ "no-cache": Schema.optionalKey(Schema.Boolean) })),
+                }),
+              ),
+            ),
+          }),
+        ),
+      }),
+    );
+    const setupBun = pinnedActionRef("oven-sh/setup-bun");
+    const cacheEnabled: string[] = [];
+    for (const file of await readdir(workflowsDir)) {
+      if (!file.endsWith(".yml")) continue;
+      const { jobs } = workflowSteps(Bun.YAML.parse(await Bun.file(join(workflowsDir, file)).text()));
+      for (const [id, job] of Object.entries(jobs)) {
+        for (const step of job.steps ?? []) {
+          if (step.uses === setupBun && step.with?.["no-cache"] !== true) cacheEnabled.push(`${file}:${id}`);
+        }
+      }
+    }
+    expect(cacheEnabled).toEqual([]);
   });
 
   test("runs the weekly provider matrix with release-blocking Linux acceptance reports", async () => {

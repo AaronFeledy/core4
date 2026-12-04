@@ -1,3 +1,4 @@
+import { setupBunAction } from "./_bun-workflow.ts";
 import { pinnedAction } from "./action-pins.ts";
 import { LINUX_X64_TEST_RUNNER } from "./ci-platforms.ts";
 import { CI_JOB_TIERS, jobCondition } from "./ci-selection.ts";
@@ -5,9 +6,7 @@ import { CI_JOB_TIERS, jobCondition } from "./ci-selection.ts";
 const setup = `      - uses: ${pinnedAction("actions/checkout")}
         with:
           fetch-depth: 0
-      - uses: ${pinnedAction("oven-sh/setup-bun")}
-        with:
-          bun-version-file: .bun-version
+      - ${setupBunAction}
       - run: bun install --frozen-lockfile`;
 
 export const ciResultSteps = `    steps:
