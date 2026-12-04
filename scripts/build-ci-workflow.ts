@@ -1007,10 +1007,11 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# A new push to a pull request supersedes its running checks. Other events get
-# a group of their own, so every main commit keeps its run.
+# New PR commits cancel older runs for the same PR. Main pushes share one group
+# without interrupting the running CI; newer pushes replace pending runs.
+# Merge-group and manual runs keep their own groups.
 concurrency:
-  group: ci-\${{ github.event.pull_request.number || github.run_id }}
+  group: ci-\${{ github.event_name == 'push' && 'main' || github.event.pull_request.number || github.run_id }}
   cancel-in-progress: \${{ github.event_name == 'pull_request' }}
 
 defaults:

@@ -553,13 +553,30 @@ describe("ci workflow", () => {
     );
   });
 
-  test("cancels superseded pull request runs without grouping other events", async () => {
+  test("coalesces main pushes without interrupting the active run and cancels only superseded PRs", async () => {
     const workflow = await readWorkflow();
-    const concurrency = findIndentedBlock(workflow, "concurrency");
-
-    expect(concurrency).toContain("  group: ci-${{ github.event.pull_request.number || github.run_id }}");
-    expect(concurrency).toContain("  cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
-    // A cancelled run must not start the summary job: it would fail on cancelled needs and invite a rerun.
+    const { concurrency } = Schema.decodeUnknownSync(
+      Schema.Struct({ concurrency: Schema.Struct({ group: Schema.String, "cancel-in-progress": Schema.String }) }),
+    )(Bun.YAML.parse(workflow));
+    const group = new Function(
+      "github",
+      `return \`${concurrency.group.replaceAll("${{", "${").replaceAll("}}", "}")}\``,
+    );
+    const cancel = new Function("github", `return ${concurrency["cancel-in-progress"].slice(3, -2)}`);
+    for (const [event, pr, groups, cancelActive] of [
+      ["push", undefined, ["ci-main", "ci-main"], false],
+      ["pull_request", { number: 42 }, ["ci-42", "ci-42"], true],
+      ["merge_group", undefined, ["ci-101", "ci-102"], false],
+      ["workflow_dispatch", undefined, ["ci-101", "ci-102"], false],
+    ] as const) {
+      const events = [101, 102].map((run_id) => ({
+        event_name: event,
+        run_id,
+        event: { pull_request: pr ?? {} },
+      }));
+      expect(events.map((github) => group(github))).toEqual(groups);
+      expect(events.map((github) => cancel(github))).toEqual([cancelActive, cancelActive]);
+    }
     expect(findIndentedBlock(findIndentedBlock(workflow, "jobs"), "ci", 2)).toContain(
       "    if: ${{ !cancelled() }}",
     );
