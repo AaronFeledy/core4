@@ -579,7 +579,7 @@ describe("ci workflow", () => {
         run_id,
         event: { pull_request: pr ?? {} },
       }));
-      expect(events.map((github) => group(github))).toEqual(groups);
+      expect(events.map((github) => group(github))).toEqual([...groups]);
       expect(events.map((github) => cancel(github))).toEqual([cancelActive, cancelActive]);
     }
     expect(findIndentedBlock(findIndentedBlock(workflow, "jobs"), "ci", 2)).toContain(
@@ -615,7 +615,9 @@ describe("ci workflow", () => {
     expect(staticChecksPlatform).toContain("        run: bun run test:selection native-lock");
     expect(staticChecksPlatform).toContain("      - name: Native advisory lock (two-process)");
     expect(staticChecksPlatform.match(/^ {8}run: bun run codegen:check$/gm) ?? []).toHaveLength(1);
-    expect(staticChecksPlatform).toContain("      - name: Typecheck\n        run: bun run typecheck\n");
+    expect(staticChecksPlatform).toContain(
+      "      - name: Typecheck\n        if: matrix.platform == 'linux-x64'\n        run: bun run typecheck\n",
+    );
     expect(staticChecksPlatform).toContain("        run: bun run lint");
     expect(staticChecksPlatform.match(/^ {8}run: bun run check:test-ownership$/gm) ?? []).toHaveLength(1);
     expect(staticChecksPlatform.match(/^ {6}- name: Boundary gates$/gm) ?? []).toHaveLength(1);
@@ -627,7 +629,7 @@ describe("ci workflow", () => {
     expect(staticChecksPlatform).toContain("          bun install --frozen-lockfile --os='*' --cpu='*'");
     expect(staticChecksPlatform).toContain("      - name: Static scope notice for portable static matrix");
     expect(staticChecksPlatform).toContain(
-      "runs fork-safe portable static gates only; linux-x64 unit tests run as unit-tests-linux-x64-shard on ubuntu-26.04",
+      "Only the linux-x64 cell runs typecheck; unit-tests-linux-x64-shard runs separately on ubuntu-26.04",
     );
     expect(staticChecksPlatform).not.toContain("bun run test:unit");
     expect(staticChecksPlatform).not.toContain(

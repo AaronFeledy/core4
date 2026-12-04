@@ -516,7 +516,7 @@ describe("CI selection", () => {
     expect(gate?.steps.map(({ run }) => run)).toContain("bun run scripts/validate-ci.ts");
   });
 
-  test("typechecks docs-only PRs in the static cells instead of repeating it in guide jobs", () => {
+  test("typechecks only on the Linux x64 static cell for every selected profile", () => {
     const jobs = Schema.decodeUnknownSync(
       Schema.Struct({
         jobs: Schema.Record(
@@ -536,6 +536,7 @@ describe("CI selection", () => {
     expect(jobs["static-checks-platform"]?.steps.find((step) => step.run === "bun run typecheck")).toEqual({
       name: "Typecheck",
       run: "bun run typecheck",
+      if: "matrix.platform == 'linux-x64'",
     });
     expect(
       Object.values(jobs)

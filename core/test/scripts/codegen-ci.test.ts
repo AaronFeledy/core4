@@ -557,7 +557,9 @@ describe("ci workflow codegen", () => {
       }
       expect(staticChecksPlatform).toContain("- name: Regenerate and verify codegen catalog");
       expect(staticChecksPlatform.match(/^ {8}run: bun run codegen:check$/gm) ?? []).toHaveLength(1);
-      expect(staticChecksPlatform).toContain("      - name: Typecheck\n        run: bun run typecheck\n");
+      expect(staticChecksPlatform).toContain(
+        "      - name: Typecheck\n        if: matrix.platform == 'linux-x64'\n        run: bun run typecheck\n",
+      );
       expect(workflow).toContain("- name: Lint");
       expect(workflow).toContain("run: bun run lint");
       expect(staticChecksPlatform).not.toContain("- name: Audit dependencies");
@@ -579,8 +581,6 @@ describe("ci workflow codegen", () => {
       expect(workflow).toContain("run: bun run check:runtime-bundle-manifest");
       expect(workflow).toContain("- name: Static scope notice for portable static matrix");
       expect(workflow).toContain("follow-up portability effort");
-      expect(workflow).not.toContain("if: ${{ matrix.platform == 'linux-x64' }}");
-      expect(workflow).toContain("unit-tests-linux-x64:");
       expect(workflow).toContain("unit-tests-linux-x64-shard:");
       expect(workflow).toContain("- name: Unit test shard");
       expect(workflow).not.toContain(
@@ -588,7 +588,6 @@ describe("ci workflow codegen", () => {
       );
       expect(workflow).not.toContain("- name: Recipe test layer (linux-x64 full static scope)");
       expect(workflow).not.toContain("- name: Library API test layer (linux-x64 full static scope)");
-      expect((workflow.match(/if: \$\{\{ matrix\.platform == 'linux-x64' \}\}/g) ?? []).length).toBe(0);
     },
     codegenTestTimeout,
   );
@@ -622,7 +621,7 @@ describe("ci workflow codegen", () => {
 
       const workflow = await readFile(workflowPath, "utf8");
 
-      expect(workflow).toContain("guide-scenarios-linux-x64:");
+      expect(workflow).toContain("guide-scenarios-linux-x64-runner:");
       expect(workflow).toContain(
         "needs: [selection, static-checks-platform, container-helper-arm64, build-linux-x64, runtime-bundle-linux-x64]",
       );

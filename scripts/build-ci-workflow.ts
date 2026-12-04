@@ -78,6 +78,7 @@ ${setupBunSteps}
         run: bun run codegen:check
 
       - name: Typecheck
+        if: matrix.platform == 'linux-x64'
         run: bun run typecheck
 
       - name: Native Windows private-file ACL tests
@@ -122,7 +123,7 @@ ${setupBunSteps}
 
       - name: Static scope notice for portable static matrix
         run: |
-          echo "::notice title=static-checks-scope::\${{ matrix.platform }} on \${{ matrix.runs-on }} runs fork-safe portable static gates only; linux-x64 unit tests run as unit-tests-linux-x64-shard on ${linuxX64RunnerList}. Full cross-platform static test portability remains a follow-up portability effort."
+          echo "::notice title=static-checks-scope::\${{ matrix.platform }} on \${{ matrix.runs-on }} runs portable static gates and applicable host checks. Only the linux-x64 cell runs typecheck; unit-tests-linux-x64-shard runs separately on ${linuxX64RunnerList}. Full cross-platform static test portability remains a follow-up portability effort."
 
 ${timingNoticeStep("static-checks/${{ matrix.platform }}/${{ matrix.runs-on }}", 35)}
 `;
