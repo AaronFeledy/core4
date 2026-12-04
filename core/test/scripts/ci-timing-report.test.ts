@@ -167,8 +167,8 @@ test("publishes both windows using every paginated attempt, with genuine executi
   expect(result.writes[0]?.body).toBe(`${marker}\n${result.summary}`);
   expect(
     result.summary
-      ?.match(/^\| [^|]+\|(?: \d+(?:\.\d+)? \|){6}$/gm)
-      ?.map((row) => row.split("|").slice(2, -1).map(Number)),
+      ?.match(/^\| (?:[^|\\]|\\.)+\|(?: \d+(?:\.\d+)? \|){6}$/gm)
+      ?.map((row) => row.split("|").slice(-7, -1).map(Number)),
   ).toEqual([
     [2, 1, 4, 3, 10, 20],
     [3, 2, 4, 4, 10, 40],
@@ -188,8 +188,9 @@ test("publishes both windows using every paginated attempt, with genuine executi
     "(job 201)",
     "(job 204)",
   ]);
-  expect(result.summary).not.toContain("<img>");
-  expect(result.summary).not.toContain("@everyone");
+  // Code spans keep the untrusted name inert on GitHub and readable in the raw body.
+  expect(result.summary).toContain("| `build \\| <img> @everyone` |");
+  expect(result.summary).toContain("min: `build | <img> @everyone` (job");
 });
 
 test("creates the rolling issue rather than editing lookalikes", async () => {

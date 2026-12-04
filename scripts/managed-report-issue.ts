@@ -37,6 +37,23 @@ export const ownedReportIssues = (output: string, { title, marker }: ManagedIssu
         issue.body?.startsWith(`${marker}\n`),
     );
 
-// Numeric entities keep unsanitized Markdown, mentions, and control characters inert.
-export const escapeReportText = (text: string): string =>
-  Array.from(text, (character) => `&#${character.codePointAt(0)};`).join("");
+// GitHub decodes HTML entities before it adds mentions and issue, SHA, and URL links, so
+// entity-encoding untrusted text does not keep it inert. Its renderer adds none of those
+// inside code spans, which also keep the raw issue body readable for agents.
+const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+
+/**
+ * Renders untrusted text as one inert, single-line code span. Inside a table cell, pass
+ * `table: true` so a `|` cannot end the cell; elsewhere GitHub would show the backslash.
+ */
+export const reportCode = (text: string, { table = false }: { readonly table?: boolean } = {}): string => {
+  const printable = text.replace(
+    UNPRINTABLE,
+    (character) => `\\u{${character.codePointAt(0)?.toString(16)}}`,
+  );
+  const content = table ? printable.replaceAll("|", "\\|") : printable;
+  const fence = "`".repeat(Math.max(0, ...Array.from(content.matchAll(/`+/g), ([run]) => run.length)) + 1);
+  // CommonMark strips one space from each side when both are present.
+  const padded = /^[` ]|[` ]$/.test(content) || content === "" ? ` ${content} ` : content;
+  return `${fence}${padded}${fence}`;
+};

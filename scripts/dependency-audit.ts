@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import * as Schema from "effect/Schema";
-import { escapeReportText, managedIssueListArgs, ownedReportIssues } from "./managed-report-issue.ts";
+import { managedIssueListArgs, ownedReportIssues, reportCode } from "./managed-report-issue.ts";
 
 const marker = "<!-- lando-dependency-audit:v1 -->";
 const title = "Dependency audit findings";
@@ -69,7 +69,7 @@ export async function reportDependencyAudit(cwd = process.cwd()): Promise<void> 
     "",
     ...findings.map(
       (finding) =>
-        `- ${escapeReportText(finding.name)}: ${escapeReportText(finding.severity)}; ${escapeReportText(finding.title)}; vulnerable ${escapeReportText(finding.vulnerable_versions)}; ${escapeReportText(finding.url)}`,
+        `- ${reportCode(finding.name)}: ${reportCode(finding.severity)}; ${reportCode(finding.title)}; vulnerable ${reportCode(finding.vulnerable_versions)}; ${reportCode(finding.url)}`,
     ),
     "",
     "Managed by the scheduled dependency audit. Ignored advisories follow package.json's audit policy.",
