@@ -1,4 +1,4 @@
-import { type CiRun, type CiRunCollection, DAY_MS, type JobTiming } from "./ci-timing-source.ts";
+import { type CiRunCollection, DAY_MS, type JobTiming, REPORT_WINDOW_DAYS } from "./ci-timing-source.ts";
 import { escapeReportText } from "./managed-report-issue.ts";
 
 type Percentiles = {
@@ -17,9 +17,15 @@ const percentiles = (samples: readonly number[]): Percentiles => {
 };
 const minutes = (ms: number | undefined): string => (ms === undefined ? "—" : (ms / 60_000).toFixed(2));
 
-function renderWindow(runs: readonly CiRun[], days: 1 | 7, asOfMs: number): readonly string[] {
+function renderWindow(
+  { runs, unreadable }: CiRunCollection,
+  days: (typeof REPORT_WINDOW_DAYS)[number],
+  asOfMs: number,
+): readonly string[] {
   const start = asOfMs - days * DAY_MS;
-  const cohort = runs.filter((run) => run.createdAtMs >= start && run.createdAtMs <= asOfMs);
+  const inWindow = (createdAtMs: number) => createdAtMs >= start && createdAtMs <= asOfMs;
+  const cohort = runs.filter((run) => inWindow(run.createdAtMs));
+  const missing = unreadable.filter(inWindow).length;
   const reruns = cohort.filter((run) => run.attempts.length > 1).length;
   const attempts = cohort.flatMap((run) => run.attempts);
   const cancelled = attempts.filter((attempt) => attempt.cancelled);
@@ -35,6 +41,7 @@ function renderWindow(runs: readonly CiRun[], days: 1 | 7, asOfMs: number): read
     `## Last ${days === 1 ? "24 hours" : "7 days"}`,
     "",
     `- Workflow runs: ${cohort.length}; attempts: ${attempts.length}`,
+    ...(missing === 0 ? [] : [`- Excluded runs: ${missing} (the GitHub API answered 502 after every retry)`]),
     `- Rerun rate: ${reruns}/${cohort.length} (${cohort.length === 0 ? "—" : `${((100 * reruns) / cohort.length).toFixed(1)}%`})`,
     `- Cancelled attempts: ${cancelled.length}; runner-job minutes: ${minutes(cancelledMs)}`,
     "",
@@ -62,20 +69,13 @@ function renderWindow(runs: readonly CiRun[], days: 1 | 7, asOfMs: number): read
   ];
 }
 
-export function renderCiTimingReport({ runs, unreadable }: CiRunCollection, asOfMs: number): string {
+export function renderCiTimingReport(collection: CiRunCollection, asOfMs: number): string {
   return [
     "# CI timing report",
     "",
     `Window end: ${new Date(asOfMs).toISOString()}.`,
-    ...(unreadable === 0
-      ? []
-      : [
-          "",
-          `${unreadable} of ${runs.length + unreadable} runs could not be read from the GitHub API after retries and are excluded.`,
-        ]),
     "",
-    ...renderWindow(runs, 1, asOfMs),
-    ...renderWindow(runs, 7, asOfMs),
+    ...REPORT_WINDOW_DAYS.flatMap((days) => renderWindow(collection, days, asOfMs)),
     "## Definitions",
     "",
     "- Windows select unique `ci.yml` workflow runs by their original creation time, across all branches and triggers. All attempts observed during collection for those run IDs are included, including previous attempts of a rerun.",

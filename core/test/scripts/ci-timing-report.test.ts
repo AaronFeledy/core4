@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import * as Schema from "effect/Schema";
 import { renderCiTimingReport } from "../../../scripts/ci-timing-render.ts";
-import { RUN_FETCH_CONCURRENCY, collectCiRuns } from "../../../scripts/ci-timing-source.ts";
+import {
+  GitHubUnavailableError,
+  RUN_FETCH_CONCURRENCY,
+  collectCiRuns,
+} from "../../../scripts/ci-timing-source.ts";
 
 const marker = "<!-- lando-ci-timing-report:v1 -->";
 const owned = {
@@ -264,7 +268,7 @@ test("fetches run attempts concurrently, within the bound", async () => {
 
   const collected = await collectCiRuns(get, "owner/repo", now);
 
-  expect(collected.unreadable).toBe(0);
+  expect(collected.unreadable).toEqual([]);
   expect(collected.runs.map(({ createdAtMs }) => createdAtMs)).toEqual(
     runs.map(({ created_at }) => Date.parse(created_at)),
   );
@@ -272,44 +276,66 @@ test("fetches run attempts concurrently, within the bound", async () => {
   expect(peak).toBeLessThanOrEqual(RUN_FETCH_CONCURRENCY);
 });
 
-const listedRuns = (count: number, now: number) =>
-  Array.from({ length: count }, (_, index) => ({
+const HOUR = 3_600_000;
+const listedRuns = (ages: readonly number[], now: number) =>
+  ages.map((ageMs, index) => ({
     id: index + 1,
-    created_at: new Date(now - (index + 1) * 60_000).toISOString(),
+    created_at: new Date(now - ageMs).toISOString(),
     run_attempt: 1,
     conclusion: "success",
   }));
 
 const failingRunGet =
-  (runs: ReturnType<typeof listedRuns>, failing: ReadonlySet<number>) =>
+  (runs: ReturnType<typeof listedRuns>, failing: ReadonlySet<number>, error: () => Error) =>
   async (args: readonly string[]): Promise<string> => {
     const path = args.at(-1) ?? "";
     if (path.startsWith(`${runPath}?`)) {
       return JSON.stringify([{ total_count: runs.length, workflow_runs: runs }]);
     }
     const id = Number(/runs\/(\d+)\//.exec(path)?.[1]);
-    if (failing.has(id)) throw new Error("gh: Server Error (HTTP 502)");
+    if (failing.has(id)) throw error();
     return JSON.stringify([{ total_count: 0, jobs: [] }]);
   };
+const badGateway = () => new GitHubUnavailableError("gh: Server Error (HTTP 502)");
 
-test("excludes a run the API cannot return and says so in the report", async () => {
+test("excludes a run the API kept answering 502 for, and says so in its window", async () => {
   const now = Date.now();
-  const runs = listedRuns(20, now);
+  const runs = listedRuns(
+    Array.from({ length: 20 }, (_, index) => (index + 1) * HOUR),
+    now,
+  );
 
-  const collected = await collectCiRuns(failingRunGet(runs, new Set([3])), "owner/repo", now);
+  const collected = await collectCiRuns(failingRunGet(runs, new Set([3]), badGateway), "owner/repo", now);
 
   expect(collected.runs).toHaveLength(19);
-  expect(collected.unreadable).toBe(1);
+  expect(collected.unreadable).toHaveLength(1);
   expect(renderCiTimingReport(collected, now)).toContain(
-    "1 of 20 runs could not be read from the GitHub API after retries and are excluded.",
+    "- Excluded runs: 1 (the GitHub API answered 502 after every retry)",
   );
 });
 
-test("publishes nothing when more than a tenth of the runs cannot be read", async () => {
+test("fails instead of skipping a run on an error that is not a lasting 502", async () => {
   const now = Date.now();
-  const runs = listedRuns(20, now);
+  const runs = listedRuns([HOUR, 2 * HOUR], now);
+  const forbidden = () => new Error("gh: Resource not accessible by integration (HTTP 403)");
 
-  await expect(collectCiRuns(failingRunGet(runs, new Set([1, 2, 3])), "owner/repo", now)).rejects.toThrow(
-    "3 of 20 CI runs could not be read; report not published.",
+  await expect(
+    collectCiRuns(failingRunGet(runs, new Set([2]), forbidden), "owner/repo", now),
+  ).rejects.toThrow("HTTP 403");
+});
+
+test("publishes nothing when unreadable runs cluster in the 24-hour window", async () => {
+  const now = Date.now();
+  // 10 runs in the last day and 10 older ones; 2 recent failures are 10% overall but 20% of the day.
+  const runs = listedRuns(
+    [
+      ...Array.from({ length: 10 }, (_, index) => (index + 1) * HOUR),
+      ...Array.from({ length: 10 }, (_, index) => (index + 2) * 24 * HOUR),
+    ],
+    now,
   );
+
+  await expect(
+    collectCiRuns(failingRunGet(runs, new Set([1, 2]), badGateway), "owner/repo", now),
+  ).rejects.toThrow("2 of 10 CI runs in the last 1 day(s) could not be read; report not published.");
 });

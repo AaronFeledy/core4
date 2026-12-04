@@ -64,12 +64,18 @@ export type CiRun = {
 
 export type CiRunCollection = {
   readonly runs: readonly CiRun[];
-  /** Runs whose attempts or jobs could not be read after retries. */
-  readonly unreadable: number;
+  /** Creation times of runs the API kept answering with 502 after retries. */
+  readonly unreadable: readonly number[];
 };
 
-/** Above this share of unreadable runs, the report would mislead; publish nothing. */
+/** The API still answered 502 after every retry; any other failure is not transient. */
+export class GitHubUnavailableError extends Error {
+  override readonly name = "GitHubUnavailableError";
+}
+
+/** Above this share of unreadable runs in either window, the report would mislead. */
 const MAX_UNREADABLE_SHARE = 0.1;
+export const REPORT_WINDOW_DAYS = [1, 7] as const;
 
 type GitHubGet = (args: readonly string[]) => Promise<string>;
 
@@ -156,7 +162,8 @@ export async function collectCiRuns(get: GitHubGet, repo: string, asOfMs: number
   requireCompletePages(runsPath, runsPages, runs);
 
   // One request per run attempt; serially, a week of runs outlasts the job's time limit.
-  const read = await mapBounded(runs, RUN_FETCH_CONCURRENCY, async (run): Promise<CiRun | undefined> => {
+  const read = await mapBounded(runs, RUN_FETCH_CONCURRENCY, async (run): Promise<CiRun | number> => {
+    const createdAtMs = run.created_at.epochMilliseconds;
     try {
       const attempts: Attempt[] = [];
       for (let number = 1; number <= run.run_attempt; number++) {
@@ -175,18 +182,25 @@ export async function collectCiRuns(get: GitHubGet, repo: string, asOfMs: number
           jobs: jobs.flatMap((job) => jobTiming(job) ?? []),
         });
       }
-      return { createdAtMs: run.created_at.epochMilliseconds, attempts };
+      return { createdAtMs, attempts };
     } catch (error) {
-      console.error(`Skipping run ${run.id}: ${error instanceof Error ? error.message : String(error)}`);
-      return undefined;
+      if (!(error instanceof GitHubUnavailableError)) throw error;
+      console.error(`Skipping run ${run.id}: ${error.message}`);
+      return createdAtMs;
     }
   });
-  const collected = read.flatMap((run) => run ?? []);
-  const unreadable = runs.length - collected.length;
-  if (unreadable > runs.length * MAX_UNREADABLE_SHARE) {
-    throw new CiTimingReportError(
-      `${unreadable} of ${runs.length} CI runs could not be read; report not published.`,
-    );
+  const collected = read.filter((entry): entry is CiRun => typeof entry !== "number");
+  const unreadable = read.filter((entry): entry is number => typeof entry === "number");
+  for (const days of REPORT_WINDOW_DAYS) {
+    const start = asOfMs - days * DAY_MS;
+    const inWindow = (createdAtMs: number) => createdAtMs >= start && createdAtMs <= asOfMs;
+    const listed = runs.filter((run) => inWindow(run.created_at.epochMilliseconds)).length;
+    const missing = unreadable.filter(inWindow).length;
+    if (missing > listed * MAX_UNREADABLE_SHARE) {
+      throw new CiTimingReportError(
+        `${missing} of ${listed} CI runs in the last ${days} day(s) could not be read; report not published.`,
+      );
+    }
   }
   return { runs: collected, unreadable };
 }
