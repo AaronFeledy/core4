@@ -345,6 +345,12 @@ export const CODEGEN_CATALOG = [
     workspace: "repo",
   },
   {
+    id: "test-timings-refresh-workflow",
+    ownership: "committed-workflow",
+    script: "build-test-timings-refresh-workflow.ts",
+    workspace: "repo",
+  },
+  {
     id: "xdebug-bump-workflow",
     ownership: "committed-workflow",
     script: "build-xdebug-bump-workflow.ts",

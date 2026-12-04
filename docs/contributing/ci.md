@@ -167,13 +167,17 @@ bun run test:unit:shard 4/4
 
 In CI, each successful shard uploads `unit-test-timings-<shard>` with per-file wall-clock times and the tested commit. Failed shards use `unit-test-timings-failed-<shard>` when Bun was able to write timings. A shard warns when a file takes more than 30 seconds and more than twice its baseline. It names a potentially degraded runner when the median is above five times baseline across at least ten files with baselines of 100 ms or more. These warnings and timing upload errors do not fail the shard. Before raising a test timeout, compare the file's timings on healthy runners to check whether the test itself got slower.
 
-Refresh the committed `.bun-test-timings.json` after a suite-shape change:
+The daily `test-timings-refresh` workflow replaces the serial nightly timing run. It reads the latest successful `main` push run of `ci.yml` and opens or updates one PR for `.bun-test-timings.json`. It skips the proposal if the measured commit is not the current `main` tip or if the artifacts do not cover every unit test file exactly once. The PR links the source run and records its commit in the timing file.
+
+An existing entry changes only when the difference is at least 250 ms and at least 20% of its baseline. New and removed files always count once coverage is verified. The workflow does not auto-merge or dispatch another broad CI run. If the PR needs the required `ci` check, dispatch `ci.yml` on `automation/test-timings-refresh` before merging.
+
+To measure the full unit set locally instead, run:
 
 ```bash
 bun run scripts/update-test-timings.ts
 ```
 
-Nightly runs the same refresh in `refresh-test-timings-linux-x64` and uploads the timings file; commit the artifact when the split has drifted. `NIGHTLY_TIER_TESTS` stay out of both the PR shards and the timings refresh.
+`NIGHTLY_TIER_TESTS` stay out of both the PR shards and the timing baseline.
 
 The unsharded local command uses exactly the same collected unit file set as CI shards:
 

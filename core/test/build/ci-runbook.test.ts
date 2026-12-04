@@ -66,7 +66,6 @@ describe("ci runbook", () => {
     expect(unitShardCommands()).toEqual(runbook.match(/^bun run test:unit:shard \d+\/\d+$/gm) ?? []);
     expect(runbook).toContain("`--parallel --no-isolate` was tried on the shard runtime and rejected");
     expect(runbook).toContain("bun run scripts/update-test-timings.ts");
-    expect(runbook).toContain("refresh-test-timings-linux-x64");
     expect(runbook).toContain("Every platform cell runs the fork-safe portable static gates");
     expect(runbook).toContain("`unit-tests-linux-x64-shard`");
     expect(runbook).toContain("nightly-tier-unit-tests-linux-x64");

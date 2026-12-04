@@ -1563,48 +1563,6 @@ jobs:
       - name: Run nightly-tier unit tests
         run: bun run test:selection nightly-tier
 
-  refresh-test-timings-linux-x64:
-    needs: [container-helper]
-    runs-on: ubuntu-26.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: .bun-version
-          no-cache: true
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Regenerate derived sources
-        run: bun run codegen
-
-      - name: Download container helper
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: container-helper
-          path: core/container-helper/dist
-
-      - name: Restore container helper permissions
-        shell: bash
-        run: chmod +x core/container-helper/dist/linux-*/lando-container-helper
-
-      - name: Refresh unit-test timings
-        run: bun run scripts/update-test-timings.ts
-
-      - name: Upload refreshed timings
-        if: success()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: bun-test-timings
-          path: .bun-test-timings.json
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 14
-
   runtime-bundle-manifest-live:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -1692,7 +1650,7 @@ jobs:
           retention-days: 14
 
   report-failure:
-    needs: [container-helper, runtime-bundle-linux-x64, runtime-bundle-linux-arm64, runtime-bundle-reproducibility-linux-x64, runtime-bundle-reproducibility-linux-arm64, file-sync-contract-linux-x64, file-sync-contract-darwin-arm64, file-sync-contract-darwin-x64, file-sync-contract-windows-x64, provider-lando-e2e-linux-x64, service-listeners-linux-x64, service-listener-matrix-linux-x64, published-manifest-setup-linux-x64, mysql-arm-client-linux-arm64, source-store-acceptance-linux-x64, source-store-acceptance-darwin-arm64, source-store-acceptance-windows-x64, nightly-tier-unit-tests-linux-x64, refresh-test-timings-linux-x64, runtime-bundle-manifest-live, distribution-rehearsal-linux-x64]
+    needs: [container-helper, runtime-bundle-linux-x64, runtime-bundle-linux-arm64, runtime-bundle-reproducibility-linux-x64, runtime-bundle-reproducibility-linux-arm64, file-sync-contract-linux-x64, file-sync-contract-darwin-arm64, file-sync-contract-darwin-x64, file-sync-contract-windows-x64, provider-lando-e2e-linux-x64, service-listeners-linux-x64, service-listener-matrix-linux-x64, published-manifest-setup-linux-x64, mysql-arm-client-linux-arm64, source-store-acceptance-linux-x64, source-store-acceptance-darwin-arm64, source-store-acceptance-windows-x64, nightly-tier-unit-tests-linux-x64, runtime-bundle-manifest-live, distribution-rehearsal-linux-x64]
     if: ${{ !cancelled() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
