@@ -65,6 +65,7 @@ describe("CI selection", () => {
     ["plugins/proxy-traefik/src/live-route-snapshot.ts", "providers"],
     ["plugins/proxy-traefik/src/route-reload-snapshot.ts", "providers"],
     ["plugins/proxy-traefik/src/global-services/traefik.ts", "providers"],
+    ["plugins/proxy-traefik/src/global-services/traefik-image.ts", "providers"],
     ["plugins/proxy-traefik/test/router-certificate-publication.integration.test.ts", "providers"],
     ["plugins/proxy-traefik/test/live-traefik-fixture.ts", "providers"],
     ["plugins/proxy-traefik/test/router-certificate-fixtures.json", "providers"],
