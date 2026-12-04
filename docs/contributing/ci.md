@@ -284,7 +284,7 @@ The `schema-snapshot` job checks both the generated schema artifacts and bundled
 bun run codegen
 ```
 
-For focused local checks, CI regenerates the HEAD schemas with `bun run codegen:schema-snapshot`, checks only the committed bundled-plugin manifest fixture at `sdk/test/fixtures/bundled-plugin-manifests.json` with path-scoped `git status --porcelain`, then runs `bun run check:schema-compatibility` against `origin/main`. The checkout needs full git history (`fetch-depth: 0`) because the checker resolves the base ref.
+After codegen, `bun run test:selection schema-snapshot-artifacts` checks the generated schemas, indexes, manifest fixture, reference output, Git visibility, and regeneration stability once in the `schema-snapshot` job, outside the unit shards. Run it after `bun run codegen` to reproduce that step locally. The job then checks the committed fixture at `sdk/test/fixtures/bundled-plugin-manifests.json` with path-scoped `git status --porcelain` and runs `bun run check:schema-compatibility`. The checkout needs full Git history (`fetch-depth: 0`) because the compatibility checker resolves the base ref.
 
 The checker creates a detached temporary worktree at that commit, installs its dependencies from `bun.lock` with `bun install --frozen-lockfile`, runs its codegen catalog to materialize the base schemas, then removes the worktree and underlying OS temp directory.
 

@@ -1043,8 +1043,8 @@ ${setupBunSteps}
 
 ${codegenStep}
 
-      - name: Regenerate schema artifact set
-        run: bun run codegen:schema-snapshot
+      - name: Verify schema artifact set
+        run: ${testSelectionCommand("schema-snapshot-artifacts")}
 
       - name: Verify committed schema fixture is current
         run: |

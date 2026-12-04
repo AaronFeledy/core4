@@ -748,7 +748,10 @@ describe("ci workflow", () => {
     const jobs = findIndentedBlock(workflow, "jobs");
     const schemaSnapshot = findIndentedBlock(jobs, "schema-snapshot", 2);
 
-    expect(schemaSnapshot).toContain("        run: bun run codegen:schema-snapshot");
+    expect(schemaSnapshot).toContain("        run: bun run test:selection schema-snapshot-artifacts");
+    expect(schemaSnapshot.indexOf("run: bun run codegen\n")).toBeLessThan(
+      schemaSnapshot.indexOf("run: bun run test:selection schema-snapshot-artifacts"),
+    );
     expect(schemaSnapshot).toContain(
       "git status --porcelain=v1 --untracked-files=all -- sdk/test/fixtures/bundled-plugin-manifests.json",
     );

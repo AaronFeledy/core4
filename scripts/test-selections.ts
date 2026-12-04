@@ -309,6 +309,13 @@ export const TEST_SELECTIONS = [
     needs: "LANDO_TEST_PODMAN_SOCKET or LANDO_TEST_DOCKER_SOCKET",
   },
   {
+    id: "schema-snapshot-artifacts",
+    paths: ["core/test/build/schema-snapshot-artifacts.test.ts"],
+    unit: "exclude",
+    jobs: [{ workflow: "ci.yml", job: "schema-snapshot" }],
+    needs: "Generated schema artifacts from bun run codegen",
+  },
+  {
     id: "library",
     paths: ["core/test/library/", "sdk/test/library/"],
     unit: "exclude",

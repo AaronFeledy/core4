@@ -391,8 +391,8 @@ describe("ci workflow codegen", () => {
       const workflow = await readFile(workflowPath, "utf8");
 
       expect(workflow).toContain("schema-snapshot:");
-      expect(workflow).toContain("- name: Regenerate schema artifact set");
-      expect(workflow).toContain("run: bun run codegen:schema-snapshot");
+      expect(workflow).toContain("- name: Verify schema artifact set");
+      expect(workflow).toContain("run: bun run test:selection schema-snapshot-artifacts");
       const fixtureVerificationStart = workflow.indexOf("- name: Verify committed schema fixture is current");
       const fixtureVerificationEnd = workflow.indexOf(
         "- name: Check schema compatibility",
