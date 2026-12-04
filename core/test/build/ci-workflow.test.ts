@@ -127,6 +127,7 @@ describe("ci workflow", () => {
 
     expect(activeWorkflowFiles).toEqual([
       "ci-rerun.yml",
+      "ci-timing-report.yml",
       "ci.yml",
       "compose-vendor-bump.yml",
       "dependency-audit.yml",
@@ -140,6 +141,7 @@ describe("ci workflow", () => {
       "release.yml",
       "runtime-bundle.yml",
       "stock-artifact-age-canary.yml",
+      "test-timings-refresh.yml",
       "tomcat-bump.yml",
       "workflow-performance.yml",
       "xdebug-bump.yml",
@@ -470,28 +472,6 @@ describe("ci workflow", () => {
     expect(arm.indexOf("Regenerate derived sources")).toBeLessThan(arm.indexOf("Build Linux arm64 binary"));
     expect(arm.indexOf("Build Linux arm64 binary")).toBeLessThan(arm.indexOf("Wrap managed Podman"));
     expect(arm.indexOf("Wrap managed Podman")).toBeLessThan(arm.indexOf("Run native ARM MySQL client tests"));
-  });
-
-  test("refreshes committed unit-test timings on nightly", async () => {
-    const workflow = await readNightlyWorkflow();
-    const jobs = findIndentedBlock(workflow, "jobs");
-    const refresh = findIndentedBlock(jobs, "refresh-test-timings-linux-x64", 2);
-
-    expect(refresh).toContain("    runs-on: ubuntu-26.04");
-    expect(refresh).toContain("    timeout-minutes: 60");
-    expect(refresh).toContain("      - name: Regenerate derived sources");
-    expect(refresh).toContain("        run: bun run codegen");
-    expect(refresh).toContain("      - name: Refresh unit-test timings");
-    expect(refresh).toContain("        run: bun run scripts/update-test-timings.ts");
-    expect(refresh.indexOf("Regenerate derived sources")).toBeLessThan(
-      refresh.indexOf("Refresh unit-test timings"),
-    );
-    expect(refresh).toContain("      - name: Upload refreshed timings");
-    expect(refresh).toContain("        if: success()");
-    expect(refresh).not.toContain("        if: always()");
-    expect(refresh).toContain("          name: bun-test-timings");
-    expect(refresh).toContain("          path: .bun-test-timings.json");
-    expect(refresh).toContain("          include-hidden-files: true");
   });
 
   test("rehearses the distribution flow on Linux x64 without publishing", async () => {

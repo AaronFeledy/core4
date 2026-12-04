@@ -165,13 +165,19 @@ bun run test:unit:shard 3/4
 bun run test:unit:shard 4/4
 ```
 
-Refresh the committed `.bun-test-timings.json` after a suite-shape change:
+In CI, each successful shard uploads `unit-test-timings-<shard>` with per-file wall-clock times and the tested commit. Failed shards use `unit-test-timings-failed-<shard>` when Bun was able to write timings. A shard warns when a file takes more than 30 seconds and more than twice its baseline. It names a potentially degraded runner when the median is above five times baseline across at least ten files with baselines of 100 ms or more. These warnings and timing upload errors do not fail the shard. Before raising a test timeout, compare the file's timings on healthy runners to check whether the test itself got slower.
+
+The daily `test-timings-refresh` workflow replaces the serial nightly timing run. It reads the latest successful `main` push run of `ci.yml` and opens or updates one PR for `.bun-test-timings.json`. It skips the proposal if the measured commit is not the current `main` tip or if the artifacts do not cover every unit test file exactly once. The PR links the source run and records its commit in the timing file.
+
+An existing entry changes only when the difference is at least 250 ms and at least 20% of its baseline. New and removed files always count once coverage is verified. The workflow does not auto-merge or dispatch another broad CI run. If the PR needs the required `ci` check, dispatch `ci.yml` on `automation/test-timings-refresh` before merging.
+
+To measure the full unit set locally instead, run:
 
 ```bash
 bun run scripts/update-test-timings.ts
 ```
 
-Nightly runs the same refresh in `refresh-test-timings-linux-x64` and uploads the timings file; commit the artifact when the split has drifted. `NIGHTLY_TIER_TESTS` stay out of both the PR shards and the timings refresh.
+`NIGHTLY_TIER_TESTS` stay out of both the PR shards and the timing baseline.
 
 The unsharded local command uses exactly the same collected unit file set as CI shards:
 
@@ -261,6 +267,12 @@ The `stock-artifact-age-canary` workflow runs weekly. Dispatch it from the defau
 The report covers bundled service defaults and catalog versions, including the stock PHP Apache, FPM, and CLI base images. It does not inspect custom or derived app images. For a digest pin, such as Tomcat, it checks the image at that digest rather than the mutable tag.
 
 For a stock image bump, confirm the new reference exists for each supported container architecture, then start an isolated app and exercise the service over its normal protocol. For a stateful service, write data on the old image, rebuild with the new one, and verify that the same data is readable. Record the versions, provider, and result in the PR. A passing plan test proves the selected reference, not that the image starts or can open existing data.
+
+## Track CI queue and run times
+
+Open the `CI timing report` issue or the latest `ci-timing-report` workflow summary for the last 24 hours and seven days of `ci.yml` runs. Both show per-job queue and run p50/p90, the share of workflow runs retried, runner-job minutes spent on cancelled attempts, and the slowest job executions. Queue time is measured from job creation to start, not necessarily time spent waiting solely for a runner.
+
+The report runs daily on the default branch and can be dispatched there from Actions. It counts previous attempts of rerun workflows and updates the same bot-owned issue body without posting comments. If GitHub's API cannot supply complete data after retries, the workflow fails without replacing the issue with partial numbers.
 
 ## Tell a skipped gate from a failed one
 

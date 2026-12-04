@@ -211,9 +211,7 @@ describe("ci workflow codegen", () => {
       expect(firstWorkflow).toContain("Verify the published bundle downloaded, verified, and installed");
       expect(firstWorkflow).toContain("runtime-bundle-manifest-live:");
       expect(firstWorkflow).toContain("bun run check:runtime-bundle-manifest --live");
-      expect(firstWorkflow).toContain("refresh-test-timings-linux-x64:");
-      expect(firstWorkflow).toContain("bun run scripts/update-test-timings.ts");
-      expect(firstWorkflow).toContain("include-hidden-files: true");
+      expect(firstWorkflow).not.toContain("refresh-test-timings-linux-x64:");
       expect(firstWorkflow).toContain("mysql-arm-client-linux-arm64:");
       expect(firstWorkflow).toContain("runtime-bundle-linux-arm64:");
       expect(firstWorkflow).toContain("needs: [container-helper, runtime-bundle-linux-arm64]");
@@ -362,7 +360,7 @@ describe("ci workflow codegen", () => {
     );
     const workflows = [
       [workflowPath, renderCiWorkflow, 35],
-      [nightlyWorkflowPath, renderNightlyWorkflow, 21],
+      [nightlyWorkflowPath, renderNightlyWorkflow, 20],
       [releaseWorkflowPath, renderReleaseWorkflow, 1],
       [providerMatrixWorkflowPath, renderProviderMatrixWorkflow, 4],
       [runtimeBundleWorkflowPath, renderRuntimeBundleWorkflow, 3],

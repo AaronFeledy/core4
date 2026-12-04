@@ -23,6 +23,7 @@ import {
   isWindowsCiPlatform,
 } from "./ci-platforms.ts";
 import { type TestSelectionId, UNIT_SHARD_COUNT, testSelectionCommand } from "./test-selections.ts";
+import { SHARD_TIMING_ARTIFACT, SHARD_TIMING_FILENAME } from "./unit-shard-timings.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const OUTPUT = resolve(REPO_ROOT, ".github/workflows/ci.yml");
@@ -184,7 +185,21 @@ ${codegenStep}
 ${containerHelperDownloadStep}
 
       - name: Unit test shard
+        id: unit-tests
+        env:
+          LANDO_TEST_SHARD_TIMINGS: \${{ runner.temp }}/${SHARD_TIMING_FILENAME}
         run: bun run test:unit:shard \${{ matrix.shard }}/${UNIT_SHARD_COUNT}
+
+      - name: Upload shard test timings
+        if: \${{ !cancelled() && (steps.unit-tests.outcome == 'success' || steps.unit-tests.outcome == 'failure') }}
+        uses: ${pinnedAction("actions/upload-artifact")}
+        continue-on-error: true
+        with:
+          name: ${SHARD_TIMING_ARTIFACT}-\${{ steps.unit-tests.outcome == 'failure' && 'failed-' || '' }}\${{ matrix.shard }}
+          path: \${{ runner.temp }}/${SHARD_TIMING_FILENAME}
+          overwrite: true
+          if-no-files-found: warn
+          retention-days: 14
 
 ${timingNoticeStep("unit-tests-linux-x64-shard/${{ matrix.runs-on }}/${{ matrix.shard }}", 25)}
 `;
