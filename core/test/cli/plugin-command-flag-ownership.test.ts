@@ -286,6 +286,18 @@ test("a machine-output flag after a plugin that fails to load chooses the report
   }
 }, 30_000);
 
+test("an unloaded plugin's explicit text format wins without running after-name jq", async () => {
+  const f = await fixture(true);
+  try {
+    const result = await f.invoke(["--format=json", "fixture:run", "--format=text", "--jq=false"]);
+    expect(result.code, result.stderr).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("fixture load failure");
+  } finally {
+    await f.cleanup();
+  }
+}, 30_000);
+
 test("a plugin command reached through its alias owns the same tail", async () => {
   // Given
   const f = await fixture();

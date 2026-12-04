@@ -24,7 +24,7 @@ import {
   extractFormatFlags,
   isEnvelopeResultFormat,
   resolveJsonControl,
-  resolveResultFormat,
+  selectResultFormat,
 } from "./format-flags";
 import { type LandoFlagMatch, failedLandoFlag, scanLandoFlags } from "./lando-flags";
 import { resolveLogLevel } from "./log-level-selection";
@@ -119,10 +119,7 @@ const applyFormatSelections = (
   const deprecationWarnings = resolveCliDeprecationWarnings({ argv, env: context.env });
   setActiveDeprecationWarnings(deprecationWarnings.enabled);
   const extracted = extractFormatFlags(deprecationWarnings.remainingArgv);
-  const formatResolution = resolveResultFormat({
-    argv: deprecationWarnings.remainingArgv,
-    rendererMode: activeRendererMode(),
-  });
+  const formatResolution = selectResultFormat(extracted, { rendererMode: activeRendererMode() });
   setActiveResultFormat(formatResolution.format);
   // Bare --json lists command result keys; without a command, retain root text help.
   if (formatResolution.source === "json" && extracted.jsonList && commandAbsent) {
@@ -130,13 +127,6 @@ const applyFormatSelections = (
   }
   setActiveJsonControl(resolveJsonControl(extracted, formatResolution.format));
   setActiveJq(extracted.jq);
-  if (
-    extracted.jq !== undefined &&
-    activeJsonControl().mode === "off" &&
-    formatResolution.source !== "format"
-  ) {
-    setActiveResultFormat("json");
-  }
 };
 
 /** Keep the tagged error and fields; only the remediation gains the ownership guidance. */
@@ -212,7 +202,7 @@ export const applyInvocationSelections = async (
       context,
       commandId,
       error: rendered,
-      ...preCommandOutputMode({ argv: globals, env: context.env }),
+      ...preCommandOutputMode({ argv: globals, env: context.env, configRenderer: configGlobals.renderer }),
       ...(selection.payloadStdout === true ? { payloadStdout: true } : {}),
       usage: true,
     });

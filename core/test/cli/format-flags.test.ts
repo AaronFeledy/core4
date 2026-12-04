@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { RendererSelectionError } from "@lando/sdk/errors";
+import { universalFormatFlagDefs } from "../../src/cli/format-flag-metadata.ts";
 
 import {
   DEFAULT_RESULT_FORMAT,
@@ -9,10 +10,8 @@ import {
   UNIVERSAL_RESULT_FORMATS,
   extractFormatFlags,
   isResultFormat,
-  parseJsonFieldList,
   resolveJsonControl,
   resolveResultFormat,
-  universalFormatFlagDefs,
 } from "../../src/cli/format-flags.ts";
 
 const expectRendererError = (run: () => unknown): RendererSelectionError => {
@@ -59,29 +58,23 @@ describe("format-flags constants", () => {
   });
 });
 
-describe("parseJsonFieldList", () => {
+describe("--json field lists", () => {
   test("splits and trims comma-separated field names", () => {
-    expect(parseJsonFieldList("app,services")).toEqual(["app", "services"]);
-    expect(parseJsonFieldList(" app , services ")).toEqual(["app", "services"]);
+    expect(extractFormatFlags(["--json=app,services"]).jsonFields).toEqual(["app", "services"]);
+    expect(extractFormatFlags(["--json= app , services "]).jsonFields).toEqual(["app", "services"]);
   });
 
   test("accepts a single equals-form identifier", () => {
-    expect(parseJsonFieldList("echo")).toEqual(["echo"]);
+    expect(extractFormatFlags(["--json=echo"]).jsonFields).toEqual(["echo"]);
   });
 
   test("accepts a dotted field name", () => {
-    expect(parseJsonFieldList("app.services")).toEqual(["app.services"]);
+    expect(extractFormatFlags(["--json=app.services"]).jsonFields).toEqual(["app.services"]);
   });
 
   test("rejects empty segments with tagged error", () => {
-    expect(() => parseJsonFieldList("")).toThrow(RendererSelectionError);
-    expect(() => parseJsonFieldList("app,")).toThrow(RendererSelectionError);
-    expect(() => parseJsonFieldList(",app")).toThrow(RendererSelectionError);
-    try {
-      parseJsonFieldList("app,");
-      expect.unreachable();
-    } catch (error) {
-      const tagged = error as RendererSelectionError;
+    for (const value of ["", "app,", ",app"]) {
+      const tagged = expectRendererError(() => extractFormatFlags([`--json=${value}`]));
       expect(tagged._tag).toBe("RendererSelectionError");
       expect(tagged.source).toBe("flag");
     }

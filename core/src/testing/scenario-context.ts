@@ -43,7 +43,7 @@ import { initSpec } from "../cli/command-specs/apps/init.ts";
 import { resolveInitDestination } from "../cli/commands/init-destination";
 import { specOwnerPolicy } from "../cli/flag-claims";
 import { flagDefinitionsByToken } from "../cli/flag-tokens";
-import { formatFlagDefsForCommand } from "../cli/format-flags";
+import { formatFlagDefsForCommand } from "../cli/format-flag-metadata";
 import { splitCommandTokens } from "../cli/invocation";
 import { redactDetails } from "../cli/redact";
 import { type GuideCommandSyntaxError, guideCommandArgv } from "../docs/guide-compiler/command-argv.ts";

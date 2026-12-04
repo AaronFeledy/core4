@@ -122,7 +122,8 @@ const runCompiledCli = async (
   hostProxy?: HostProxyLandoCall,
   context: CliInvocationContext = processInvocationContext(),
   /** Receives the tokens Lando owns once argv is split, for the caller's failure rendering. */
-  onLandoGlobals: (globals: ReadonlyArray<string>) => void = () => undefined,
+  onLandoGlobals: (globals: ReadonlyArray<string>, configRenderer: string | undefined) => void = () =>
+    undefined,
 ): Promise<void> => {
   if (signal?.aborted) return;
   const catalog = createPluginCommandCatalog(signal, undefined, context);
@@ -170,6 +171,7 @@ const runCompiledCli = async (
     catalog,
     context,
     hostProxy: hostProxy !== undefined,
+    configRenderer: configGlobals.renderer,
     ...(signal === undefined ? {} : { signal }),
     precheckLeadingFlags: (globals) =>
       applyInvocationSelections(globals, context, configGlobals, {
@@ -181,8 +183,10 @@ const runCompiledCli = async (
 
   const policy = ownerPolicy(owner);
   const split = splitInvocation(rawArgv, head, policy);
-  onLandoGlobals(split.globals);
   const tokens = split.command;
+  const failureGlobals =
+    owner.kind === "plugin-unloaded" ? [...split.globals, ...tokens.argv] : split.globals;
+  onLandoGlobals(failureGlobals, configGlobals.renderer);
   if (owner.kind === "tooling" && owner.refusal !== undefined) {
     await refuseToolingInvocation({
       route: owner.route,
@@ -453,15 +457,13 @@ const runCompiledCli = async (
       return;
     }
     case "plugin-unloaded": {
-      // The command's tokens stay its own, but an envelope request after the
-      // name still chooses how the load failure is reported.
-      if (!isEnvelopeResultFormat(activeResultFormat())) {
-        const output = preCommandOutputMode({ argv: tokens.argv, env: context.env });
-        if (output.rendererMode === "json") {
-          setActiveRendererMode(output.rendererMode);
-          setActiveResultFormat(output.resultFormat);
-        }
-      }
+      const output = preCommandOutputMode({
+        argv: failureGlobals,
+        env: context.env,
+        configRenderer: configGlobals.renderer,
+      });
+      setActiveRendererMode(output.rendererMode);
+      setActiveResultFormat(output.resultFormat);
       const outcome = await dispatchPluginUnavailable(owner.token, owner.row, tokens, catalog);
       if (outcome === "unknown") await failUnknown([owner.token, ...tokens.argv]);
       return;
@@ -522,6 +524,7 @@ export const runCli = (options: RunCliOptions): Promise<void> =>
 const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
   if (options.signal?.aborted) return;
   let landoGlobals: ReadonlyArray<string> | undefined;
+  let configRenderer: string | undefined;
   // A caller that names only a discovery cwd still runs the invocation there.
   const supplied = options.context ?? {
     ...processInvocationContext(),
@@ -535,8 +538,9 @@ const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
     await runDiscoveryOperation(
       options.discovery ?? { cwd: context.cwd, resolver: makeAppDiscoveryResolver() },
       () =>
-        runCompiledCli(options.argv, options.signal, options.hostProxy, context, (globals) => {
+        runCompiledCli(options.argv, options.signal, options.hostProxy, context, (globals, renderer) => {
           landoGlobals = globals;
+          configRenderer = renderer;
         }),
     );
   } catch (error) {
@@ -555,9 +559,9 @@ const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
     if (logLevel._tag === "Success" && logLevel.success.source !== "default") {
       setActiveLogLevel(logLevel.success.level);
     }
-    const output = preCommandOutputMode({ argv: landoArgv, env: context.env });
+    const output = preCommandOutputMode({ argv: landoArgv, env: context.env, configRenderer });
     setActiveRendererMode(output.rendererMode);
-    if (output.resultFormat !== undefined) setActiveResultFormat(output.resultFormat);
+    setActiveResultFormat(output.resultFormat);
     await runCompiledCommand(Effect.failCause(cause), Layer.empty, () => undefined, {
       context,
       preCommand: true,

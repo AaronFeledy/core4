@@ -33,11 +33,13 @@ export const refuseToolingInvocation = async (input: {
     return;
   // Only the existing failure-output resolver may use command-side flags. It cannot
   // fail, execute a projection, or turn bare --json into a successful key listing.
-  const output = preCommandOutputMode({ argv: input.split.globals, env: input.context.env });
-  if (output.rendererMode === "json") {
-    setActiveRendererMode(output.rendererMode);
-    setActiveResultFormat(output.resultFormat);
-  }
+  const output = preCommandOutputMode({
+    argv: input.split.globals,
+    env: input.context.env,
+    configRenderer: input.configGlobals.renderer,
+  });
+  setActiveRendererMode(output.rendererMode);
+  setActiveResultFormat(output.resultFormat);
   setActiveCommandId(input.route.commandId);
   await runCompiledCommand(
     Effect.gen(function* () {

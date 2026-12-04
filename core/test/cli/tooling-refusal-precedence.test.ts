@@ -31,7 +31,11 @@ test.each(
           argv: [name, ...tail],
           machine: tail.some((token) => token === "--json" || token === "--format=json"),
         },
-        { name, argv: ["--format=json", name, ...tail], machine: true },
+        {
+          name,
+          argv: ["--format=json", name, ...tail],
+          machine: !tail.some((token) => token === "--format=table"),
+        },
       ]),
     )
     .concat(
@@ -104,6 +108,51 @@ events:
     }
   },
 );
+
+test.each([
+  { argv: ["retired", "--format=json", "--format=text"], stdout: "human" },
+  { argv: ["retired", "--format=text", "-j"], stdout: "human" },
+  { argv: ["--format=json", "retired", "--format=text"], stdout: "human" },
+  { argv: ["--renderer=json", "retired", "--format=text"], stdout: "human" },
+  { argv: ["--jq=.error._tag", "retired", "--jq=.ok"], stdout: "ToolingDisabledError\n" },
+  { argv: ["retired", "--jq=false"], stdout: "envelope" },
+  { argv: ["retired", "--json=missing"], stdout: "envelope" },
+])("refuses without executing after-name output controls: $argv", async ({ argv, stdout }) => {
+  const root = await mkdtemp(join(tmpdir(), "lando-refusal-output-"));
+  try {
+    await writeFile(join(root, ".lando.yml"), "name: refusal-output\ntooling:\n  retired: false\n");
+    const io = createBufferedRendererIO();
+    const statuses: number[] = [];
+    await runCli({
+      rootUrl: "",
+      argv,
+      context: {
+        cwd: root,
+        env: {
+          LANDO_USER_CONF_ROOT: join(root, "conf"),
+          LANDO_USER_DATA_ROOT: join(root, "data"),
+          LANDO_USER_CACHE_ROOT: join(root, "cache"),
+          LANDO_SYSTEM_PLUGIN_ROOT: join(root, "system"),
+        },
+        io,
+        setExitCode: (code) => {
+          statuses.push(code);
+        },
+      },
+    });
+    expect(statuses).toEqual([1]);
+    if (stdout === "human") {
+      expect(io.stdout()).toBe("");
+      expect(io.stderr()).toContain("code: ToolingDisabledError");
+    } else if (stdout === "envelope") {
+      expect(JSON.parse(io.stdout())).toMatchObject({ ok: false, error: { _tag: "ToolingDisabledError" } });
+    } else {
+      expect(io.stdout()).toBe(stdout);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test.each([false, true])(
   "protects supplied strings in refusal diagnostics and observed events (disabled=$disabled)",

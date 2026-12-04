@@ -1,7 +1,7 @@
 import { RendererSelectionError } from "@lando/sdk/errors";
 import { RENDERER_MODES } from "@lando/sdk/schema";
 
-import { scanLandoFlags } from "./lando-flags";
+import { type LandoFlagMatch, scanLandoFlags } from "./lando-flags";
 import {
   deferredRendererFlagError,
   deferredRendererModeError,
@@ -33,32 +33,39 @@ const validate = (value: string, source: "flag" | "env" | "config"): RendererMod
   });
 };
 
+const readRendererMode = (value: string): RendererMode | undefined =>
+  isRendererMode(value) && !isDeferredRendererMode(value) ? value : undefined;
+
 export interface ExtractRendererFlagResult {
   readonly mode?: RendererMode;
   readonly remainingArgv: ReadonlyArray<string>;
 }
 
-export const extractRendererFlag = (argv: ReadonlyArray<string>): ExtractRendererFlagResult => {
-  const deferred = findDeferredRendererFlag(argv);
-  if (deferred !== undefined) {
-    throw deferredRendererFlagError(deferred);
-  }
+const scanRendererFlag = (
+  argv: ReadonlyArray<string>,
+  read: (match: LandoFlagMatch) => RendererMode | undefined,
+): ExtractRendererFlagResult => {
   let mode: RendererMode | undefined;
   const remaining = scanLandoFlags(argv, {
     "--renderer": (match) => {
-      const value = match.value;
-      if (value === undefined || (match.attached && value === "")) {
-        throw new RendererSelectionError({
-          message: `--renderer requires a value (one of: ${ALLOWED_VALUES_DISPLAY}).`,
-          value: "",
-          source: "flag",
-          remediation: REMEDIATION,
-        });
-      }
-      mode = validate(value, "flag");
+      mode = read(match) ?? mode;
     },
   });
   return mode === undefined ? { remainingArgv: remaining } : { mode, remainingArgv: remaining };
+};
+
+export const extractRendererFlag = (argv: ReadonlyArray<string>): ExtractRendererFlagResult => {
+  const deferred = findDeferredRendererFlag(argv);
+  if (deferred !== undefined) throw deferredRendererFlagError(deferred);
+  return scanRendererFlag(argv, ({ value, attached }) => {
+    if (value !== undefined && !(attached && value === "")) return validate(value, "flag");
+    throw new RendererSelectionError({
+      message: `--renderer requires a value (one of: ${ALLOWED_VALUES_DISPLAY}).`,
+      value: "",
+      source: "flag",
+      remediation: REMEDIATION,
+    });
+  });
 };
 
 export interface ResolveRendererModeOptions {
@@ -74,27 +81,23 @@ export interface ResolveRendererModeResult {
   readonly source: "flag" | "env" | "config" | "default";
 }
 
-export const resolveRendererMode = (options: ResolveRendererModeOptions = {}): ResolveRendererModeResult => {
-  const argv = options.argv ?? [];
-  const flagResult = extractRendererFlag(argv);
+const selectRendererMode = (
+  flagResult: ExtractRendererFlagResult,
+  options: ResolveRendererModeOptions,
+  read: (value: string, source: "env" | "config") => RendererMode | undefined,
+): ResolveRendererModeResult => {
   if (flagResult.mode !== undefined) {
     return { mode: flagResult.mode, remainingArgv: flagResult.remainingArgv, source: "flag" };
   }
   const envValue = options.env?.[RENDERER_ENV_VAR];
   if (envValue !== undefined && envValue !== "") {
-    return {
-      mode: validate(envValue, "env"),
-      remainingArgv: flagResult.remainingArgv,
-      source: "env",
-    };
+    const mode = read(envValue, "env");
+    if (mode !== undefined) return { mode, remainingArgv: flagResult.remainingArgv, source: "env" };
   }
   const configValue = options.configValue;
   if (configValue !== undefined && isRendererMode(configValue)) {
-    return {
-      mode: validate(configValue, "config"),
-      remainingArgv: flagResult.remainingArgv,
-      source: "config",
-    };
+    const mode = read(configValue, "config");
+    if (mode !== undefined) return { mode, remainingArgv: flagResult.remainingArgv, source: "config" };
   }
   return {
     mode: options.defaultMode ?? DEFAULT_RENDERER_MODE,
@@ -102,6 +105,18 @@ export const resolveRendererMode = (options: ResolveRendererModeOptions = {}): R
     source: "default",
   };
 };
+
+export const resolveRendererMode = (options: ResolveRendererModeOptions = {}): ResolveRendererModeResult =>
+  selectRendererMode(extractRendererFlag(options.argv ?? []), options, validate);
+
+export const resolveFailureRendererMode = (options: ResolveRendererModeOptions): RendererMode =>
+  selectRendererMode(
+    scanRendererFlag(options.argv ?? [], ({ value }) =>
+      value === undefined ? undefined : readRendererMode(value),
+    ),
+    options,
+    readRendererMode,
+  ).mode;
 
 export const formatRendererSelectionError = (error: RendererSelectionError): string =>
   `${error._tag}\n${error.message}\n${error.remediation}`;

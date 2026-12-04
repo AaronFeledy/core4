@@ -1,5 +1,5 @@
 import { builtInCommandEntries, resolveBuiltInCommand } from "./built-in-command-registry";
-import { formatFlagDefsForCommand } from "./format-flags";
+import { formatFlagDefsForCommand } from "./format-flag-metadata";
 import { COMMAND_REGISTRY_MANIFEST } from "./generated/command-registry-manifest";
 import { type LandoCommandSpec, resolveTopLevelAliases } from "./spec/command-base";
 

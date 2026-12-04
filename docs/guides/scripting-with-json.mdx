@@ -23,6 +23,8 @@ in one result frame carrying that envelope (see below). `--format=json` is equiv
 shorthand for that full envelope. Bare `--json` lists keys. `--json=key`
 projects that key inside `result`. `--jq` prints a raw jq selection.
 
+If you repeat `--format`, the last value wins over `-j`, `--json`, `--jq`, and the renderer's default format. For a failure before execution, Lando ignores invalid values when it chooses how to report the error, so the last valid `--format` wins. An explicit `text` request produces a human diagnostic even if your renderer defaults to JSON. [JSON control conflicts](#select-with---jq) have their own error reporting.
+
 These flags, like Lando's other own flags (`--renderer`, `--verbose`, `--debug`,
 `--log-level`, `--trace`), always work before the command name, as in
 `lando --format=json version`. After the name they work too, unless the command
@@ -297,6 +299,13 @@ doesn't undo what the Bun child already did on disk. Trust you granted with
     <Step name="reject-ndjson-on-a-command-without-a-stream">
       <Run command="lando version --format=ndjson" expectExit={2} />
       <Verify command="lando version --format=ndjson" expectExit={2} expect={{ stdout: { regex: "RendererSelectionError" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="failure-format-precedence" render={false} reason="Pre-command diagnostics honor explicit formats before JSON shorthands or renderer defaults">
+    <Step name="honor-final-explicit-format">
+      <Verify command="lando --renderer=json --format=json --format=text --log-level=bogus version" expectExit={2} expect={{ stdout: "", stderr: { regex: "code: LogLevelSelectionError" } }} />
+      <Verify command="lando --format=json --format=invalid version" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\"RendererSelectionError\"" } }} />
     </Step>
   </Scenario>
 

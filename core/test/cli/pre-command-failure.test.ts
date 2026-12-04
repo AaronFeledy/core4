@@ -89,6 +89,41 @@ describe("pre-command failure surface", () => {
     ).toEqual({ rendererMode: "json", resultFormat: "json" });
   });
 
+  test.each([
+    { argv: ["--format=json", "--format=text", "-j"], env: {}, resultFormat: "text", rendererMode: "plain" },
+    {
+      argv: ["--format=yaml", "--format=invalid", "--renderer=json"],
+      env: {},
+      resultFormat: "yaml",
+      rendererMode: "json",
+    },
+    {
+      argv: ["--renderer=json", "--renderer=plain"],
+      env: { LANDO_RENDERER: "json" },
+      resultFormat: "text",
+      rendererMode: "plain",
+    },
+    {
+      argv: ["--renderer=plain", "--renderer=invalid"],
+      env: { LANDO_RENDERER: "json" },
+      resultFormat: "text",
+      rendererMode: "plain",
+    },
+    {
+      argv: ["--format=invalid", "--renderer=invalid"],
+      env: {},
+      configRenderer: "json",
+      resultFormat: "json",
+      rendererMode: "json",
+    },
+    { argv: ["--json=", "--jq="], env: {}, resultFormat: "text", rendererMode: "plain" },
+  ] as const)("uses valid output selections for a failure: $argv", (input) => {
+    expect(preCommandOutputMode(input)).toEqual({
+      resultFormat: input.resultFormat,
+      rendererMode: input.rendererMode,
+    });
+  });
+
   test("pre-parse validation emits a machine envelope without lifecycle events", async () => {
     const harness = makeRecordingHarness();
     const io = createBufferedRendererIO();

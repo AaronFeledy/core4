@@ -118,6 +118,7 @@ export interface ResolveInvocationOwnerInput {
   readonly catalog: PluginCommandCatalog;
   readonly context: CliInvocationContext;
   readonly hostProxy: boolean;
+  readonly configRenderer?: string | undefined;
   readonly signal?: AbortSignal;
   /** Runs the selection chain over leading Lando flags; true when it rendered a failure. */
   readonly precheckLeadingFlags: (globals: ReadonlyArray<string>) => Promise<boolean>;
@@ -136,7 +137,11 @@ const resolveToolingRouteExit = async (token: string, input: ResolveInvocationOw
           rebuild: !input.hostProxy,
           // Output modes are not resolved yet; machine-output argv/env still silences the notice.
           rebuildNotice:
-            preCommandOutputMode({ argv: input.rawArgv, env: input.context.env }).rendererMode !== "json",
+            preCommandOutputMode({
+              argv: input.rawArgv,
+              env: input.context.env,
+              configRenderer: input.configRenderer,
+            }).rendererMode !== "json",
         }),
       ),
       input.signal,
