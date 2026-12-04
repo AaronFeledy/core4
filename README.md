@@ -6,6 +6,8 @@ a `.lando.yml` file, then start the environment with `lando start`.
 
 This is the Lando 4 preview repository, where [alpha and beta releases](https://github.com/lando/v4-preview/releases) ship.
 It will merge into [lando/core](https://github.com/lando/core), and plugins will move to their own repositories.
+Release status and install limits are recorded in
+[Alpha install and bug reports](./docs/alpha-install-and-bug-reports.md).
 
 ## Install
 
