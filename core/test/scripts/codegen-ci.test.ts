@@ -426,7 +426,6 @@ describe("ci workflow codegen", () => {
         workflow.indexOf("Verify command reference is current"),
       );
 
-      expect(workflow).toContain("bundled-codegen:");
       expect(workflow).toContain("- name: Regenerate bundled plugins");
       expect(workflow).toContain("run: bun run codegen:bundled-plugins");
       expect(workflow).toContain("- name: Regenerate bundled recipes");
@@ -444,7 +443,7 @@ describe("ci workflow codegen", () => {
         "git diff --exit-code -- core/src/plugins/generated core/src/recipes/bundled.ts",
       );
       expect(workflow).toContain(
-        "needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, bundled-codegen, library-api-tests-runner, recipe-tests-runner, container-helper]",
+        "needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]",
       );
     },
     codegenTestTimeout,
@@ -457,15 +456,14 @@ describe("ci workflow codegen", () => {
 
       const workflow = await readFile(workflowPath, "utf8");
 
-      expect(workflow).toContain("library-api-tests-runner:");
+      expect(workflow).toContain("library-and-recipe-tests:");
       expect(workflow).toContain("- name: Run library API tests");
       expect(workflow).toContain("run: bun run test:selection library");
 
-      expect(workflow).toContain("recipe-tests-runner:");
       expect(workflow).toContain("- name: Run recipe test layer");
       expect(workflow).toContain("run: bun run test:selection recipes");
       expect(workflow).toContain(
-        "needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, bundled-codegen, library-api-tests-runner, recipe-tests-runner, container-helper]",
+        "needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]",
       );
     },
     codegenTestTimeout,
@@ -628,7 +626,7 @@ describe("ci workflow codegen", () => {
       expect(workflow).toContain(
         "needs: [selection, static-checks-platform, container-helper-arm64, build-linux-x64, runtime-bundle-linux-x64]",
       );
-      expect(workflow.match(/^ {8}run: bun run codegen$/gm) ?? []).toHaveLength(28);
+      expect(workflow.match(/^ {8}run: bun run codegen$/gm) ?? []).toHaveLength(27);
       expect(workflow).not.toContain("run: bun run codegen:guide-scenarios");
       expect(workflow).toContain("run: bun run typecheck");
       expect(workflow).toContain("run: bun run lint:guides");

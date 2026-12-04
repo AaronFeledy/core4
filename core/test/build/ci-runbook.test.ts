@@ -134,7 +134,7 @@ describe("ci runbook", () => {
 
   test("documents schema artifact checks from the generated workflow structure", async () => {
     const [runbook, workflow] = await Promise.all([readText(runbookPath), readText(ciWorkflowPath)]);
-    const schemaJob = workflow.match(/^ {2}schema-snapshot:\n[\s\S]*?(?=^ {2}bundled-codegen:)/m)?.[0];
+    const schemaJob = workflow.match(/^ {2}schema-snapshot:\n[\s\S]*?(?=^ {2}\w)/m)?.[0];
     const schemaSection = runbook.match(
       /^## Generated schema and bundled-codegen gates\n[\s\S]*?(?=^## )/m,
     )?.[0];
@@ -150,13 +150,17 @@ describe("ci runbook", () => {
         .match(/git status --porcelain=v1 --untracked-files=all -- ([^)]+)\)/)?.[1]
         ?.trim()
         .split(/\s+/) ?? [];
-    const referencePaths = Array.from(schemaJob.matchAll(/git diff --exit-code -- ([^\n]+)/g)).flatMap(
+    const driftPaths = Array.from(schemaJob.matchAll(/git diff --exit-code -- ([^\n]+)/g)).flatMap(
       (match) => match[1]?.trim().split(/\s+/) ?? [],
     );
 
     expect(porcelainPaths).toEqual(["sdk/test/fixtures/bundled-plugin-manifests.json"]);
-    expect(referencePaths).toEqual(["docs/reference/commands.mdx", "docs/reference/compose-key-matrix.mdx"]);
-    for (const path of [...porcelainPaths, ...referencePaths]) {
+    expect(driftPaths).toEqual([
+      "plugins/file-sync-mutagen/mutagen-versions.json",
+      "docs/reference/commands.mdx",
+      "docs/reference/compose-key-matrix.mdx",
+    ]);
+    for (const path of [...porcelainPaths, ...driftPaths]) {
       expect(schemaSection).toContain(`\`${path}\``);
     }
     expect(schemaSection).toContain("ignored derived outputs");

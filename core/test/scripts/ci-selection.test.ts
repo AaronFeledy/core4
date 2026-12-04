@@ -156,9 +156,7 @@ describe("CI selection", () => {
     const selection = selectPaths(["docs/guides/start.mdx"]);
     for (const id of [
       "schema-snapshot",
-      "bundled-codegen",
-      "library-api-tests-runner",
-      "recipe-tests-runner",
+      "library-and-recipe-tests",
       "container-helper",
       "build-linux-x64",
       "runtime-bundle-linux-x64",
@@ -417,9 +415,7 @@ describe("CI selection", () => {
       const guides = [
         ...docs,
         "schema-snapshot",
-        "bundled-codegen",
-        "library-api-tests-runner",
-        "recipe-tests-runner",
+        "library-and-recipe-tests",
         "container-helper",
         "build-linux-x64",
         "runtime-bundle-linux-x64",

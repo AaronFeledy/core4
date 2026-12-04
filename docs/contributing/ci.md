@@ -114,7 +114,7 @@ bun run check:runtime-bundle-manifest
 
 `bun run check:boundaries` runs every boundary rule with one file walk and one TypeScript parse per file shared across rules; module edges come from that same parse, while rules may run their own AST visitors. Rule definitions remain in `scripts/boundary/rules/`. Debug one rule with `bun run scripts/check-boundaries.ts <rule-id>`. The per-rule `scripts/check-*.ts` shims remain programmatic test APIs, not package scripts. Replace `<rule-id>` with a rule from the [boundary inventory](../../scripts/boundary/README.md).
 
-The `unit-tests-linux-x64-shard` matrix runs on `ubuntu-26.04`. The selected profile controls whether those shards run; each selected suite still runs in full. Library, recipe, Linux guide, and provider test jobs also use Ubuntu 26.04 rather than running twice on different Ubuntu releases. Builds stay on `ubuntu-24.04` for the older glibc reference.
+The `unit-tests-linux-x64-shard` matrix runs on `ubuntu-26.04`. The selected profile controls whether those shards run; each selected suite still runs in full. The library and recipe suites share one `library-and-recipe-tests` job on Ubuntu 26.04 with separate test steps. Linux guide and provider tests use the same Ubuntu version. Builds stay on `ubuntu-24.04` for the older glibc reference.
 
 `scripts/test-shards.ts` assigns files from longest to shortest using `.bun-test-timings.json`. Each file goes to the shard with the lowest estimated total, and new files use the median measured duration. This keeps one long suite from taking all the files that sort before it, as it can with Bun's contiguous `--shard` split. The runner passes only the selected files as exact paths to `bun --no-orphans test`.
 
@@ -275,7 +275,7 @@ The harness gate script exits 0 to run the step and exits 1 to skip it because i
 
 ## Generated schema and bundled-codegen gates
 
-CI fails if the generated schema artifact set or bundled plugin/recipe tables drift. Update all generated outputs with `bun run codegen`:
+The `schema-snapshot` job checks both the generated schema artifacts and bundled codegen. It regenerates the bundled outputs and checks `plugins/file-sync-mutagen/mutagen-versions.json` for drift before running the full catalog, so missing generator dependencies cannot be masked by a previous codegen run. Update all generated outputs with `bun run codegen`:
 
 ```bash
 bun run codegen

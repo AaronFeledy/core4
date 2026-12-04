@@ -86,7 +86,7 @@ describe("ci workflow", () => {
     const workflow = await readWorkflow();
 
     // Then
-    expect(workflow.match(/^ {8}run: bun run codegen$/gm) ?? []).toHaveLength(28);
+    expect(workflow.match(/^ {8}run: bun run codegen$/gm) ?? []).toHaveLength(27);
     expect(workflow.match(/^ {8}run: bun run codegen:check$/gm) ?? []).toHaveLength(1);
     expect(workflow.match(/^ {8}run: bun run codegen:guide-scenarios$/gm) ?? []).toHaveLength(0);
     expect(workflow.match(/^ {8}run: git diff --exit-code -- \.github\/workflows$/gm) ?? []).toHaveLength(0);
@@ -100,7 +100,7 @@ describe("ci workflow", () => {
     expect(signalJob).toContain("needs.selection.outputs.profile == 'providers'");
     expect(signalCodegen).toBeGreaterThanOrEqual(0);
     expect(signalTests).toBeGreaterThan(signalCodegen);
-    const bundledCodegen = findIndentedBlock(findIndentedBlock(workflow, "jobs"), "bundled-codegen", 2);
+    const bundledCodegen = findIndentedBlock(findIndentedBlock(workflow, "jobs"), "schema-snapshot", 2);
     const catalog = bundledCodegen.indexOf("run: bun run codegen:tomcat-catalog");
     const nodeReleases = bundledCodegen.indexOf("run: bun run codegen:node-releases");
     const providerImages = bundledCodegen.indexOf("run: bun run codegen:provider-images");
@@ -113,6 +113,9 @@ describe("ci workflow", () => {
     // Bundled plugins import container-runtime, which imports the gitignored provider-images output.
     expect(providerImages).toBeGreaterThanOrEqual(0);
     expect(plugins).toBeGreaterThan(providerImages);
+    expect(bundledCodegen.indexOf("Verify bundled codegen is current")).toBeLessThan(
+      bundledCodegen.indexOf("run: bun run codegen\n"),
+    );
   });
 
   test("keeps generated workflows as the only active workflows", async () => {
@@ -723,7 +726,7 @@ describe("ci workflow", () => {
   test("regenerates derived bundled outputs and drift-checks only the committed pin", async () => {
     const workflow = await readWorkflow();
     const jobs = findIndentedBlock(workflow, "jobs");
-    const bundledCodegen = findIndentedBlock(jobs, "bundled-codegen", 2);
+    const bundledCodegen = findIndentedBlock(jobs, "schema-snapshot", 2);
 
     expect(bundledCodegen).toContain("        run: bun run codegen:opentui-native-stubs");
     expect(bundledCodegen).toContain("        run: bun run codegen:bundled-plugins");
@@ -845,7 +848,7 @@ describe("ci workflow", () => {
     const buildLinux = findIndentedBlock(jobs, "build-linux-x64", 2);
 
     expect(buildLinux).toContain(
-      "    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, bundled-codegen, library-api-tests-runner, recipe-tests-runner, container-helper]",
+      "    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]",
     );
     expect(buildLinux).toContain("    runs-on: ubuntu-24.04");
     expect(buildLinux).toContain("        run: bun run --filter='@lando/core' build:manifest");
@@ -887,7 +890,7 @@ describe("ci workflow", () => {
     const buildDarwin = findIndentedBlock(jobs, "build-darwin-arm64", 2);
 
     expect(buildDarwin).toContain(
-      "    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, bundled-codegen, library-api-tests-runner, recipe-tests-runner, container-helper]",
+      "    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]",
     );
     expect(buildDarwin).toContain("    runs-on: macos-15");
     expect(buildDarwin).toContain("        run: bun run --filter='@lando/core' build:manifest");
@@ -924,7 +927,7 @@ describe("ci workflow", () => {
     const buildWindows = findIndentedBlock(jobs, "build-windows-x64", 2);
 
     expect(buildWindows).toContain(
-      "    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, bundled-codegen, library-api-tests-runner, recipe-tests-runner, container-helper]",
+      "    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]",
     );
     expect(buildWindows).toContain("    runs-on: windows-2022");
     expect(buildWindows).not.toContain("Download Linux sidecars");
@@ -971,7 +974,7 @@ describe("ci workflow", () => {
     const buildDarwin = findIndentedBlock(jobs, "build-darwin-x64", 2);
 
     expect(buildDarwin).toContain(
-      "    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, bundled-codegen, library-api-tests-runner, recipe-tests-runner, container-helper]",
+      "    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]",
     );
     expect(buildDarwin).toContain("    runs-on: macos-15-intel");
     expect(buildDarwin).toContain("        run: bun run --filter='@lando/core' build:manifest");
@@ -1008,7 +1011,7 @@ describe("ci workflow", () => {
     const buildLinuxArm = findIndentedBlock(jobs, "build-linux-arm64", 2);
 
     expect(buildLinuxArm).toContain(
-      "    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, bundled-codegen, library-api-tests-runner, recipe-tests-runner, container-helper]",
+      "    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]",
     );
     expect(buildLinuxArm).toContain("    runs-on: ubuntu-24.04-arm");
     expect(buildLinuxArm).toContain("        run: bun run --filter='@lando/core' build:manifest");
@@ -1042,18 +1045,14 @@ describe("ci workflow", () => {
   test("runs library API and recipe test layers on the Linux x64 runner matrix", async () => {
     const workflow = await readWorkflow();
     const jobs = findIndentedBlock(workflow, "jobs");
-    const libraryApiTestsRunner = findIndentedBlock(jobs, "library-api-tests-runner", 2);
-    const recipeTestsRunner = findIndentedBlock(jobs, "recipe-tests-runner", 2);
+    const tests = findIndentedBlock(jobs, "library-and-recipe-tests", 2);
 
-    expect(libraryApiTestsRunner).toContain("        runs-on: [ubuntu-26.04]");
-    expect(libraryApiTestsRunner).toContain("    runs-on: ${{ matrix.runs-on }}");
-    expect(libraryApiTestsRunner).toContain("      - name: Run library API tests");
-    expect(libraryApiTestsRunner).toContain("        run: bun run test:selection library");
-
-    expect(recipeTestsRunner).toContain("        runs-on: [ubuntu-26.04]");
-    expect(recipeTestsRunner).toContain("    runs-on: ${{ matrix.runs-on }}");
-    expect(recipeTestsRunner).toContain("      - name: Run recipe test layer");
-    expect(recipeTestsRunner).toContain("        run: bun run test:selection recipes");
+    expect(tests).toContain("        runs-on: [ubuntu-26.04]");
+    expect(tests).toContain("    runs-on: ${{ matrix.runs-on }}");
+    expect(tests).toContain("        run: bun run test:selection library");
+    expect(tests).toContain(
+      "        if: ${{ !cancelled() && steps.codegen.outcome == 'success' }}\n        run: bun run test:selection recipes",
+    );
   });
 
   test("runs generated guide scenarios on the Linux x64 runner matrix", async () => {
@@ -1719,7 +1718,7 @@ describe("ci workflow", () => {
     expect(buildWindows).toContain("    runs-on: windows-11-arm");
     expect(buildWindows).toContain("    timeout-minutes: 35");
     expect(buildWindows).toContain(
-      "    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, bundled-codegen, library-api-tests-runner, recipe-tests-runner, container-helper]",
+      "    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]",
     );
     expect(buildWindows).not.toContain("Download Linux sidecars");
     expect(buildWindows).not.toContain("linux-sidecars");

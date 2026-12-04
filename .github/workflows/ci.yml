@@ -439,6 +439,32 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Regenerate paired Tomcat catalog
+        run: bun run codegen:tomcat-catalog
+
+      # Gitignored output that the Node service type imports, so bundled plugins need it first.
+      - name: Regenerate Node release table
+        run: bun run codegen:node-releases
+
+      # Gitignored output that container-runtime imports, so bundled plugins need it first.
+      - name: Regenerate provider images manifest
+        run: bun run codegen:provider-images
+
+      - name: Regenerate bundled plugins
+        run: bun run codegen:bundled-plugins
+
+      - name: Regenerate bundled recipes
+        run: bun run codegen:bundled-recipes
+
+      - name: Regenerate Mutagen versions manifest
+        run: bun run codegen:mutagen-versions
+
+      - name: Regenerate OpenTUI native catalog
+        run: bun run codegen:opentui-native-stubs
+
+      - name: Verify bundled codegen is current
+        run: git diff --exit-code -- plugins/file-sync-mutagen/mutagen-versions.json
+
       - name: Regenerate derived sources
         run: bun run codegen
 
@@ -479,58 +505,7 @@ jobs:
         run: |
           echo "::notice title=ci-timing::schema-snapshot completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 15m)"
 
-  bundled-codegen:
-    needs: [selection]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Mark job start
-        run: echo "CI_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: .bun-version
-          no-cache: true
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Regenerate paired Tomcat catalog
-        run: bun run codegen:tomcat-catalog
-
-      # Gitignored output that the Node service type imports, so bundled plugins need it first.
-      - name: Regenerate Node release table
-        run: bun run codegen:node-releases
-
-      # Gitignored output that container-runtime imports, so bundled plugins need it first.
-      - name: Regenerate provider images manifest
-        run: bun run codegen:provider-images
-
-      - name: Regenerate bundled plugins
-        run: bun run codegen:bundled-plugins
-
-      - name: Regenerate bundled recipes
-        run: bun run codegen:bundled-recipes
-
-      - name: Regenerate Mutagen versions manifest
-        run: bun run codegen:mutagen-versions
-
-      - name: Regenerate OpenTUI native catalog
-        run: bun run codegen:opentui-native-stubs
-
-      - name: Verify bundled codegen is current
-        run: git diff --exit-code -- plugins/file-sync-mutagen/mutagen-versions.json
-
-      - name: Report job timing
-        if: always()
-        run: |
-          echo "::notice title=ci-timing::bundled-codegen completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 15m)"
-
-  library-api-tests-runner:
+  library-and-recipe-tests:
     needs: [selection]
     if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') }}
     strategy:
@@ -555,50 +530,20 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Regenerate derived sources
+        id: codegen
         run: bun run codegen
 
       - name: Run library API tests
         run: bun run test:selection library
 
-      - name: Report job timing
-        if: always()
-        run: |
-          echo "::notice title=ci-timing::library-api-tests/${{ matrix.runs-on }} completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 15m)"
-
-  recipe-tests-runner:
-    needs: [selection]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') }}
-    strategy:
-      fail-fast: false
-      matrix:
-        runs-on: [ubuntu-26.04]
-    runs-on: ${{ matrix.runs-on }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Mark job start
-        run: echo "CI_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: .bun-version
-          no-cache: true
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Regenerate derived sources
-        run: bun run codegen
-
       - name: Run recipe test layer
+        if: ${{ !cancelled() && steps.codegen.outcome == 'success' }}
         run: bun run test:selection recipes
 
       - name: Report job timing
         if: always()
         run: |
-          echo "::notice title=ci-timing::recipe-tests/${{ matrix.runs-on }} completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 15m)"
+          echo "::notice title=ci-timing::library-and-recipe-tests/${{ matrix.runs-on }} completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 15m)"
 
   guide-scenarios-darwin-arm64:
     needs: [selection, static-checks-platform, container-helper-arm64]
@@ -1225,8 +1170,8 @@ jobs:
           echo "::notice title=ci-timing::guide-scenarios-windows-arm64 completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
 
   build-darwin-arm64:
-    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, bundled-codegen, library-api-tests-runner, recipe-tests-runner, container-helper]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' && needs['schema-snapshot'].result == 'success' && needs['bundled-codegen'].result == 'success' && needs['library-api-tests-runner'].result == 'success' && needs['recipe-tests-runner'].result == 'success' && needs['container-helper'].result == 'success' }}
+    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' && needs['schema-snapshot'].result == 'success' && needs['library-and-recipe-tests'].result == 'success' && needs['container-helper'].result == 'success' }}
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -1317,8 +1262,8 @@ jobs:
           echo "::notice title=ci-timing::build-darwin-arm64 completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
 
   build-darwin-x64:
-    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, bundled-codegen, library-api-tests-runner, recipe-tests-runner, container-helper]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' && needs['schema-snapshot'].result == 'success' && needs['bundled-codegen'].result == 'success' && needs['library-api-tests-runner'].result == 'success' && needs['recipe-tests-runner'].result == 'success' && needs['container-helper'].result == 'success' }}
+    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' && needs['schema-snapshot'].result == 'success' && needs['library-and-recipe-tests'].result == 'success' && needs['container-helper'].result == 'success' }}
     runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
@@ -1409,8 +1354,8 @@ jobs:
           echo "::notice title=ci-timing::build-darwin-x64 completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
 
   build-linux-arm64:
-    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, bundled-codegen, library-api-tests-runner, recipe-tests-runner, container-helper]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' && needs['schema-snapshot'].result == 'success' && needs['bundled-codegen'].result == 'success' && needs['library-api-tests-runner'].result == 'success' && needs['recipe-tests-runner'].result == 'success' && needs['container-helper'].result == 'success' }}
+    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' && needs['schema-snapshot'].result == 'success' && needs['library-and-recipe-tests'].result == 'success' && needs['container-helper'].result == 'success' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
@@ -1501,8 +1446,8 @@ jobs:
           echo "::notice title=ci-timing::build-linux-arm64 completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
 
   build-linux-x64:
-    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, bundled-codegen, library-api-tests-runner, recipe-tests-runner, container-helper]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') && needs['static-checks-platform'].result == 'success' && (needs['container-helper-arm64'].result == 'success' || (needs['container-helper-arm64'].result == 'skipped' && !(needs.selection.outputs.broad == 'true'))) && needs['schema-snapshot'].result == 'success' && needs['bundled-codegen'].result == 'success' && needs['library-api-tests-runner'].result == 'success' && needs['recipe-tests-runner'].result == 'success' && needs['container-helper'].result == 'success' }}
+    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') && needs['static-checks-platform'].result == 'success' && (needs['container-helper-arm64'].result == 'success' || (needs['container-helper-arm64'].result == 'skipped' && !(needs.selection.outputs.broad == 'true'))) && needs['schema-snapshot'].result == 'success' && needs['library-and-recipe-tests'].result == 'success' && needs['container-helper'].result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -1593,8 +1538,8 @@ jobs:
           echo "::notice title=ci-timing::build-linux-x64 completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
 
   build-windows-x64:
-    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, bundled-codegen, library-api-tests-runner, recipe-tests-runner, container-helper]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' && needs['schema-snapshot'].result == 'success' && needs['bundled-codegen'].result == 'success' && needs['library-api-tests-runner'].result == 'success' && needs['recipe-tests-runner'].result == 'success' && needs['container-helper'].result == 'success' }}
+    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' && needs['schema-snapshot'].result == 'success' && needs['library-and-recipe-tests'].result == 'success' && needs['container-helper'].result == 'success' }}
     runs-on: windows-2022
     timeout-minutes: 35
     steps:
@@ -1682,8 +1627,8 @@ jobs:
           echo "::notice title=ci-timing::build-windows-x64 completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 35m)"
 
   build-windows-arm64:
-    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, bundled-codegen, library-api-tests-runner, recipe-tests-runner, container-helper]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' && needs['schema-snapshot'].result == 'success' && needs['bundled-codegen'].result == 'success' && needs['library-api-tests-runner'].result == 'success' && needs['recipe-tests-runner'].result == 'success' && needs['container-helper'].result == 'success' }}
+    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' && needs['schema-snapshot'].result == 'success' && needs['library-and-recipe-tests'].result == 'success' && needs['container-helper'].result == 'success' }}
     runs-on: windows-11-arm
     timeout-minutes: 35
     steps:
@@ -2718,7 +2663,7 @@ jobs:
           echo "::notice title=ci-timing::provider-integration-windows-arm64 completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 20m)"
 
   ci:
-    needs: [selection, static-checks-platform, docs-build, schema-snapshot, bundled-codegen, library-api-tests-runner, recipe-tests-runner, container-helper, container-helper-arm64, build-linux-x64, runtime-bundle-linux-x64, runtime-bundle-linux-arm64, guide-scenarios-linux-x64-runner, guide-e2e-linux-x64-runner, unit-tests-linux-x64-shard, test-isolation-linux-x64, process-signal-tests-darwin, perf-budget-linux-x64, runtime-bundle-win32-x64, build-darwin-arm64, guide-scenarios-darwin-arm64, provider-integration-darwin-arm64, build-darwin-x64, guide-scenarios-darwin-x64, provider-integration-darwin-x64, build-linux-arm64, guide-scenarios-linux-arm64, provider-integration-linux-arm64, build-windows-x64, guide-scenarios-windows-x64, provider-integration-windows-x64, build-windows-arm64, guide-scenarios-windows-arm64, provider-integration-windows-arm64, provider-integration-linux-x64-runner]
+    needs: [selection, static-checks-platform, docs-build, schema-snapshot, library-and-recipe-tests, container-helper, container-helper-arm64, build-linux-x64, runtime-bundle-linux-x64, runtime-bundle-linux-arm64, guide-scenarios-linux-x64-runner, guide-e2e-linux-x64-runner, unit-tests-linux-x64-shard, test-isolation-linux-x64, process-signal-tests-darwin, perf-budget-linux-x64, runtime-bundle-win32-x64, build-darwin-arm64, guide-scenarios-darwin-arm64, provider-integration-darwin-arm64, build-darwin-x64, guide-scenarios-darwin-x64, provider-integration-darwin-x64, build-linux-arm64, guide-scenarios-linux-arm64, provider-integration-linux-arm64, build-windows-x64, guide-scenarios-windows-x64, provider-integration-windows-x64, build-windows-arm64, guide-scenarios-windows-arm64, provider-integration-windows-arm64, provider-integration-linux-x64-runner]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5

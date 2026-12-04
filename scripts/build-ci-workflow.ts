@@ -47,7 +47,7 @@ const staticCheckMatrixInclude = (): string => {
 };
 
 const staticNeeds = `static-checks-platform, ${CONTAINER_HELPER_ARM64_JOB_ID}`;
-const buildNeeds = `[${staticNeeds}, schema-snapshot, bundled-codegen, library-api-tests-runner, recipe-tests-runner, ${CONTAINER_HELPER_JOB_ID}]`;
+const buildNeeds = `[${staticNeeds}, schema-snapshot, library-and-recipe-tests, ${CONTAINER_HELPER_JOB_ID}]`;
 
 const timingStartStep = `      - name: Mark job start
         run: echo "CI_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"`;
@@ -1012,6 +1012,32 @@ ${timingStartStep}
 
 ${setupBunSteps}
 
+      - name: Regenerate paired Tomcat catalog
+        run: bun run codegen:tomcat-catalog
+
+      # Gitignored output that the Node service type imports, so bundled plugins need it first.
+      - name: Regenerate Node release table
+        run: bun run codegen:node-releases
+
+      # Gitignored output that container-runtime imports, so bundled plugins need it first.
+      - name: Regenerate provider images manifest
+        run: bun run codegen:provider-images
+
+      - name: Regenerate bundled plugins
+        run: bun run codegen:bundled-plugins
+
+      - name: Regenerate bundled recipes
+        run: bun run codegen:bundled-recipes
+
+      - name: Regenerate Mutagen versions manifest
+        run: bun run codegen:mutagen-versions
+
+      - name: Regenerate OpenTUI native catalog
+        run: bun run codegen:opentui-native-stubs
+
+      - name: Verify bundled codegen is current
+        run: git diff --exit-code -- plugins/file-sync-mutagen/mutagen-versions.json
+
 ${codegenStep}
 
       - name: Regenerate schema artifact set
@@ -1048,45 +1074,7 @@ ${codegenStep}
 
 ${timingNoticeStep("schema-snapshot", 15)}
 
-  bundled-codegen:
-    runs-on: ${LINUX_X64_TEST_RUNNER}
-    timeout-minutes: 15
-    steps:
-      - uses: ${pinnedAction("actions/checkout")}
-
-${timingStartStep}
-
-${setupBunSteps}
-
-      - name: Regenerate paired Tomcat catalog
-        run: bun run codegen:tomcat-catalog
-
-      # Gitignored output that the Node service type imports, so bundled plugins need it first.
-      - name: Regenerate Node release table
-        run: bun run codegen:node-releases
-
-      # Gitignored output that container-runtime imports, so bundled plugins need it first.
-      - name: Regenerate provider images manifest
-        run: bun run codegen:provider-images
-
-      - name: Regenerate bundled plugins
-        run: bun run codegen:bundled-plugins
-
-      - name: Regenerate bundled recipes
-        run: bun run codegen:bundled-recipes
-
-      - name: Regenerate Mutagen versions manifest
-        run: bun run codegen:mutagen-versions
-
-      - name: Regenerate OpenTUI native catalog
-        run: bun run codegen:opentui-native-stubs
-
-      - name: Verify bundled codegen is current
-        run: git diff --exit-code -- plugins/file-sync-mutagen/mutagen-versions.json
-
-${timingNoticeStep("bundled-codegen", 15)}
-
-  library-api-tests-runner:
+  library-and-recipe-tests:
     strategy:
       fail-fast: false
       matrix:
@@ -1100,33 +1088,18 @@ ${timingStartStep}
 
 ${setupBunSteps}
 
-${codegenStep}
+      - name: Regenerate derived sources
+        id: codegen
+        run: bun run codegen
 
       - name: Run library API tests
         run: ${testSelectionCommand("library")}
 
-${timingNoticeStep("library-api-tests/${{ matrix.runs-on }}", 15)}
-
-  recipe-tests-runner:
-    strategy:
-      fail-fast: false
-      matrix:
-        runs-on: [${linuxX64RunnerList}]
-    runs-on: \${{ matrix.runs-on }}
-    timeout-minutes: 15
-    steps:
-      - uses: ${pinnedAction("actions/checkout")}
-
-${timingStartStep}
-
-${setupBunSteps}
-
-${codegenStep}
-
       - name: Run recipe test layer
+        if: \${{ !cancelled() && steps.codegen.outcome == 'success' }}
         run: ${testSelectionCommand("recipes")}
 
-${timingNoticeStep("recipe-tests/${{ matrix.runs-on }}", 15)}
+${timingNoticeStep("library-and-recipe-tests/${{ matrix.runs-on }}", 15)}
 
 ${guideScenarioJobs}
 ${buildJobs}

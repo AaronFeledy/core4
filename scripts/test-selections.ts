@@ -312,13 +312,13 @@ export const TEST_SELECTIONS = [
     id: "library",
     paths: ["core/test/library/", "sdk/test/library/"],
     unit: "exclude",
-    jobs: [{ workflow: "ci.yml", job: "library-api-tests-runner" }],
+    jobs: [{ workflow: "ci.yml", job: "library-and-recipe-tests" }],
   },
   {
     id: "recipes",
     paths: ["core/test/recipes/", "core/test/cli/init.canonical-recipes.test.ts"],
     unit: "exclude",
-    jobs: [{ workflow: "ci.yml", job: "recipe-tests-runner" }],
+    jobs: [{ workflow: "ci.yml", job: "library-and-recipe-tests" }],
   },
   {
     id: "docs",
