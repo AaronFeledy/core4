@@ -138,6 +138,11 @@ export const makeWindowsStoreChange = (input: WindowsStoreChangeInput) => {
           case "unknown":
             return yield* Effect.fail(stale(before.detail));
           case "missing":
+            if (!(yield* input.trust.hasDesktop(target.powershell))) {
+              return yield* Effect.fail(
+                stale("Windows has no desktop session that can approve the Security Warning"),
+              );
+            }
             break;
           default: {
             const exhaustive: never = before;

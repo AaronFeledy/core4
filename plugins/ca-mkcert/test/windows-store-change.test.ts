@@ -45,6 +45,7 @@ const setup = async (
   if (options.certutil !== false) await writeFile(paths.powershell, "");
   await mkdir(stageDir);
   let probe = options.firstProbe ?? 17;
+  let desktop = options.desktop !== false;
   const runner: ProcessRunner["Service"] = {
     run: ({ cmd, args }) => {
       if (cmd === paths.powershell && args.includes("-Thumbprint")) {
@@ -52,7 +53,7 @@ const setup = async (
         return Effect.succeed(processResult(probe === 0 || probe === 17 ? 0 : probe, `${line}\n`));
       }
       if (cmd === paths.powershell) {
-        return Effect.succeed(processResult(0, options.desktop === false ? "none\n" : "desktop\n"));
+        return Effect.succeed(processResult(0, desktop ? "desktop\n" : "none\n"));
       }
       if (cmd === "cmd.exe" && args.join(" ") === "/c echo %TEMP%") {
         return Effect.succeed(processResult(0, `${options.windowsTemp ?? WINDOWS_TEMP}\r\n`));
@@ -98,6 +99,9 @@ const setup = async (
     inspect: trust.inspect(caroot, rootA),
     setProbe: (code: number) => {
       probe = code;
+    },
+    setDesktop: (present: boolean) => {
+      desktop = present;
     },
   };
 };
@@ -226,6 +230,18 @@ test("an interrupted import releases its staged file", async () => {
   } finally {
     await Effect.runPromise(Fiber.interrupt(fiber));
   }
+  expect(await readdir(fixture.stageDir)).toEqual([]);
+});
+
+test("refuses the import when the desktop disappears before it runs", async () => {
+  const fixture = await setup();
+  const { apply } = await planned(fixture);
+  fixture.setDesktop(false);
+
+  expect(await Effect.runPromise(Effect.result(apply(noImport)))).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "HostChangeStaleError" },
+  });
   expect(await readdir(fixture.stageDir)).toEqual([]);
 });
 
