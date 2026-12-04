@@ -21,6 +21,8 @@ describe("CI selection", () => {
     ["docs/page.mdx", "docs"],
     ["docs/public/favicon.svg", "docs"],
     ["docs/src/assets/logo.svg", "docs"],
+    ["docs/src/sidebar.ts", "docs"],
+    ["docs/test/sidebar.test.ts", "docs"],
     ["docs/guides/start.mdx", "guides"],
     ["docs/guides/start/fixtures/input.json", "guides"],
     ["docs/guides/tooling/db-creds-apply.mdx", "providers"],
@@ -133,6 +135,12 @@ describe("CI selection", () => {
     expect(selectPaths(["docs/guides/start.mdx", "docs/intro.md"]).profile).toBe("guides");
     expect(selectPaths(["docs/intro.md", "scripts/tool.ts"]).profile).toBe("runtime");
     expect(selectPaths([])).toMatchObject({ profile: "runtime", reason: "empty diff" });
+  });
+
+  test("selects guides without unit shards when adding a guide and its sidebar entry", () => {
+    const selection = selectPaths(["docs/guides/start.mdx", "docs/src/sidebar.ts", "docs/test/sidebar.test.ts"]);
+    expect(selection).toMatchObject({ profile: "guides", broad: false });
+    expect(jobSelected("runtime", selection)).toBe(false);
   });
 
   test("keeps the complete guide binary closure selected without broad provider coverage", () => {

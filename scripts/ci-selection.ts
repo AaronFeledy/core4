@@ -139,7 +139,8 @@ export const selectPaths = (paths: readonly string[]): CiPathSelection => {
     }
     if (
       path.startsWith("docs/public/") ||
-      path.startsWith("docs/src/assets/") ||
+      path.startsWith("docs/src/") ||
+      path.startsWith("docs/test/") ||
       (path.startsWith("docs/") && /\.(md|mdx)$/.test(path))
     )
       continue;
