@@ -37,6 +37,12 @@ export const ownedReportIssues = (output: string, { title, marker }: ManagedIssu
         issue.body?.startsWith(`${marker}\n`),
     );
 
-// Numeric entities keep unsanitized Markdown, mentions, and control characters inert.
+// Letters, digits, and punctuation that cannot form Markdown, mentions, or autolinks stay
+// readable in the raw body; everything else becomes a numeric entity, which keeps untrusted
+// markup, mentions, links, table pipes, and control characters inert.
+const REPORT_TEXT_SAFE = /^[\p{L}\p{N} ,()/-]$/u;
+
 export const escapeReportText = (text: string): string =>
-  Array.from(text, (character) => `&#${character.codePointAt(0)};`).join("");
+  Array.from(text, (character) =>
+    REPORT_TEXT_SAFE.test(character) ? character : `&#${character.codePointAt(0)};`,
+  ).join("");

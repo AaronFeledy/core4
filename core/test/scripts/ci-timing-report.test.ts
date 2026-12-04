@@ -190,6 +190,8 @@ test("publishes both windows using every paginated attempt, with genuine executi
   ]);
   expect(result.summary).not.toContain("<img>");
   expect(result.summary).not.toContain("@everyone");
+  // Letters stay readable for people and agents reading the raw issue body.
+  expect(result.summary).toContain("build &#124; &#60;img&#62; &#64;everyone");
 });
 
 test("creates the rolling issue rather than editing lookalikes", async () => {
