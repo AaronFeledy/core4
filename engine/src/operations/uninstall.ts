@@ -653,6 +653,7 @@ interface UninstallPlanBuild {
     readonly state: PurgeProtection;
     readonly kept: ReadonlyMap<string, readonly string[]>;
     readonly installFiles: readonly string[];
+    readonly skippedSweep?: readonly string[];
   };
 }
 
@@ -667,6 +668,9 @@ const keptPaths = (
   targets: readonly string[],
   kept: ReadonlyMap<string, readonly string[]>,
 ): readonly string[] => [...new Set(targets.flatMap((target) => kept.get(target) ?? []))];
+
+const skippedSweepDetail = (kept: readonly string[]): string =>
+  `Skipped provider resource cleanup because ${keptDetail(kept)} Managed storage is kept. Remove leftover containers yourself if any remain.`;
 
 const presentUninstallPlan = ({ steps, protection }: UninstallPlanBuild): readonly UninstallPlanStep[] =>
   steps.map((step) => {
@@ -683,6 +687,9 @@ const presentUninstallPlan = ({ steps, protection }: UninstallPlanBuild): readon
         return { ...step, status: "manual", detail: RETAIN_INSTALL_DETAIL };
       }
       return step;
+    }
+    if (step.id === "running-apps" && protection.skippedSweep !== undefined) {
+      return { ...step, detail: skippedSweepDetail(protection.skippedSweep) };
     }
     const kept = keptPaths(targets, protection.kept);
     if (kept.length === 0) return step;
@@ -962,6 +969,7 @@ const buildUninstallPlanWithContributions = async (
   const readProtection = checkProtectedPaths;
   const state = readProtection === undefined ? undefined : await readProtection();
   const kept = new Map<string, readonly string[]>();
+  let skippedSweep: readonly string[] | undefined;
   let resolvedState = state;
   if (resolvedState?._tag === "open") {
     try {
@@ -971,10 +979,17 @@ const buildUninstallPlanWithContributions = async (
         const pathsKept = overlappingHoles(canonical, resolvedState.holes).map((hole) => hole.path);
         if (pathsKept.length > 0) kept.set(target, pathsKept);
       }
+      const storage = join(paths.runtimeDir, "storage");
+      const canonical = await canonicalPurgeTarget(storage);
+      if (canonical !== undefined) {
+        const pathsKept = overlappingHoles(canonical, resolvedState.holes).map((hole) => hole.path);
+        if (pathsKept.length > 0) skippedSweep = pathsKept;
+      }
     } catch (cause) {
       if (!(cause instanceof UninstallProtectedPathError)) throw cause;
       resolvedState = { _tag: "blocked", error: cause };
       kept.clear();
+      skippedSweep = undefined;
     }
   }
   const protection =
@@ -989,6 +1004,7 @@ const buildUninstallPlanWithContributions = async (
             binaryStep.status === "owned"
               ? [paths.installRecordFile, binaryStep.target]
               : [paths.installRecordFile],
+          ...(skippedSweep === undefined ? {} : { skippedSweep }),
         };
   return {
     steps: withMode,
@@ -1231,7 +1247,7 @@ const executeUninstall = async (
             executed.push({
               ...step,
               outcome: "completed",
-              detail: `Skipped provider resource cleanup because ${keptDetail(kept)} Managed storage is kept. Remove leftover containers yourself if any remain.`,
+              detail: skippedSweepDetail(kept),
             });
             continue;
           }

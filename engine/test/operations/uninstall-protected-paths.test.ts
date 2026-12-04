@@ -294,6 +294,27 @@ test("purge keeps a protected path inside host-proxy state and deletes the rest"
   expect(existsSync(sibling)).toBe(false);
 });
 
+test("purge dry-run says the volume sweep is skipped when storage holds a protected path", async () => {
+  using roots = rootsForTest();
+  const { runtimeDir } = makeLandoPaths(roots);
+  const protectedDir = join(runtimeDir, "storage", "volumes", "app", "_data", "protected");
+  mkdirSync(protectedDir, { recursive: true });
+
+  const result = await runUninstall(
+    sandboxUninstallOptions(roots, { purge: true, dryRun: true }),
+    () => [protectedDir],
+  );
+
+  expect(result.dryRun).toBe(true);
+  expect(result.steps.find((step) => step.id === "running-apps")?.detail).toContain(
+    "Skipped provider resource cleanup",
+  );
+  expect(result.steps.find((step) => step.id === "running-apps")?.detail).toContain(
+    "Managed storage is kept",
+  );
+  expect(existsSync(protectedDir)).toBe(true);
+});
+
 test("purge protects managed storage before native cleanup can remove a volume", async () => {
   using roots = rootsForTest();
   const { runtimeDir } = makeLandoPaths(roots);
