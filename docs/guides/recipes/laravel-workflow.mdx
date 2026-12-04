@@ -135,11 +135,26 @@ lando init --recipe laravel --name=laravel-worker --yes --answer=worker=true
 ```
 
 The `appserver` and `worker` services mount the same project directory, so
-they share `vendor`. The worker runs `php artisan queue:work` with `restart: unless-stopped`. Before Laravel and its dependencies exist, start warns about the worker and reports it as `restarting`. The worker retries automatically and starts on its own once installation finishes:
+they share `vendor`. The worker runs `php artisan queue:work`, which needs
+`artisan`. Install Laravel before the first start:
+
+```sh
+cd laravel-worker
+lando create-project laravel/laravel
+lando start
+```
+
+`create-project` runs on `appserver`. Because the app is stopped, Lando first
+starts `appserver` and the services it depends on, `database` and `cache`. It
+leaves the worker alone, because nothing `appserver` needs depends on it. The
+`lando start` that follows brings the worker up against an installed app.
+Check that it's processing the queue:
 
 ```sh
 lando logs --service=worker
 ```
+
+The worker's `restart: unless-stopped` policy brings it back if it crashes later.
 
 ## Run the Laravel scheduler
 

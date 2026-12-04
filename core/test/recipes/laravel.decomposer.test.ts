@@ -215,7 +215,10 @@ describe("Laravel deterministic decomposition", () => {
     // Given published YAML; when decoded; then its declarative inventory and identity agree.
     expect(manifest.files).toEqual([]);
     expect(manifest.postInit).toEqual([
-      { type: "message", text: "Run 'lando start' inside the new app directory to bring Laravel up." },
+      {
+        type: "message",
+        text: "Run 'lando start' inside the new app directory to bring Laravel up. With a queue worker, run 'lando create-project laravel/laravel' before that start so the worker does not start before the code exists.",
+      },
     ]);
     expect(manifest.snapshot).toEqual(laravelSnapshot);
     expect(manifest.snapshot?.assets).toEqual([]);

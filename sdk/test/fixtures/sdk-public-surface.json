@@ -884,6 +884,7 @@
       "NoProviderInstalledError",
       "NotImplementedError",
       "OpenTargetUnresolvedError",
+      "PendingStartScopeError",
       "PhpMyAdminHostsCredsError",
       "PlanReplanRequiredError",
       "PluginDescriptorMismatchError",
