@@ -29,6 +29,7 @@ export interface AgentRelayWorkerStateOptions {
   readonly privateFileAccess: PrivateFileAccess;
 }
 export interface TerminateAgentRelayWorkerOptions extends AgentRelayWorkerStateOptions {
+  readonly removeDir?: (path: string) => Promise<void>;
   readonly identify?: (
     record: TerminableAgentRelayWorkerRecord,
   ) => Promise<TerminableAgentRelayWorkerIdentity>;
@@ -187,11 +188,12 @@ export const disposeAgentRelayWorker = Effect.fnUntraced(function* (
   options: TerminateAgentRelayWorkerOptions,
 ) {
   yield* replaceAgentRelayWorkerClaim(claim, app, options);
+  const dir = dirname(claim.path);
   yield* changeWorkerClaim(
     claim,
     "remove",
     Effect.tryPromise({
-      try: () => rm(dirname(claim.path), { recursive: true, force: true }),
+      try: () => options.removeDir?.(dir) ?? rm(dir, { recursive: true, force: true }),
       catch: stateError,
     }),
   ).pipe(mapFailures(stateError));

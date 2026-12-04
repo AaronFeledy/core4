@@ -33,6 +33,17 @@
     "justification": "The optional router mapping in the effective global configuration reports its resolved port-helper policy. Existing router fields and authored files remain valid."
   },
   {
+    "fingerprint": "sha256:46f0dd4c262c08ae2282c9a16974904bf9bf98793194e2919e3a47bd74ff112f",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:meta:setup",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "The setup result keeps the same variants and only adds an optional timeoutMs to forward host-change plan steps. Existing plans still decode, and undo receipts are unchanged."
+  },
+  {
     "fingerprint": "sha256:22cd21e37814f3e1fd41c6db43b31613d370582fd91a42033f54f70f3f41ee5d",
     "changeKind": "unsupported-construct",
     "locations": [
