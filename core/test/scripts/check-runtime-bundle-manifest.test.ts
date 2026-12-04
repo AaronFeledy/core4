@@ -18,7 +18,7 @@ const PLACEHOLDER_FIXTURE_PATH = resolve(
   "fixtures/runtime-bundle-manifest-placeholder.json",
 );
 
-const EXPECTED_REPOSITORY = "AaronFeledy/core4";
+const EXPECTED_REPOSITORY = "lando/v4-preview";
 
 const validEntry = (host: string, ext = "tar.gz") => ({
   url: `https://github.com/${EXPECTED_REPOSITORY}/releases/download/runtime-v0.1.0/lando-runtime-${host}.${ext}`,
