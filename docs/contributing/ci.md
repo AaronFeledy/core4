@@ -165,6 +165,8 @@ bun run test:unit:shard 3/4
 bun run test:unit:shard 4/4
 ```
 
+In CI, each successful shard uploads `unit-test-timings-<shard>` with per-file wall-clock times and the tested commit. Failed shards use `unit-test-timings-failed-<shard>` when Bun was able to write timings. A shard warns when a file takes more than 30 seconds and more than twice its baseline. It names a potentially degraded runner when the median is above five times baseline across at least ten files with baselines of 100 ms or more. These warnings and timing upload errors do not fail the shard. Before raising a test timeout, compare the file's timings on healthy runners to check whether the test itself got slower.
+
 Refresh the committed `.bun-test-timings.json` after a suite-shape change:
 
 ```bash

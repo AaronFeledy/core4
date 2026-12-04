@@ -29,7 +29,7 @@ import {
   isWindowsCiPlatform,
 } from "./ci-platforms.ts";
 import { testSelectionCommand } from "./test-selections.ts";
-import { TEST_TIMINGS_FILE } from "./test-shards.ts";
+import { TEST_TIMINGS_FILE } from "./test-timing-data.ts";
 
 const linuxArm64 = CI_PLATFORMS.find((platform) => platform.id === "linux-arm64");
 if (linuxArm64 === undefined) {

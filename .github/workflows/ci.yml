@@ -195,7 +195,21 @@ jobs:
         run: chmod +x core/container-helper/dist/linux-*/lando-container-helper
 
       - name: Unit test shard
+        id: unit-tests
+        env:
+          LANDO_TEST_SHARD_TIMINGS: ${{ runner.temp }}/unit-test-timings.json
         run: bun run test:unit:shard ${{ matrix.shard }}/4
+
+      - name: Upload shard test timings
+        if: ${{ !cancelled() && (steps.unit-tests.outcome == 'success' || steps.unit-tests.outcome == 'failure') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        with:
+          name: unit-test-timings-${{ steps.unit-tests.outcome == 'failure' && 'failed-' || '' }}${{ matrix.shard }}
+          path: ${{ runner.temp }}/unit-test-timings.json
+          overwrite: true
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Report job timing
         if: always()
