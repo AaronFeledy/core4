@@ -297,6 +297,12 @@ export const CODEGEN_CATALOG = [
     workspace: "repo",
   },
   {
+    id: "ci-timing-report-workflow",
+    ownership: "committed-workflow",
+    script: "build-ci-timing-report-workflow.ts",
+    workspace: "repo",
+  },
+  {
     id: "install-lifecycle-workflow",
     ownership: "committed-workflow",
     script: "build-install-lifecycle-journey-workflow.ts",

@@ -127,6 +127,7 @@ describe("ci workflow", () => {
 
     expect(activeWorkflowFiles).toEqual([
       "ci-rerun.yml",
+      "ci-timing-report.yml",
       "ci.yml",
       "compose-vendor-bump.yml",
       "dependency-audit.yml",

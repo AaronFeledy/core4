@@ -264,6 +264,12 @@ The report covers bundled service defaults and catalog versions, including the s
 
 For a stock image bump, confirm the new reference exists for each supported container architecture, then start an isolated app and exercise the service over its normal protocol. For a stateful service, write data on the old image, rebuild with the new one, and verify that the same data is readable. Record the versions, provider, and result in the PR. A passing plan test proves the selected reference, not that the image starts or can open existing data.
 
+## Track CI queue and run times
+
+Open the `CI timing report` issue or the latest `ci-timing-report` workflow summary for the last 24 hours and seven days of `ci.yml` runs. Both show per-job queue and run p50/p90, the share of workflow runs retried, runner-job minutes spent on cancelled attempts, and the slowest job executions. Queue time is measured from job creation to start, not necessarily time spent waiting solely for a runner.
+
+The report runs daily on the default branch and can be dispatched there from Actions. It counts previous attempts of rerun workflows and updates the same bot-owned issue body without posting comments. If GitHub's API cannot supply complete data after retries, the workflow fails without replacing the issue with partial numbers.
+
 ## Tell a skipped gate from a failed one
 
 Some maintainers run this repository through a workspace-local looper harness whose loop includes a `Drift Audit` step. That step is not a repository gate. It belongs to the harness, is configured per workspace by a gitignored `.local/looper/looper.yaml` (the repository `.gitignore` ignores `.local/`), and is owned by the maintainer running the loop. Nothing in this repository defines, schedules, or can fix it. Do not edit that automation from this repository. The scheduled dependency audit is unrelated to that harness step.
