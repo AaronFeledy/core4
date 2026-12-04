@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { resolve } from "node:path";
+import { setupBunStep } from "./_bun-workflow.ts";
 import { pinnedAction } from "./action-pins.ts";
 
 import { CI_PLATFORMS, isWindowsCiPlatform, releaseBinaryFileName } from "./ci-platforms.ts";
@@ -77,10 +78,7 @@ jobs:
         with:
           ref: \${{ github.event.workflow_run.head_sha }}
 
-      - name: Setup Bun
-        uses: ${pinnedAction("oven-sh/setup-bun")}
-        with:
-          bun-version-file: .bun-version
+${setupBunStep}
 
       - name: Verify committed runtime-bundle manifest resolves live
         run: bun run check:runtime-bundle-manifest --live

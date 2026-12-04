@@ -361,7 +361,7 @@ describe("ci workflow codegen", () => {
       }),
     );
     const workflows = [
-      [workflowPath, renderCiWorkflow, 44],
+      [workflowPath, renderCiWorkflow, 35],
       [nightlyWorkflowPath, renderNightlyWorkflow, 21],
       [releaseWorkflowPath, renderReleaseWorkflow, 1],
       [providerMatrixWorkflowPath, renderProviderMatrixWorkflow, 4],
@@ -391,8 +391,8 @@ describe("ci workflow codegen", () => {
       const workflow = await readFile(workflowPath, "utf8");
 
       expect(workflow).toContain("schema-snapshot:");
-      expect(workflow).toContain("- name: Regenerate schema artifact set");
-      expect(workflow).toContain("run: bun run codegen:schema-snapshot");
+      expect(workflow).toContain("- name: Verify schema artifact set");
+      expect(workflow).toContain("run: bun run test:selection schema-snapshot-artifacts");
       const fixtureVerificationStart = workflow.indexOf("- name: Verify committed schema fixture is current");
       const fixtureVerificationEnd = workflow.indexOf(
         "- name: Check schema compatibility",
@@ -426,7 +426,6 @@ describe("ci workflow codegen", () => {
         workflow.indexOf("Verify command reference is current"),
       );
 
-      expect(workflow).toContain("bundled-codegen:");
       expect(workflow).toContain("- name: Regenerate bundled plugins");
       expect(workflow).toContain("run: bun run codegen:bundled-plugins");
       expect(workflow).toContain("- name: Regenerate bundled recipes");
@@ -444,7 +443,7 @@ describe("ci workflow codegen", () => {
         "git diff --exit-code -- core/src/plugins/generated core/src/recipes/bundled.ts",
       );
       expect(workflow).toContain(
-        "needs: [selection, static-checks, schema-snapshot, bundled-codegen, library-api-tests, recipe-tests, container-helper]",
+        "needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]",
       );
     },
     codegenTestTimeout,
@@ -457,15 +456,14 @@ describe("ci workflow codegen", () => {
 
       const workflow = await readFile(workflowPath, "utf8");
 
-      expect(workflow).toContain("library-api-tests:");
+      expect(workflow).toContain("library-and-recipe-tests:");
       expect(workflow).toContain("- name: Run library API tests");
       expect(workflow).toContain("run: bun run test:selection library");
 
-      expect(workflow).toContain("recipe-tests:");
       expect(workflow).toContain("- name: Run recipe test layer");
       expect(workflow).toContain("run: bun run test:selection recipes");
       expect(workflow).toContain(
-        "needs: [selection, static-checks, schema-snapshot, bundled-codegen, library-api-tests, recipe-tests, container-helper]",
+        "needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]",
       );
     },
     codegenTestTimeout,
@@ -531,7 +529,7 @@ describe("ci workflow codegen", () => {
         "LANDO_USER_CONF_ROOT=$RUNNER_TEMP/lando-conf",
       );
       expect(workflow.jobs.ci.needs.filter((id) => id === "process-signal-tests-darwin")).toHaveLength(1);
-      expect(workflow.jobs.ci.if).toBe("${{ !cancelled() }}");
+      expect(workflow.jobs.ci.if).toContain("!cancelled()");
     },
     codegenTestTimeout,
   );
@@ -543,7 +541,7 @@ describe("ci workflow codegen", () => {
 
       const workflow = await readFile(workflowPath, "utf8");
       const staticChecksStart = workflow.indexOf("  static-checks-platform:");
-      const staticChecksEnd = workflow.indexOf("\n  static-checks:", staticChecksStart);
+      const staticChecksEnd = workflow.indexOf("\n  bun-install-isolated-experiment:", staticChecksStart);
       const staticChecksPlatform = workflow.slice(staticChecksStart, staticChecksEnd);
 
       expect(workflow).toContain("static-checks-platform:");
@@ -559,7 +557,9 @@ describe("ci workflow codegen", () => {
       }
       expect(staticChecksPlatform).toContain("- name: Regenerate and verify codegen catalog");
       expect(staticChecksPlatform.match(/^ {8}run: bun run codegen:check$/gm) ?? []).toHaveLength(1);
-      expect(staticChecksPlatform).toContain("      - name: Typecheck\n        run: bun run typecheck\n");
+      expect(staticChecksPlatform).toContain(
+        "      - name: Typecheck\n        if: matrix.platform == 'linux-x64'\n        run: bun run typecheck\n",
+      );
       expect(workflow).toContain("- name: Lint");
       expect(workflow).toContain("run: bun run lint");
       expect(staticChecksPlatform).not.toContain("- name: Audit dependencies");
@@ -581,8 +581,6 @@ describe("ci workflow codegen", () => {
       expect(workflow).toContain("run: bun run check:runtime-bundle-manifest");
       expect(workflow).toContain("- name: Static scope notice for portable static matrix");
       expect(workflow).toContain("follow-up portability effort");
-      expect(workflow).not.toContain("if: ${{ matrix.platform == 'linux-x64' }}");
-      expect(workflow).toContain("unit-tests-linux-x64:");
       expect(workflow).toContain("unit-tests-linux-x64-shard:");
       expect(workflow).toContain("- name: Unit test shard");
       expect(workflow).not.toContain(
@@ -590,7 +588,6 @@ describe("ci workflow codegen", () => {
       );
       expect(workflow).not.toContain("- name: Recipe test layer (linux-x64 full static scope)");
       expect(workflow).not.toContain("- name: Library API test layer (linux-x64 full static scope)");
-      expect((workflow.match(/if: \$\{\{ matrix\.platform == 'linux-x64' \}\}/g) ?? []).length).toBe(0);
     },
     codegenTestTimeout,
   );
@@ -624,11 +621,11 @@ describe("ci workflow codegen", () => {
 
       const workflow = await readFile(workflowPath, "utf8");
 
-      expect(workflow).toContain("guide-scenarios-linux-x64:");
+      expect(workflow).toContain("guide-scenarios-linux-x64-runner:");
       expect(workflow).toContain(
-        "needs: [selection, static-checks, build-linux-x64, runtime-bundle-linux-x64]",
+        "needs: [selection, static-checks-platform, container-helper-arm64, build-linux-x64, runtime-bundle-linux-x64]",
       );
-      expect(workflow.match(/^ {8}run: bun run codegen$/gm) ?? []).toHaveLength(28);
+      expect(workflow.match(/^ {8}run: bun run codegen$/gm) ?? []).toHaveLength(27);
       expect(workflow).not.toContain("run: bun run codegen:guide-scenarios");
       expect(workflow).toContain("run: bun run typecheck");
       expect(workflow).toContain("run: bun run lint:guides");
@@ -789,13 +786,14 @@ describe("ci workflow codegen", () => {
         "windows-arm64",
       ]) {
         expect(workflow).toContain(`build-${platform}:`);
-        expect(workflow).toContain(`provider-integration-${platform}:`);
+        expect(workflow).toContain(
+          `provider-integration-${platform}${platform === "linux-x64" ? "-runner" : ""}:`,
+        );
         expect(workflow).toContain(`name: lando-${platform}`);
       }
 
-      expect(workflow).toContain("static-checks:");
       expect(workflow).toContain("static-checks-platform:");
-      expect(workflow).toContain("unit-tests-linux-x64:");
+      expect(workflow).toContain("unit-tests-linux-x64-shard:");
       expect(workflow).toContain("needs: [selection, static-checks-platform, container-helper-arm64]");
       expect(workflow).toContain("container-helper-arm64:");
       expect(workflow).toContain("run: bun run scripts/validate-ci.ts");

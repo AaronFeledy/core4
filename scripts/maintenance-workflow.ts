@@ -1,3 +1,4 @@
+import { setupBunAction } from "./_bun-workflow.ts";
 import { renderFailureIssueAccess, renderFailureIssueStep } from "./_failure-issue-workflow.ts";
 import { pinnedAction } from "./action-pins.ts";
 
@@ -50,9 +51,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: ${pinnedAction("oven-sh/setup-bun")}
-        with:
-          bun-version-file: .bun-version
+      - ${setupBunAction}
       - run: bun install --frozen-lockfile
       - name: ${JSON.stringify(policy.proposal.name)}
         env:

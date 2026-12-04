@@ -88,6 +88,9 @@ const parallelPulls = `          pull_images() {
             podman_images+=(
 ${identityImages.map((image) => `              ${image}`).join("\n")}
             )
+          elif test "\${{ matrix.suite }}" = engine; then
+            # The Composer package-install case builds on the stock PHP 8.3 image.
+            podman_images+=(docker.io/library/${phpImageFor("8.3", "apache")})
           fi
           podman_images+=(
             # Every supported Node major is pre-pulled from the service-type table.
