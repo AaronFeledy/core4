@@ -37,26 +37,23 @@ export const ownedReportIssues = (output: string, { title, marker }: ManagedIssu
         issue.body?.startsWith(`${marker}\n`),
     );
 
-// Letters, digits, and plain punctuation stay readable in the raw body; everything else becomes
-// a numeric entity, which keeps untrusted markup, mentions, links, table pipes, and control
-// characters inert. GitHub also autolinks `GH-123`-style references and 7-40 character hex
-// words (commit SHAs), so a hyphen before a digit and the first character of a hex word are
-// encoded too.
-const REPORT_TEXT_SAFE = /^[\p{L}\p{N} ,()/]$/u;
-const HEX_WORD = /(?<![\p{L}\p{N}])[0-9a-f]{7,40}(?![\p{L}\p{N}])/giu;
-const STARTS_WITH_DIGIT = /^\p{N}/u;
+// GitHub decodes HTML entities before it adds mentions and issue, SHA, and URL links, so
+// entity-encoding untrusted text does not keep it inert. Its renderer adds none of those
+// inside code spans, which also keep the raw issue body readable for agents.
+const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 
-export const escapeReportText = (text: string): string => {
-  const hexWordStarts = new Set(Array.from(text.matchAll(HEX_WORD), (match) => match.index));
-  let escaped = "";
-  let offset = 0;
-  for (const character of text) {
-    const next = text.slice(offset + character.length, offset + character.length + 2);
-    const literal =
-      !hexWordStarts.has(offset) &&
-      (REPORT_TEXT_SAFE.test(character) || (character === "-" && !STARTS_WITH_DIGIT.test(next)));
-    escaped += literal ? character : `&#${character.codePointAt(0)};`;
-    offset += character.length;
-  }
-  return escaped;
+/**
+ * Renders untrusted text as one inert, single-line code span. Inside a table cell, pass
+ * `table: true` so a `|` cannot end the cell; elsewhere GitHub would show the backslash.
+ */
+export const reportCode = (text: string, { table = false }: { readonly table?: boolean } = {}): string => {
+  const printable = text.replace(
+    UNPRINTABLE,
+    (character) => `\\u{${character.codePointAt(0)?.toString(16)}}`,
+  );
+  const content = table ? printable.replaceAll("|", "\\|") : printable;
+  const fence = "`".repeat(Math.max(0, ...Array.from(content.matchAll(/`+/g), ([run]) => run.length)) + 1);
+  // CommonMark strips one space from each side when both are present.
+  const padded = /^[` ]|[` ]$/.test(content) || content === "" ? ` ${content} ` : content;
+  return `${fence}${padded}${fence}`;
 };

@@ -1,5 +1,5 @@
 import { type CiRunCollection, DAY_MS, type JobTiming, REPORT_WINDOW_DAYS } from "./ci-timing-source.ts";
-import { escapeReportText } from "./managed-report-issue.ts";
+import { reportCode } from "./managed-report-issue.ts";
 
 type Percentiles = {
   readonly count: number;
@@ -52,7 +52,7 @@ function renderWindow(
       .map(([name, samples]) => {
         const queue = percentiles(samples.flatMap((job) => job.queueMs ?? []));
         const run = percentiles(samples.map((job) => job.runMs));
-        return `| ${escapeReportText(name)} | ${queue.count} | ${minutes(queue.p50)} | ${minutes(queue.p90)} | ${run.count} | ${minutes(run.p50)} | ${minutes(run.p90)} |`;
+        return `| ${reportCode(name, { table: true })} | ${queue.count} | ${minutes(queue.p50)} | ${minutes(queue.p90)} | ${run.count} | ${minutes(run.p50)} | ${minutes(run.p90)} |`;
       }),
     ...(jobs.length === 0
       ? ["", "No completed job executions in this window."]
@@ -63,7 +63,7 @@ function renderWindow(
           ...jobs
             .toSorted((a, b) => b.runMs - a.runMs || a.id - b.id)
             .slice(0, 5)
-            .map((job) => `- ${minutes(job.runMs)} min: ${escapeReportText(job.name)} (job ${job.id})`),
+            .map((job) => `- ${minutes(job.runMs)} min: ${reportCode(job.name)} (job ${job.id})`),
         ]),
     "",
   ];

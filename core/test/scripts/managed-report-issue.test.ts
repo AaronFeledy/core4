@@ -1,18 +1,27 @@
 import { expect, test } from "bun:test";
-import { escapeReportText } from "../../../scripts/managed-report-issue.ts";
+import { reportCode } from "../../../scripts/managed-report-issue.ts";
 
-test("keeps job names readable in the raw issue body", () => {
-  expect(escapeReportText("unit-tests-linux-x64-shard (1, ubuntu-26.04)")).toBe(
-    "unit-tests-linux-x64-shard (1, ubuntu&#45;26&#46;04)",
+test("wraps text in a code span that stays readable in the raw body", () => {
+  expect(reportCode("unit-tests-linux-x64-shard (1, ubuntu-26.04)")).toBe(
+    "`unit-tests-linux-x64-shard (1, ubuntu-26.04)`",
+  );
+  expect(reportCode("@everyone GH-123 deadbeef1 https://x.test <img>")).toBe(
+    "`@everyone GH-123 deadbeef1 https://x.test <img>`",
   );
 });
 
-test.each([
-  ["a mention", "ping @everyone", "ping &#64;everyone"],
-  ["HTML and a table pipe", "a | <img>", "a &#124; &#60;img&#62;"],
-  ["a GH- issue reference", "see GH-123", "see GH&#45;123"],
-  ["a commit SHA", "deadbeef1", "&#100;eadbeef1"],
-  ["a URL", "https://x.test", "https&#58;//x&#46;test"],
-])("encodes %s so GitHub cannot render or link it", (_, text, expected) => {
-  expect(escapeReportText(text)).toBe(expected);
+test("escapes a pipe only inside a table cell", () => {
+  expect(reportCode("a | b", { table: true })).toBe("`a \\| b`");
+  expect(reportCode("a | b")).toBe("`a | b`");
+});
+
+test("uses a fence longer than any backtick run and pads edge backticks and spaces", () => {
+  expect(reportCode("a`b")).toBe("``a`b``");
+  expect(reportCode("`x``")).toBe("``` `x`` ```");
+  expect(reportCode(" x")).toBe("`  x `");
+  expect(reportCode("")).toBe("`  `");
+});
+
+test("keeps the span on one line and shows control and bidi characters", () => {
+  expect(reportCode("a\nb\u202ec")).toBe("`a\\u{a}b\\u{202e}c`");
 });
