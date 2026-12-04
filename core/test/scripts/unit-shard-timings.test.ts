@@ -40,23 +40,18 @@ test("warns about a degraded runner only with widespread slowdown and enough com
 });
 
 test.each([
-  { name: "green shard", assertion: "expect(true).toBe(true)", expected: 0, artifact: true },
-  { name: "red shard", assertion: "expect(true).toBe(false)", expected: 1, artifact: true },
-  { name: "unwritable timing output", assertion: "expect(true).toBe(true)", expected: 0, artifact: false },
-])("preserves the test exit status for $name", async ({ name, assertion, expected, artifact }) => {
+  { name: "green shard", body: "", expected: 0, writable: true },
+  { name: "red shard", body: 'throw new Error("deliberate fixture failure");', expected: 1, writable: true },
+  { name: "unwritable timing output", body: "", expected: 0, writable: false },
+])("preserves the test exit status for $name", async ({ body, expected, writable }) => {
   const root = await mkdtemp(join(tmpdir(), "lando-measured-shard-"));
   const file = "chosen.test.ts";
   try {
-    await Bun.write(
-      join(root, file),
-      `import { expect, test } from "bun:test"; test("sample", () => { ${assertion}; });`,
-    );
+    await Bun.write(join(root, file), `import { test } from "bun:test"; test("sample", () => { ${body} });`);
     await Bun.write(join(root, "not-chosen.test.ts"), `throw new Error("not part of the shard");`);
-    await Bun.write(join(root, "not-a-directory"), "");
-    const path =
-      name === "unwritable timing output"
-        ? join(root, "not-a-directory", "unit-test-timings.json")
-        : join(root, "unit-test-timings.json");
+    const directory = writable ? root : join(root, "not-a-directory");
+    if (!writable) await Bun.write(directory, "");
+    const path = join(directory, "unit-test-timings.json");
     const output = { path, revision: "8".repeat(40), runner: "fixture" };
 
     const code = await runMeasuredUnitShard(
@@ -66,8 +61,8 @@ test.each([
     );
 
     expect(code).toBe(expected);
-    expect(await Bun.file(path).exists()).toBe(artifact);
-    if (artifact) {
+    expect(await Bun.file(path).exists()).toBe(writable);
+    if (writable) {
       const document: unknown = await Bun.file(path).json();
       const { revision } = Schema.decodeUnknownSync(Schema.Struct({ revision: Schema.String }))(document);
       expect(revision).toBe(output.revision);

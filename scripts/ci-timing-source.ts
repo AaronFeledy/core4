@@ -3,17 +3,18 @@ import * as Schema from "effect/Schema";
 const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const Instant = Schema.DateTimeUtcFromString;
-const Conclusion = Schema.Struct({ conclusion: Schema.NullOr(Schema.String) });
+const Conclusion = Schema.NullOr(Schema.String);
+const AttemptResponse = Schema.Struct({ conclusion: Conclusion });
 const Run = Schema.Struct({
   id: PositiveInt,
   created_at: Instant,
   run_attempt: PositiveInt,
-  conclusion: Conclusion.fields.conclusion,
+  conclusion: Conclusion,
 });
 const Job = Schema.Struct({
   id: PositiveInt,
   name: Schema.String,
-  conclusion: Conclusion.fields.conclusion,
+  conclusion: Conclusion,
   created_at: Schema.optionalKey(Schema.NullOr(Instant)),
   started_at: Schema.NullOr(Instant),
   completed_at: Schema.NullOr(Instant),
@@ -23,7 +24,7 @@ const Job = Schema.Struct({
       Schema.Struct({
         started_at: Schema.optionalKey(Schema.NullOr(Instant)),
         completed_at: Schema.optionalKey(Schema.NullOr(Instant)),
-        conclusion: Conclusion.fields.conclusion,
+        conclusion: Conclusion,
       }),
     ),
   ),
@@ -136,7 +137,7 @@ export async function collectCiRuns(get: GitHubGet, repo: string, asOfMs: number
       const conclusion =
         number === run.run_attempt
           ? run.conclusion
-          : Schema.decodeUnknownSync(Conclusion)(JSON.parse(await get(["api", path]))).conclusion;
+          : Schema.decodeUnknownSync(AttemptResponse)(JSON.parse(await get(["api", path]))).conclusion;
       const pages = Schema.decodeUnknownSync(JobPages)(
         JSON.parse(await get(["api", "--paginate", "--slurp", `${path}/jobs?per_page=100`])),
       );
