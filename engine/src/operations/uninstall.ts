@@ -245,6 +245,20 @@ export interface UninstallReport {
 const pathStatus = (path: string, exists: (path: string) => boolean): UninstallStepStatus =>
   exists(path) ? "owned" : "skipped";
 
+/**
+ * `exists()` follows links and reports ELOOP or EACCES as absent. A purge target is absent only
+ * when `lstat` says ENOENT; any other presence must be resolved before a delete.
+ */
+const linkedPathStatus = (path: string): UninstallStepStatus => {
+  try {
+    lstatSync(path);
+    return "owned";
+  } catch (cause) {
+    if (isErrnoCode(cause, "ENOENT")) return "skipped";
+    return "owned";
+  }
+};
+
 const installedBinaryStep = (recordFile: string, destination?: string): UninstallPlanStep => {
   const ownership = inspectOwnedExecutable({
     recordFile,
@@ -803,7 +817,7 @@ const buildUninstallPlanWithContributions = async (
         label: "managed runtime service",
         target: runtimeDir,
         destructive: true,
-        status: pathStatus(runtimeDir, exists),
+        status: linkedPathStatus(runtimeDir),
         detail:
           "Terminate the Lando-managed runtime service and remove its socket, PID, and runtime directory.",
       },
@@ -1202,7 +1216,7 @@ const executeUninstall = async (
           executed.push(protectedFailure(step, state.error));
           continue;
         }
-        if (state?._tag === "open" && exists(runtimeStorage)) {
+        if (state?._tag === "open") {
           const canonical = await canonicalPurgeTarget(runtimeStorage);
           const kept =
             canonical === undefined ? [] : overlappingHoles(canonical, state.holes).map((hole) => hole.path);
@@ -1399,7 +1413,7 @@ const executeUninstall = async (
             ? await Effect.runPromise(managedRuntimeDirForTeardown(step.target))
             : undefined;
         const keptIn = async (path: string): Promise<readonly string[]> => {
-          if (state?._tag !== "open" || !exists(path)) return [];
+          if (state?._tag !== "open") return [];
           const canonical = await canonicalPurgeTarget(path);
           return canonical === undefined
             ? []

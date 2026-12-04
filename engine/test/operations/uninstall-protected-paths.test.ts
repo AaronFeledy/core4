@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
@@ -162,15 +162,18 @@ test("purge does not delete a runtime directory whose real path cannot be resolv
   symlinkSync("runtime-loop", join(dirname(runtime), "runtime-loop"));
   symlinkSync("runtime-loop", runtime);
   let removedRuntime = false;
+  let cleaned = false;
 
   const result = await runUninstall(
     sandboxUninstallOptions(roots, {
       purge: true,
       yes: true,
-      exists: (path) => path === runtime || existsSync(path),
       remove: async (path) => {
         if (path === runtime) removedRuntime = true;
         await rm(path, { recursive: true, force: true });
+      },
+      cleanupDiscoveredApps: async () => {
+        cleaned = true;
       },
       teardownRuntimeService: async () => ({ terminated: true }),
       terminateRuntimeBinProcesses: async () => {},
@@ -178,8 +181,46 @@ test("purge does not delete a runtime directory whose real path cannot be resolv
     () => [protectedDir],
   );
 
+  expect(result.failed).toBe(true);
+  expect(result.steps.find((step) => step.id === "running-apps")?.outcome).toBe("failed");
+  expect(cleaned).toBe(false);
+  expect(removedRuntime).toBe(false);
+  expect(lstatSync(runtime).isSymbolicLink()).toBe(true);
+  expect(existsSync(binary)).toBe(true);
+  expect(existsSync(record)).toBe(true);
+});
+
+test("purge does not delete a runtime directory that becomes unresolvable before removal", async () => {
+  using roots = rootsForTest();
+  const { binary, record } = install(roots);
+  const runtime = makeLandoPaths(roots).runtimeDir;
+  const protectedDir = join(roots.userConfRoot, "protected");
+  mkdirSync(runtime, { recursive: true });
+  mkdirSync(protectedDir, { recursive: true });
+  let removedRuntime = false;
+
+  const result = await runUninstall(
+    sandboxUninstallOptions(roots, {
+      purge: true,
+      yes: true,
+      remove: async (path) => {
+        if (path === runtime) removedRuntime = true;
+        await rm(path, { recursive: true, force: true });
+      },
+      teardownRuntimeService: async () => {
+        rmSync(runtime, { recursive: true, force: true });
+        symlinkSync("runtime-loop", join(dirname(runtime), "runtime-loop"));
+        symlinkSync("runtime-loop", runtime);
+        return { terminated: true };
+      },
+      terminateRuntimeBinProcesses: async () => {},
+    }),
+    () => [protectedDir],
+  );
+
   expect(result.steps.find((step) => step.id === "runtime-service")?.outcome).toBe("failed");
   expect(removedRuntime).toBe(false);
+  expect(lstatSync(runtime).isSymbolicLink()).toBe(true);
   expect(existsSync(binary)).toBe(true);
   expect(existsSync(record)).toBe(true);
 });
