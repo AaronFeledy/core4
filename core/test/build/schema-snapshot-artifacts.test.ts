@@ -59,10 +59,11 @@ test("publishes the SDK metadata index with its documented deprecation entry", a
   });
 });
 
+// Renders every public schema page; this file runs alone, so nothing has warmed the schema caches.
 test("publishes the deprecation notice reference as rendered", async () => {
   const expected = renderPublicSchemaReferencePages().find(({ id }) => id === "DeprecationNotice");
   expect(expected?.content).toBe(await file("docs/reference/schemas/deprecation-notice.mdx").text());
-});
+}, 30_000);
 
 test("publishes the deprecation notice artifact with its title", async () => {
   const artifact: unknown = await file("dist/schemas/deprecation-notice.json").json();
