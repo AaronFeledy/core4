@@ -36,6 +36,7 @@ const JobPages = Schema.NonEmptyArray(Schema.Struct({ total_count: Count, jobs: 
 
 export const DAY_MS = 86_400_000;
 const CREATED_FILTER_LIMIT = 1_000;
+export const RUN_FETCH_CONCURRENCY = 8;
 
 export class CiTimingReportError extends Error {
   override readonly name = "CiTimingReportError";
@@ -61,7 +62,38 @@ export type CiRun = {
   readonly attempts: readonly Attempt[];
 };
 
+export type CiRunCollection = {
+  readonly runs: readonly CiRun[];
+  /** Creation times of runs the API kept answering with 502 after retries. */
+  readonly unreadable: readonly number[];
+};
+
+/** The API still answered 502 after every retry; any other failure is not transient. */
+export class GitHubUnavailableError extends Error {
+  override readonly name = "GitHubUnavailableError";
+}
+
+/** Above this share of unreadable runs in either window, the report would mislead. */
+const MAX_UNREADABLE_SHARE = 0.1;
+export const REPORT_WINDOW_DAYS = [1, 7] as const;
+
 type GitHubGet = (args: readonly string[]) => Promise<string>;
+
+const mapBounded = async <A, B>(
+  items: readonly A[],
+  limit: number,
+  run: (item: A) => Promise<B>,
+): Promise<B[]> => {
+  const results: B[] = [];
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    for (let index = next++; index < items.length; index = next++) {
+      results[index] = await run(items[index] as A);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+};
 
 const jobTiming = (job: typeof Job.Type): JobTiming | undefined => {
   const started = job.started_at?.epochMilliseconds;
@@ -107,7 +139,7 @@ function requireCompletePages(
   }
 }
 
-export async function collectCiRuns(get: GitHubGet, repo: string, asOfMs: number): Promise<readonly CiRun[]> {
+export async function collectCiRuns(get: GitHubGet, repo: string, asOfMs: number): Promise<CiRunCollection> {
   const base = `repos/${repo}/actions`;
   const created =
     `${new Date(asOfMs - 7 * DAY_MS).toISOString()}..${new Date(asOfMs).toISOString()}`.replaceAll(
@@ -129,26 +161,46 @@ export async function collectCiRuns(get: GitHubGet, repo: string, asOfMs: number
   }
   requireCompletePages(runsPath, runsPages, runs);
 
-  const collected: CiRun[] = [];
-  for (const run of runs) {
-    const attempts: Attempt[] = [];
-    for (let number = 1; number <= run.run_attempt; number++) {
-      const path = `${base}/runs/${run.id}/attempts/${number}`;
-      const conclusion =
-        number === run.run_attempt
-          ? run.conclusion
-          : Schema.decodeUnknownSync(AttemptResponse)(JSON.parse(await get(["api", path]))).conclusion;
-      const pages = Schema.decodeUnknownSync(JobPages)(
-        JSON.parse(await get(["api", "--paginate", "--slurp", `${path}/jobs?per_page=100`])),
-      );
-      const jobs = pages.flatMap((page) => page.jobs);
-      requireCompletePages(`${path}/jobs`, pages, jobs);
-      attempts.push({
-        cancelled: conclusion === "cancelled",
-        jobs: jobs.flatMap((job) => jobTiming(job) ?? []),
-      });
+  // One request per run attempt; serially, a week of runs outlasts the job's time limit.
+  const read = await mapBounded(runs, RUN_FETCH_CONCURRENCY, async (run): Promise<CiRun | number> => {
+    const createdAtMs = run.created_at.epochMilliseconds;
+    try {
+      const attempts: Attempt[] = [];
+      for (let number = 1; number <= run.run_attempt; number++) {
+        const path = `${base}/runs/${run.id}/attempts/${number}`;
+        const conclusion =
+          number === run.run_attempt
+            ? run.conclusion
+            : Schema.decodeUnknownSync(AttemptResponse)(JSON.parse(await get(["api", path]))).conclusion;
+        const pages = Schema.decodeUnknownSync(JobPages)(
+          JSON.parse(await get(["api", "--paginate", "--slurp", `${path}/jobs?per_page=100`])),
+        );
+        const jobs = pages.flatMap((page) => page.jobs);
+        requireCompletePages(`${path}/jobs`, pages, jobs);
+        attempts.push({
+          cancelled: conclusion === "cancelled",
+          jobs: jobs.flatMap((job) => jobTiming(job) ?? []),
+        });
+      }
+      return { createdAtMs, attempts };
+    } catch (error) {
+      if (!(error instanceof GitHubUnavailableError)) throw error;
+      console.error(`Skipping run ${run.id}: ${error.message}`);
+      return createdAtMs;
     }
-    collected.push({ createdAtMs: run.created_at.epochMilliseconds, attempts });
+  });
+  const collected = read.filter((entry): entry is CiRun => typeof entry !== "number");
+  const unreadable = read.filter((entry): entry is number => typeof entry === "number");
+  for (const days of REPORT_WINDOW_DAYS) {
+    const start = asOfMs - days * DAY_MS;
+    const inWindow = (createdAtMs: number) => createdAtMs >= start && createdAtMs <= asOfMs;
+    const listed = runs.filter((run) => inWindow(run.created_at.epochMilliseconds)).length;
+    const missing = unreadable.filter(inWindow).length;
+    if (missing > listed * MAX_UNREADABLE_SHARE) {
+      throw new CiTimingReportError(
+        `${missing} of ${listed} CI runs in the last ${days} day(s) could not be read; report not published.`,
+      );
+    }
   }
-  return collected;
+  return { runs: collected, unreadable };
 }

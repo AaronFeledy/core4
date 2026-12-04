@@ -3,6 +3,12 @@ import { chmod, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import * as Schema from "effect/Schema";
+import { renderCiTimingReport } from "../../../scripts/ci-timing-render.ts";
+import {
+  GitHubUnavailableError,
+  RUN_FETCH_CONCURRENCY,
+  collectCiRuns,
+} from "../../../scripts/ci-timing-source.ts";
 
 const marker = "<!-- lando-ci-timing-report:v1 -->";
 const owned = {
@@ -37,9 +43,24 @@ const routes = await Bun.file("routes.json").json();
 const args = process.argv.slice(2);
 const endpoint = args.at(-1);
 const key = endpoint.split("?")[0];
-const previous = await Bun.file("calls.json").json();
 const body = await new Response(Bun.stdin.stream()).text();
-await Bun.write("calls.json", JSON.stringify([...previous, { args, body }]));
+// The report fetches runs concurrently, so serialize this fake's call log.
+const { mkdirSync, rmdirSync } = await import("node:fs");
+for (;;) {
+  try {
+    mkdirSync("calls.lock");
+    break;
+  } catch {
+    await Bun.sleep(2);
+  }
+}
+let previous;
+try {
+  previous = await Bun.file("calls.json").json();
+  await Bun.write("calls.json", JSON.stringify([...previous, { args, body }]));
+} finally {
+  rmdirSync("calls.lock");
+}
 if (args[0] === "issue") process.exit(0);
 const responses = routes[key]?.responses;
 if (!responses) throw new Error("Unexpected route " + endpoint);
@@ -195,17 +216,21 @@ test("refuses to guess which duplicate owned issue to edit", async () => {
 });
 
 test.each([
-  [502, 3],
+  [502, 5],
   [403, 1],
-])("fails after bounded reads on HTTP %i, without publishing partial data", async (status, requests) => {
-  const result = await runReport({ [runPath]: reply(status) });
+])(
+  "fails after bounded reads on HTTP %i, without publishing partial data",
+  async (status, requests) => {
+    const result = await runReport({ [runPath]: reply(status) });
 
-  expect(result.code).not.toBe(0);
-  expect(result.error).toContain(`HTTP ${status}`);
-  expect(result.reads).toHaveLength(requests);
-  expect(result.writes).toEqual([]);
-  expect(result.summary).toBeUndefined();
-});
+    expect(result.code).not.toBe(0);
+    expect(result.error).toContain(`HTTP ${status}`);
+    expect(result.reads).toHaveLength(requests);
+    expect(result.writes).toEqual([]);
+    expect(result.summary).toBeUndefined();
+  },
+  20_000,
+);
 
 test.each([
   [1_000, "1,000-run limit"],
@@ -217,4 +242,100 @@ test.each([
   expect(result.error).toContain(error);
   expect(result.summary).toBeUndefined();
   expect(result.writes).toEqual([]);
+});
+
+test("fetches run attempts concurrently, within the bound", async () => {
+  const now = Date.now();
+  const runs = Array.from({ length: 20 }, (_, index) => ({
+    id: index + 1,
+    created_at: new Date(now - (index + 1) * 60_000).toISOString(),
+    run_attempt: 1,
+    conclusion: "success",
+  }));
+  let inFlight = 0;
+  let peak = 0;
+  const get = async (args: readonly string[]): Promise<string> => {
+    const path = args.at(-1) ?? "";
+    if (path.startsWith(`${runPath}?`)) {
+      return JSON.stringify([{ total_count: runs.length, workflow_runs: runs }]);
+    }
+    inFlight++;
+    peak = Math.max(peak, inFlight);
+    await Bun.sleep(5);
+    inFlight--;
+    return JSON.stringify([{ total_count: 0, jobs: [] }]);
+  };
+
+  const collected = await collectCiRuns(get, "owner/repo", now);
+
+  expect(collected.unreadable).toEqual([]);
+  expect(collected.runs.map(({ createdAtMs }) => createdAtMs)).toEqual(
+    runs.map(({ created_at }) => Date.parse(created_at)),
+  );
+  expect(peak).toBeGreaterThan(1);
+  expect(peak).toBeLessThanOrEqual(RUN_FETCH_CONCURRENCY);
+});
+
+const HOUR = 3_600_000;
+const listedRuns = (ages: readonly number[], now: number) =>
+  ages.map((ageMs, index) => ({
+    id: index + 1,
+    created_at: new Date(now - ageMs).toISOString(),
+    run_attempt: 1,
+    conclusion: "success",
+  }));
+
+const failingRunGet =
+  (runs: ReturnType<typeof listedRuns>, failing: ReadonlySet<number>, error: () => Error) =>
+  async (args: readonly string[]): Promise<string> => {
+    const path = args.at(-1) ?? "";
+    if (path.startsWith(`${runPath}?`)) {
+      return JSON.stringify([{ total_count: runs.length, workflow_runs: runs }]);
+    }
+    const id = Number(/runs\/(\d+)\//.exec(path)?.[1]);
+    if (failing.has(id)) throw error();
+    return JSON.stringify([{ total_count: 0, jobs: [] }]);
+  };
+const badGateway = () => new GitHubUnavailableError("gh: Server Error (HTTP 502)");
+
+test("excludes a run the API kept answering 502 for, and says so in its window", async () => {
+  const now = Date.now();
+  const runs = listedRuns(
+    Array.from({ length: 20 }, (_, index) => (index + 1) * HOUR),
+    now,
+  );
+
+  const collected = await collectCiRuns(failingRunGet(runs, new Set([3]), badGateway), "owner/repo", now);
+
+  expect(collected.runs).toHaveLength(19);
+  expect(collected.unreadable).toHaveLength(1);
+  expect(renderCiTimingReport(collected, now)).toContain(
+    "- Excluded runs: 1 (the GitHub API answered 502 after every retry)",
+  );
+});
+
+test("fails instead of skipping a run on an error that is not a lasting 502", async () => {
+  const now = Date.now();
+  const runs = listedRuns([HOUR, 2 * HOUR], now);
+  const forbidden = () => new Error("gh: Resource not accessible by integration (HTTP 403)");
+
+  await expect(
+    collectCiRuns(failingRunGet(runs, new Set([2]), forbidden), "owner/repo", now),
+  ).rejects.toThrow("HTTP 403");
+});
+
+test("publishes nothing when unreadable runs cluster in the 24-hour window", async () => {
+  const now = Date.now();
+  // 10 runs in the last day and 10 older ones; 2 recent failures are 10% overall but 20% of the day.
+  const runs = listedRuns(
+    [
+      ...Array.from({ length: 10 }, (_, index) => (index + 1) * HOUR),
+      ...Array.from({ length: 10 }, (_, index) => (index + 2) * 24 * HOUR),
+    ],
+    now,
+  );
+
+  await expect(
+    collectCiRuns(failingRunGet(runs, new Set([1, 2]), badGateway), "owner/repo", now),
+  ).rejects.toThrow("2 of 10 CI runs in the last 1 day(s) could not be read; report not published.");
 });
