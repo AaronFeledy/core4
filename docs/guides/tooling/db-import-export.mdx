@@ -75,7 +75,7 @@ Lando refuses to write a dump to a terminal, so redirect or pipe stdout. To feed
 
 A dump that fails partway has already sent part of its bytes downstream, and Lando exits non-zero. In a pipeline, check the export's exit status before trusting the output, for example with `set -o pipefail` in bash. If the reader closes early, as `| head` does, Lando stops the dump and exits with status 141.
 
-Scripts and agents that need the structured result can still ask for it. With `db:export -`, `--format=ndjson`, `--format=json`, `--format=yaml`, `--json=<keys>`, and `--jq` write the result to stderr, because stdout carries the dump. This keeps the dump free of diagnostics even when a flag before `db:export` fails validation. `--format=ndjson` writes one JSON frame per line:
+Scripts and agents that need the structured result can still ask for it. With `db:export -`, `--format=ndjson`, `--format=json`, `--format=yaml`, `--json=<keys>`, and `--jq` write the result to stderr, because stdout carries the dump. That holds for failures and wherever the flag sits: `lando --format=json --log-level=bogus db:export - > dump.sql` reports the bad log level on stderr and writes nothing to `dump.sql`. `--format=ndjson` writes one JSON frame per line:
 
 ```sh
 set -o pipefail

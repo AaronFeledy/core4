@@ -15,7 +15,7 @@ Read a service’s console output and declared log files from your app directory
 lando logs --service appserver
 ```
 
-The short form accepts the service with or without a space: `-s appserver` and `-sappserver` mean the same thing.
+`-s appserver` and `-sappserver` are short for the same thing. Whatever follows `-s` in the same token is the service name.
 
 That prints a snapshot for the service, reading its native console once and
 merging any followed files. File-source lines carry their source id; unfiltered
