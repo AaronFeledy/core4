@@ -36,6 +36,7 @@ const JobPages = Schema.NonEmptyArray(Schema.Struct({ total_count: Count, jobs: 
 
 export const DAY_MS = 86_400_000;
 const CREATED_FILTER_LIMIT = 1_000;
+export const RUN_FETCH_CONCURRENCY = 8;
 
 export class CiTimingReportError extends Error {
   override readonly name = "CiTimingReportError";
@@ -61,7 +62,32 @@ export type CiRun = {
   readonly attempts: readonly Attempt[];
 };
 
+export type CiRunCollection = {
+  readonly runs: readonly CiRun[];
+  /** Runs whose attempts or jobs could not be read after retries. */
+  readonly unreadable: number;
+};
+
+/** Above this share of unreadable runs, the report would mislead; publish nothing. */
+const MAX_UNREADABLE_SHARE = 0.1;
+
 type GitHubGet = (args: readonly string[]) => Promise<string>;
+
+const mapBounded = async <A, B>(
+  items: readonly A[],
+  limit: number,
+  run: (item: A) => Promise<B>,
+): Promise<B[]> => {
+  const results: B[] = [];
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    for (let index = next++; index < items.length; index = next++) {
+      results[index] = await run(items[index] as A);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+};
 
 const jobTiming = (job: typeof Job.Type): JobTiming | undefined => {
   const started = job.started_at?.epochMilliseconds;
@@ -107,7 +133,7 @@ function requireCompletePages(
   }
 }
 
-export async function collectCiRuns(get: GitHubGet, repo: string, asOfMs: number): Promise<readonly CiRun[]> {
+export async function collectCiRuns(get: GitHubGet, repo: string, asOfMs: number): Promise<CiRunCollection> {
   const base = `repos/${repo}/actions`;
   const created =
     `${new Date(asOfMs - 7 * DAY_MS).toISOString()}..${new Date(asOfMs).toISOString()}`.replaceAll(
@@ -129,26 +155,38 @@ export async function collectCiRuns(get: GitHubGet, repo: string, asOfMs: number
   }
   requireCompletePages(runsPath, runsPages, runs);
 
-  const collected: CiRun[] = [];
-  for (const run of runs) {
-    const attempts: Attempt[] = [];
-    for (let number = 1; number <= run.run_attempt; number++) {
-      const path = `${base}/runs/${run.id}/attempts/${number}`;
-      const conclusion =
-        number === run.run_attempt
-          ? run.conclusion
-          : Schema.decodeUnknownSync(AttemptResponse)(JSON.parse(await get(["api", path]))).conclusion;
-      const pages = Schema.decodeUnknownSync(JobPages)(
-        JSON.parse(await get(["api", "--paginate", "--slurp", `${path}/jobs?per_page=100`])),
-      );
-      const jobs = pages.flatMap((page) => page.jobs);
-      requireCompletePages(`${path}/jobs`, pages, jobs);
-      attempts.push({
-        cancelled: conclusion === "cancelled",
-        jobs: jobs.flatMap((job) => jobTiming(job) ?? []),
-      });
+  // One request per run attempt; serially, a week of runs outlasts the job's time limit.
+  const read = await mapBounded(runs, RUN_FETCH_CONCURRENCY, async (run): Promise<CiRun | undefined> => {
+    try {
+      const attempts: Attempt[] = [];
+      for (let number = 1; number <= run.run_attempt; number++) {
+        const path = `${base}/runs/${run.id}/attempts/${number}`;
+        const conclusion =
+          number === run.run_attempt
+            ? run.conclusion
+            : Schema.decodeUnknownSync(AttemptResponse)(JSON.parse(await get(["api", path]))).conclusion;
+        const pages = Schema.decodeUnknownSync(JobPages)(
+          JSON.parse(await get(["api", "--paginate", "--slurp", `${path}/jobs?per_page=100`])),
+        );
+        const jobs = pages.flatMap((page) => page.jobs);
+        requireCompletePages(`${path}/jobs`, pages, jobs);
+        attempts.push({
+          cancelled: conclusion === "cancelled",
+          jobs: jobs.flatMap((job) => jobTiming(job) ?? []),
+        });
+      }
+      return { createdAtMs: run.created_at.epochMilliseconds, attempts };
+    } catch (error) {
+      console.error(`Skipping run ${run.id}: ${error instanceof Error ? error.message : String(error)}`);
+      return undefined;
     }
-    collected.push({ createdAtMs: run.created_at.epochMilliseconds, attempts });
+  });
+  const collected = read.flatMap((run) => run ?? []);
+  const unreadable = runs.length - collected.length;
+  if (unreadable > runs.length * MAX_UNREADABLE_SHARE) {
+    throw new CiTimingReportError(
+      `${unreadable} of ${runs.length} CI runs could not be read; report not published.`,
+    );
   }
-  return collected;
+  return { runs: collected, unreadable };
 }

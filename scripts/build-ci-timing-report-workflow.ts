@@ -20,7 +20,7 @@ jobs:
   report:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-26.04
-    timeout-minutes: 25
+    timeout-minutes: 45
     permissions:
       actions: read
       contents: read

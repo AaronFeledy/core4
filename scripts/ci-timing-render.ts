@@ -1,4 +1,4 @@
-import { type CiRun, DAY_MS, type JobTiming } from "./ci-timing-source.ts";
+import { type CiRun, type CiRunCollection, DAY_MS, type JobTiming } from "./ci-timing-source.ts";
 import { escapeReportText } from "./managed-report-issue.ts";
 
 type Percentiles = {
@@ -62,11 +62,17 @@ function renderWindow(runs: readonly CiRun[], days: 1 | 7, asOfMs: number): read
   ];
 }
 
-export function renderCiTimingReport(runs: readonly CiRun[], asOfMs: number): string {
+export function renderCiTimingReport({ runs, unreadable }: CiRunCollection, asOfMs: number): string {
   return [
     "# CI timing report",
     "",
     `Window end: ${new Date(asOfMs).toISOString()}.`,
+    ...(unreadable === 0
+      ? []
+      : [
+          "",
+          `${unreadable} of ${runs.length + unreadable} runs could not be read from the GitHub API after retries and are excluded.`,
+        ]),
     "",
     ...renderWindow(runs, 1, asOfMs),
     ...renderWindow(runs, 7, asOfMs),
