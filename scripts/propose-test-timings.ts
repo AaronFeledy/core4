@@ -18,6 +18,13 @@ const RunList = Schema.fromJsonString(
   ),
 );
 const ArtifactRevision = Schema.Struct({ revision: Revision });
+const ArtifactPages = Schema.fromJsonString(
+  Schema.NonEmptyArray(
+    Schema.Struct({
+      artifacts: Schema.Array(Schema.Struct({ name: Schema.String, expired: Schema.Boolean })),
+    }),
+  ),
+);
 const shards = Array.from(
   { length: UNIT_SHARD_COUNT },
   (_, index) => `${SHARD_TIMING_ARTIFACT}-${index + 1}`,
@@ -27,11 +34,20 @@ class MeasurementUnavailable extends Error {
   override readonly name = "MeasurementUnavailable";
 }
 
+class GitHubCliError extends Error {
+  override readonly name = "GitHubCliError";
+  constructor(
+    readonly command: string,
+    readonly exitCode: number,
+  ) {
+    super(`GitHub CLI ${command} exited ${exitCode}.`);
+  }
+}
+
 const gh = async (args: readonly string[]): Promise<string> => {
   const process = Bun.spawn(["gh", ...args], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
   const [exit, output] = await Promise.all([process.exited, new Response(process.stdout).text()]);
-  if (exit !== 0)
-    throw new MeasurementUnavailable(`GitHub CLI ${args.slice(0, 2).join(" ")} exited ${exit}.`);
+  if (exit !== 0) throw new GitHubCliError(args.join(" "), exit);
   return output;
 };
 
@@ -140,6 +156,22 @@ const prepare = async (
       `Latest successful main push CI run #${run.databaseId} measured ${run.headSha}, not current main ${source.revision}.`,
     );
   }
+  const pages = Schema.decodeUnknownSync(ArtifactPages)(
+    await gh([
+      "api",
+      "--paginate",
+      "--slurp",
+      `repos/${source.repository}/actions/runs/${run.databaseId}/artifacts?per_page=100`,
+    ]),
+  );
+  const available = pages.flatMap((page) => page.artifacts);
+  for (const shard of shards) {
+    const matches = available.filter((artifact) => artifact.name === shard);
+    if (matches.length === 0) throw new MeasurementUnavailable(`Missing shard artifact ${shard}.`);
+    if (matches.every((artifact) => artifact.expired)) {
+      throw new MeasurementUnavailable(`Expired shard artifact ${shard}.`);
+    }
+  }
   const artifacts = join(directory, "shards");
   await gh([
     "run",
@@ -191,6 +223,6 @@ if (import.meta.main) {
     await prepare({ revision, repository, server }, directory);
   } catch (error) {
     if (!(error instanceof MeasurementUnavailable)) throw error;
-    console.log(`[test-timings-refresh] No proposal: ${error.message}`);
+    console.log(`::notice::[test-timings-refresh] No proposal: ${error.message}`);
   }
 }

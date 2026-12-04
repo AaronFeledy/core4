@@ -1,122 +1,20 @@
 import { describe, expect, test } from "bun:test";
-import { chmod, mkdir, rename } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { renderTestTimingsRefreshWorkflow } from "../../../scripts/build-test-timings-refresh-workflow.ts";
-import { UNIT_SHARD_COUNT } from "../../../scripts/test-selections.ts";
 import { TEST_TIMINGS_FILE } from "../../../scripts/test-timing-data.ts";
-import { SHARD_TIMING_ARTIFACT, SHARD_TIMING_FILENAME } from "../../../scripts/unit-shard-timings.ts";
 import { createMaintenanceFixture } from "./support/maintenance-workflow-harness.ts";
 import {
-  type Fixture,
   baseline,
   branch,
   inventory,
   json,
   seedBaseline,
+  seedMeasurements,
   seedRollingBranch,
 } from "./support/timing-proposal-repository.ts";
 
 const remoteBranch = `origin/${branch}`;
-const script = resolve(import.meta.dirname, "../../../scripts/propose-test-timings.ts");
 const yaml = renderTestTimingsRefreshWorkflow();
-
-type Measurements = {
-  readonly files?: Readonly<Record<string, number>>;
-  readonly damage?:
-    | "missing-artifact"
-    | "invalid-timing"
-    | "incomplete"
-    | "duplicate"
-    | "extra"
-    | "empty"
-    | "mismatched-sha";
-  readonly run?: "stale" | "manual" | "none" | "failed";
-};
-
-const seedMeasurements = async (fixture: Fixture, measurement: Measurements = {}) => {
-  const revision = await fixture.git("rev-parse", "main");
-  const staleRevision = await fixture.git("rev-parse", "main^");
-  const temp = join(fixture.runnerTemp, "github");
-  const bin = join(fixture.root, "bin");
-  const gh = join(bin, "gh");
-  const bun = join(bin, "bun");
-  await mkdir(temp);
-  await Bun.write(
-    join(temp, "runs.json"),
-    json(
-      measurement.run === "none"
-        ? []
-        : [
-            {
-              databaseId: 1234,
-              headSha: measurement.run === "stale" ? staleRevision : revision,
-              headBranch: "main",
-              event: measurement.run === "manual" ? "workflow_dispatch" : "push",
-              conclusion: measurement.run === "failed" ? "failure" : "success",
-            },
-          ],
-    ),
-  );
-  const entries = Object.entries(measurement.files ?? inventory);
-  for (let shard = 1; shard <= UNIT_SHARD_COUNT; shard++) {
-    if (measurement.damage === "missing-artifact" && shard === 1) continue;
-    const files = new Map(entries.filter((_, index) => index % UNIT_SHARD_COUNT === shard - 1));
-    if (shard === 1) {
-      if (measurement.damage === "incomplete") files.delete("scripts/absolute.test.ts");
-      if (measurement.damage === "invalid-timing") files.set("scripts/absolute.test.ts", -1);
-      if (measurement.damage === "extra") files.set("scripts/outside.test.ts", 100);
-      if (measurement.damage === "duplicate") files.set("scripts/relative.test.ts", 100);
-    }
-    const name = `${SHARD_TIMING_ARTIFACT}-${shard}`;
-    await mkdir(join(temp, name));
-    await Bun.write(
-      join(temp, name, SHARD_TIMING_FILENAME),
-      json({
-        version: 1,
-        revision: measurement.damage === "mismatched-sha" && shard === 1 ? staleRevision : revision,
-        files: measurement.damage === "empty" && shard === 1 ? {} : Object.fromEntries(files),
-      }),
-    );
-  }
-  await rename(gh, `${gh}-default`);
-  await Bun.write(
-    gh,
-    `#!/bin/bash
-set -euo pipefail
-root="$RUNNER_TEMP/github"
-case "$1 $2" in
-  'run list')
-    # Yield the trusted source only for the main push filter against this repository.
-    test "$*" = "run list --repo fixture/repository --workflow ci.yml --branch main --event push --status success --limit 1 --json databaseId,headSha,headBranch,event,conclusion"
-    cat "$root/runs.json" ;;
-  'run download')
-    test "$3 $4 $5 $6" = "1234 --repo fixture/repository --dir"
-    mkdir -p "$7"
-    destination="$7"
-    shift 7
-    while [ "$#" -gt 0 ]; do
-      test "$1" = "--name"
-      if [ -d "$root/$2" ]; then cp -R "$root/$2" "$destination/"; fi
-      shift 2
-    done ;;
-  *) exec "$0-default" "$@" ;;
-esac
-`,
-  );
-  await Bun.write(
-    bun,
-    `#!/bin/bash
-set -euo pipefail
-test "$1 $2" = "run scripts/propose-test-timings.ts"
-shift 2
-export GITHUB_REPOSITORY=fixture/repository GITHUB_SERVER_URL=https://example.invalid
-exec env -u NODE_PRESERVE_SYMLINKS "$REAL_BUN" run ${JSON.stringify(script)} "$@"
-`,
-  );
-  await chmod(gh, 0o755);
-  await chmod(bun, 0o755);
-  return revision;
-};
 
 test("ships a separately scheduled timing refresh workflow rendered by codegen", async () => {
   const committed = await Bun.file(
@@ -178,7 +76,9 @@ describe.skipIf(process.platform === "win32")("timing refresh proposal", () => {
     [{ run: "none" }, "No successful main push CI run"],
     [{ run: "manual" }, "Invalid successful main CI run metadata"],
     [{ run: "failed" }, "Invalid successful main CI run metadata"],
-    [{ damage: "missing-artifact" }, "Missing timing document"],
+    [{ damage: "missing-artifact", ghFailure: "run download" }, "Missing shard artifact unit-test-timings-1"],
+    [{ damage: "expired-artifact", ghFailure: "run download" }, "Expired shard artifact unit-test-timings-1"],
+    [{ damage: "missing-document" }, "Missing timing document"],
     [{ damage: "invalid-timing" }, "Invalid timing data"],
     [{ damage: "incomplete" }, "cover 5 of 6 current unit test files"],
     [{ damage: "extra" }, "outside the current unit inventory"],
@@ -197,7 +97,24 @@ describe.skipIf(process.platform === "win32")("timing refresh proposal", () => {
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(result.stdout).toContain(reason);
+      expect(result.stdout).toContain("::notice::");
       expect(await fixture.git("rev-parse", remoteBranch)).toBe(pending);
+      expect(await fixture.commands()).not.toContain("gh pr");
+    },
+  );
+
+  test.each(["run list", "api --paginate", "run download"] as const)(
+    "fails the refresh when GitHub CLI %s fails",
+    async (ghFailure) => {
+      await using fixture = await createMaintenanceFixture({ domain: "tomcat" });
+      await seedBaseline(fixture);
+      await seedMeasurements(fixture, { ghFailure });
+
+      const result = await fixture.proposal(yaml);
+
+      expect(result.exitCode, result.stderr).not.toBe(0);
+      expect(result.stderr).toContain("Server Error (HTTP 502)");
+      expect(result.stdout).not.toContain("No proposal:");
       expect(await fixture.commands()).not.toContain("gh pr");
     },
   );
