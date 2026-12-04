@@ -248,15 +248,15 @@ const pathStatus = (path: string, exists: (path: string) => boolean): UninstallS
   exists(path) ? "owned" : "skipped";
 
 /**
- * `exists()` follows links and reports ELOOP or EACCES as absent. A purge target is absent only
- * when `lstat` says ENOENT; any other presence must be resolved before a delete.
+ * `exists()` follows links and reports ELOOP or EACCES as absent. A path `lstat` cannot read is
+ * still present. ENOENT is absent unless the injected probe says otherwise.
  */
-const linkedPathStatus = (path: string): UninstallStepStatus => {
+const linkedPathStatus = (path: string, exists: (path: string) => boolean): UninstallStepStatus => {
   try {
     lstatSync(path);
     return "owned";
   } catch (cause) {
-    if (isErrnoCode(cause, "ENOENT")) return "skipped";
+    if (isErrnoCode(cause, "ENOENT")) return exists(path) ? "owned" : "skipped";
     return "owned";
   }
 };
@@ -819,7 +819,7 @@ const buildUninstallPlanWithContributions = async (
         label: "managed runtime service",
         target: runtimeDir,
         destructive: true,
-        status: linkedPathStatus(runtimeDir),
+        status: linkedPathStatus(runtimeDir, exists),
         detail:
           "Terminate the Lando-managed runtime service and remove its socket, PID, and runtime directory.",
       },
