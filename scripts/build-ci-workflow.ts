@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { setupBunStep, setupBunSteps } from "./_bun-workflow.ts";
 import { podmanImagePullCommands, podmanPullFunctionCommands } from "./_ci-podman-images.ts";
-import { applyCiSelection, ciResultSteps } from "./_ci-selection-workflow.ts";
+import { applyCiSelection } from "./_ci-selection-workflow.ts";
 import { formatGeneratedPaths } from "./_codegen-output.ts";
 import {
   CONTAINER_HELPER_ARM64_JOB_ID,
@@ -46,15 +46,8 @@ const staticCheckMatrixInclude = (): string => {
   return `        include: \${{ fromJSON(needs.selection.outputs.broad == 'true' && '${broad}' || '${fast}') }}`;
 };
 
-const renderLinuxX64MatrixGate = (jobId: string, matrixJobId: string): string => `  ${jobId}:
-    needs: [${matrixJobId}]
-    if: always()
-    runs-on: ${LINUX_X64_TEST_RUNNER}
-    timeout-minutes: 5
-${ciResultSteps}
-`;
-
-const buildNeeds = `[static-checks, schema-snapshot, bundled-codegen, library-api-tests, recipe-tests, ${CONTAINER_HELPER_JOB_ID}]`;
+const staticNeeds = `static-checks-platform, ${CONTAINER_HELPER_ARM64_JOB_ID}`;
+const buildNeeds = `[${staticNeeds}, schema-snapshot, bundled-codegen, library-api-tests-runner, recipe-tests-runner, ${CONTAINER_HELPER_JOB_ID}]`;
 
 const timingStartStep = `      - name: Mark job start
         run: echo "CI_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"`;
@@ -129,16 +122,9 @@ ${setupBunSteps}
 
       - name: Static scope notice for portable static matrix
         run: |
-          echo "::notice title=static-checks-scope::\${{ matrix.platform }} on \${{ matrix.runs-on }} runs fork-safe portable static gates only; linux-x64 unit tests run as unit-tests-linux-x64 on ${linuxX64RunnerList}. Full cross-platform static test portability remains a follow-up portability effort."
+          echo "::notice title=static-checks-scope::\${{ matrix.platform }} on \${{ matrix.runs-on }} runs fork-safe portable static gates only; linux-x64 unit tests run as unit-tests-linux-x64-shard on ${linuxX64RunnerList}. Full cross-platform static test portability remains a follow-up portability effort."
 
 ${timingNoticeStep("static-checks/${{ matrix.platform }}/${{ matrix.runs-on }}", 35)}
-
-  static-checks:
-    needs: [static-checks-platform, ${CONTAINER_HELPER_ARM64_JOB_ID}]
-    if: always()
-    runs-on: ${LINUX_X64_TEST_RUNNER}
-    timeout-minutes: 5
-${ciResultSteps}
 `;
 
 const renderDarwinSignalTests = (): string => {
@@ -199,13 +185,6 @@ ${containerHelperDownloadStep}
         run: bun run test:unit:shard \${{ matrix.shard }}/${UNIT_SHARD_COUNT}
 
 ${timingNoticeStep("unit-tests-linux-x64-shard/${{ matrix.runs-on }}/${{ matrix.shard }}", 25)}
-
-  unit-tests-linux-x64:
-    needs: [unit-tests-linux-x64-shard]
-    if: always()
-    runs-on: ${LINUX_X64_TEST_RUNNER}
-    timeout-minutes: 5
-${ciResultSteps}
 `;
 
 const renderTestIsolation = (): string => `  test-isolation-linux-x64:
@@ -769,7 +748,7 @@ const renderProviderIntegrationJob = (platform: CiPlatform): string => {
     ? `provider-integration-${platform.id}/\${{ matrix.runs-on }}/\${{ matrix.suite }}`
     : `provider-integration-${platform.id}`;
 
-  const runnerJob = `  ${jobId}:
+  return `  ${jobId}:
     needs: ${platform.id === "windows-x64" ? `[build-windows-x64, runtime-bundle-win32-x64, ${CONTAINER_HELPER_JOB_ID}]` : platform.id === "linux-x64" ? `[build-linux-x64, runtime-bundle-linux-x64, ${CONTAINER_HELPER_JOB_ID}]` : `[build-${platform.id}, ${CONTAINER_HELPER_JOB_ID}]`}
 ${matrixBlock}    runs-on: ${runsOn}
     timeout-minutes: ${platform.providerTimeoutMinutes}
@@ -808,13 +787,6 @@ ${providerIntegrationSteps(platform)}
 
 ${timingNoticeStep(timingLabel, platform.providerTimeoutMinutes)}
 `;
-
-  if (!isLinuxX64) return runnerJob;
-  return `${runnerJob}
-${renderLinuxX64MatrixGate(
-  `provider-integration-${platform.id}`,
-  `provider-integration-${platform.id}-runner`,
-)}`;
 };
 
 // The @smoke [e2e] scenarios run serially against one real provider, so they are split across
@@ -898,7 +870,7 @@ const renderGuideScenariosJob = (platform: CiPlatform): string => {
     : `guide-scenarios-${platform.id}`;
 
   const runnerJob = `  ${runnerJobId}:
-    needs: [static-checks]
+    needs: [${staticNeeds}]
 ${matrixBlock}    runs-on: ${runsOn}
     timeout-minutes: 30
     steps:
@@ -943,13 +915,11 @@ ${timingNoticeStep(timingLabel, 30)}
 `;
 
   if (!isLinuxX64) return runnerJob;
-  return `${runnerJob}
-${renderLinuxX64MatrixGate(`guide-scenarios-${platform.id}`, `guide-scenarios-${platform.id}-runner`)}
-${renderGuideE2eJobs()}`;
+  return `${runnerJob}\n${renderGuideE2eJobs()}`;
 };
 
 const renderGuideE2eJobs = (): string => `  guide-e2e-linux-x64-runner:
-    needs: [static-checks, build-linux-x64, runtime-bundle-linux-x64]
+    needs: [${staticNeeds}, build-linux-x64, runtime-bundle-linux-x64]
     strategy:
       fail-fast: false
       matrix:
@@ -971,8 +941,7 @@ ${codegenStep}
 ${linuxGuideScenarioE2eSteps}
 
 ${timingNoticeStep("guide-e2e-linux-x64/${{ matrix.runs-on }}/shard ${{ matrix.shard }}", 30)}
-
-${renderLinuxX64MatrixGate("guide-e2e-linux-x64", "guide-e2e-linux-x64-runner")}`;
+`;
 
 const renderIsolatedInstallExperiment = (): string => `  bun-install-isolated-experiment:
     runs-on: ${LINUX_X64_TEST_RUNNER}
@@ -1138,7 +1107,6 @@ ${codegenStep}
 
 ${timingNoticeStep("library-api-tests/${{ matrix.runs-on }}", 15)}
 
-${renderLinuxX64MatrixGate("library-api-tests", "library-api-tests-runner")}
   recipe-tests-runner:
     strategy:
       fail-fast: false
@@ -1160,7 +1128,6 @@ ${codegenStep}
 
 ${timingNoticeStep("recipe-tests/${{ matrix.runs-on }}", 15)}
 
-${renderLinuxX64MatrixGate("recipe-tests", "recipe-tests-runner")}
 ${guideScenarioJobs}
 ${buildJobs}
 ${linuxRuntimeBundleJob("linux-x64")}

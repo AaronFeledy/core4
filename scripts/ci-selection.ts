@@ -10,25 +10,19 @@ export type CiPathSelection = CiSelection & { readonly providerChanges: boolean 
 // Job-level policy only. The guide tier includes the complete binary prerequisite closure.
 export const CI_JOB_TIERS: Readonly<Record<string, CiTier>> = {
   "static-checks-platform": "docs",
-  "static-checks": "docs",
   "docs-build": "docs",
   "schema-snapshot": "guides",
   "bundled-codegen": "guides",
   "library-api-tests-runner": "guides",
-  "library-api-tests": "guides",
   "recipe-tests-runner": "guides",
-  "recipe-tests": "guides",
   "container-helper": "guides",
   "container-helper-arm64": "broad",
   "build-linux-x64": "guides",
   "runtime-bundle-linux-x64": "guides",
   "runtime-bundle-linux-arm64": "runtime",
   "guide-scenarios-linux-x64-runner": "guides",
-  "guide-scenarios-linux-x64": "guides",
   "guide-e2e-linux-x64-runner": "guides",
-  "guide-e2e-linux-x64": "guides",
   "unit-tests-linux-x64-shard": "runtime",
-  "unit-tests-linux-x64": "runtime",
   "test-isolation-linux-x64": "runtime",
   "process-signal-tests-darwin": "runtime",
   "perf-budget-linux-x64": "runtime",
@@ -37,12 +31,10 @@ export const CI_JOB_TIERS: Readonly<Record<string, CiTier>> = {
   ...Object.fromEntries(
     CI_PLATFORMS.flatMap(({ id }) => [
       ...(id === "linux-x64" ? [] : [`build-${id}`, `guide-scenarios-${id}`]),
-      `provider-integration-${id}`,
-      ...(id === "linux-x64" ? [`provider-integration-${id}-runner`] : []),
+      ...(id === "linux-x64" ? [] : [`provider-integration-${id}`]),
     ]).map((id) => [id, "broad" as const]),
   ),
   "provider-integration-linux-x64-runner": "providers",
-  "provider-integration-linux-x64": "providers",
   "guide-scenarios-windows-x64": "guides",
 };
 

@@ -1,7 +1,7 @@
 import { setupBunAction } from "./_bun-workflow.ts";
 import { pinnedAction } from "./action-pins.ts";
 import { LINUX_X64_TEST_RUNNER } from "./ci-platforms.ts";
-import { CI_JOB_TIERS, jobCondition } from "./ci-selection.ts";
+import { CI_JOB_TIERS, jobCondition, jobSelected } from "./ci-selection.ts";
 
 const setup = `      - uses: ${pinnedAction("actions/checkout")}
         with:
@@ -9,7 +9,7 @@ const setup = `      - uses: ${pinnedAction("actions/checkout")}
       - ${setupBunAction}
       - run: bun install --frozen-lockfile`;
 
-export const ciResultSteps = `    steps:
+const ciResultSteps = `    steps:
 ${setup}
       - name: Validate selected job results
         env:
@@ -35,11 +35,22 @@ export const applyCiSelection = (workflow: string): string => {
             .split(",")
             .map((value) => value.trim())
         : [];
-      const isSummary = /^ {4}if: always\(\)$/m.test(block);
+      // A missing or cancelled matrix result is not a successful prerequisite.
+      // Allow an explicit skip only when selection never asked for that job.
+      const prerequisites = needs.map((need) => {
+        const needTier = CI_JOB_TIERS[need];
+        if (!needTier) throw new TypeError(`CI prerequisite has no selection tier: ${need}`);
+        const result = `needs['${need}'].result`;
+        const success = `${result} == 'success'`;
+        return tier === "broad" ||
+          jobSelected(needTier, { broad: false, profile: tier, reason: "prerequisite" })
+          ? success
+          : `(${success} || (${result} == 'skipped' && !(${jobCondition(needTier)})))`;
+      });
       const body = block.replace(/^ {4}needs: .+\n/m, "").replace(/^ {4}if: .+\n/m, "");
       return body.replace(
         `  ${id}:\n`,
-        `  ${id}:\n    needs: [selection${needs.map((need) => `, ${need}`).join("")}]\n    if: \${{ always() && !cancelled()${isSummary ? "" : " && !failure()"} && needs.selection.result == 'success' && (${jobCondition(tier)}) }}\n`,
+        `  ${id}:\n    needs: [selection${needs.map((need) => `, ${need}`).join("")}]\n    if: \${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (${jobCondition(tier)})${prerequisites.map((condition) => ` && ${condition}`).join("")} }}\n`,
       );
     })
     .join("");

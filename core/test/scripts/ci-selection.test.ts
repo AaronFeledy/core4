@@ -115,7 +115,12 @@ describe("CI selection", () => {
   test("selects every existing platform tier for a Bun toolchain change", () => {
     const selection = selectPaths([".bun-version"]);
     for (const { id } of CI_PLATFORMS) {
-      for (const job of [`build-${id}`, `guide-scenarios-${id}`, `provider-integration-${id}`]) {
+      const suffix = id === "linux-x64" ? "-runner" : "";
+      for (const job of [
+        `build-${id}`,
+        `guide-scenarios-${id}${suffix}`,
+        `provider-integration-${id}${suffix}`,
+      ]) {
         const tier = CI_JOB_TIERS[job];
         expect(tier).toBeDefined();
         expect(tier && jobSelected(tier, selection)).toBe(true);
@@ -138,7 +143,11 @@ describe("CI selection", () => {
   });
 
   test("selects guides without unit shards when adding a guide and its sidebar entry", () => {
-    const selection = selectPaths(["docs/guides/start.mdx", "docs/src/sidebar.ts", "docs/test/sidebar.test.ts"]);
+    const selection = selectPaths([
+      "docs/guides/start.mdx",
+      "docs/src/sidebar.ts",
+      "docs/test/sidebar.test.ts",
+    ]);
     expect(selection).toMatchObject({ profile: "guides", broad: false });
     expect(jobSelected("runtime", selection)).toBe(false);
   });
@@ -148,8 +157,8 @@ describe("CI selection", () => {
     for (const id of [
       "schema-snapshot",
       "bundled-codegen",
-      "library-api-tests",
-      "recipe-tests",
+      "library-api-tests-runner",
+      "recipe-tests-runner",
       "container-helper",
       "build-linux-x64",
       "runtime-bundle-linux-x64",
@@ -215,11 +224,10 @@ describe("CI selection", () => {
 
   test("requires affected Linux provider jobs and Windows runtime scenarios to execute", () => {
     const providerSelection = selectPaths(["plugins/service-lando/test/php-baseline.integration.test.ts"]);
-    for (const id of ["provider-integration-linux-x64-runner", "provider-integration-linux-x64"]) {
-      const tier = CI_JOB_TIERS[id];
-      expect(tier && jobSelected(tier, providerSelection)).toBe(true);
-      expect(resultFailures(providerSelection, { [id]: { result: "skipped" } })).toEqual([`${id}: skipped`]);
-    }
+    const id = "provider-integration-linux-x64-runner";
+    const tier = CI_JOB_TIERS[id];
+    expect(tier && jobSelected(tier, providerSelection)).toBe(true);
+    expect(resultFailures(providerSelection, { [id]: { result: "skipped" } })).toEqual([`${id}: skipped`]);
     const runtimeSelection = selectPaths(["landofile/src/include-fragment.ts"]);
     expect(
       resultFailures(runtimeSelection, { "guide-scenarios-windows-x64": { result: "skipped" } }),
@@ -405,38 +413,29 @@ describe("CI selection", () => {
           jobs: Schema.Record(Schema.String, Schema.Struct({ if: Schema.optional(Schema.String) })),
         }),
       )(Bun.YAML.parse(renderCiWorkflow())).jobs;
-      const docs = ["static-checks-platform", "static-checks", "docs-build"];
+      const docs = ["static-checks-platform", "docs-build"];
       const guides = [
         ...docs,
         "schema-snapshot",
         "bundled-codegen",
         "library-api-tests-runner",
-        "library-api-tests",
         "recipe-tests-runner",
-        "recipe-tests",
         "container-helper",
         "build-linux-x64",
         "runtime-bundle-linux-x64",
         "guide-scenarios-linux-x64-runner",
-        "guide-scenarios-linux-x64",
         "guide-e2e-linux-x64-runner",
-        "guide-e2e-linux-x64",
         "guide-scenarios-windows-x64",
       ];
       const runtime = [
         ...guides,
         "runtime-bundle-linux-arm64",
         "unit-tests-linux-x64-shard",
-        "unit-tests-linux-x64",
         "test-isolation-linux-x64",
         "process-signal-tests-darwin",
         "perf-budget-linux-x64",
       ];
-      const providers = [
-        ...runtime,
-        "provider-integration-linux-x64-runner",
-        "provider-integration-linux-x64",
-      ];
+      const providers = [...runtime, "provider-integration-linux-x64-runner"];
       const expected = { docs, guides, runtime, providers, broad: Object.keys(CI_JOB_TIERS) }[profile];
       expect(Object.keys(jobs)).toEqual(expect.arrayContaining(expected));
       const needs = {
@@ -471,6 +470,55 @@ describe("CI selection", () => {
       ).toEqual([]);
     },
   );
+
+  test.each(["failure", "cancelled", "skipped"])(
+    "blocks builds when a selected static matrix is %s",
+    (result) => {
+      const { jobs } = Schema.decodeUnknownSync(
+        Schema.Struct({
+          jobs: Schema.Record(Schema.String, Schema.Struct({ if: Schema.optionalKey(Schema.String) })),
+        }),
+      )(Bun.YAML.parse(renderCiWorkflow()));
+      const expression = jobs["build-linux-x64"]?.if?.slice(3, -2);
+      expect(expression).toBeDefined();
+      const evaluate = new Function("needs", "always", "cancelled", "failure", `return ${expression}`);
+      const needs = {
+        ...Object.fromEntries(Object.keys(CI_JOB_TIERS).map((job) => [job, { result: "success" }])),
+        selection: { result: "success", outputs: { profile: "runtime", broad: "false" } },
+        "container-helper-arm64": { result: "skipped" },
+      };
+      const shouldBuild = (inputs: object): unknown =>
+        evaluate(
+          inputs,
+          () => true,
+          () => false,
+          () => false,
+        );
+      expect(shouldBuild(needs)).toBe(true);
+      expect(shouldBuild({ ...needs, "static-checks-platform": { result } })).toBe(false);
+    },
+  );
+
+  test("validates each real gating job directly from the terminal ci job", () => {
+    const { jobs } = Schema.decodeUnknownSync(
+      Schema.Struct({
+        jobs: Schema.Record(
+          Schema.String,
+          Schema.Struct({
+            needs: Schema.optionalKey(Schema.Array(Schema.String)),
+            "continue-on-error": Schema.optionalKey(Schema.Boolean),
+            steps: Schema.Array(Schema.Struct({ run: Schema.optionalKey(Schema.String) })),
+          }),
+        ),
+      }),
+    )(Bun.YAML.parse(renderCiWorkflow()));
+    const gate = jobs.ci;
+    const required = Object.keys(jobs).filter(
+      (id) => id !== "ci" && id !== "deploy-docs" && jobs[id]?.["continue-on-error"] !== true,
+    );
+    expect([...(gate?.needs ?? [])].sort()).toEqual(required.sort());
+    expect(gate?.steps.map(({ run }) => run)).toContain("bun run scripts/validate-ci.ts");
+  });
 
   test("typechecks docs-only PRs in the static cells instead of repeating it in guide jobs", () => {
     const jobs = Schema.decodeUnknownSync(
