@@ -300,10 +300,9 @@ test("purge dry-run says the volume sweep is skipped when storage holds a protec
   const protectedDir = join(runtimeDir, "storage", "volumes", "app", "_data", "protected");
   mkdirSync(protectedDir, { recursive: true });
 
-  const result = await runUninstall(
-    sandboxUninstallOptions(roots, { purge: true, dryRun: true }),
-    () => [protectedDir],
-  );
+  const result = await runUninstall(sandboxUninstallOptions(roots, { purge: true, dryRun: true }), () => [
+    protectedDir,
+  ]);
 
   expect(result.dryRun).toBe(true);
   expect(result.steps.find((step) => step.id === "running-apps")?.detail).toContain(
@@ -409,9 +408,7 @@ test("purge keeps the install when the data root contains an unresolvable symlin
   mkdirSync(protectedDir, { recursive: true });
   symlinkSync("loop", loop);
 
-  const result = await runUninstall(sandboxUninstallOptions(roots, { purge: true, yes: true }), () => [
-    protectedDir,
-  ]);
+  await runUninstall(sandboxUninstallOptions(roots, { purge: true, yes: true }), () => [protectedDir]);
 
   expect(existsSync(binary)).toBe(true);
   expect(existsSync(record)).toBe(true);
