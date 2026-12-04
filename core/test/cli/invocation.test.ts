@@ -235,9 +235,24 @@ describe("splitInvocation", () => {
   test("a bundle of short flags hands its last flag's value to the command, not the tail", () => {
     const result = split(["exec", "-is", "web", "--verbose", "ls", "--help"], commandPolicy(execFlags));
     expect(result.globals).toEqual(["--verbose"]);
-    expect(result.command.argv).toEqual(["-is", "web", "ls", "--help"]);
-    expect(result.command.tailStart).toBe(2);
+    expect(result.command.argv).toEqual(["-i", "-s", "web", "ls", "--help"]);
+    expect(result.command.tailStart).toBe(3);
   });
+
+  test.each([
+    [["-ij", "--", "true"], ["-j"], ["-i", "--", "true"], 1],
+    [["--", "true", "-ij"], [], ["--", "true", "-ij"], 0],
+    [["-ijX", "--", "true"], [], ["-ijX", "--", "true"], 1],
+    [["-s=--", "-j", "true"], ["-j"], ["-s=--", "true"], 1],
+  ] as const)(
+    "classifies short options atomically and only in the lead: %j",
+    (argv, globals, command, tailStart) => {
+      const result = split(["exec", ...argv], commandPolicy(execFlags));
+      expect(result.globals).toEqual(globals);
+      expect(result.command.argv).toEqual(command);
+      expect(result.command.tailStart).toBe(tailStart);
+    },
+  );
 
   test("a plugin command owns its tail from the first positional", () => {
     const result = split(["fixture:run", "ls", "--format=json", "--help"], commandPolicy({}));
@@ -270,7 +285,7 @@ describe("splitInvocation", () => {
     { argv: ["exec", "--json", "exitCode,service", "printf", "--help"], tailStart: 0 },
     { argv: ["exec", "--user", "root", "ls", "-la"], tailStart: 2 },
     { argv: ["exec", "--user", "--trace", "ls"], tailStart: 2 },
-    { argv: ["exec", "-is", "web", "--verbose", "ls"], tailStart: 2 },
+    { argv: ["exec", "-is", "web", "--verbose", "ls"], tailStart: 3 },
     { argv: ["exec", "-sweb", "ls", "-la"], tailStart: 1 },
     { argv: ["ssh", "-c", "echo", "hi"], tailStart: 1 },
     { argv: ["exec", "--help", "ls"], tailStart: 0 },

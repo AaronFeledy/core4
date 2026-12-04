@@ -1,5 +1,6 @@
 import { MalformedCliFlagValueError, UnknownCliFlagError } from "@lando/sdk/errors";
-import { type FlagDefinition, flagDefinitionsByToken, normalizeCliFlagTokens } from "./flag-tokens";
+import { type FlagDefinition, flagDefinitionsByToken } from "./flag-tokens";
+import type { CommandTokens } from "./invocation";
 import { matchLandoFlag } from "./lando-flags";
 
 type FlagValueIssue = MalformedCliFlagValueError["issue"];
@@ -12,11 +13,11 @@ const flagToken = (arg: string): string => {
 export const validateUnknownCliFlags = (
   argv: ReadonlyArray<string>,
   definitions: Readonly<Record<string, unknown>>,
+  unknownShortOptions?: CommandTokens["unknownShortOptions"],
 ): UnknownCliFlagError | undefined => {
   const byToken = flagDefinitionsByToken(definitions);
-  const normalizedArgv = normalizeCliFlagTokens(argv, definitions);
-  for (let index = 0; index < normalizedArgv.length; index += 1) {
-    const arg = normalizedArgv[index];
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
     if (arg === undefined) continue;
     if (arg === "--") break;
     if (!arg.startsWith("-") || arg === "-") continue;
@@ -26,7 +27,8 @@ export const validateUnknownCliFlags = (
       if (!definition.boolean && definition.attachedValue === undefined && !arg.includes("=")) index += 1;
       continue;
     }
-    const reportedToken = token.startsWith("--") ? token : token.slice(0, 2);
+    const reportedToken =
+      unknownShortOptions?.get(index) ?? (token.startsWith("--") ? token : token.slice(0, 2));
     return new UnknownCliFlagError({
       message: `Nonexistent flag: ${reportedToken}`,
       flag: reportedToken,
@@ -69,10 +71,9 @@ export const validateCliFlagValues = (
   definitions: Readonly<Record<string, unknown>>,
 ): MalformedCliFlagValueError | undefined => {
   const byToken = flagDefinitionsByToken(definitions);
-  const normalizedArgv = normalizeCliFlagTokens(argv, definitions);
   const seen = new Set<string>();
-  for (let index = 0; index < normalizedArgv.length; index += 1) {
-    const arg = normalizedArgv[index];
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
     if (arg === undefined || arg === "--") break;
     const definition = byToken.get(flagToken(arg));
     if (definition === undefined) continue;
@@ -89,7 +90,7 @@ export const validateCliFlagValues = (
     if (equalsIndex === -1 && definition.attachedValue !== undefined) {
       return malformedFlagValue(definition, "missing");
     }
-    const value = equalsIndex === -1 ? normalizedArgv[index + 1] : arg.slice(equalsIndex + 1);
+    const value = equalsIndex === -1 ? argv[index + 1] : arg.slice(equalsIndex + 1);
     if (value === undefined) return malformedFlagValue(definition, "missing");
     if (value === "" && (definition.attachedValue !== undefined || !definition.allowEmpty)) {
       return malformedFlagValue(definition, "empty");
@@ -119,17 +120,17 @@ export const validateCliFlagValues = (
 };
 
 export const validateCommandCliFlags = (input: {
-  /** The command's lead only: every token before its verbatim tail or first `--`. */
-  readonly argv: ReadonlyArray<string>;
+  readonly tokens: CommandTokens;
   readonly definitions: Readonly<Record<string, unknown>>;
   readonly allowUnknownFlags: boolean;
   /** Present when the command owns a tail; the remediation names it. */
   readonly commandTail?: { readonly commandName: string };
 }): MalformedCliFlagValueError | UnknownCliFlagError | undefined => {
   const commandTail = input.commandTail;
+  const lead = input.tokens.argv.slice(0, input.tokens.tailStart);
   const unknown =
     commandTail !== undefined || !input.allowUnknownFlags
-      ? validateUnknownCliFlags(input.argv, input.definitions)
+      ? validateUnknownCliFlags(lead, input.definitions, input.tokens.unknownShortOptions)
       : undefined;
   if (unknown !== undefined) {
     if (commandTail === undefined) return unknown;
@@ -139,5 +140,5 @@ export const validateCommandCliFlags = (input: {
       remediation: `Put the command after \`--\`: \`lando ${commandTail.commandName} -- <command>\`. Run \`lando ${commandTail.commandName} --help\` for its flags.`,
     });
   }
-  return validateCliFlagValues(input.argv, input.definitions);
+  return validateCliFlagValues(lead, input.definitions);
 };

@@ -13,7 +13,6 @@ import {
   setActiveCommandInvocation,
 } from "./compiled-runtime";
 import { nonePolicy, specOwnerPolicy } from "./flag-claims";
-import { normalizeCliFlagTokens } from "./flag-tokens";
 import { validateCliFlagValues } from "./flag-value-validation";
 import { type ResultFormat, resolveResultFormat } from "./format-flags";
 import { type CommandTokens, splitCommandTokens } from "./invocation";
@@ -94,12 +93,13 @@ export const compiledCommandInputFromArgv = (
 
   const lead = tokens.argv.slice(0, tokens.tailStart);
   const tail = tokens.argv.slice(tokens.tailStart);
-  const flagValueError = validateCliFlagValues(lead, flagDefinitions);
-  if (flagValueError !== undefined) throw flagValueError;
-  const normalizedLead = normalizeCliFlagTokens(lead, flagDefinitions);
+  if (suppliedTokens === undefined) {
+    const flagValueError = validateCliFlagValues(lead, flagDefinitions);
+    if (flagValueError !== undefined) throw flagValueError;
+  }
   const argDefinitions = argDefinitionsForCommand(command);
   const argNames = Object.keys(argDefinitions);
-  const { flags, positionals: leadPositionals } = parseFlagsAndPositionals(normalizedLead, flagDefinitions, {
+  const { flags, positionals: leadPositionals } = parseFlagsAndPositionals(lead, flagDefinitions, {
     strict: command.strict !== false,
   });
   const tailPositionals = tail[0] === "--" ? tail.slice(1) : tail;
@@ -119,7 +119,7 @@ export const compiledCommandInputFromArgv = (
   if (effectiveResultFormat === "json") flags.json = true;
 
   const input = {
-    argv: [...normalizedLead, ...tail],
+    argv: tokens.argv,
     ...(command.strict === false ? { parsedArgv: positionals } : {}),
     ...(policy.tail === "command" && tail[0] === "--" ? { separatorAt: leadPositionals.length } : {}),
     flags,

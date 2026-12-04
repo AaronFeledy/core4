@@ -5,11 +5,10 @@ import { makeAppDiscoveryResolver } from "@lando/landofile/traversal-policy";
 import { ToolingInputError } from "@lando/sdk/errors";
 import { Cause, Effect, Layer } from "effect";
 import { type CliInvocationContext, processInvocationContext } from "../runtime/invocation-context";
-import { rejectCommandCliArgValues } from "./arg-value-validation";
+import { rejectBuiltInCliInput } from "./built-in-cli-validation";
 import { notImplementedErrorForCommand, resolveBuiltInCommand } from "./built-in-command-registry";
 import { runMetaVersion } from "./cli-adapters/meta-plugin";
 import { isHelpTopic } from "./cold-path-output";
-import { flagDefinitionsForCommand } from "./compiled-argv";
 import { COMPILED_DECODER_ASTS } from "./compiled-decoder-targets";
 import { printToolingHelp } from "./compiled-help";
 import { compiledCommandInputFromArgv } from "./compiled-input";
@@ -30,11 +29,9 @@ import {
   renderAliasResolutionFailure,
   routeResolvedTooling,
 } from "./dynamic-tooling";
-import { validateCommandCliFlags } from "./flag-value-validation";
 import { isEnvelopeResultFormat } from "./format-flags";
 import { install as installCompiledDecoders } from "./generated/compiled-decoders.mjs";
 import { HOST_PROXY_RUNLANDO_ALLOWLIST } from "./generated/host-proxy-allowlist";
-import { typeableName } from "./help-names";
 import {
   HOST_PROXY_CALL_COMMAND,
   type HostProxyLandoCall,
@@ -74,7 +71,6 @@ import {
   tryPluginOwnedCommand,
 } from "./run-plugin-owned-command";
 import { preCommandOutputMode, renderPreCommandFailure } from "./spec/command-boundary";
-import { resolveTopLevelAliases } from "./spec/command-spec";
 import { refuseToolingInvocation } from "./tooling-refusal";
 import { toolingTypeableName } from "./tooling-route";
 import { toolingRouteFailure, toolingVersionRequested } from "./tooling-router";
@@ -330,30 +326,15 @@ const runCompiledCli = async (
     // Before flag validation and before --json key listing: an unsupported
     // format must not be laundered into a successful listing.
     if (await rejectUnsupportedResultFormat(entry.spec.id, entry.spec, { context })) return;
-    const flagError = validateCommandCliFlags({
-      argv: tokens.argv.slice(0, tokens.tailStart),
-      definitions: flagDefinitionsForCommand(entry.spec),
-      allowUnknownFlags: entry.spec.strict === false,
-      ...(policy.tail === "command"
-        ? {
-            commandTail: {
-              commandName: typeableName({
-                canonicalId: entry.spec.id,
-                builtInAliases: resolveTopLevelAliases(entry.spec),
-              }).primary,
-            },
-          }
-        : {}),
-    });
-    if (flagError !== undefined) {
-      await runCompiledCommand(Effect.fail(flagError), Layer.empty, () => undefined, {
+    if (
+      await rejectBuiltInCliInput({
+        spec: entry.spec,
+        tokens,
         context,
-        preCommand: true,
-        usage: true,
-      });
+        commandTail: policy.tail === "command",
+      })
+    )
       return;
-    }
-    if (await rejectCommandCliArgValues(entry.spec.id, tokens, context)) return;
     if (await emitJsonListModeIfRequested(entry.spec.resultSchema, context)) return;
     if (entry.status.kind === "deferred") {
       const error = notImplementedErrorForCommand(entry.spec.id);

@@ -15,6 +15,8 @@ Read a service’s console output and declared log files from your app directory
 lando logs --service appserver
 ```
 
+The short form accepts the service with or without a space: `-s appserver` and `-sappserver` mean the same thing.
+
 That prints a snapshot for the service, reading its native console once and
 merging any followed files. File-source lines carry their source id; unfiltered
 console lines omit it. A catalog alias does not add another copy of console
@@ -195,6 +197,11 @@ Known secrets and credential patterns are redacted before Lando picks and cuts l
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"logs\":\\s*\\[\\{[^}]*\"path\":\\s*\"/tmp/app.log\"[^}]*\"id\":\\s*\"applog\"[^}]*\"timestamps\":\\s*true" } }} />
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
     </Step>
+    <Hidden reason="An attached short value reaches service selection, not unknown-flag validation">
+      <Step name="attached-short-service">
+        <Verify command="lando logs -sweb --format=json" expectExit={1} expect={{ stdout: { regex: "service web is not in the app plan" } }} />
+      </Step>
+    </Hidden>
   </Scenario>
 
   <Scenario id="start-failure-tail" layer="e2e" tags={["@smoke"]} timeout={180000} render={false} reason="Check that an exited service's error line survives the later lines in its start-failure tail">

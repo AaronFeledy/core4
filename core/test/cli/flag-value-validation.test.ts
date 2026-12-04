@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
 
 import { MalformedCliFlagValueError, UnknownCliFlagError } from "@lando/sdk/errors";
+import { specOwnerPolicy } from "../../src/cli/flag-claims.ts";
 import {
   validateCliFlagValues,
   validateCommandCliFlags,
   validateUnknownCliFlags,
 } from "../../src/cli/flag-value-validation.ts";
+import { splitCommandTokens } from "../../src/cli/invocation.ts";
 import { Flags } from "../../src/cli/spec/metadata.ts";
 
 const flags = {
@@ -19,6 +21,9 @@ const flags = {
   yes: { type: "boolean" },
 } as const;
 
+const splitFlags = (argv: ReadonlyArray<string>) =>
+  splitCommandTokens(argv, specOwnerPolicy({ id: "app:logs" }, flags)).command;
+
 describe("CLI flag-value validation", () => {
   test.each([
     ["option at end", ["--provider"], "missing"],
@@ -30,9 +35,9 @@ describe("CLI flag-value validation", () => {
     ["truncated short bundle", ["-fs"], "missing"],
     ["undeclared option value", ["--shell=private-shell"], "invalid_option"],
     ["boolean with attached value", ["--yes=private-confirmation"], "unexpected"],
-    ["short boolean with attached value", ["-fprivate-follow"], "unexpected"],
+    ["short boolean with attached value", ["-f=private-follow"], "unexpected"],
   ])("returns one tagged error for %s", (_name, argv, issue) => {
-    const error = validateCliFlagValues(argv, flags);
+    const error = validateCliFlagValues(splitFlags(argv).argv, flags);
 
     expect(error).toBeInstanceOf(MalformedCliFlagValueError);
     expect(error).toMatchObject({ _tag: "MalformedCliFlagValueError", issue });
@@ -55,7 +60,7 @@ describe("CLI flag-value validation", () => {
     ["negative integer without a minimum", ["--tail=-1"]],
     ["unknown flags", ["--future", "value"]],
   ])("accepts %s", (_name, argv) => {
-    expect(validateCliFlagValues(argv, flags)).toBeUndefined();
+    expect(validateCliFlagValues(splitFlags(argv).argv, flags)).toBeUndefined();
   });
 
   test("does not disclose supplied values in the error", () => {
@@ -81,7 +86,7 @@ describe("CLI flag-value validation", () => {
 
   test.each([
     ["long", ["--yes=private-confirmation"], "yes", "private-confirmation"],
-    ["short", ["-fprivate-follow"], "follow", "private-follow"],
+    ["short", ["-f=private-follow"], "follow", "private-follow"],
   ])("does not disclose a value attached to a %s boolean flag", (_name, argv, flag, suppliedValue) => {
     const error = validateCliFlagValues(argv, flags);
 
@@ -124,10 +129,16 @@ describe("CLI flag-value validation", () => {
 
   const commandTail = { commandName: "app:exec" };
 
+  test.each(["-fX", "-fjX"])("names the unknown option in %s, not its valid prefix", (bundle) => {
+    expect(
+      validateCommandCliFlags({ tokens: splitFlags([bundle]), definitions: flags, allowUnknownFlags: false }),
+    ).toMatchObject({ _tag: "UnknownCliFlagError", flag: "-X" });
+  });
+
   test("allows forwarded flags for non-strict passthrough commands", () => {
     expect(
       validateCommandCliFlags({
-        argv: [],
+        tokens: splitFlags([]),
         definitions: flags,
         allowUnknownFlags: true,
         commandTail,
@@ -140,7 +151,7 @@ describe("CLI flag-value validation", () => {
     ["--typo", ["--provider", "podman", "--typo"]],
   ])("rejects the unknown prefix flag %s before a command tail", (flag, argv) => {
     const error = validateCommandCliFlags({
-      argv,
+      tokens: splitFlags(argv),
       definitions: flags,
       allowUnknownFlags: true,
       commandTail,
@@ -154,7 +165,7 @@ describe("CLI flag-value validation", () => {
     (argv) => {
       expect(
         validateCommandCliFlags({
-          argv,
+          tokens: splitFlags(argv),
           definitions: flags,
           allowUnknownFlags: true,
           commandTail,

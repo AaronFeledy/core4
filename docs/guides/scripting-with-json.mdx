@@ -353,6 +353,9 @@ doesn't undo what the Bun child already did on disk. Trust you granted with
     <Step name="machine-help-reports-advertised-formats">
       <Verify command="lando help exec --format=json" expect={{ stdout: { regex: "\"advertisedFormats\":\\[\"text\",\"json\",\"yaml\",\"ndjson\"\\]" } }} />
     </Step>
+    <Step name="repeated-short-help-keeps-catalog-output">
+      <Verify command="lando help -hh --format=json" expect={{ stdout: { regex: "\"command\":\"cli:help\",\"ok\":true" } }} />
+    </Step>
   </Scenario>
 
   <Scenario id="help-refuses-table-and-ndjson" render={false} reason="Help only produces text, json, and yaml; it refuses table and ndjson">

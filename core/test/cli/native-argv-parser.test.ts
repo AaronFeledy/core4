@@ -24,7 +24,6 @@ import {
   scratchListFormatFromInput,
   scratchStartOptionsFromInput,
 } from "../../src/cli/commands/scratch.ts";
-import { invocationParityError } from "../../src/cli/compiled-invocation-parity.ts";
 import type { ResultFormat } from "../../src/cli/format-flags.ts";
 import { compiledCommandInputFromArgv, normalizeCompiledCommandArgv } from "../../src/cli/run.ts";
 
@@ -154,6 +153,15 @@ describe("native argv parser seam", () => {
     expect(logsFollowFromInput(input)).toBe(true);
   });
 
+  test.each([
+    ["-sj", "j"],
+    ["-s=--", "--"],
+  ])("parses %s as one service option", (flag, service) => {
+    const input = compiledCommandInputFromArgv("app:logs", [flag, "-j"], { rendererMode: "lando" });
+    expect(logsOptionsFromInput(input)).toMatchObject({ service });
+    expect(input.resultFormat).toBe("json");
+  });
+
   test("native command inputs preserve valid separated, equals, and repeatable values", () => {
     const logs = compiledInput("app:logs", ["--service", "appserver", "--since=1h", "--tail", "25"]);
     const init = compiledInput("apps:init", ["--answer", "php=8.3", "--answer=database=mysql"]);
@@ -234,13 +242,6 @@ describe("native argv parser seam", () => {
       return;
     }
     throw new Error("Expected malformed flag value");
-  });
-
-  test("scratch invocation parity distinguishes an attached mount from a positional path", () => {
-    expect(invocationParityError("apps:scratch:start", ["--fork", "--mount-cwd=/srv/site"])).toBeUndefined();
-    expect(invocationParityError("apps:scratch:start", ["--fork", "--mount-cwd", "/srv/site"])).toContain(
-      "--mount-cwd=<path>",
-    );
   });
 
   test("apps:scratch id, format, destroy, and gc helpers consume compiled argv input", () => {

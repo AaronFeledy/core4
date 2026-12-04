@@ -14,7 +14,6 @@ import {
   activeResultFormat,
   commandErrorMessage,
   getActiveCommandInvocation,
-  rejectInvalidInvocation,
 } from "../compiled-runtime";
 import type { CommandTokens } from "../invocation";
 import { runWithRendererHandling } from "../renderer-boundary";
@@ -24,7 +23,6 @@ export const runSetup = async (
   signal?: AbortSignal,
   context: CliInvocationContext = processInvocationContext(),
 ): Promise<void> => {
-  if (await rejectInvalidInvocation("meta:setup", tokens.argv, context)) return;
   const installDir = dirname(process.execPath);
   const input = compiledCommandInputFromArgv("meta:setup", tokens.argv, { tokens, context });
   const projectResultKeys = activeProjectResultKeys();

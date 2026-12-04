@@ -1,6 +1,6 @@
 import type { ToolingInputDeclaration } from "@lando/sdk/schema";
 
-import { type FlagDefinition, flagDefinitionsByToken, normalizeCliFlagTokens } from "./flag-tokens";
+import { flagDefinitionsByToken } from "./flag-tokens";
 import type { CommandClaim, OwnerPolicy } from "./invocation";
 import { LANDO_FLAGS, RESERVED_OUTPUT_SPELLINGS, landoControlRole } from "./lando-flags";
 
@@ -34,17 +34,12 @@ export const specTailKind = (spec: SpecPolicyShape | undefined): "none" | "comma
 export const specTailFor = (spec: SpecPolicyShape | undefined): "none" | "command" | "all" =>
   spec !== undefined && (spec.id === "meta:bun" || spec.id === "meta:x") ? "all" : specTailKind(spec);
 
-/**
- * The flags a built-in or plugin spec declares. A bundle of short flags is
- * judged by its last flag; an attached-only option has no adjacent value slot.
- */
-export const specFlagClaims = (definitions: Readonly<Record<string, unknown>>): OwnerPolicy["claims"] => {
-  const byToken: ReadonlyMap<string, FlagDefinition> = flagDefinitionsByToken(definitions);
+/** The flags a built-in or plugin spec declares. Attached-only options have no adjacent value slot. */
+const specFlagClaims = (definitions: Readonly<Record<string, unknown>>): OwnerPolicy["claims"] => {
+  const byToken = flagDefinitionsByToken(definitions);
   return (token, next) => {
-    const last = normalizeCliFlagTokens([token], definitions).at(-1);
-    if (last === undefined) return undefined;
-    const equalsIndex = last.indexOf("=");
-    const name = equalsIndex === -1 ? last : last.slice(0, equalsIndex);
+    const equalsIndex = token.indexOf("=");
+    const name = equalsIndex === -1 ? token : token.slice(0, equalsIndex);
     const definition = byToken.get(name);
     if (definition === undefined) return undefined;
     if (equalsIndex !== -1) return { takesNext: false };
@@ -110,6 +105,7 @@ export const specOwnerPolicy = (
   const tail = specTailFor(spec);
   return {
     tail,
+    expandShortOptions: true,
     claims: tail === "all" ? NO_CLAIMS : specFlagClaims(definitions),
     reservedOutput: RESERVED_OUTPUT_SPELLINGS,
   };
