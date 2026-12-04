@@ -29,7 +29,7 @@ export class InvalidCliInvocationError extends Schema.TaggedError<InvalidCliInvo
 
 /**
  * Mirrors the consumption rules in `compiledCommandInputFromArgv`: a value flag
- * consumes the following token (even a `-`-prefixed one) as its value, and `--`
+ * can consume the following token unless its value must be attached, and `--`
  * terminates flag parsing so everything after it is positional.
  */
 export const flagTokenOf = (arg: string): string => {
@@ -69,6 +69,9 @@ export const invocationParityError = (commandId: string, argv: ReadonlyArray<str
     if (definition.type === "boolean") {
       if (equalsIndex !== -1) return `Unexpected argument: ${arg.slice(equalsIndex + 1)}`;
       continue;
+    }
+    if (definition.attachedValue !== undefined && (equalsIndex === -1 || equalsIndex === arg.length - 1)) {
+      return definition.attachedValue.remediation;
     }
     if (equalsIndex !== -1) {
       const value = arg.slice(equalsIndex + 1);

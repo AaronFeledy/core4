@@ -1,7 +1,7 @@
 import { RendererSelectionError } from "@lando/sdk/errors";
 import { scanLandoFlags } from "./lando-flags";
 import type { RendererMode } from "./renderer-selection";
-import { Flags } from "./spec/metadata";
+import { type AttachedFlagValue, Flags } from "./spec/metadata";
 
 export const RESULT_FORMATS = ["text", "json", "table", "yaml", "ndjson"] as const;
 export type ResultFormat = (typeof RESULT_FORMATS)[number];
@@ -260,6 +260,7 @@ export const UNIVERSAL_FORMAT_FLAG_NAMES: ReadonlySet<string> = new Set(Object.k
  */
 export interface AdvertisedFlagDefinition {
   readonly name?: string;
+  readonly attachedValue?: AttachedFlagValue;
   readonly description?: string;
   readonly type?: string;
   readonly valueType?: "string" | "integer";
@@ -271,6 +272,13 @@ export interface AdvertisedFlagDefinition {
   readonly required?: boolean;
   readonly helpValue?: string;
 }
+
+export const attachedValueSuffix = (
+  flag: Pick<AdvertisedFlagDefinition, "attachedValue" | "helpValue" | "valueType">,
+): string =>
+  flag.attachedValue === undefined
+    ? ""
+    : `=<${flag.helpValue ?? (flag.valueType === "integer" ? "integer" : "value")}>`;
 
 type FormatFlagCarrier = ResultFormatCapability & {
   readonly flags?: Readonly<Record<string, AdvertisedFlagDefinition>> | undefined;

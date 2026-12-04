@@ -43,6 +43,7 @@ import {
 import { evolveHistoricalExtraArgs } from "./x-extension-extra-args-proof.ts";
 import { includeChecksumDelta } from "./x-extension-include-checksum-proof.ts";
 import { includeWhenDelta } from "./x-extension-include-when-proof.ts";
+import { evolveHistoricalMountCreateHostPath } from "./x-extension-mount-create-host-path-proof.ts";
 import { evolveHistoricalNativeInit } from "./x-extension-native-init-proof.ts";
 import { evolveHistoricalNetworks } from "./x-extension-networks-proof.ts";
 import { evolveHistoricalPackageCache } from "./x-extension-package-cache-proof.ts";
@@ -141,8 +142,10 @@ const beforeSchemaParity = (): JsonSchema =>
   );
 
 const expectedLandofile = (): JsonSchema =>
-  evolveHistoricalPackageCache(
-    evolveHistoricalDotenv(evolveHistoricalRouteMembers(evolveSchemaParity(beforeSchemaParity(), "bare"))),
+  evolveHistoricalMountCreateHostPath(
+    evolveHistoricalPackageCache(
+      evolveHistoricalDotenv(evolveHistoricalRouteMembers(evolveSchemaParity(beforeSchemaParity(), "bare"))),
+    ),
   );
 
 describe("closed x-* extension artifact repair", () => {

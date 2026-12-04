@@ -472,6 +472,8 @@ bun run scripts/build-compiled-binary.ts --target=bun-${TARGET} --outfile=dist/l
 
 The wrapper keeps the programmatic equivalent of `--bytecode` enabled for every target, including Windows cross-compilation, and attaches the OpenTUI native-root pruning plugin. The pinned Bun version includes the cross-platform bytecode fix from 1.4.1; do not disable bytecode to work around an older compiler. The wrapper also enables `--disallow-code-generation-from-strings=strict`. Nightly repeats this build for `linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`, `windows-x64`, and `windows-arm64`. Each platform job then runs the relocated acceptance with `LANDO_RELEASE_TARGET=<target> LANDO_OPENTUI_ACCEPTANCE_BINARY=<binary> bun test core/test/build/opentui-compiled-acceptance.integration.test.ts`.
 
+The wrapper enables `package.json` loading for author-module resolution and disables autoloading for `.env`, `bunfig.toml`, and `tsconfig.json`. Keep `.env` autoload off: it would make Bun read the working directory's package manifest at startup, even for commands that never load author code.
+
 ## Local Bun profiling
 
 Keep these off the default PR gate. Use them locally when hunting cold-start or compile-graph regressions against the `core/test/cli/fast-path.test.ts` budget.
@@ -901,7 +903,7 @@ Assembly is reproducible: the same inputs produce a byte-identical archive on ei
 bun run scripts/check-runtime-bundle-reproducibility.ts <reference.tar.gz> <rebuild.tar.gz>
 ```
 
-CI downloads the x64 archive into provider integration and guide scenarios. Nightly's `mysql-arm-client-linux-arm64` job installs the arm64 archive and runs the socket, `ldd`, and MySQL client checks. A change to builder inputs changes the key, so the pull request's bundle jobs assemble both architectures from scratch; read the `Assemble` step in each job's log to confirm. `platform-readiness` runs only on `main`.
+CI downloads the x64 archive into provider integration and guide scenarios. Nightly's `mysql-arm-client-linux-arm64` job installs the arm64 archive and runs the socket, `ldd`, and MySQL client checks. A change to builder inputs changes the key, so the pull request's bundle jobs assemble both architectures from scratch; read the `Assemble` step in each job's log to confirm.
 
 ## Platform readiness
 
@@ -909,7 +911,7 @@ Compile smoke and relocated-binary smoke do not satisfy live `lando setup` or `l
 
 The generated workflow is `.github/workflows/platform-readiness.yml`, produced by `scripts/build-platform-readiness-workflow.ts`. Do not hand-edit the YAML.
 
-`platform-readiness` runs on its schedule and manual dispatch, not on pull requests. Linux x64 uses Ubuntu 26.04; Linux arm64 uses `ubuntu-24.04-arm`. Both use the default provider `lando`.
+`platform-readiness` runs on a schedule from `main`, never on pull requests. Maintainers can manually dispatch it from any branch in this repository to check readiness before merging. Linux x64 uses Ubuntu 26.04; Linux arm64 uses `ubuntu-24.04-arm`. Both use the default provider `lando`.
 
 Linux current-commit assemble uses the containerized [source-build prerequisites](#build-a-linux-runtime-bundle) described above.
 
@@ -917,7 +919,7 @@ Current-commit assembly (`scripts/assemble-runtime-bundle.ts`) downloads each pi
 
 This is separate from the product setup downloader that `lando setup` uses against the published manifest; that has its own cache, offline, and retry behavior. When assembly fails after exhausting retries, inspect the named component artifact upstream and the runner's connectivity. Do not change a pin just to make the job pass.
 
-On `schedule` and `workflow_dispatch`, darwin and windows cells run on self-hosted labels `[self-hosted, lando-virt, <OS>, <ARCH>]`. These cells accept only `main`; manually dispatching another branch cannot run its code on a self-hosted runner. A missing runner is a job error, not a skip.
+On scheduled and manual runs, the macOS and Windows cells use self-hosted labels `[self-hosted, lando-virt, <OS>, <ARCH>]`. Dispatch only branches whose code you trust to run on those hosts. A missing runner is a job error, not a skip.
 
 darwin-x64 already has Docker installed on the runner. The job must not install Docker Desktop. Use `--provider=docker` on that cell.
 

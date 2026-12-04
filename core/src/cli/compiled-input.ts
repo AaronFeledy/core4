@@ -1,6 +1,5 @@
 import type { CliInvocationContext } from "../runtime/invocation-context";
 import type { RendererMode } from "./bug-report";
-import { normalizeScratchStartArgv } from "./commands/scratch";
 import {
   argDefinitionsForCommand,
   commandSpecForId,
@@ -15,7 +14,7 @@ import {
 } from "./compiled-runtime";
 import { nonePolicy, specOwnerPolicy } from "./flag-claims";
 import { normalizeCliFlagTokens } from "./flag-tokens";
-import { validateCommandFlagValues } from "./flag-value-validation";
+import { validateCliFlagValues } from "./flag-value-validation";
 import { type ResultFormat, resolveResultFormat } from "./format-flags";
 import { type CommandTokens, splitCommandTokens } from "./invocation";
 
@@ -48,7 +47,7 @@ export const compiledCommandInputFromArgv = (
   if (policy.tail === "all") {
     // A passthrough command owns every token after its name: no result-format
     // extraction, no short-option normalization, no flag parsing of the tail.
-    const effectiveResultFormat = inputOptions.resultFormat ?? activeResultFormat;
+    const effectiveResultFormat = inputOptions.resultFormat ?? activeResultFormat();
     const flags: Record<string, unknown> = { format: effectiveResultFormat };
     if (effectiveResultFormat === "json") flags.json = true;
     const input = {
@@ -57,7 +56,7 @@ export const compiledCommandInputFromArgv = (
       flags,
       args: {},
       ...inputOptions,
-      rendererMode: inputOptions.rendererMode ?? activeRendererMode,
+      rendererMode: inputOptions.rendererMode ?? activeRendererMode(),
       resultFormat: effectiveResultFormat,
       hostIo: "cli" as const,
     };
@@ -71,10 +70,10 @@ export const compiledCommandInputFromArgv = (
     standaloneGlobals !== undefined && standaloneGlobals.length > 0
       ? resolveResultFormat({
           argv: standaloneGlobals,
-          rendererMode: inputOptions.rendererMode ?? activeRendererMode,
+          rendererMode: inputOptions.rendererMode ?? activeRendererMode(),
         })
       : undefined;
-  const effectiveResultFormat = inputOptions.resultFormat ?? formatResolution?.format ?? activeResultFormat;
+  const effectiveResultFormat = inputOptions.resultFormat ?? formatResolution?.format ?? activeResultFormat();
 
   if (command === undefined) {
     const flags: Record<string, unknown> = {};
@@ -85,7 +84,7 @@ export const compiledCommandInputFromArgv = (
       flags,
       args: {},
       ...inputOptions,
-      rendererMode: inputOptions.rendererMode ?? activeRendererMode,
+      rendererMode: inputOptions.rendererMode ?? activeRendererMode(),
       resultFormat: effectiveResultFormat,
       hostIo: "cli" as const,
     };
@@ -95,10 +94,9 @@ export const compiledCommandInputFromArgv = (
 
   const lead = tokens.argv.slice(0, tokens.tailStart);
   const tail = tokens.argv.slice(tokens.tailStart);
-  const commandLead = commandId === "apps:scratch:start" ? normalizeScratchStartArgv(lead) : lead;
-  const normalizedLead = normalizeCliFlagTokens(commandLead, flagDefinitions);
-  const flagValueError = validateCommandFlagValues(commandId, normalizedLead, flagDefinitions);
+  const flagValueError = validateCliFlagValues(lead, flagDefinitions);
   if (flagValueError !== undefined) throw flagValueError;
+  const normalizedLead = normalizeCliFlagTokens(lead, flagDefinitions);
   const argDefinitions = argDefinitionsForCommand(command);
   const argNames = Object.keys(argDefinitions);
   const { flags, positionals: leadPositionals } = parseFlagsAndPositionals(normalizedLead, flagDefinitions, {
@@ -127,7 +125,7 @@ export const compiledCommandInputFromArgv = (
     flags,
     args,
     ...inputOptions,
-    rendererMode: inputOptions.rendererMode ?? activeRendererMode,
+    rendererMode: inputOptions.rendererMode ?? activeRendererMode(),
     resultFormat: effectiveResultFormat,
     hostIo: "cli" as const,
   };
