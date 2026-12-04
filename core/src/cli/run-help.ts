@@ -9,6 +9,7 @@ import {
   renderColdRootHelp,
   renderColdTopicHelp,
 } from "./cold-path-output";
+import { splitCommandTokens } from "./command-tokens";
 import {
   pluginRowsForCache,
   printCommandHelp,
@@ -30,7 +31,6 @@ import { isEnvelopeResultFormat } from "./format-flags";
 import { redactHelpText } from "./help-redaction";
 import { shouldStyleHelp } from "./help-style";
 import { interruptOnAbort } from "./interrupt-on-abort";
-import { splitCommandTokens } from "./invocation";
 import { type PluginCommandCatalog, createPluginCommandCatalog } from "./plugin-command-catalog";
 import { pluginHelpRows, printPluginTopicHelp, tryPluginCommandHelp } from "./plugin-command-help";
 import { renderPreCommandFailure } from "./spec/command-boundary";

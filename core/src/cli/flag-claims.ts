@@ -1,7 +1,7 @@
 import type { ToolingInputDeclaration } from "@lando/sdk/schema";
 
+import type { CommandClaim, OwnerPolicy } from "./command-tokens";
 import { flagDefinitionsByToken } from "./flag-tokens";
-import type { CommandClaim, OwnerPolicy } from "./invocation";
 import { LANDO_FLAGS, RESERVED_OUTPUT_SPELLINGS, landoControlRole } from "./lando-flags";
 
 /**

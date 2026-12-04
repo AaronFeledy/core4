@@ -5,10 +5,10 @@ import type { CliInvocationContext } from "../runtime/invocation-context";
 import { makeLandoRuntime } from "../runtime/layer";
 import type { BuiltInCommandEntry } from "./built-in-command-registry";
 import { runMetaMcp } from "./cli-adapters/meta-plugin";
+import type { CommandTokens } from "./command-tokens";
 import { compiledCommandInputFromArgv } from "./compiled-input";
 import { runCompiledCommand, runWithProcessAbortSignal } from "./compiled-runtime";
 import { type HostProxyLandoCall, withHostProxyCall } from "./host-proxy/call-context";
-import type { CommandTokens } from "./invocation";
 import type { LandoCommandSpec } from "./spec/command-base";
 
 export const compiledCommandOptionsFromSpec = (spec: LandoCommandSpec, input: unknown) => {

@@ -1,6 +1,6 @@
 import { MalformedCliFlagValueError, UnknownCliFlagError } from "@lando/sdk/errors";
+import type { CommandTokens } from "./command-tokens";
 import { type FlagDefinition, flagDefinitionsByToken } from "./flag-tokens";
-import type { CommandTokens } from "./invocation";
 import { matchLandoFlag } from "./lando-flags";
 
 type FlagValueIssue = MalformedCliFlagValueError["issue"];

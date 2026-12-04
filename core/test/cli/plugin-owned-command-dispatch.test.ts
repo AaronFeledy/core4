@@ -12,11 +12,11 @@ import { PluginManifest } from "@lando/sdk/schema";
 import { Renderer } from "@lando/sdk/services";
 import { Cause, Context, Effect, Exit, Result, Schema } from "effect";
 import { builtInCommandCatalog, builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
+import { splitCommandTokens } from "../../src/cli/command-tokens.ts";
 import { setActiveRendererMode, setActiveResultFormat } from "../../src/cli/compiled-runtime.ts";
 import { validateEventCommandInput } from "../../src/cli/event-command-input.ts";
 import { resolveEventCommandTarget } from "../../src/cli/event-command-target.ts";
 import { specOwnerPolicy } from "../../src/cli/flag-claims.ts";
-import { splitCommandTokens } from "../../src/cli/invocation.ts";
 import { createPluginCommandCatalog } from "../../src/cli/plugin-command-catalog.ts";
 import {
   dispatchPluginUnavailable,

@@ -21,6 +21,7 @@ import {
   grantCommandStdio,
 } from "./command-stdio";
 import { commandRequestsPayloadStdout } from "./command-stdout-request";
+import { type CommandTokens, splitCommandTokens } from "./command-tokens";
 import {
   activeRendererMode,
   activeResultFormat,
@@ -32,7 +33,6 @@ import {
 } from "./compiled-runtime";
 import { validateEventCommandInput } from "./event-command-input";
 import { specOwnerPolicy } from "./flag-claims";
-import { type CommandTokens, splitCommandTokens } from "./invocation";
 import {
   type PluginCommandCatalog,
   type PluginCommandDiagnostic,

@@ -134,7 +134,7 @@ const applyFormatSelections = (
   if (formatResolution.source === "json" && extracted.jsonList && commandAbsent) {
     setActiveResultFormat(DEFAULT_RESULT_FORMAT);
   }
-  setActiveJsonControl(resolveJsonControl(extracted, formatResolution.format));
+  setActiveJsonControl(resolveJsonControl(extracted));
   setActiveJq(extracted.jq);
 };
 

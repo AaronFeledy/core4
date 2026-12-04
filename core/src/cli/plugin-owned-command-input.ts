@@ -5,12 +5,11 @@ import {
   type CommandHelpSpec,
   renderCommandHelp,
 } from "./cli-help";
-import { setParsedFlag } from "./compiled-argv";
+import type { CommandTokens } from "./command-tokens";
+import { bindCommandPositionals, parseCommandTokens, setParsedFlag } from "./compiled-argv";
 import { specTailKind } from "./flag-claims";
 import { validateCommandCliFlags } from "./flag-value-validation";
 import { type ResultFormat, advertisedOptInFormats } from "./format-flags";
-import type { CommandTokens } from "./invocation";
-import { bindCommandPositionals, parseCommandTokens } from "./parsed-command-tokens";
 import { pluginFlagDefinitions } from "./plugin-flag-definitions";
 
 export const pluginOwnedCliFlagError = (

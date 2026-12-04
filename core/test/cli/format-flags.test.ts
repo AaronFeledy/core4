@@ -392,12 +392,12 @@ describe("resolveResultFormat", () => {
 
 describe("resolveJsonControl", () => {
   test("maps extract results onto off, list, and keys modes", () => {
-    expect(resolveJsonControl(extractFormatFlags(["info"]), "text")).toEqual({ mode: "off" });
-    expect(resolveJsonControl(extractFormatFlags(["info", "--json"]), "json")).toEqual({ mode: "list" });
-    expect(resolveJsonControl(extractFormatFlags(["info", "--json=app,services"]), "json")).toEqual({
+    expect(resolveJsonControl(extractFormatFlags(["info"]))).toEqual({ mode: "off" });
+    expect(resolveJsonControl(extractFormatFlags(["info", "--json"]))).toEqual({ mode: "list" });
+    expect(resolveJsonControl(extractFormatFlags(["info", "--json=app,services"]))).toEqual({
       mode: "keys",
       keys: ["app", "services"],
     });
-    expect(resolveJsonControl(extractFormatFlags(["info", "-j"]), "json")).toEqual({ mode: "off" });
+    expect(resolveJsonControl(extractFormatFlags(["info", "-j"]))).toEqual({ mode: "off" });
   });
 });

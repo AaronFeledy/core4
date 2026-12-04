@@ -1,6 +1,13 @@
 import type { CliInvocationContext } from "../runtime/invocation-context";
 import type { RendererMode } from "./bug-report";
-import { argDefinitionsForCommand, commandSpecForId, flagDefinitionsForCommand } from "./compiled-argv";
+import { type CommandTokens, splitCommandTokens } from "./command-tokens";
+import {
+  argDefinitionsForCommand,
+  bindCommandPositionals,
+  commandSpecForId,
+  flagDefinitionsForCommand,
+  parseCommandTokens,
+} from "./compiled-argv";
 import {
   type CompiledCommandInput,
   activeRendererMode,
@@ -10,8 +17,6 @@ import {
 import { nonePolicy, specOwnerPolicy } from "./flag-claims";
 import { validateCliFlagValues } from "./flag-value-validation";
 import { type ResultFormat, resolveResultFormat } from "./format-flags";
-import { type CommandTokens, splitCommandTokens } from "./invocation";
-import { bindCommandPositionals, parseCommandTokens } from "./parsed-command-tokens";
 
 export const compiledCommandInputFromArgv = (
   commandId: string,

@@ -17,11 +17,12 @@ import {
   isReservedNamespaceHead,
   resolveBuiltInCommand,
 } from "./built-in-command-registry";
+import type { OwnerPolicy } from "./command-tokens";
 import { flagDefinitionsForCommand } from "./compiled-argv";
 import { NO_CLAIMS, nonePolicy, specOwnerPolicy, toolingPolicy } from "./flag-claims";
 import { hostProxyDenied } from "./host-proxy/call-context";
 import { interruptOnAbort } from "./interrupt-on-abort";
-import type { InvocationHead, OwnerPolicy } from "./invocation";
+import type { InvocationHead } from "./invocation";
 import type {
   PluginCommandCatalog,
   PluginCommandDiagnostic,

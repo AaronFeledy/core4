@@ -209,10 +209,7 @@ export const extractFormatFlags = (argv: ReadonlyArray<string>): ExtractFormatFl
   return flags;
 };
 
-export const resolveJsonControl = (
-  extractResult: ExtractFormatFlagsResult,
-  _effectiveFormat: ResultFormat,
-): JsonControl => {
+export const resolveJsonControl = (extractResult: ExtractFormatFlagsResult): JsonControl => {
   if (extractResult.jsonFields !== undefined) {
     return { mode: "keys", keys: extractResult.jsonFields };
   }

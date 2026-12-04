@@ -3,14 +3,10 @@ import { normalizeToolingInput } from "@lando/landofile/tooling-input-normalize"
 import { NotImplementedError } from "@lando/sdk/errors";
 import type { ToolingInputDeclaration } from "@lando/sdk/schema";
 import { Result } from "effect";
+import { type OwnerPolicy, splitCommandTokens } from "../../src/cli/command-tokens.ts";
 import { specOwnerPolicy, toolingFlagClaims } from "../../src/cli/flag-claims.ts";
 import { extractFormatFlags, resolveJsonControl, resolveResultFormat } from "../../src/cli/format-flags.ts";
-import {
-  type OwnerPolicy,
-  resolveInvocationHead,
-  splitCommandTokens,
-  splitInvocation,
-} from "../../src/cli/invocation.ts";
+import { resolveInvocationHead, splitInvocation } from "../../src/cli/invocation.ts";
 import { resolveLogLevel } from "../../src/cli/log-level-selection.ts";
 import { resolveRendererMode } from "../../src/cli/renderer-selection.ts";
 import { resolveTrace } from "../../src/cli/trace-selection.ts";
@@ -414,7 +410,7 @@ describe("selection chain over the split", () => {
       renderer,
       extracted,
       format,
-      json: resolveJsonControl(extracted, format.format),
+      json: resolveJsonControl(extracted),
     };
   };
 

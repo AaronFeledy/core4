@@ -4,6 +4,7 @@ import { cliRuntimeOptions } from "@lando/engine/runtime/cli-options";
 import { type CliInvocationContext, processInvocationContext } from "../../runtime/invocation-context";
 import { makeLandoRuntime } from "../../runtime/layer";
 import { setupSpec } from "../command-specs/meta/setup";
+import type { CommandTokens } from "../command-tokens";
 import { compiledCommandInputFromArgv } from "../compiled-input";
 import {
   activeCommandId,
@@ -15,7 +16,6 @@ import {
   commandErrorMessage,
   getActiveCommandInvocation,
 } from "../compiled-runtime";
-import type { CommandTokens } from "../invocation";
 import { runWithRendererHandling } from "../renderer-boundary";
 
 export const runSetup = async (

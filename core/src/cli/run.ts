@@ -121,11 +121,11 @@ const hostProxyDenyToken = (argv: ReadonlyArray<string>): string => {
 
 const runCompiledCli = async (
   rawArgv: ReadonlyArray<string>,
-  signal?: AbortSignal,
-  hostProxy?: HostProxyLandoCall,
-  context: CliInvocationContext = processInvocationContext(),
+  signal: AbortSignal | undefined,
+  hostProxy: HostProxyLandoCall | undefined,
+  context: CliInvocationContext,
   /** Receives the output intent once the owner is known, for the caller's failure rendering. */
-  onFailureOutput: (output: InvocationFailureOutput) => void = () => undefined,
+  onFailureOutput: (output: InvocationFailureOutput) => void,
 ): Promise<void> => {
   if (signal?.aborted) return;
   const catalog = createPluginCommandCatalog(signal, undefined, context);

@@ -17,6 +17,7 @@ import type { BuiltInCommandCatalog } from "../built-in-command-catalog-service"
 import { suspendCommandProgress } from "../command-progress";
 import { shellenvSpec } from "../command-specs/meta/shellenv";
 import { uninstallOptionsFromInput } from "../command-specs/meta/uninstall";
+import type { CommandTokens } from "../command-tokens";
 import { dispatchMcpCommand, mcpFlagsFromParsed } from "../commands/meta/mcp";
 import { renderUninstallResult } from "../commands/uninstall";
 import { version as versionOperation } from "../commands/version";
@@ -31,7 +32,6 @@ import {
   runCompiledCommand,
   setActiveCommandId,
 } from "../compiled-runtime";
-import type { CommandTokens } from "../invocation";
 import { hostHasPromptTerminal } from "../prompt-terminal";
 
 export const runMetaUninstall = async (

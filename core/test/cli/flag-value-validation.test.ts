@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test";
 
 import { MalformedCliFlagValueError, UnknownCliFlagError } from "@lando/sdk/errors";
+import { splitCommandTokens } from "../../src/cli/command-tokens.ts";
 import { specOwnerPolicy } from "../../src/cli/flag-claims.ts";
 import {
   validateCliFlagValues,
   validateCommandCliFlags,
   validateUnknownCliFlags,
 } from "../../src/cli/flag-value-validation.ts";
-import { splitCommandTokens } from "../../src/cli/invocation.ts";
 import { Flags } from "../../src/cli/spec/metadata.ts";
 
 const flags = {

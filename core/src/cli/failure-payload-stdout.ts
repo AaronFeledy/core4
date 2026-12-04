@@ -1,10 +1,11 @@
 import { resolveBuiltInCommand } from "./built-in-command-registry";
 import { commandDescriptorAliases } from "./command-catalog";
 import { commandRequestsPayloadStdout } from "./command-stdout-request";
+import { splitCommandTokens } from "./command-tokens";
 import { flagDefinitionsForCommand } from "./compiled-argv";
 import { specOwnerPolicy } from "./flag-claims";
 import { BUNDLED_COMMAND_DESCRIPTORS } from "./generated/bundled-command-descriptors";
-import { type InvocationHead, splitCommandTokens } from "./invocation";
+import type { InvocationHead } from "./invocation";
 
 const staticCommandMetadata = (id: string) => {
   const builtIn = resolveBuiltInCommand(id)?.spec;

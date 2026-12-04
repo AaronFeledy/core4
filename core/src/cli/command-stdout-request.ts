@@ -1,8 +1,7 @@
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { commandStdioRequest } from "./command-stdio";
-import type { OclifFlagDefinition } from "./compiled-argv";
-import type { CommandTokens } from "./invocation";
-import { bindCommandPositionals, parseCommandTokens } from "./parsed-command-tokens";
+import type { CommandTokens } from "./command-tokens";
+import { type OclifFlagDefinition, bindCommandPositionals, parseCommandTokens } from "./compiled-argv";
 
 /** Decide CLI diagnostic routing without granting a stream or invoking a command parser. */
 export const commandRequestsPayloadStdout = (

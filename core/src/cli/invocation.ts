@@ -8,21 +8,6 @@ import {
 import { normalizeCompiledCommandArgv } from "./compiled-normalize";
 import { type LandoFlagMatch, matchLandoFlag } from "./lando-flags";
 
-export type { CommandClaim, CommandTokens, OwnerPolicy } from "./command-tokens";
-export { splitCommandTokens } from "./command-tokens";
-
-/**
- * The one lexical contract for a CLI invocation.
- *
- * Nothing outside this module decides whether a token is Lando's. The table in
- * `lando-flags.ts` is the dispatcher-owned surface; `resolveInvocationHead`
- * finds the command name through it, and `splitInvocation` partitions argv into
- * the tokens Lando reads and the tokens the command receives.
- *
- * Original adjacency is authoritative: a flag's value is the token next to it
- * in what the user typed. Removing a flag never makes two tokens adjacent.
- */
-
 export interface InvocationHead {
   /** Index of the last command-name token; unused when there is no owner. */
   readonly commandEndIndex: number;
@@ -121,10 +106,9 @@ const isLandoOwned = (match: LandoFlagMatch): boolean =>
   match.flag.role === "selection" || match.flag.role === "reserved";
 
 /**
- * Split the whole invocation: the tokens up to and between command words are
- * classified from the table (`--` terminates, help and version end the head
- * scan), and everything after the command name is delegated to
- * `splitCommandTokens`.
+ * Classify tokens up to and between command words, then delegate the command
+ * region to `splitCommandTokens`. A flag's value comes from its original
+ * neighbor in argv, not an adjacency created by removing other tokens.
  */
 export const splitInvocation = (
   argv: ReadonlyArray<string>,
