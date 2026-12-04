@@ -158,7 +158,12 @@ export const waitForText = async (path: string, timeoutMs: number, what: string)
   const deadline = performance.now() + timeoutMs;
   while (performance.now() < deadline) {
     const file = Bun.file(path);
-    if (await file.exists()) return await file.text();
+    // A job's `> file` redirect creates the file before the command writes, and
+    // the next tick truncates it again, so an empty read means "not written yet".
+    if (await file.exists()) {
+      const text = await file.text();
+      if (text.length > 0) return text;
+    }
     await Bun.sleep(500);
   }
   throw new Error(`timed out after ${timeoutMs}ms waiting for ${what} at ${path}`);
