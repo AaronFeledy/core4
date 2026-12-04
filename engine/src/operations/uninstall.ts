@@ -80,7 +80,9 @@ import {
 } from "./uninstall-host-changes.ts";
 import {
   type PurgeProtection,
+  type ResolvedProtectedPath,
   UninstallProtectedPathError,
+  assertPurgeTreeResolvable,
   keptDetail,
   makePurgePathGuard,
   overlappingHoles,
@@ -1109,16 +1111,20 @@ const executeUninstall = async (
   const executed: UninstallStepResult[] = [];
   let protectionState = protection?.state;
   let unresolvedContainment: UninstallProtectedPathError | undefined;
+  // A skipped volume sweep cannot verify ownership. Keep the whole storage tree.
+  let keptStorage: ResolvedProtectedPath | undefined;
   const refreshProtection = async (): Promise<PurgeProtection | undefined> => {
     if (protection === undefined) return undefined;
     protectionState = await protection.read();
     return protectionState;
   };
+  const holesFor = (holes: readonly ResolvedProtectedPath[]): readonly ResolvedProtectedPath[] =>
+    keptStorage === undefined ? holes : [...holes, keptStorage];
   const removeTree = async (target: string): Promise<readonly string[]> => {
     if (unresolvedContainment !== undefined) throw unresolvedContainment;
     const state = await refreshProtection();
     if (state?._tag === "blocked") throw state.error;
-    if (state?._tag === "open") return removeExcept(target, state.holes);
+    if (state?._tag === "open") return removeExcept(target, holesFor(state.holes));
     await (options.remove ?? defaultRemove)(target);
     return [];
   };
@@ -1220,11 +1226,12 @@ const executeUninstall = async (
           const canonical = await canonicalPurgeTarget(runtimeStorage);
           const kept =
             canonical === undefined ? [] : overlappingHoles(canonical, state.holes).map((hole) => hole.path);
-          if (kept.length > 0) {
+          if (canonical !== undefined && kept.length > 0) {
+            keptStorage = { path: runtimeStorage, canonical };
             executed.push({
               ...step,
               outcome: "completed",
-              detail: `Skipped provider resource cleanup because ${keptDetail(kept)} Remove leftover containers yourself if any remain.`,
+              detail: `Skipped provider resource cleanup because ${keptDetail(kept)} Managed storage is kept. Remove leftover containers yourself if any remain.`,
             });
             continue;
           }
@@ -1309,6 +1316,25 @@ const executeUninstall = async (
       }
     }
     if (!step.destructive || step.status !== "owned") {
+      const purgeTargets = protection?.targets.get(step.id);
+      if (purgeTargets !== undefined && step.status === "skipped" && unresolvedContainment === undefined) {
+        try {
+          const state = await refreshProtection();
+          if (state?._tag === "blocked") {
+            unresolvedContainment = state.error;
+            executed.push(protectedFailure(step, state.error));
+            continue;
+          }
+          if (state?._tag === "open") {
+            for (const target of purgeTargets) await canonicalPurgeTarget(target);
+          }
+        } catch (cause) {
+          if (!(cause instanceof UninstallProtectedPathError)) throw cause;
+          unresolvedContainment = cause;
+          executed.push(protectedFailure(step, cause));
+          continue;
+        }
+      }
       executed.push(skippedStepResult(step));
       continue;
     }
@@ -1321,6 +1347,17 @@ const executeUninstall = async (
     try {
       if (protection !== undefined && installFile) {
         const state = await refreshProtection();
+        if (unresolvedContainment === undefined && state?._tag === "open") {
+          try {
+            for (const target of new Set([...protection.targets.values()].flat())) {
+              await canonicalPurgeTarget(target);
+            }
+            await assertPurgeTreeResolvable(userDataRoot);
+          } catch (cause) {
+            if (!(cause instanceof UninstallProtectedPathError)) throw cause;
+            unresolvedContainment = cause;
+          }
+        }
         if (unresolvedContainment !== undefined || state?._tag === "blocked") {
           executed.push({
             ...step,
@@ -1424,9 +1461,10 @@ const executeUninstall = async (
           ...(privateRuntime === undefined ? [] : await keptIn(privateRuntime)),
         ];
         if (kept.length > 0 && state?._tag === "open") {
+          const holes = holesFor(state.holes);
           retained = [
-            ...(exists(step.target) ? await removeExcept(step.target, state.holes) : []),
-            ...(privateRuntime === undefined ? [] : await removeExcept(privateRuntime, state.holes)),
+            ...(await removeExcept(step.target, holes)),
+            ...(privateRuntime === undefined ? [] : await removeExcept(privateRuntime, holes)),
           ];
           executed.push(removalDetail(step, [...new Set(retained)]));
           continue;

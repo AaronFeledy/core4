@@ -81,6 +81,25 @@ test("removeExcept keeps a protected directory and does not follow a symlink to 
   expect(existsSync(join(roots.root, "gone.txt"))).toBe(false);
 });
 
+test("removeExcept keeps a symlink whose target is a protected path outside the directory", async () => {
+  using roots = rootsForTest();
+  const outside = join(roots.root, "protected");
+  const cache = join(roots.root, "cache");
+  const link = join(cache, "caroot");
+  mkdirSync(outside);
+  writeFileSync(join(outside, "rootCA-key.pem"), "secret");
+  mkdirSync(cache);
+  writeFileSync(join(cache, "gone.txt"), "delete me");
+  symlinkSync(outside, link);
+
+  const kept = await removeExcept(cache, [{ path: outside, canonical: outside }]);
+
+  expect(kept).toEqual([outside]);
+  expect(existsSync(link)).toBe(true);
+  expect(existsSync(join(outside, "rootCA-key.pem"))).toBe(true);
+  expect(existsSync(join(cache, "gone.txt"))).toBe(false);
+});
+
 test.each([
   ["user-data-root", "userDataRoot"],
   ["user-conf-root", "userConfRoot"],
@@ -280,7 +299,10 @@ test("purge protects managed storage before native cleanup can remove a volume",
   const { runtimeDir } = makeLandoPaths(roots);
   const storage = join(runtimeDir, "storage");
   const protectedDir = join(storage, "volumes", "app", "_data", "protected");
+  const sibling = join(storage, "volumes", "other", "_data", "keep-me.txt");
   mkdirSync(protectedDir, { recursive: true });
+  mkdirSync(dirname(sibling), { recursive: true });
+  writeFileSync(sibling, "volume");
 
   let cleaned = false;
   const result = await runUninstall(
@@ -301,6 +323,7 @@ test("purge protects managed storage before native cleanup can remove a volume",
     detail: expect.stringContaining("Skipped provider resource cleanup"),
   });
   expect(existsSync(protectedDir)).toBe(true);
+  expect(existsSync(sibling)).toBe(true);
 });
 
 test("purge rechecks each host-proxy worker directory after starting session cleanup", async () => {
@@ -355,6 +378,23 @@ test("purge keeps a protected path that appears while the install record is reti
     detail: expect.stringContaining(protectedDir),
   });
   expect(existsSync(protectedDir)).toBe(true);
+});
+
+test("purge keeps the install when the data root contains an unresolvable symlink", async () => {
+  using roots = rootsForTest();
+  const { binary, record } = install(roots);
+  const protectedDir = join(roots.userConfRoot, "protected");
+  const loop = join(roots.userDataRoot, "loop");
+  mkdirSync(protectedDir, { recursive: true });
+  symlinkSync("loop", loop);
+
+  const result = await runUninstall(sandboxUninstallOptions(roots, { purge: true, yes: true }), () => [
+    protectedDir,
+  ]);
+
+  expect(existsSync(binary)).toBe(true);
+  expect(existsSync(record)).toBe(true);
+  expect(lstatSync(loop).isSymbolicLink()).toBe(true);
 });
 
 test("keep-data retires the install without consulting protected paths", async () => {

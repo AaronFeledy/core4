@@ -1,4 +1,4 @@
-import { lstat, readdir, realpath, rm, unlink } from "node:fs/promises";
+import { lstat, readdir, realpath, rm, rmdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { isPathWithin } from "@lando/paths";
 import { isErrnoCode } from "@lando/sdk/errors";
@@ -55,7 +55,7 @@ export const removeExcept = async (
 ): Promise<readonly string[]> => {
   const stats = await lstat(target).catch((cause: unknown) => {
     if (isErrnoCode(cause, "ENOENT")) return undefined;
-    throw cause;
+    throw unresolved(`Could not resolve "${target}".`, `Make "${target}" accessible, then rerun uninstall.`);
   });
   if (stats === undefined) return [];
   if (stats.isSymbolicLink()) {
@@ -73,17 +73,32 @@ export const removeExcept = async (
   if (canonical === undefined) return [];
   const covering = holes.find((hole) => isPathWithin(hole.canonical, canonical));
   if (covering !== undefined) return [covering.path];
-  const inside = holes.filter((hole) => isPathWithin(canonical, hole.canonical));
-  if (inside.length === 0) {
+  // A symlink child can point at a hole outside this directory. `rm -rf` would unlink that
+  // alias without resolving it, and the next protection read would then treat the hole as absent.
+  if (!stats.isDirectory() || holes.length === 0) {
     await rm(target, { recursive: true, force: true });
     return [];
   }
   const retained: string[] = [];
   for (const name of await readdir(target)) {
-    retained.push(...(await removeExcept(join(target, name), inside)));
+    retained.push(...(await removeExcept(join(target, name), holes)));
   }
-  if (retained.length === 0) await rm(target, { recursive: false, force: true });
+  if (retained.length === 0) await rmdir(target);
   return [...new Set(retained)];
+};
+
+/** Prove a purge tree can be resolved. Does not delete. An unresolvable child must fail before the CLI is retired. */
+export const assertPurgeTreeResolvable = async (target: string): Promise<void> => {
+  const stats = await lstat(target).catch((cause: unknown) => {
+    if (isErrnoCode(cause, "ENOENT")) return undefined;
+    throw unresolved(`Could not resolve "${target}".`, `Make "${target}" accessible, then rerun uninstall.`);
+  });
+  if (stats === undefined) return;
+  await resolvePath(target);
+  if (!stats.isDirectory() || stats.isSymbolicLink()) return;
+  for (const name of await readdir(target)) {
+    await assertPurgeTreeResolvable(join(target, name));
+  }
 };
 
 export const makePurgePathGuard = (
