@@ -519,7 +519,12 @@ test("unavailable discovery keeps a close-spelled built-in as an unknown command
 
   // When / Then
   expect(
-    await dispatchPluginUnavailable("staart", { unavailable }, { argv: [], tailStart: 0 }, catalog),
+    await dispatchPluginUnavailable({
+      token: "staart",
+      row: { unavailable },
+      tokens: { argv: [], tailStart: 0 },
+      catalog,
+    }),
   ).toBe("unknown");
 }, 15_000);
 
@@ -546,12 +551,12 @@ test("unavailable discovery renders its failure for a token no built-in is close
   const unavailable = { _tag: "PluginManifestError", message: "Discovery broke.", remediation: "Fix it." };
 
   // When
-  const outcome = await dispatchPluginUnavailable(
-    "fixture:first",
-    { unavailable },
-    { argv: [], tailStart: 0 },
+  const outcome = await dispatchPluginUnavailable({
+    token: "fixture:first",
+    row: { unavailable },
+    tokens: { argv: [], tailStart: 0 },
     catalog,
-  );
+  });
 
   // Then
   expect(outcome).toBe("dispatched");

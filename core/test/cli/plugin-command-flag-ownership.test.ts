@@ -242,10 +242,11 @@ test("a plugin module is not loaded when the lead selection already fails", asyn
   const f = await fixture();
   try {
     // When
-    const result = await f.invoke(["--renderer=bogus", "--format=json", "fixture:run"]);
+    const result = await f.invoke(["--renderer=bogus", "--format=json", "fixture:run", "--", "-"]);
     // Then
     expect(result.code).toBe(2);
-    expect(JSON.parse(result.stdout)).toMatchObject({
+    expect(result.stdout).toBe("");
+    expect(JSON.parse(result.stderr)).toMatchObject({
       ok: false,
       error: { _tag: "RendererSelectionError" },
     });
@@ -293,6 +294,21 @@ test("an unloaded plugin's explicit text format wins without running after-name 
     expect(result.code, result.stderr).toBe(1);
     expect(result.stdout).toBe("");
     expect(result.stderr).toContain("fixture load failure");
+  } finally {
+    await f.cleanup();
+  }
+}, 30_000);
+
+test("an unloaded plugin leaves a requested payload's stdout empty", async () => {
+  const f = await fixture(true);
+  try {
+    const result = await f.invoke(["--format=json", "fixture:run", "--", "-"]);
+    expect(result.code).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(JSON.parse(result.stderr)).toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining("fixture load failure") },
+    });
   } finally {
     await f.cleanup();
   }
@@ -360,15 +376,16 @@ test("help after -- goes to a plugin command that owns no tail", async () => {
   }
 }, 30_000);
 
-test("host-proxy admission denies a plugin command before its module loads", async () => {
+test("host-proxy denial leaves possible payload stdout empty without preloading the plugin", async () => {
   // Given
   const f = await fixture();
   try {
     const codes: number[] = [];
     const io = createBufferedRendererIO();
+    const argv = ["--format=json", "fixture:run", "--", "-"];
     const call = {
       operation: "runLando" as const,
-      argv: ["fixture:run"],
+      argv,
       env: {},
       app: Schema.decodeUnknownSync(AppRef)({ kind: "user", id: "fixture", root: f.root }),
       mount: { containerRoot: f.root, hostRoot: f.root },
@@ -379,7 +396,7 @@ test("host-proxy admission denies a plugin command before its module loads", asy
     };
     // When
     await runCli({
-      argv: ["fixture:run"],
+      argv,
       rootUrl: "",
       hostProxy: call,
       context: {
@@ -394,7 +411,11 @@ test("host-proxy admission denies a plugin command before its module loads", asy
     // Then
     expect(await imported(f)).toBe(false);
     expect(codes).toEqual([1]);
-    expect(`${io.stdout()}${io.stderr()}`).toContain("HostProxyCommandNotAllowedError");
+    expect(io.stdout()).toBe("");
+    expect(JSON.parse(io.stderr())).toMatchObject({
+      ok: false,
+      error: { _tag: "HostProxyCommandNotAllowedError" },
+    });
   } finally {
     await f.cleanup();
   }

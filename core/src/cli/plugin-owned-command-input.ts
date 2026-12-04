@@ -5,15 +5,13 @@ import {
   type CommandHelpSpec,
   renderCommandHelp,
 } from "./cli-help";
-import { parseFlagsAndPositionals, setParsedFlag } from "./compiled-argv";
+import { setParsedFlag } from "./compiled-argv";
 import { specTailKind } from "./flag-claims";
 import { validateCommandCliFlags } from "./flag-value-validation";
 import { type ResultFormat, advertisedOptInFormats } from "./format-flags";
 import type { CommandTokens } from "./invocation";
+import { bindCommandPositionals, parseCommandTokens } from "./parsed-command-tokens";
 import { pluginFlagDefinitions } from "./plugin-flag-definitions";
-
-/** The lead only: everything before the plugin command's verbatim tail or first `--`. */
-const pluginLead = (tokens: CommandTokens): ReadonlyArray<string> => tokens.argv.slice(0, tokens.tailStart);
 
 export const pluginOwnedCliFlagError = (
   spec: Pick<ExecutableCommandSpec, "id" | "flags" | "strict" | "args">,
@@ -37,40 +35,23 @@ export const pluginOwnedCommandInputFromArgv = (
   readonly raw: ReadonlyArray<string>;
 } => {
   const flagDefinitions = pluginFlagDefinitions(spec);
-  const { flags, positionals: leadPositionals } = parseFlagsAndPositionals(
-    pluginLead(tokens),
-    flagDefinitions,
-    {
-      strict: spec.strict !== false,
-      storeValue: (target, flagName, value, definition) => {
-        const specFlag = spec.flags?.[flagName];
-        if (specFlag?.type === "number" && specFlag.valueType !== "integer") {
-          const parsed = Number(value);
-          if (Number.isFinite(parsed)) target[flagName] = parsed;
-          return;
-        }
-        setParsedFlag(target, flagName, value, definition);
-      },
+  const { flags, positionals } = parseCommandTokens(tokens, flagDefinitions, {
+    strict: spec.strict !== false,
+    storeValue: (target, flagName, value, definition) => {
+      const specFlag = spec.flags?.[flagName];
+      if (specFlag?.type === "number" && specFlag.valueType !== "integer") {
+        const parsed = Number(value);
+        if (Number.isFinite(parsed)) target[flagName] = parsed;
+        return;
+      }
+      setParsedFlag(target, flagName, value, definition);
     },
-  );
+  });
   if (resultFormat !== undefined) {
     if (spec.flags?.format !== undefined) flags.format = resultFormat;
     if (spec.flags?.json !== undefined) flags.json = resultFormat === "json";
   }
-  const tail = tokens.argv.slice(tokens.tailStart);
-  const positionals = [...leadPositionals, ...(tail[0] === "--" ? tail.slice(1) : tail)];
-  const argNames = Object.keys(spec.args ?? {});
-  const args: Record<string, unknown> = {};
-  const raw: string[] = [];
-  for (const [index, value] of positionals.entries()) {
-    const name = argNames[index];
-    if (name === undefined) raw.push(value);
-    else if (spec.args?.[name]?.multiple === true) {
-      args[name] = positionals.slice(index);
-      break;
-    } else args[name] = value;
-  }
-  return { flags, args, raw };
+  return { flags, ...bindCommandPositionals(positionals, spec.args) };
 };
 
 export const renderPluginOwnedCommandHelp = (

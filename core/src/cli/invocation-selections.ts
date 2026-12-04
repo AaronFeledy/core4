@@ -63,19 +63,28 @@ const jsonControlConflict = (): JsonJqConflictError | JsonProjectionError | unde
   return undefined;
 };
 
+type PayloadStdoutIntent = boolean | (() => Promise<boolean>);
+
+const failurePayloadStdout = async (
+  rendererMode: "plain" | "json",
+  intent: PayloadStdoutIntent | undefined,
+): Promise<boolean> =>
+  rendererMode === "json" && (typeof intent === "function" ? await intent() : intent === true);
+
 export const rejectJsonControlConflicts = async (
   context: CliInvocationContext,
-  payloadStdout: boolean,
+  payloadStdout: PayloadStdoutIntent | undefined,
 ): Promise<boolean> => {
   const error = jsonControlConflict();
   if (error === undefined) return false;
   setActiveCommandId("cli:json-control");
+  const output = refusalOutputMode(activeResultFormat());
   await renderPreCommandFailure({
     context,
     commandId: "cli:json-control",
     error,
-    ...refusalOutputMode(activeResultFormat()),
-    ...(payloadStdout ? { payloadStdout: true } : {}),
+    ...output,
+    payloadStdout: await failurePayloadStdout(output.rendererMode, payloadStdout),
     usage: true,
   });
   return true;
@@ -165,7 +174,7 @@ export const applyInvocationSelections = async (
     /** Present only for an enabled, non-wrapper tooling owner. */
     readonly ownership?: { readonly taskName: string };
     /** Parsed argv requests the owner's stdout payload grant, so machine failures move to stderr. */
-    readonly payloadStdout?: boolean;
+    readonly payloadStdout?: PayloadStdoutIntent;
   },
 ): Promise<boolean> => {
   let rendererSelected = false;
@@ -198,12 +207,17 @@ export const applyInvocationSelections = async (
         ? extendSelectionError(error, selectionOwnershipHint(match, selection.ownership.taskName))
         : error;
     setActiveCommandId(commandId);
+    const output = preCommandOutputMode({
+      argv: globals,
+      env: context.env,
+      configRenderer: configGlobals.renderer,
+    });
     await renderPreCommandFailure({
       context,
       commandId,
       error: rendered,
-      ...preCommandOutputMode({ argv: globals, env: context.env, configRenderer: configGlobals.renderer }),
-      ...(selection.payloadStdout === true ? { payloadStdout: true } : {}),
+      ...output,
+      payloadStdout: await failurePayloadStdout(output.rendererMode, selection.payloadStdout),
       usage: true,
     });
     return true;

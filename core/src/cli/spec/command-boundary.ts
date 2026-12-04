@@ -74,7 +74,7 @@ export const preCommandOutputMode = (input: {
   readonly argv: ReadonlyArray<string>;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly configRenderer?: string | undefined;
-}): { readonly rendererMode: RendererMode; readonly resultFormat: ResultFormat } => {
+}): { readonly rendererMode: "plain" | "json"; readonly resultFormat: ResultFormat } => {
   const { argv, env, configRenderer } = input;
   const rendererMode = resolveFailureRendererMode({ argv, env, configValue: configRenderer });
   const resultFormat = resolveFailureResultFormat({ argv, rendererMode });

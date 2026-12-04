@@ -1,16 +1,13 @@
 import { Effect, Layer, Schema } from "effect";
 import type { CliInvocationContext } from "../runtime/invocation-context";
 import { commandInputOptionError } from "./command-input-options";
-import {
-  commandStructureExample,
-  flagDefinitionsForCommand,
-  parseFlagsAndPositionals,
-} from "./compiled-argv";
+import { commandStructureExample, flagDefinitionsForCommand } from "./compiled-argv";
 import { compiledCommandInputFromArgv } from "./compiled-input";
 import { runCompiledCommand } from "./compiled-runtime";
 import { validateCommandCliFlags } from "./flag-value-validation";
 import { typeableName } from "./help-names";
 import type { CommandTokens } from "./invocation";
+import { parseCommandTokens } from "./parsed-command-tokens";
 import { type LandoCommandSpec, resolveTopLevelAliases } from "./spec/command-spec";
 
 class InvalidCliInvocationError extends Schema.TaggedError<InvalidCliInvocationError>()(
@@ -45,7 +42,7 @@ const builtInCliInputError = (input: BuiltInCliValidation) => {
 
   const definitions = Object.entries(spec.args ?? {});
   if (spec.strict !== false && !definitions.some(([, definition]) => definition.multiple === true)) {
-    const { positionals } = parseFlagsAndPositionals(tokens.argv, flags, { strict: true });
+    const { positionals } = parseCommandTokens(tokens, flags, { strict: true });
     const extra = positionals[definitions.length];
     if (extra !== undefined) {
       return new InvalidCliInvocationError({

@@ -2,6 +2,7 @@ import { builtInCommandEntries, resolveBuiltInCommand } from "./built-in-command
 import { formatFlagDefsForCommand } from "./format-flag-metadata";
 import { COMMAND_REGISTRY_MANIFEST } from "./generated/command-registry-manifest";
 import { type LandoCommandSpec, resolveTopLevelAliases } from "./spec/command-base";
+import type { AttachedFlagValue } from "./spec/metadata";
 
 export type CompiledCommand = LandoCommandSpec;
 
@@ -25,6 +26,7 @@ export const findCommand = (name: string): [string, CompiledCommand] | undefined
 };
 
 export type OclifFlagDefinition = {
+  readonly attachedValue?: AttachedFlagValue;
   readonly name?: string;
   readonly description?: string;
   readonly type?: string;
@@ -159,6 +161,7 @@ export const parseFlagsAndPositionals = (
         setParsedFlag(flags, flagName, true, definition);
         continue;
       }
+      if (equalsIndex === -1 && definition.attachedValue !== undefined) continue;
       const value = equalsIndex === -1 ? normalizedArgv[index + 1] : arg.slice(equalsIndex + 1);
       if (value === undefined) continue;
       storeValue(flags, flagName, value, definition);

@@ -1,11 +1,6 @@
 import type { CliInvocationContext } from "../runtime/invocation-context";
 import type { RendererMode } from "./bug-report";
-import {
-  argDefinitionsForCommand,
-  commandSpecForId,
-  flagDefinitionsForCommand,
-  parseFlagsAndPositionals,
-} from "./compiled-argv";
+import { argDefinitionsForCommand, commandSpecForId, flagDefinitionsForCommand } from "./compiled-argv";
 import {
   type CompiledCommandInput,
   activeRendererMode,
@@ -16,6 +11,7 @@ import { nonePolicy, specOwnerPolicy } from "./flag-claims";
 import { validateCliFlagValues } from "./flag-value-validation";
 import { type ResultFormat, resolveResultFormat } from "./format-flags";
 import { type CommandTokens, splitCommandTokens } from "./invocation";
+import { bindCommandPositionals, parseCommandTokens } from "./parsed-command-tokens";
 
 export const compiledCommandInputFromArgv = (
   commandId: string,
@@ -91,29 +87,16 @@ export const compiledCommandInputFromArgv = (
     return input;
   }
 
-  const lead = tokens.argv.slice(0, tokens.tailStart);
-  const tail = tokens.argv.slice(tokens.tailStart);
   if (suppliedTokens === undefined) {
-    const flagValueError = validateCliFlagValues(lead, flagDefinitions);
+    const flagValueError = validateCliFlagValues(tokens.argv.slice(0, tokens.tailStart), flagDefinitions);
     if (flagValueError !== undefined) throw flagValueError;
   }
-  const argDefinitions = argDefinitionsForCommand(command);
-  const argNames = Object.keys(argDefinitions);
-  const { flags, positionals: leadPositionals } = parseFlagsAndPositionals(lead, flagDefinitions, {
+  const { flags, positionals, separatorAt } = parseCommandTokens(tokens, flagDefinitions, {
     strict: command.strict !== false,
   });
-  const tailPositionals = tail[0] === "--" ? tail.slice(1) : tail;
-  const positionals = [...leadPositionals, ...tailPositionals];
-
-  const args: Record<string, unknown> = {};
-  for (const [index, name] of argNames.entries()) {
-    if (argDefinitions[name]?.multiple === true) {
-      args[name] = positionals.slice(index);
-      break;
-    }
-    const value = positionals[index];
-    if (value !== undefined) args[name] = value;
-  }
+  const { args } = bindCommandPositionals(positionals, argDefinitionsForCommand(command), {
+    includeEmptyMultiple: true,
+  });
 
   flags.format = effectiveResultFormat;
   if (effectiveResultFormat === "json") flags.json = true;
@@ -121,7 +104,7 @@ export const compiledCommandInputFromArgv = (
   const input = {
     argv: tokens.argv,
     ...(command.strict === false ? { parsedArgv: positionals } : {}),
-    ...(policy.tail === "command" && tail[0] === "--" ? { separatorAt: leadPositionals.length } : {}),
+    ...(policy.tail === "command" && separatorAt !== undefined ? { separatorAt } : {}),
     flags,
     args,
     ...inputOptions,

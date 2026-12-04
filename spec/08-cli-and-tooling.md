@@ -1291,6 +1291,8 @@ Every non-interactive canonical command MUST accept `--format json` and `-j`, ex
 
 To choose a pre-command diagnostic's output mode, use the last valid explicit `--format`, then a valid `-j`, `--json`, or `--jq` request, then the effective renderer. The renderer comes from the last valid `--renderer` flag, then valid `LANDO_RENDERER`, then valid global configuration, then the default. Human formats use a human diagnostic renderer even when the renderer setting is JSON. Ignore invalid occurrences only for this output decision; strict selection still rejects invalid occurrences, and a format or JSON-control conflict retains its own refusal rules. Disabled-tooling and unloaded-plugin refusals read output selections in typed order across the command word, but after-name selections only choose the output mode (§8.11.5).
 
+Leading selections still validate before plugin preload or a command-index rebuild. Only when a leading selection fails, infer a stdout payload request from normalized command tokens and the static built-in or bundled plugin declarations, including their published aliases. Static matches inform diagnostics only; they do not resolve the command owner. If no declaration is available (for example, for an external plugin or tooling task), treat an exact `-` anywhere after the command word, including after `--`, as a possible stdout payload and send the machine failure to stderr. The same fallback protects failures when the plugin spec cannot load or the invocation boundary catches an unexpected error before it has a resolved stdout request. This decision only routes a diagnostic; it never grants stdio.
+
 #### 8.11.5 `--json` field lists and `--jq`
 
 `--json` rules:
