@@ -394,7 +394,11 @@ const defaultTeardownHostProxySessions = async (
         paths: { userDataRoot },
         privateFileAccess,
         ...removal,
-      }).pipe(Effect.ignore),
+      }).pipe(
+        Effect.catch((cause) =>
+          cause instanceof UninstallProtectedPathError ? Effect.fail(cause) : Effect.void,
+        ),
+      ),
     );
   }
 };

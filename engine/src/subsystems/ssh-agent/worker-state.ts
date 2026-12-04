@@ -194,7 +194,18 @@ export const disposeAgentRelayWorker = Effect.fnUntraced(function* (
     "remove",
     Effect.tryPromise({
       try: () => options.removeDir?.(dir) ?? rm(dir, { recursive: true, force: true }),
-      catch: stateError,
+      catch: (cause) => {
+        // A purge refusal must not become a best-effort cleanup failure.
+        if (
+          typeof cause === "object" &&
+          cause !== null &&
+          "_tag" in cause &&
+          cause._tag === "UninstallProtectedPathError"
+        ) {
+          throw cause;
+        }
+        return stateError(cause);
+      },
     }),
   ).pipe(mapFailures(stateError));
 });

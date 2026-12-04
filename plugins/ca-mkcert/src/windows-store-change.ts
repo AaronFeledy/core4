@@ -191,7 +191,6 @@ export const makeWindowsStoreChange = (input: WindowsStoreChangeInput) => {
   const plan = Effect.fnUntraced(function* (): Effect.fn.Return<ReadonlyArray<HostChangeProposal>> {
     const located = yield* input.trust.locate;
     if (located === undefined || located.certutil === null || located.powershell === null) return [];
-    if (!(yield* input.trust.hasDesktop(located.powershell))) return [];
     const read = yield* Effect.result(
       Effect.flatMap(input.caroot, (caroot) =>
         caroot === undefined ? Effect.succeed(undefined) : input.readRoot(caroot),
@@ -202,6 +201,7 @@ export const makeWindowsStoreChange = (input: WindowsStoreChangeInput) => {
     if (root !== undefined && (yield* input.trust.probe(located.powershell, root)).state !== "missing") {
       return [];
     }
+    if (!(yield* input.trust.hasDesktop(located.powershell))) return [];
     const directory = yield* input.trust.tempDirectory;
     if (directory === undefined) return [];
     const name = `lando-local-ca-${randomUUID()}.pem`;
