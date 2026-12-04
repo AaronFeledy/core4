@@ -585,7 +585,7 @@ describe("ci workflow", () => {
       expect(events.map((github) => cancel(github))).toEqual([cancelActive, cancelActive]);
     }
     expect(findIndentedBlock(findIndentedBlock(workflow, "jobs"), "ci", 2)).toContain(
-      "    if: ${{ !cancelled() }}",
+      "    if: ${{ !cancelled() &&",
     );
   });
 

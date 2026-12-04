@@ -11,6 +11,7 @@ import {
   renderContainerHelperJob,
 } from "./_container-helper-workflow.ts";
 import { isolateLandoRootsStep } from "./_lando-roots-workflow.ts";
+import { pullRequestActivities } from "./_pull-request-workflow.ts";
 import { pinnedAction } from "./action-pins.ts";
 import { PROVIDER_IMAGES } from "./build-provider-images.ts";
 import {
@@ -972,6 +973,7 @@ name: ci
 
 on:
   pull_request:
+${pullRequestActivities}
   merge_group:
   push:
     branches: [main]

@@ -1,4 +1,5 @@
 import { setupBunAction } from "./_bun-workflow.ts";
+import { allowReadyPullRequest } from "./_pull-request-workflow.ts";
 import { pinnedAction } from "./action-pins.ts";
 import { LINUX_X64_TEST_RUNNER } from "./ci-platforms.ts";
 import { CI_JOB_TIERS, jobCondition, jobSelected } from "./ci-selection.ts";
@@ -56,6 +57,7 @@ export const applyCiSelection = (workflow: string): string => {
     .join("");
   return `${workflow.slice(0, start)}
   selection:
+    if: \${{ ${allowReadyPullRequest} }}
     runs-on: ${LINUX_X64_TEST_RUNNER}
     timeout-minutes: 5
     outputs:
@@ -76,7 +78,7 @@ ${selected}
     needs: [selection, ${Object.keys(CI_JOB_TIERS)
       .filter((id) => id !== "bun-install-isolated-experiment")
       .join(", ")}]
-    if: \${{ !cancelled() }}
+    if: \${{ !cancelled() && (${allowReadyPullRequest}) }}
     runs-on: ${LINUX_X64_TEST_RUNNER}
     timeout-minutes: 5
 ${ciResultSteps}`;

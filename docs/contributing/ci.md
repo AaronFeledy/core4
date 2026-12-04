@@ -72,7 +72,9 @@ A documentation change that works around Lando behavior needs the same proof. Li
 
 ## Choose the CI tier
 
-Pull requests select the highest profile needed by their changed paths:
+Draft pull requests allocate no runners for `ci` or `provider-matrix`. Run `bun run gate:pr` and `bun run test:affected --run` from the repository root, then mark the PR ready with `gh pr ready`. That starts `ci` and, if the PR matches its path filters, `provider-matrix`.
+
+Ready pull requests select the highest profile needed by their changed paths:
 
 | Profile | Changes | Work |
 | --- | --- | --- |
@@ -1002,7 +1004,7 @@ Protect `main` in GitHub with required status checks enabled. Require this singl
 
 When adopting this workflow, replace any previous per-job required status checks with `ci` in the repository's branch protection or ruleset. Workflow edits do not change GitHub settings. The old summary jobs no longer report checks.
 
-The final `ci` job runs unless the workflow was cancelled. It requires successful selection and every selected gate. Any other result fails `ci`, including a failure, a cancellation, an unexpected skip, or GitHub's undocumented `abandoned` result for a job whose runner was lost. The gate prints one `<job>: <result>` line per unsuccessful job. Only policy-excluded jobs may be skipped. The dependency-audit workflow and scheduled self-hosted evidence workflows are not PR merge gates.
+The final `ci` job skips draft PRs and cancelled workflows. Otherwise it requires successful selection and every selected gate. Any other result fails `ci`, including a failure, a cancellation, an unexpected skip, or GitHub's undocumented `abandoned` result for a job whose runner was lost. The gate prints one `<job>: <result>` line per unsuccessful job. Only policy-excluded jobs may be skipped. The dependency-audit workflow and scheduled self-hosted evidence workflows are not PR merge gates.
 
 If GitHub loses a runner before it starts any steps and the only failure is the final `ci` validator reporting that loss, CI automatically reruns the failed jobs once. An independent failure, a timeout after a step starts, or a later attempt does not trigger another automatic rerun. This behavior only takes effect once the retry workflow is on `main`, because GitHub runs `workflow_run` workflows from the default branch.
 
