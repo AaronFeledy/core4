@@ -1,5 +1,5 @@
 import { dataHelperImage } from "@lando/container-runtime/data-plane";
-import { TRAEFIK_IMAGE } from "../plugins/proxy-traefik/src/global-services/traefik.ts";
+import { TRAEFIK_IMAGE } from "../plugins/proxy-traefik/src/global-services/traefik-image.ts";
 import type { WorkflowPerformanceLaneId } from "./workflow-performance-plan.ts";
 
 export const imagesFor = (laneId: WorkflowPerformanceLaneId): readonly string[] => {

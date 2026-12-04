@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { mkdir, readFile, rm } from "node:fs/promises";
 import { delimiter, dirname, resolve } from "node:path";
-import { TRAEFIK_IMAGE } from "@lando/proxy-traefik";
 import { canonicalImageReference } from "@lando/sdk/schema";
 import * as Schema from "effect/Schema";
 import { pinnedAction } from "../../../scripts/action-pins.ts";
@@ -107,19 +106,6 @@ describe("ci workflow codegen", () => {
       }
     }
     expect(missing).toEqual([]);
-  });
-
-  test("pre-pulls the bundled Traefik router image without importing the plugin into workflow codegen", () => {
-    // Given: TRAEFIK_IMAGE is the source of truth, but _ci-podman-images.ts cannot import it.
-    const expected = canonicalImageReference(`docker.io/library/${TRAEFIK_IMAGE}`);
-    // When: CI and nightly pre-pull lists are rendered from the workflow generators.
-    const smoke = prepulledImages(renderCiWorkflow(), "guide-e2e-linux-x64-runner");
-    const nightly = prepulledImages(renderNightlyWorkflow(), "provider-lando-e2e-linux-x64");
-    const providers = renderCiWorkflow();
-    // Then: every live lane that starts the router has the current pin, not a stale copy.
-    expect(smoke.has(expected)).toBe(true);
-    expect(nightly.has(expected)).toBe(true);
-    expect(providers).toContain(`docker.io/library/${TRAEFIK_IMAGE}`);
   });
 
   test(

@@ -24,9 +24,9 @@ import {
   resolveEffectiveRouterBindAddress,
   resolvePublishedRouterBindAddress,
 } from "../router-bind-address.ts";
+import { TRAEFIK_IMAGE } from "./traefik-image.ts";
 
-/** Override per-install via the user `.lando.yml`. Minor tag, not floating `traefik:v3`. */
-export const TRAEFIK_IMAGE = "traefik:v3.8";
+export { TRAEFIK_IMAGE };
 
 /** In-container directory Traefik's file provider watches for dynamic routers. */
 export const TRAEFIK_DYNAMIC_CONFIG_DIR = "/etc/traefik/dynamic";

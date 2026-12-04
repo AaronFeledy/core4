@@ -6,6 +6,7 @@ import {
   VARNISH_IMAGES,
   phpImageFor,
 } from "@lando/service-lando/services/default-images";
+import { TRAEFIK_IMAGE } from "../plugins/proxy-traefik/src/global-services/traefik-image.ts";
 import nodeReleases from "../plugins/service-lando/node/releases.json" with { type: "json" };
 
 const identityImages = [
@@ -39,9 +40,7 @@ const commonImages = [
   `docker.io/library/${NGINX_DEFAULT_IMAGE}`,
   "docker.io/opensearchproject/opensearch:2",
   "docker.io/library/solr:9",
-  // Literal pin: this module feeds committed-workflow codegen, which must not import
-  // TRAEFIK_IMAGE (that module pulls @lando/sdk/schema). Drift is gated in codegen-ci.test.ts.
-  "docker.io/library/traefik:v3.8",
+  `docker.io/library/${TRAEFIK_IMAGE}`,
   "docker.io/valkey/valkey:8",
 ];
 

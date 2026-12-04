@@ -1,5 +1,5 @@
 import { canonicalImageReference } from "@lando/sdk/schema";
-import { TRAEFIK_IMAGE } from "../plugins/proxy-traefik/src/global-services/traefik.ts";
+import { TRAEFIK_IMAGE } from "../plugins/proxy-traefik/src/global-services/traefik-image.ts";
 import { serviceTypes } from "../plugins/service-lando/src/index.ts";
 import { MAILPIT_IMAGE } from "../plugins/service-lando/src/mailpit-constants.ts";
 import { DEFAULT_IMAGE as APACHE_IMAGE } from "../plugins/service-lando/src/services/apache.ts";
