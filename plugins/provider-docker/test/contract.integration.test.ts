@@ -5,7 +5,7 @@ import { makeDockerApiClient } from "@lando/provider-docker";
 import { AbsolutePath, AppId, type AppPlan } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
 import { runProviderContract } from "@lando/sdk/test";
-import { Effect } from "effect";
+import { Effect, References } from "effect";
 import { metadata, providerId, serviceName } from "./support/contract-plan.ts";
 import { makeProviderLayer } from "./support/contract-provider-layer.ts";
 
@@ -90,7 +90,9 @@ describe("provider-docker RuntimeProvider contract", () => {
         ),
       );
 
-      await Effect.runPromise(runProviderContract(provider));
+      await Effect.runPromise(
+        runProviderContract(provider).pipe(Effect.provideService(References.MinimumLogLevel, "Debug")),
+      );
     },
     60_000,
   );
@@ -116,7 +118,9 @@ describe("provider-docker RuntimeProvider contract", () => {
       );
 
       expect(provider.capabilities.bindMountPerformance).toBe("slow");
-      await Effect.runPromise(runProviderContract(provider));
+      await Effect.runPromise(
+        runProviderContract(provider).pipe(Effect.provideService(References.MinimumLogLevel, "Debug")),
+      );
     },
     60_000,
   );
