@@ -144,6 +144,9 @@ export const source = {
     }),
   ],
   postInit: [
-    { type: "message", text: "Run 'lando start' inside the new app directory to bring Laravel up." },
+    {
+      type: "message",
+      text: "Run 'lando start' inside the new app directory to bring Laravel up. With a queue worker, run 'lando create-project laravel/laravel' before that start so the worker does not start before the code exists.",
+    },
   ],
 } as const satisfies RecipeSource;

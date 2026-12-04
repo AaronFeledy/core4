@@ -49,7 +49,7 @@ lando npm run build
 `vendor` is part of your project directory, so your editor reads the same
 packages PHP does. With `--answer=worker=true`, the worker mounts that
 directory too and shares `vendor` with appserver.
-The worker uses `restart: unless-stopped`. Before Laravel and its dependencies are installed, its process exits: `lando start` warns and reports it as `restarting`. The worker retries automatically and starts on its own once installation finishes. An exhausted healthcheck still fails start, even with this restart policy:
+The worker uses `restart: unless-stopped`, so it comes back if it crashes later. Install Laravel before the first `lando start` when the worker is enabled. `lando create-project` starts `appserver` and the services it depends on, and leaves the worker down until that start. An exhausted healthcheck still fails start, even with this restart policy:
 
 ```sh
 lando logs --service=worker
