@@ -568,14 +568,16 @@ describe("ci workflow", () => {
       `return \`${concurrency.group.replaceAll("${{", "${").replaceAll("}}", "}")}\``,
     );
     const cancel = new Function("github", `return ${concurrency["cancel-in-progress"].slice(3, -2)}`);
-    for (const [event, pr, groups, cancelActive] of [
-      ["push", undefined, ["ci-main", "ci-main"], false],
-      ["pull_request", { number: 42 }, ["ci-42", "ci-42"], true],
-      ["merge_group", undefined, ["ci-101", "ci-102"], false],
-      ["workflow_dispatch", undefined, ["ci-101", "ci-102"], false],
+    for (const [event, attempt, pr, groups, cancelActive] of [
+      ["push", "1", undefined, ["ci-main", "ci-main"], false],
+      ["push", "2", undefined, ["ci-101", "ci-102"], false],
+      ["pull_request", "1", { number: 42 }, ["ci-42", "ci-42"], true],
+      ["merge_group", "1", undefined, ["ci-101", "ci-102"], false],
+      ["workflow_dispatch", "1", undefined, ["ci-101", "ci-102"], false],
     ] as const) {
       const events = [101, 102].map((run_id) => ({
         event_name: event,
+        run_attempt: attempt,
         run_id,
         event: { pull_request: pr ?? {} },
       }));

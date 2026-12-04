@@ -8,11 +8,11 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# New PR commits cancel older runs for the same PR. Main pushes share one group
-# without interrupting the running CI; newer pushes replace pending runs.
-# Merge-group and manual runs keep their own groups.
+# New PR commits cancel older runs for the same PR. First attempts for main
+# pushes share one group; newer pushes replace pending runs, not the active one.
+# Main retries, merge-group, and manual runs keep separate per-run groups.
 concurrency:
-  group: ci-${{ github.event_name == 'push' && 'main' || github.event.pull_request.number || github.run_id }}
+  group: ci-${{ github.event_name == 'push' && github.run_attempt == '1' && 'main' || github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:

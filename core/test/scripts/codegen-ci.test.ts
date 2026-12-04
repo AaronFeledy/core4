@@ -361,7 +361,7 @@ describe("ci workflow codegen", () => {
       }),
     );
     const workflows = [
-      [workflowPath, renderCiWorkflow, 44],
+      [workflowPath, renderCiWorkflow, 35],
       [nightlyWorkflowPath, renderNightlyWorkflow, 21],
       [releaseWorkflowPath, renderReleaseWorkflow, 1],
       [providerMatrixWorkflowPath, renderProviderMatrixWorkflow, 4],
