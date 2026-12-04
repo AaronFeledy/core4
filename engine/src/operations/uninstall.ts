@@ -614,6 +614,19 @@ const buildRunningAppsStep = async (
 
 const RETAIN_INSTALL_DETAIL = "Preserve for a rerun after the protected-path refusal is resolved.";
 
+/** ENOENT means the target is already gone. Any other resolution failure must not become a delete. */
+const canonicalPurgeTarget = async (path: string): Promise<string | undefined> => {
+  try {
+    return await realpath(path);
+  } catch (cause) {
+    if (isErrnoCode(cause, "ENOENT")) return undefined;
+    throw new UninstallProtectedPathError({
+      message: `Lando could not prove that protected paths are outside "${path}".`,
+      remediation: `Make "${path}" accessible, then rerun uninstall.`,
+    });
+  }
+};
+
 interface UninstallPlanBuild {
   readonly steps: ReadonlyArray<UninstallPlanStep>;
   readonly contributionBindings: ReadonlyMap<string, ContributionBinding>;
@@ -933,24 +946,28 @@ const buildUninstallPlanWithContributions = async (
   const readProtection = checkProtectedPaths;
   const state = readProtection === undefined ? undefined : await readProtection();
   const kept = new Map<string, readonly string[]>();
-  if (state?._tag === "open") {
-    for (const target of new Set([...recursiveTargets.values()].flat())) {
-      const canonical = await realpath(target).catch((cause: unknown) => {
-        if (isErrnoCode(cause, "ENOENT")) return undefined;
-        throw cause;
-      });
-      if (canonical === undefined) continue;
-      const pathsKept = overlappingHoles(canonical, state.holes).map((hole) => hole.path);
-      if (pathsKept.length > 0) kept.set(target, pathsKept);
+  let resolvedState = state;
+  if (resolvedState?._tag === "open") {
+    try {
+      for (const target of new Set([...recursiveTargets.values()].flat())) {
+        const canonical = await canonicalPurgeTarget(target);
+        if (canonical === undefined) continue;
+        const pathsKept = overlappingHoles(canonical, resolvedState.holes).map((hole) => hole.path);
+        if (pathsKept.length > 0) kept.set(target, pathsKept);
+      }
+    } catch (cause) {
+      if (!(cause instanceof UninstallProtectedPathError)) throw cause;
+      resolvedState = { _tag: "blocked", error: cause };
+      kept.clear();
     }
   }
   const protection =
-    readProtection === undefined || state === undefined
+    readProtection === undefined || resolvedState === undefined
       ? undefined
       : {
           targets: recursiveTargets,
           read: readProtection,
-          state,
+          state: resolvedState,
           kept,
           installFiles:
             binaryStep.status === "owned"
@@ -1077,12 +1094,14 @@ const executeUninstall = async (
   const runtimeStorage = join(paths.runtimeDir, "storage");
   const executed: UninstallStepResult[] = [];
   let protectionState = protection?.state;
+  let unresolvedContainment: UninstallProtectedPathError | undefined;
   const refreshProtection = async (): Promise<PurgeProtection | undefined> => {
     if (protection === undefined) return undefined;
     protectionState = await protection.read();
     return protectionState;
   };
   const removeTree = async (target: string): Promise<readonly string[]> => {
+    if (unresolvedContainment !== undefined) throw unresolvedContainment;
     const state = await refreshProtection();
     if (state?._tag === "blocked") throw state.error;
     if (state?._tag === "open") return removeExcept(target, state.holes);
@@ -1179,11 +1198,12 @@ const executeUninstall = async (
         // A provider volume sweep deletes directories inside managed storage and cannot keep a hole.
         const state = await refreshProtection();
         if (state?._tag === "blocked") {
+          unresolvedContainment = state.error;
           executed.push(protectedFailure(step, state.error));
           continue;
         }
         if (state?._tag === "open" && exists(runtimeStorage)) {
-          const canonical = await realpath(runtimeStorage).catch(() => undefined);
+          const canonical = await canonicalPurgeTarget(runtimeStorage);
           const kept =
             canonical === undefined ? [] : overlappingHoles(canonical, state.holes).map((hole) => hole.path);
           if (kept.length > 0) {
@@ -1206,6 +1226,7 @@ const executeUninstall = async (
             : await resourceCleanup.cleanup();
         executed.push({ ...step, outcome: "completed", detail: detail || step.detail });
       } catch (cause) {
+        if (cause instanceof UninstallProtectedPathError) unresolvedContainment = cause;
         executed.push(
           cause instanceof UninstallProtectedPathError
             ? protectedFailure(step, cause)
@@ -1229,6 +1250,7 @@ const executeUninstall = async (
         );
         executed.push(removalDetail(step, [...new Set(retained)]));
       } catch (cause) {
+        if (cause instanceof UninstallProtectedPathError) unresolvedContainment = cause;
         executed.push(
           cause instanceof UninstallProtectedPathError
             ? protectedFailure(step, cause)
@@ -1285,7 +1307,7 @@ const executeUninstall = async (
     try {
       if (protection !== undefined && installFile) {
         const state = await refreshProtection();
-        if (state?._tag === "blocked") {
+        if (unresolvedContainment !== undefined || state?._tag === "blocked") {
           executed.push({
             ...step,
             outcome: "manual",
@@ -1378,7 +1400,7 @@ const executeUninstall = async (
             : undefined;
         const keptIn = async (path: string): Promise<readonly string[]> => {
           if (state?._tag !== "open" || !exists(path)) return [];
-          const canonical = await realpath(path).catch(() => undefined);
+          const canonical = await canonicalPurgeTarget(path);
           return canonical === undefined
             ? []
             : overlappingHoles(canonical, state.holes).map((hole) => hole.path);
@@ -1451,6 +1473,7 @@ const executeUninstall = async (
       );
     } catch (cause) {
       if (cause instanceof UninstallProtectedPathError) {
+        unresolvedContainment = cause;
         executed.push(protectedFailure(step, cause));
         continue;
       }

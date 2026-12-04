@@ -152,6 +152,38 @@ test("a protected path whose realpath fails other than ENOENT blocks every purge
   }
 });
 
+test("purge does not delete a runtime directory whose real path cannot be resolved", async () => {
+  using roots = rootsForTest();
+  const { binary, record } = install(roots);
+  const runtime = makeLandoPaths(roots).runtimeDir;
+  const protectedDir = join(roots.userConfRoot, "protected");
+  mkdirSync(dirname(runtime), { recursive: true });
+  mkdirSync(protectedDir, { recursive: true });
+  symlinkSync("runtime-loop", join(dirname(runtime), "runtime-loop"));
+  symlinkSync("runtime-loop", runtime);
+  let removedRuntime = false;
+
+  const result = await runUninstall(
+    sandboxUninstallOptions(roots, {
+      purge: true,
+      yes: true,
+      exists: (path) => path === runtime || existsSync(path),
+      remove: async (path) => {
+        if (path === runtime) removedRuntime = true;
+        await rm(path, { recursive: true, force: true });
+      },
+      teardownRuntimeService: async () => ({ terminated: true }),
+      terminateRuntimeBinProcesses: async () => {},
+    }),
+    () => [protectedDir],
+  );
+
+  expect(result.steps.find((step) => step.id === "runtime-service")?.outcome).toBe("failed");
+  expect(removedRuntime).toBe(false);
+  expect(existsSync(binary)).toBe(true);
+  expect(existsSync(record)).toBe(true);
+});
+
 test("purge rechecks the runtime directory immediately before removal", async () => {
   using roots = rootsForTest();
   const { binary, record } = install(roots);
