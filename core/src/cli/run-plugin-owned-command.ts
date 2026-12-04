@@ -328,6 +328,7 @@ export const dispatchPluginUnavailable = async (input: {
   const { token, row, tokens, catalog, payloadStdout } = input;
   // Failed discovery cannot claim a typo of a command that does not need plugins.
   if ("unavailable" in row && (await catalog.hasCloseSpelling([token, ...tokens.argv]))) return "unknown";
+  setActiveCommandId("unavailable" in row ? token : row.id);
   await renderPluginOwnedPreCommandFailure(
     "unavailable" in row ? row.unavailable : row.loadError,
     catalog.context?.io,

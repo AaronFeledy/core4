@@ -279,6 +279,7 @@ test("a machine-output flag after a plugin that fails to load chooses the report
     const result = await f.invoke(["fixture:run", "--format=json"]);
     expect(result.code, result.stderr).toBe(1);
     expect(JSON.parse(result.stdout)).toMatchObject({
+      command: "fixture:run",
       ok: false,
       error: { message: expect.stringContaining("fixture load failure") },
     });
