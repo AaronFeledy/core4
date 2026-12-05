@@ -387,7 +387,7 @@ describe("runWithRendererHandling redaction", () => {
   });
 
   test("does not splice redaction into painted SGR on a decorated TTY", async () => {
-    const io = createBufferedRendererIO({ isTTY: true, terminalColumns: 80 });
+    const io = createBufferedRendererIO({ isTTY: true, stdoutIsTTY: true, terminalColumns: 80 });
     // Probe the old post-paint path: a redactor that would turn ESC[32m into
     // ESC[[redacted]m if decorated TTY still called redactString after paint.
     const csiParamProbeLayer = Layer.succeed(
