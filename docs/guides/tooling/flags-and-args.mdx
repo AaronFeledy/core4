@@ -77,7 +77,7 @@ Each key under `flags:` is one `--flag`. Every option is optional; an empty obje
 | `description` | Help text for `lando <task> --help` |
 | `sensitive` | `true` protects supplied values in Lando output, errors, events, and traces |
 
-Write an alias as its own token: `-n team` or `-n=team`. A task gets its tokens as you typed them, so Lando doesn't split `-nteam` or combine two aliases into one token; both fail with `ToolingInputError`.
+Use `-n team`, `-n=team`, or `-nteam`. You can combine single-letter aliases for declared inputs; a value-taking alias consumes the rest of the token as its value. A declared multi-letter alias takes precedence over a bundle. If any option in a bundle is unknown, the declared task refuses the whole token with `ToolingInputError`.
 
 A `boolean` flag can't take `choices` or a string `default`, a `default` has to be one of the `choices`, and two flags can't share an `alias`. Break one of these rules and Lando refuses that task; see [Fix an unavailable task](#fix-an-unavailable-task). Explicit false overrides a true default, both on the CLI and in named JSON input. For example, to default `loud` to true in the task above, use:
 
@@ -681,9 +681,9 @@ expect(JSON.parse(lastRun.stdout).result.value).toEqual([":node-install-run", "s
       <Verify command="lando greet prod --loud --format=json" expect={{ stdout: { regex: "hello WORLD from prod via app:greet" } }} />
       <Verify command="lando greet dev -n=team --format=json" expect={{ stdout: { regex: "hello team from dev via app:greet" } }} />
     </Step>
-    <Hidden reason="A task alias is read as typed, so an attached value is an unknown tooling flag">
+    <Hidden reason="An attached short alias value binds just like its separated form">
       <Step name="alias-attached-value">
-        <Verify command="lando greet dev -nteam --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\"ToolingInputError\"" } }} />
+        <Verify command="lando greet dev -nteam --format=json" expect={{ stdout: { regex: "hello team from dev via app:greet" } }} />
       </Step>
     </Hidden>
     <Step name="cleanup">

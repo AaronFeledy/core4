@@ -101,7 +101,14 @@ export const splitCommandTokens = (
     }
 
     const next = tokens[index + 1];
-    if (policy.expandShortOptions && token.length > 2 && token.startsWith("-") && !token.startsWith("--")) {
+    const selection = classify(token, next);
+    if (
+      selection === undefined &&
+      policy.expandShortOptions &&
+      token.length > 2 &&
+      token.startsWith("-") &&
+      !token.startsWith("--")
+    ) {
       const bundle = classifyShortOptions(token, next, classify);
       if (bundle.kind === "unknown") {
         unknownShortOptions.set(argv.length, bundle.option);
@@ -119,7 +126,6 @@ export const splitCommandTokens = (
       continue;
     }
 
-    const selection = classify(token, next);
     const target = selection?.owner === "global" ? globals : selection?.owner === "control" ? controls : argv;
     target.push(token);
     if (selection?.consumed === 1 && next !== undefined) {

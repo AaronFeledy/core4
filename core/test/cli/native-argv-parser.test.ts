@@ -19,12 +19,23 @@ import {
 } from "../../src/cli/command-specs/meta/global/status.ts";
 import { shellenvShellFromInput } from "../../src/cli/command-specs/meta/shellenv.ts";
 import { uninstallOptionsFromInput } from "../../src/cli/command-specs/meta/uninstall.ts";
+import { splitCommandTokens } from "../../src/cli/command-tokens";
 import {
   scratchIdFromInput,
   scratchListFormatFromInput,
   scratchStartOptionsFromInput,
 } from "../../src/cli/commands/scratch.ts";
+import {
+  bindCommandPositionals,
+  commandEntries,
+  flagDefinitionsForCommand,
+  parseCommandTokens,
+} from "../../src/cli/compiled-argv";
+import { specOwnerPolicy } from "../../src/cli/flag-claims";
+import { flagDefinitionsByToken } from "../../src/cli/flag-tokens";
+import { validateCommandCliFlags } from "../../src/cli/flag-value-validation";
 import type { ResultFormat } from "../../src/cli/format-flags.ts";
+import { BUNDLED_COMMAND_DESCRIPTORS } from "../../src/cli/generated/bundled-command-descriptors";
 import { compiledCommandInputFromArgv, normalizeCompiledCommandArgv } from "../../src/cli/run.ts";
 
 const compiledInput = (
@@ -37,6 +48,54 @@ const compiledInput = (
     rendererMode,
     ...(resultFormat === undefined ? {} : { resultFormat }),
   });
+
+describe("registry short-option differential", () => {
+  const commands = [
+    ...commandEntries.map(([, spec]) => ({ spec, definitions: flagDefinitionsForCommand(spec) })),
+    ...BUNDLED_COMMAND_DESCRIPTORS.map((spec) => ({ spec, definitions: spec.flags })),
+  ];
+  for (const { spec, definitions } of commands) {
+    const policy = specOwnerPolicy(spec, definitions);
+    if (policy.tail === "all") continue;
+    const shorts = [...flagDefinitionsByToken(definitions)].filter(([spelling]) => /^-[^-]$/.test(spelling));
+    const pairs = shorts.flatMap(([first, left]) =>
+      left.boolean ? shorts.map(([second, right]) => ({ first, second, right })) : [],
+    );
+    if (pairs.length === 0) continue;
+    test(`${spec.id}: bundles bind equivalently to separate declared options`, () => {
+      const read = (argv: readonly string[]) => {
+        const split = splitCommandTokens(argv, policy);
+        const strict = !("strict" in spec && spec.strict === false);
+        const validation = validateCommandCliFlags({
+          tokens: split.command,
+          definitions,
+          allowUnknownFlags: !strict,
+        });
+        expect(validation).toBeUndefined();
+        const parsed = parseCommandTokens(split.command, definitions, { strict });
+        return {
+          flags: parsed.flags,
+          args: bindCommandPositionals(parsed.positionals, spec.args),
+          globals: split.globals,
+          controls: split.controls,
+        };
+      };
+      for (const { first, second, right } of pairs) {
+        const combined = first + second.slice(1);
+        if (right.boolean) {
+          expect(read([combined])).toEqual(read([first, second]));
+          continue;
+        }
+        const value = right.options[0] ?? (right.integer ? String(right.min ?? 1) : "fixture-value");
+        expect(read([`${combined}=${value}`])).toEqual(read([first, `${second}=${value}`]));
+        if (right.attachedValue === undefined) {
+          expect(read([combined, value])).toEqual(read([first, second, value]));
+          expect(read([combined + value])).toEqual(read([first, second, value]));
+        }
+      }
+    });
+  }
+});
 
 describe("native argv parser seam", () => {
   test.each([

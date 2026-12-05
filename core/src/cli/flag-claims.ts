@@ -67,16 +67,14 @@ const toolingFlagFor = (
  * takes a value, the adjacent one. A declared `help` flag or `h` alias owns
  * both help spellings; Lando's version spellings are always the task's.
  */
-export const toolingFlagClaims = (
-  declaration: ToolingInputDeclaration | undefined,
-): OwnerPolicy["claims"] => {
+export const toolingFlagClaims = (declaration: ToolingInputDeclaration | undefined): OwnerPolicy["claims"] => {
   const flags = declaration?.flags ?? [];
   const declaresHelp = flags.some((flag) => flag.name === "help" || flag.alias === "h");
   return (token, next) => {
     const declared = toolingFlagFor(token, flags);
     if (declared !== undefined) {
       if (declared.boolean || token.includes("=")) return { takesNext: false };
-      return { takesNext: next !== undefined && next !== "--" };
+      return { takesNext: next !== "--" };
     }
     const control = landoControlRole(token);
     if (control === "version" || (control === "help" && declaresHelp)) return { takesNext: false };
@@ -91,7 +89,14 @@ export const toolingPolicy = (
 ): OwnerPolicy => {
   if (mode.disabled === true) return { tail: "none", claims: NO_CLAIMS, reservedOutput: [] };
   if (mode.wrapper === true) return { tail: "all", claims: NO_CLAIMS, reservedOutput: [] };
-  return { tail: "none", claims: toolingFlagClaims(declaration), reservedOutput: [] };
+  return {
+    tail: "none",
+    claims: toolingFlagClaims(declaration),
+    reservedOutput: [],
+    ...((declaration?.flags.length ?? 0) + (declaration?.args.length ?? 0) > 0
+      ? { expandShortOptions: true as const }
+      : {}),
+  };
 };
 
 /**
