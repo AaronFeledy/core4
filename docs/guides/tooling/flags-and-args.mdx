@@ -79,6 +79,8 @@ Each key under `flags:` is one `--flag`. Every option is optional; an empty obje
 
 Use `-n team`, `-n=team`, or `-nteam`. You can combine single-letter aliases for declared inputs; a value-taking alias consumes the rest of the token as its value. A declared multi-letter alias takes precedence over a bundle. If any option in a bundle is unknown, the declared task refuses the whole token with `ToolingInputError`.
 
+Lando's help and version letters (`h`, `v`, and `V`) can appear in a bundle only when they are aliases declared by the task itself.
+
 A `boolean` flag can't take `choices` or a string `default`, a `default` has to be one of the `choices`, and two flags can't share an `alias`. Break one of these rules and Lando refuses that task; see [Fix an unavailable task](#fix-an-unavailable-task). Explicit false overrides a true default, both on the CLI and in named JSON input. For example, to default `loud` to true in the task above, use:
 
 ```yaml

@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 
+import { bindToolingInput } from "@lando/landofile/tooling-input";
+import { normalizeToolingInput } from "@lando/landofile/tooling-input-normalize";
 import { MalformedCliFlagValueError } from "@lando/sdk/errors";
+import { Result } from "effect";
 import { infoOptionsFromInput } from "../../src/cli/command-specs/app/info.ts";
 import { logsFollowFromInput, logsOptionsFromInput } from "../../src/cli/command-specs/app/logs.ts";
 import { rebuildOptionsFromInput } from "../../src/cli/command-specs/app/rebuild.ts";
@@ -31,7 +34,7 @@ import {
   flagDefinitionsForCommand,
   parseCommandTokens,
 } from "../../src/cli/compiled-argv";
-import { specOwnerPolicy } from "../../src/cli/flag-claims";
+import { specOwnerPolicy, toolingPolicy } from "../../src/cli/flag-claims";
 import { flagDefinitionsByToken } from "../../src/cli/flag-tokens";
 import { validateCommandCliFlags } from "../../src/cli/flag-value-validation";
 import type { ResultFormat } from "../../src/cli/format-flags.ts";
@@ -94,6 +97,42 @@ describe("registry short-option differential", () => {
         }
       }
     });
+  }
+});
+
+test("declared tooling bundles match expanded flags, named positionals, and output selections", () => {
+  const declaration = Result.getOrThrow(
+    normalizeToolingInput("fixture", {
+      flags: {
+        follow: { alias: "f", boolean: true },
+        service: { alias: "s", choices: ["web", "db"] },
+        verbose: { alias: "v", boolean: true },
+      },
+      args: { target: { required: true } },
+    }),
+  );
+  const read = (argv: readonly string[]) => {
+    const split = splitCommandTokens(argv, toolingPolicy(declaration));
+    return {
+      values: Result.getOrThrow(
+        bindToolingInput({ name: "fixture" }, declaration, { _tag: "RawArgv", argv: split.command.argv }),
+      ),
+      globals: split.globals,
+      controls: split.controls,
+    };
+  };
+  const separate = read(["-f", "-j", "-v", "-s", "web", "dev"]);
+  expect(separate).toEqual({
+    values: { flags: { follow: true, verbose: true, service: "web" }, args: { target: "dev" } },
+    globals: ["-j"],
+    controls: [],
+  });
+  for (const argv of [
+    ["-fjvsweb", "dev"],
+    ["-fjvs=web", "dev"],
+    ["-fjvs", "web", "dev"],
+  ]) {
+    expect(read(argv)).toEqual(separate);
   }
 });
 
