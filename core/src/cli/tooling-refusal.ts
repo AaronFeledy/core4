@@ -3,8 +3,7 @@ import { Effect, Layer } from "effect";
 import type { CliInvocationContext } from "../runtime/invocation-context";
 import { runCompiledCommand, setActiveCommandId } from "./compiled-runtime";
 import { applyFailureOutputMode } from "./failure-output";
-import type { InvocationHead } from "./invocation";
-import { inferFailurePayloadStdout } from "./invocation-failure";
+import { type InvocationHead, possiblePayloadStdout } from "./invocation";
 import type { InvocationOwner } from "./invocation-owner";
 import { applyInvocationSelections, failurePayloadStdout } from "./invocation-selections";
 import type { readConfigCliGlobals } from "./renderer-mode-resolution";
@@ -19,7 +18,7 @@ export const refuseToolingInvocation = async (input: {
   readonly configGlobals: Awaited<ReturnType<typeof readConfigCliGlobals>>;
 }): Promise<void> => {
   // A refused task has no declaration that proves where its payload goes.
-  const payloadStdout = () => inferFailurePayloadStdout(input.rawArgv, input.head);
+  const payloadStdout = possiblePayloadStdout(input.rawArgv, input.head);
   // The leading selections were checked before routing; keep their normal precedence.
   if (
     await applyInvocationSelections(input.head.headGlobals, input.context, input.configGlobals, {

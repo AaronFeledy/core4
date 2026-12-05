@@ -7,6 +7,7 @@ import { currentInvocationSession } from "./invocation-session-state";
 import { resolveLogLevel } from "./log-level-selection";
 import { setActiveLogLevel } from "./renderer-mode-state";
 
+/** Before routing, static declarations for the command word are the best evidence. */
 export const inferFailurePayloadStdout = async (
   argv: ReadonlyArray<string>,
   head: InvocationHead = resolveInvocationHead(argv),

@@ -10,6 +10,7 @@ import { notImplementedErrorForCommand, resolveBuiltInCommand } from "./built-in
 import { runMetaVersion } from "./cli-adapters/meta-plugin";
 import { isHelpTopic } from "./cold-path-output";
 import { commandRequestsPayloadStdout } from "./command-stdout-request";
+import type { CommandTokens } from "./command-tokens";
 import { flagDefinitionsForCommand } from "./compiled-argv";
 import { COMPILED_DECODER_ASTS } from "./compiled-decoder-targets";
 import { printToolingHelp } from "./compiled-help";
@@ -42,10 +43,16 @@ import {
 } from "./host-proxy/call-context";
 import { runHostProxyCallProcess } from "./host-proxy/call-runtime";
 import { runHostProxyWorkerProcess } from "./host-proxy/worker-runtime";
-import { resolveInvocationHead, splitInvocation } from "./invocation";
+import {
+  type InvocationHead,
+  possiblePayloadStdout,
+  resolveInvocationHead,
+  splitInvocation,
+} from "./invocation";
 import { inferFailurePayloadStdout, renderInvocationFailure } from "./invocation-failure";
 import { type InvocationOwner, ownerPolicy, resolveInvocationOwner } from "./invocation-owner";
 import {
+  type PayloadStdoutIntent,
   applyInvocationSelections,
   lastFormatFlag,
   rejectJsonControlConflicts,
@@ -112,6 +119,38 @@ const hostProxyDenyToken = (argv: ReadonlyArray<string>): string => {
     return token;
   }
   return "cli:unknown";
+};
+
+/** Declared commands answer exactly; any other routed owner never borrows the command word's static declaration. */
+const routedPayloadStdout = (
+  owner: InvocationOwner,
+  tokens: CommandTokens,
+  argv: ReadonlyArray<string>,
+  head: InvocationHead,
+  inferStdout: () => Promise<boolean>,
+): PayloadStdoutIntent => {
+  switch (owner.kind) {
+    case "built-in":
+      return commandRequestsPayloadStdout(
+        owner.entry.spec,
+        tokens,
+        flagDefinitionsForCommand(owner.entry.spec),
+      );
+    case "plugin":
+      return commandRequestsPayloadStdout(owner.row.spec, tokens, pluginFlagDefinitions(owner.row.spec));
+    case "plugin-unloaded":
+      return inferStdout;
+    case "none":
+    case "help":
+    case "tooling":
+    case "cache-miss":
+    case "alias-disabled":
+    case "route-failure":
+    case "unknown":
+      return possiblePayloadStdout(argv, head);
+    default:
+      return owner satisfies never;
+  }
 };
 
 const runCompiledCli = async (
@@ -184,19 +223,12 @@ const runCompiledCli = async (
   const failureGlobals =
     owner.kind === "plugin-unloaded" ? [...split.globals, ...tokens.argv] : split.globals;
   const refusedTooling = owner.kind === "tooling" ? owner.refusal : undefined;
-  const payloadStdout =
-    owner.kind === "plugin"
-      ? commandRequestsPayloadStdout(owner.row.spec, tokens, pluginFlagDefinitions(owner.row.spec))
-      : owner.kind === "built-in"
-        ? commandRequestsPayloadStdout(owner.entry.spec, tokens, flagDefinitionsForCommand(owner.entry.spec))
-        : undefined;
-  // Owners without a declaration-based answer route machine failures by inference.
-  const payloadStdoutIntent = payloadStdout ?? inferStdout;
+  const payloadStdoutIntent = routedPayloadStdout(owner, tokens, rawArgv, head, inferStdout);
   const failureOutput = {
     globals: refusedTooling === undefined ? split.globals : head.headGlobals,
     outputArgv: failureGlobals,
     configRenderer: configGlobals.renderer,
-    ...(payloadStdout === undefined ? {} : { payloadStdout }),
+    ...(typeof payloadStdoutIntent === "boolean" ? { payloadStdout: payloadStdoutIntent } : {}),
   };
   currentInvocationSession().failureOutput = failureOutput;
   if (owner.kind === "tooling" && refusedTooling !== undefined) {

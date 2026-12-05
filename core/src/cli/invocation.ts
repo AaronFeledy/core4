@@ -97,6 +97,10 @@ export const resolveInvocationHead = (argv: ReadonlyArray<string>): InvocationHe
   };
 };
 
+/** Without a declaration for the owner, a bare `-` anywhere after the command word may be a payload. */
+export const possiblePayloadStdout = (argv: ReadonlyArray<string>, head: InvocationHead): boolean =>
+  head.commandId !== undefined && argv.slice(head.commandEndIndex + 1).includes("-");
+
 export interface InvocationSplit extends TokenSplit {
   /** The subset of `globals` typed after the command name, for owner-aware errors. */
   readonly globalsAfterName: ReadonlyArray<string>;

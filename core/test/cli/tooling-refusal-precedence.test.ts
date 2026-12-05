@@ -278,3 +278,43 @@ test.each([
     }
   },
 );
+
+test("a task remapped onto a built-in alias routes failure output by its own argv, not the built-in's", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-remapped-routing-"));
+  try {
+    await writeFile(
+      join(root, ".lando.yml"),
+      "name: remapped-routing\ntooling:\n  version:\n    service: :host\n    cmd: touch body-effect\ncommandAliases:\n  custom:\n    version: app:version\n",
+    );
+    const run = async (argv: string[]) => {
+      const io = createBufferedRendererIO();
+      const statuses: number[] = [];
+      await runCli({
+        rootUrl: "",
+        argv,
+        context: {
+          cwd: root,
+          env: {
+            LANDO_USER_CONF_ROOT: join(root, "conf"),
+            LANDO_USER_DATA_ROOT: join(root, "data"),
+            LANDO_USER_CACHE_ROOT: join(root, "cache"),
+            LANDO_SYSTEM_PLUGIN_ROOT: join(root, "system"),
+          },
+          io,
+          setExitCode: (status) => {
+            statuses.push(status);
+          },
+        },
+      });
+      return { io, statuses };
+    };
+    expect((await run(["app:cache:refresh"])).statuses.filter((status) => status !== 0)).toEqual([]);
+    const { io, statuses } = await run(["version", "-", "--log-level=bogus", "--format=json"]);
+    expect(statuses).toEqual([2]);
+    expect(io.stdout()).toBe("");
+    expect(JSON.parse(io.stderr())).toMatchObject({ ok: false, error: { _tag: "LogLevelSelectionError" } });
+    expect(await Bun.file(join(root, "body-effect")).exists()).toBe(false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

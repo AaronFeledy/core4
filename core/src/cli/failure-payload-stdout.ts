@@ -5,7 +5,7 @@ import { splitCommandTokens } from "./command-tokens";
 import { flagDefinitionsForCommand } from "./compiled-argv";
 import { specOwnerPolicy } from "./flag-claims";
 import { BUNDLED_COMMAND_DESCRIPTORS } from "./generated/bundled-command-descriptors";
-import type { InvocationHead } from "./invocation";
+import { type InvocationHead, possiblePayloadStdout } from "./invocation";
 
 const staticCommandMetadata = (id: string) => {
   const builtIn = resolveBuiltInCommand(id)?.spec;
@@ -19,16 +19,12 @@ const staticCommandMetadata = (id: string) => {
 /** Static identity is a hint for failure routing, not another pass of command resolution. */
 export const failurePayloadStdout = (argv: ReadonlyArray<string>, head: InvocationHead): boolean => {
   if (head.commandId === undefined) return false;
-  const afterName = argv.slice(head.commandEndIndex + 1);
   const metadata = staticCommandMetadata(head.commandId);
-  if (metadata === undefined) {
-    // With no declaration, protect a potential payload position even after `--`.
-    return afterName.includes("-");
-  }
+  if (metadata === undefined) return possiblePayloadStdout(argv, head);
   const { spec, flags } = metadata;
   return commandRequestsPayloadStdout(
     spec,
-    splitCommandTokens(afterName, specOwnerPolicy(spec, flags)).command,
+    splitCommandTokens(argv.slice(head.commandEndIndex + 1), specOwnerPolicy(spec, flags)).command,
     flags,
   );
 };
