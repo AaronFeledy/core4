@@ -41,31 +41,24 @@ export interface ExtractRendererFlagResult {
   readonly remainingArgv: ReadonlyArray<string>;
 }
 
-const scanRendererFlag = (
-  argv: ReadonlyArray<string>,
-  read: (match: LandoFlagMatch) => RendererMode | undefined,
-): ExtractRendererFlagResult => {
-  let mode: RendererMode | undefined;
-  const remaining = scanLandoFlags(argv, {
-    "--renderer": (match) => {
-      mode = read(match) ?? mode;
-    },
-  });
-  return mode === undefined ? { remainingArgv: remaining } : { mode, remainingArgv: remaining };
-};
-
 export const extractRendererFlag = (argv: ReadonlyArray<string>): ExtractRendererFlagResult => {
   const deferred = findDeferredRendererFlag(argv);
   if (deferred !== undefined) throw deferredRendererFlagError(deferred);
-  return scanRendererFlag(argv, ({ value, attached }) => {
-    if (value !== undefined && !(attached && value === "")) return validate(value, "flag");
-    throw new RendererSelectionError({
-      message: `--renderer requires a value (one of: ${ALLOWED_VALUES_DISPLAY}).`,
-      value: "",
-      source: "flag",
-      remediation: REMEDIATION,
-    });
+  let mode: RendererMode | undefined;
+  const remaining = scanLandoFlags(argv, {
+    "--renderer": ({ value, attached }) => {
+      if (value === undefined || (attached && value === "")) {
+        throw new RendererSelectionError({
+          message: `--renderer requires a value (one of: ${ALLOWED_VALUES_DISPLAY}).`,
+          value: "",
+          source: "flag",
+          remediation: REMEDIATION,
+        });
+      }
+      mode = validate(value, "flag");
+    },
   });
+  return mode === undefined ? { remainingArgv: remaining } : { mode, remainingArgv: remaining };
 };
 
 export interface ResolveRendererModeOptions {
