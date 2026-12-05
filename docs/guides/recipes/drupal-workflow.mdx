@@ -63,7 +63,7 @@ lando open --print
 | --- | --- |
 | `appserver` | `php:8.4`, `framework: drupal`, webroot `web`, Composer `2`, Apache on port `80`, depends on `database` |
 | `database` | `type: mariadb:11.4` |
-| Tooling | `lando drush`, `lando composer`, `lando phpcs`, `lando phpcbf`, and `lando phpstan` on `appserver`, plus `lando mariadb` from the database service |
+| Tooling | `lando drush`, `lando dr`, `lando composer`, `lando phpcs`, `lando phpcbf`, and `lando phpstan` on `appserver`, plus `lando mariadb` from the database service |
 
 Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `--answer=php=8.5`, `--answer=webserver=nginx`, `--answer=database=mysql:8.0`, `--answer=database=postgres:16`, or `--answer=drupal=10` when you want those instead.
 
@@ -115,7 +115,7 @@ lando drush cache:rebuild
 lando drush updatedb -y
 ```
 
-`user:login` prints a one-time login link for the admin account. `lando drush` builds links from the current app URL, including a nondefault proxy port. To pin another URL, set `DRUSH_OPTIONS_URI` under `services.appserver.environment` and run `lando start`, or pass Drush `--uri` on one command.
+`user:login` prints a one-time login link for the admin account. `lando drush` and `lando dr` build links from the current app URL, including a nondefault proxy port. To pin another URL, set `DRUSH_OPTIONS_URI` or `DRUPAL_URI` under `services.appserver.environment` and run `lando start`; both tools use whichever you set. For one command, pass `--uri=<uri>` or `-l <uri>` to `lando drush`, or `--url=<url>` to `lando dr`.
 
 `drush` is a wrapper task, so every flag after `lando drush` goes to Drush, including ones Lando also has, such as `--format`, `--debug`, and `--verbose`:
 
@@ -124,6 +124,18 @@ lando drush status --format=json
 ```
 
 Drush gets `status --format=json` and prints its own JSON. Lando's flags go before the task name: `lando --format=json drush status` returns Lando's result envelope instead.
+
+## Run Drupal core's dr CLI
+
+Drupal 11.4 and newer ship `dr`, Drupal core's command-line tool. `lando dr` runs the site's `vendor/bin/dr` from any directory in the app and passes the current app URL as `DRUPAL_URI`:
+
+```sh
+lando dr list
+```
+
+On Drupal 10 or 11.3, `lando dr` exits with a message that `dr` needs Drupal 11.4 or newer. Drush 15 adds its commands to `dr` and turns `drush` into a notice, so once a project requires Drush 15, `lando drush` tells you to run `lando dr` instead.
+
+`lando dr install` always installs on SQLite at `sites/default/files/.sqlite` and ignores the recipe database. To install on MariaDB, MySQL, or Postgres, use `lando drush site:install` with `--db-url` as shown above.
 
 ## Lint PHP
 
@@ -265,6 +277,7 @@ lando exec appserver -- php -v
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"framework\":\\s*\"drupal\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mariadb:11\\.4\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"drush\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"dr\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"composer\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"phpcs\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"phpcbf\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
@@ -364,6 +377,13 @@ lando exec appserver -- php -v
         <Verify command="lando exec appserver -- test -f /app/composer.json" />
         <Verify command="lando exec appserver -- test -x /app/vendor/bin/drush" />
         <Fetch url="{{route:appserver}}/core/install.php" expect={{ status: 200 }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="Drush and dr get the routed app URL unless the command passes its own">
+      <Step name="app-url-tooling">
+        <Verify command="lando drush status --field=uri" expect={{ stdout: { regex: "^https?://drupal-warm\\." } }} />
+        <Verify command="lando drush -l https://pinned.example status --field=uri" expect={{ stdout: { regex: "^https://pinned\\.example\\s*$" } }} />
+        <Verify command="lando dr list" expect={{ stdout: { regex: "Drupal 11\\.[\\s\\S]*cache:rebuild" } }} />
       </Step>
     </Hidden>
     <Step name="cleanup">
