@@ -109,14 +109,21 @@ const selectRendererMode = (
 export const resolveRendererMode = (options: ResolveRendererModeOptions = {}): ResolveRendererModeResult =>
   selectRendererMode(extractRendererFlag(options.argv ?? []), options, validate);
 
-export const resolveFailureRendererMode = (options: ResolveRendererModeOptions): RendererMode =>
-  selectRendererMode(
-    scanRendererFlag(options.argv ?? [], ({ value }) =>
-      value === undefined ? undefined : readRendererMode(value),
-    ),
-    options,
-    readRendererMode,
-  ).mode;
+/** A lenient renderer selection participates in the diagnostic's shared flag scan. */
+export const failureRendererSelection = (options: Omit<ResolveRendererModeOptions, "argv">) => {
+  let mode: RendererMode | undefined;
+  return {
+    read: ({ value }: LandoFlagMatch) => {
+      if (value !== undefined) mode = readRendererMode(value) ?? mode;
+    },
+    resolve: (): RendererMode =>
+      selectRendererMode(
+        { ...(mode === undefined ? {} : { mode }), remainingArgv: [] },
+        options,
+        readRendererMode,
+      ).mode,
+  };
+};
 
 export const formatRendererSelectionError = (error: RendererSelectionError): string =>
   `${error._tag}\n${error.message}\n${error.remediation}`;

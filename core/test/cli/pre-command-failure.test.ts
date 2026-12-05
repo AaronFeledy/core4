@@ -8,8 +8,9 @@ import {
 import type { EventService } from "@lando/sdk/services";
 import { Effect, Layer, Schema } from "effect";
 import { buildBugReport, renderJsonBugReport, renderPlainBugReport } from "../../src/cli/bug-report.ts";
+import { preCommandOutputMode } from "../../src/cli/failure-output.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
-import { preCommandOutputMode, renderPreCommandFailure } from "../../src/cli/spec/command-boundary.ts";
+import { renderPreCommandFailure } from "../../src/cli/spec/command-boundary.ts";
 import { makeRecordingHarness } from "./pre-command-failure-fixture.ts";
 
 class PreCommandLayerError extends Schema.TaggedError<PreCommandLayerError>()("PreCommandLayerError", {

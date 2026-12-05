@@ -19,6 +19,7 @@ import {
   setActiveRendererMode,
   setActiveResultFormat,
 } from "./compiled-runtime";
+import { preCommandOutputMode, refusalOutputMode } from "./failure-output";
 import {
   DEFAULT_RESULT_FORMAT,
   extractFormatFlags,
@@ -31,8 +32,7 @@ import { resolveLogLevel } from "./log-level-selection";
 import { resolveCliDeprecationWarnings, resolveCliRendererMode } from "./renderer-boundary";
 import { applyDebugRendererFlip, type readConfigCliGlobals } from "./renderer-mode-resolution";
 import { setActiveLogLevel } from "./renderer-mode-state";
-import { refusalOutputMode } from "./result-format-guard";
-import { preCommandOutputMode, renderPreCommandFailure } from "./spec/command-boundary";
+import { renderPreCommandFailure } from "./spec/command-boundary";
 import { resolveTrace, setActiveTrace } from "./trace-selection";
 
 /**
@@ -78,7 +78,7 @@ export const rejectJsonControlConflicts = async (
   const error = jsonControlConflict();
   if (error === undefined) return false;
   setActiveCommandId("cli:json-control");
-  const output = refusalOutputMode(activeResultFormat());
+  const output = refusalOutputMode();
   await renderPreCommandFailure({
     context,
     commandId: "cli:json-control",

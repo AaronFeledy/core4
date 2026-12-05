@@ -2,9 +2,8 @@ import type { RendererIO } from "@lando/renderer/io";
 import { Effect, Layer, Schema } from "effect";
 import type { CliInvocationContext } from "../../runtime/invocation-context";
 import { type RendererMode, formatBugReport } from "../bug-report";
-import { type ResultFormat, isMachineResultFormat, resolveFailureResultFormat } from "../format-flags";
+import type { ResultFormat } from "../format-flags";
 import { runWithRendererHandling } from "../renderer-boundary";
-import { resolveFailureRendererMode } from "../renderer-selection";
 
 const EmptyPreCommandResultSchema = Schema.Struct({});
 
@@ -68,16 +67,4 @@ export const renderPreCommandFailure = async (input: PreCommandFailureInput): Pr
       }),
     formatErrorAlreadyRedacted: true,
   });
-};
-
-export const preCommandOutputMode = (input: {
-  readonly argv: ReadonlyArray<string>;
-  readonly env: Readonly<Record<string, string | undefined>>;
-  readonly configRenderer?: string | undefined;
-}): { readonly rendererMode: "plain" | "json"; readonly resultFormat: ResultFormat } => {
-  const { argv, env, configRenderer } = input;
-  const rendererMode = resolveFailureRendererMode({ argv, env, configValue: configRenderer });
-  const resultFormat = resolveFailureResultFormat({ argv, rendererMode });
-  // Human failures must use a human diagnostic renderer, even under a JSON renderer default.
-  return { rendererMode: isMachineResultFormat(resultFormat) ? "json" : "plain", resultFormat };
 };

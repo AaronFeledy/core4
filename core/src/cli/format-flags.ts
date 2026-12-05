@@ -148,8 +148,9 @@ export interface ExtractFormatFlagsResult {
 }
 
 /** Keep the valid selections and the first rejected occurrence, without throwing. */
-const scanFormatFlags = (
+export const scanFormatFlags = (
   argv: ReadonlyArray<string>,
+  onRenderer?: (match: LandoFlagMatch) => void,
 ): ExtractFormatFlagsResult & {
   readonly invalid:
     | { readonly match: LandoFlagMatch; readonly error: () => RendererSelectionError }
@@ -165,6 +166,7 @@ const scanFormatFlags = (
   let jsonFields: readonly string[] | undefined;
   let jq: string | undefined;
   const remaining = scanLandoFlags(argv, {
+    ...(onRenderer === undefined ? {} : { "--renderer": onRenderer }),
     "-j": () => {
       json = true;
     },
@@ -253,9 +255,6 @@ export const selectResultFormat = (
 
 export const resolveResultFormat = (options: ResolveResultFormatOptions = {}): ResolveResultFormatResult =>
   selectResultFormat(extractFormatFlags(options.argv ?? []), options);
-
-export const resolveFailureResultFormat = (options: ResolveResultFormatOptions): ResultFormat =>
-  selectResultFormat(scanFormatFlags(options.argv ?? []), options).format;
 
 export const unsupportedResultFormatError = (input: {
   readonly commandId: string;

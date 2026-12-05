@@ -19,6 +19,7 @@ import {
 } from "./built-in-command-registry";
 import type { OwnerPolicy } from "./command-tokens";
 import { flagDefinitionsForCommand } from "./compiled-argv";
+import { preCommandOutputMode } from "./failure-output";
 import { NO_CLAIMS, nonePolicy, specOwnerPolicy, toolingPolicy } from "./flag-claims";
 import { hostProxyDenied } from "./host-proxy/call-context";
 import { interruptOnAbort } from "./interrupt-on-abort";
@@ -29,7 +30,6 @@ import type {
   PluginCommandRow,
 } from "./plugin-command-catalog";
 import { pluginFlagDefinitions } from "./plugin-flag-definitions";
-import { preCommandOutputMode } from "./spec/command-boundary";
 import { type NormalizedToolingRoute, type ToolingRoute, resolveToolingRoute } from "./tooling-router";
 import { unavailableToolingError } from "./tooling-unavailable";
 

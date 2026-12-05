@@ -23,14 +23,13 @@ import {
   resetActiveCommandInvocation,
   runCompiledCommand,
   setActiveCommandId,
-  setActiveRendererMode,
-  setActiveResultFormat,
 } from "./compiled-runtime";
 import {
   type ToolingSelectionOwnership,
   renderAliasResolutionFailure,
   routeResolvedTooling,
 } from "./dynamic-tooling";
+import { applyFailureOutputMode } from "./failure-output";
 import { isEnvelopeResultFormat } from "./format-flags";
 import { install as installCompiledDecoders } from "./generated/compiled-decoders.mjs";
 import { HOST_PROXY_RUNLANDO_ALLOWLIST } from "./generated/host-proxy-allowlist";
@@ -44,18 +43,14 @@ import {
 import { runHostProxyCallProcess } from "./host-proxy/call-runtime";
 import { runHostProxyWorkerProcess } from "./host-proxy/worker-runtime";
 import { resolveInvocationHead, splitInvocation } from "./invocation";
-import {
-  type InvocationFailureOutput,
-  inferFailurePayloadStdout,
-  renderInvocationFailure,
-} from "./invocation-failure";
+import { inferFailurePayloadStdout, renderInvocationFailure } from "./invocation-failure";
 import { type InvocationOwner, ownerPolicy, resolveInvocationOwner } from "./invocation-owner";
 import {
   applyInvocationSelections,
   lastFormatFlag,
   rejectJsonControlConflicts,
 } from "./invocation-selections";
-import { withInvocationSession } from "./invocation-session-state";
+import { currentInvocationSession, withInvocationSession } from "./invocation-session-state";
 import { matchLandoFlag } from "./lando-flags";
 import { runNativeOnlyBuiltIn } from "./native-only-built-in-adapters";
 import { type PluginCommandCatalog, createPluginCommandCatalog } from "./plugin-command-catalog";
@@ -73,7 +68,7 @@ import {
   rejectUnknownHelpFlags,
 } from "./run-help";
 import { dispatchPluginUnavailable, tryPluginOwnedCommand } from "./run-plugin-owned-command";
-import { preCommandOutputMode, renderPreCommandFailure } from "./spec/command-boundary";
+import { renderPreCommandFailure } from "./spec/command-boundary";
 import { refuseToolingInvocation } from "./tooling-refusal";
 import { toolingTypeableName } from "./tooling-route";
 import { toolingRouteFailure, toolingVersionRequested } from "./tooling-router";
@@ -124,8 +119,6 @@ const runCompiledCli = async (
   signal: AbortSignal | undefined,
   hostProxy: HostProxyLandoCall | undefined,
   context: CliInvocationContext,
-  /** Receives the output intent once the owner is known, for the caller's failure rendering. */
-  onFailureOutput: (output: InvocationFailureOutput) => void,
 ): Promise<void> => {
   if (signal?.aborted) return;
   const catalog = createPluginCommandCatalog(signal, undefined, context);
@@ -203,12 +196,11 @@ const runCompiledCli = async (
     configRenderer: configGlobals.renderer,
     ...(payloadStdout === undefined ? {} : { payloadStdout }),
   };
-  onFailureOutput(failureOutput);
+  currentInvocationSession().failureOutput = failureOutput;
   if (owner.kind === "tooling" && refusedTooling !== undefined) {
     await refuseToolingInvocation({
       route: owner.route,
       refusal: refusedTooling,
-      split,
       head,
       rawArgv,
       context,
@@ -265,7 +257,6 @@ const runCompiledCli = async (
         signal,
         hostProxy,
         context,
-        onFailureOutput,
       );
       return;
     }
@@ -476,15 +467,9 @@ const runCompiledCli = async (
       return;
     }
     case "plugin-unloaded": {
-      const output = preCommandOutputMode({
-        argv: failureGlobals,
-        env: context.env,
-        configRenderer: configGlobals.renderer,
-      });
-      setActiveRendererMode(output.rendererMode);
-      setActiveResultFormat(output.resultFormat);
+      const output = applyFailureOutputMode(rawArgv, context.env);
       const payloadStdout = output.rendererMode === "json" && (await inferStdout());
-      onFailureOutput({ ...failureOutput, payloadStdout });
+      currentInvocationSession().failureOutput = { ...failureOutput, payloadStdout };
       const outcome = await dispatchPluginUnavailable({
         token: owner.token,
         row: owner.row,
@@ -550,7 +535,6 @@ export const runCli = (options: RunCliOptions): Promise<void> =>
 
 const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
   if (options.signal?.aborted) return;
-  let selections: InvocationFailureOutput | undefined;
   // A caller that names only a discovery cwd still runs the invocation there.
   const supplied = options.context ?? {
     ...processInvocationContext(),
@@ -563,12 +547,9 @@ const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
     }
     await runDiscoveryOperation(
       options.discovery ?? { cwd: context.cwd, resolver: makeAppDiscoveryResolver() },
-      () =>
-        runCompiledCli(options.argv, options.signal, options.hostProxy, context, (output) => {
-          selections = output;
-        }),
+      () => runCompiledCli(options.argv, options.signal, options.hostProxy, context),
     );
   } catch (error) {
-    await renderInvocationFailure({ error, context, argv: options.argv, signal: options.signal, selections });
+    await renderInvocationFailure({ error, context, argv: options.argv, signal: options.signal });
   }
 };

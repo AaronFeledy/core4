@@ -315,6 +315,80 @@ test("an unloaded plugin leaves a requested payload's stdout empty", async () =>
   }
 }, 30_000);
 
+test.each([
+  { flags: ["--format=json", "--format=text", "-j"], env: undefined, format: "text" },
+  { flags: ["--format=text", "--format=json"], env: undefined, format: "json" },
+  { flags: ["--format=yaml", "--format=bogus"], env: undefined, format: "yaml" },
+  { flags: ["--renderer=json", "--renderer=plain"], env: "json", format: "text" },
+  { flags: ["--renderer=bogus", "-j"], env: undefined, format: "json" },
+  { flags: [], env: "json", format: "json" },
+  { flags: ["--renderer=bogus"], env: undefined, config: "json", format: "json" },
+] as const)(
+  "ordinary early failures agree on the diagnostic format: $flags $env",
+  async ({ flags, env, format, ...row }) => {
+    const f = await fixture(true);
+    try {
+      await writeFile(join(f.root, ".lando.yml"), "name: plugin-flags\ntooling:\n  retired: false\n");
+      if ("config" in row) {
+        await mkdir(join(f.root, "conf"), { recursive: true });
+        await writeFile(join(f.root, "conf", "config.yml"), `renderer: ${row.config}\n`);
+      }
+      for (const path of ["lead", "disabled", "unloaded", "outer"] as const) {
+        // Before the split, an outer catch has no recorded config evidence.
+        if ("config" in row && path === "outer") continue;
+        const io = createBufferedRendererIO();
+        const statuses: number[] = [];
+        const argv =
+          path === "lead"
+            ? [...flags, "--log-level=bogus", "fixture:run"]
+            : [path === "disabled" ? "retired" : "fixture:run", ...flags];
+        await runCli({
+          argv,
+          rootUrl: "",
+          ...(path === "outer"
+            ? {
+                discovery: {
+                  cwd: f.root,
+                  resolver: {
+                    resolve: async () => {
+                      throw new Error("discovery defect");
+                    },
+                  },
+                },
+              }
+            : {}),
+          context: {
+            cwd: f.root,
+            env: { ...f.env, LANDO_RENDERER: env },
+            io,
+            setExitCode: (code) => {
+              statuses.push(code);
+            },
+          },
+        });
+        expect(statuses).toEqual([path === "lead" ? 2 : 1]);
+        const tag = {
+          lead: "LogLevelSelectionError",
+          disabled: "ToolingDisabledError",
+          unloaded: "PluginLoadError",
+          outer: "LandoInternalError",
+        }[path];
+        if (format === "text") {
+          expect(io.stdout()).toBe("");
+          expect(io.stderr(), path).toContain(`code: ${tag}`);
+        } else {
+          expect(io.stderr()).toBe("");
+          const decoded = format === "json" ? JSON.parse(io.stdout()) : Bun.YAML.parse(io.stdout());
+          expect(decoded, path).toMatchObject({ ok: false, error: { _tag: tag } });
+        }
+      }
+    } finally {
+      await f.cleanup();
+    }
+  },
+  30_000,
+);
+
 test("a plugin command reached through its alias owns the same tail", async () => {
   // Given
   const f = await fixture();
@@ -377,50 +451,58 @@ test("help after -- goes to a plugin command that owns no tail", async () => {
   }
 }, 30_000);
 
-test("host-proxy denial leaves possible payload stdout empty without preloading the plugin", async () => {
-  // Given
-  const f = await fixture();
-  try {
-    const codes: number[] = [];
-    const io = createBufferedRendererIO();
-    const argv = ["--format=json", "fixture:run", "--", "-"];
-    const call = {
-      operation: "runLando" as const,
-      argv,
-      env: {},
-      app: Schema.decodeUnknownSync(AppRef)({ kind: "user", id: "fixture", root: f.root }),
-      mount: { containerRoot: f.root, hostRoot: f.root },
-      cwd: f.root,
-      callId: "fixture-call",
-      depth: 0,
-      callerService: "test",
-    };
-    // When
-    await runCli({
-      argv,
-      rootUrl: "",
-      hostProxy: call,
-      context: {
-        ...processInvocationContext(),
+test.each([
+  { target: ["fixture:run"], stream: "stderr" },
+  { target: ["help", "fixture:run"], stream: "stderr" },
+  { target: ["help", "app:logs"], stream: "stdout" },
+] as const)(
+  "host-proxy denial routes $target failure to $stream without preloading the plugin",
+  async ({ target, stream }) => {
+    // Given
+    const f = await fixture();
+    try {
+      const codes: number[] = [];
+      const io = createBufferedRendererIO();
+      const argv = ["--format=json", ...target, "--", "-"];
+      const call = {
+        operation: "runLando" as const,
+        argv,
+        env: {},
+        app: Schema.decodeUnknownSync(AppRef)({ kind: "user", id: "fixture", root: f.root }),
+        mount: { containerRoot: f.root, hostRoot: f.root },
         cwd: f.root,
-        env: f.env,
-        io,
-        setExitCode: (code) => codes.push(code),
-        serviceLayers: [],
-      },
-    });
-    // Then
-    expect(await imported(f)).toBe(false);
-    expect(codes).toEqual([1]);
-    expect(io.stdout()).toBe("");
-    expect(JSON.parse(io.stderr())).toMatchObject({
-      ok: false,
-      error: { _tag: "HostProxyCommandNotAllowedError" },
-    });
-  } finally {
-    await f.cleanup();
-  }
-}, 30_000);
+        callId: "fixture-call",
+        depth: 0,
+        callerService: "test",
+      };
+      // When
+      await runCli({
+        argv,
+        rootUrl: "",
+        hostProxy: call,
+        context: {
+          ...processInvocationContext(),
+          cwd: f.root,
+          env: f.env,
+          io,
+          setExitCode: (code) => codes.push(code),
+          serviceLayers: [],
+        },
+      });
+      // Then
+      expect(await imported(f)).toBe(false);
+      expect(codes).toEqual([1]);
+      expect(io[stream === "stdout" ? "stderr" : "stdout"]()).toBe("");
+      expect(JSON.parse(io[stream]())).toMatchObject({
+        ok: false,
+        error: { _tag: "HostProxyCommandNotAllowedError" },
+      });
+    } finally {
+      await f.cleanup();
+    }
+  },
+  30_000,
+);
 
 test("an interrupted plugin graph acquisition propagates", async () => {
   // Given a catalog whose metadata acquisition never settles.
