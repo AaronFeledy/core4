@@ -93,10 +93,10 @@ leaves the file untouched otherwise. MariaDB and PostgreSQL also get host, port,
 from the database service. The values live in `.env`, not in the container's environment,
 so `phpunit.xml` can still send tests to another database. Add your own line below the
 block to override one. The database password is the exception: Lando sets `DB_PASSWORD` in the
-environment of `appserver` and the worker and never writes it to `.env`. See [Write service settings to a dotenv file](https://aaronfeledy.github.io/core4/guides/services/dotenv-files/).
+environment of `appserver` and the worker and never writes it to `.env`. See [Write service settings to a dotenv file](https://lando.github.io/v4-preview/guides/services/dotenv-files/).
 Composer creates and migrates `database/database.sqlite` for SQLite.
 Lando declares that file on `appserver` and omits the
-database service. See [Use SQLite](https://aaronfeledy.github.io/core4/guides/recipes/laravel-workflow/#use-sqlite).
+database service. See [Use SQLite](https://lando.github.io/v4-preview/guides/recipes/laravel-workflow/#use-sqlite).
 
 To choose a different stack, use this initialization command instead of the
 default one above. Run it from the parent directory, not inside the app:
@@ -111,7 +111,7 @@ lando init --recipe laravel --name=my-laravel-app --yes \
   --answer=scheduler=true
 ```
 
-`lando destroy -y` removes the app containers and networks and keeps its named volumes. See [Keep data across stop, restart, and destroy](https://aaronfeledy.github.io/core4/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
+`lando destroy -y` removes the app containers and networks and keeps its named volumes. See [Keep data across stop, restart, and destroy](https://lando.github.io/v4-preview/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
 
 For day-to-day tooling and DB/Redis hosts, see [Run the Laravel recipe](/guides/recipes/laravel-workflow/).
 
