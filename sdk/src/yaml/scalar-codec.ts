@@ -155,6 +155,14 @@ export const plainYamlScalarProblem = (
   return undefined;
 };
 
+// Plugin authors compile the SDK with an ES2022 lib, which has no String#isWellFormed/toWellFormed.
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u;
+
+export const isWellFormedUtf16 = (text: string): boolean => !LONE_SURROGATE.test(text);
+
+export const toWellFormedUtf16 = (text: string): string =>
+  text.replace(new RegExp(LONE_SURROGATE.source, "gu"), "\uFFFD");
+
 export const decimalNumberText = (value: number): string => {
   if (!Number.isFinite(value)) throw new RangeError("YAML numbers must be finite.");
   if (Object.is(value, -0)) return "-0";

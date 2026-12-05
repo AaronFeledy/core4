@@ -1,5 +1,5 @@
 import { yamlMappingKeyText, yamlScalarText } from "./scalar.ts";
-import { decimalNumberText } from "./scalar-codec.ts";
+import { decimalNumberText, isWellFormedUtf16 } from "./scalar-codec.ts";
 
 export class YamlEmitError extends Error {
   override readonly name = "YamlEmitError";
@@ -13,7 +13,7 @@ export const emitYamlDocument = (value: unknown): string => {
   const emit = (input: unknown): EmittedValue => {
     switch (typeof input) {
       case "string":
-        if (!input.isWellFormed()) throw new YamlEmitError("YAML cannot emit malformed UTF-16 strings.");
+        if (!isWellFormedUtf16(input)) throw new YamlEmitError("YAML cannot emit malformed UTF-16 strings.");
         return { text: yamlScalarText(input), block: false };
       case "boolean":
         return { text: String(input), block: false };
@@ -38,7 +38,7 @@ export const emitYamlDocument = (value: unknown): string => {
         } else {
           const entries: ReadonlyArray<readonly [string, unknown]> = Object.entries(input);
           for (const [key, item] of entries) {
-            if (!key.isWellFormed()) throw new YamlEmitError("YAML cannot emit malformed UTF-16 keys.");
+            if (!isWellFormedUtf16(key)) throw new YamlEmitError("YAML cannot emit malformed UTF-16 keys.");
             const child = emit(item);
             const prefix = child.block ? "\n  " : " ";
             lines.push(`${yamlMappingKeyText(key)}:${prefix}${child.text.replace(/\n/gu, "\n  ")}`);

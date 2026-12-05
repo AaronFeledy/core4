@@ -2,6 +2,7 @@ import type { CommandResultEnvelope } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { JsonProjectionError } from "../errors/command.ts";
 import { YamlEmitError, emitYamlDocument } from "../yaml/document.ts";
+import { toWellFormedUtf16 } from "../yaml/scalar-codec.ts";
 import { type CommandEnvelopeOptions, encodeCommandEnvelope, fallbackEnvelope } from "./envelope.ts";
 import { projectStreamResultFrame } from "./frames.ts";
 import { commandResultEnvelopePolicy } from "./output-policies.ts";
@@ -130,7 +131,7 @@ export const encodeCommandResult = (
           encodeEnvelopeLine(
             {
               ...safeFallback,
-              command: options.command.toWellFormed(),
+              command: toWellFormedUtf16(options.command),
               warnings: [],
               error: yamlFailure(fallbackError),
             },

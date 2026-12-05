@@ -3,6 +3,7 @@ import { Predicate, Result } from "effect";
 import { LANDOFILE_EDITOR_SCHEMA_URL } from "../schema/editor.ts";
 import { LANDOFILE_MERGE_DIRECTIVE } from "../schema/landofile-directive.ts";
 import { decimalNumberText, quoteYamlScalar, yamlMappingKeyText, yamlScalarText } from "../yaml/index.ts";
+import { isWellFormedUtf16 } from "../yaml/scalar-codec.ts";
 import { LandofileEmitError } from "./errors.ts";
 import { isLandofileOverride, isLandofileReset, isMergeDirective } from "./merge-directives.ts";
 
@@ -69,7 +70,7 @@ const emitScalar = (value: unknown, path: string): string => {
     return decimalNumberText(value);
   }
   if (typeof value === "string") {
-    if (!value.isWellFormed())
+    if (!isWellFormedUtf16(value))
       throw new LandofileEmitError({ message: `Cannot emit malformed UTF-16 at ${path}.` });
     return yamlScalarText(value);
   }
@@ -95,7 +96,7 @@ const entriesOf = (
   }
   const entries = Object.entries(object);
   for (const [key] of entries) {
-    if (!key.isWellFormed())
+    if (!isWellFormedUtf16(key))
       throw new LandofileEmitError({ message: `Cannot emit malformed UTF-16 key at ${path}.` });
     if (/\s/u.test(key)) {
       throw new LandofileEmitError({

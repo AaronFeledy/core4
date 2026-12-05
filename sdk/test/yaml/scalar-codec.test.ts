@@ -9,6 +9,7 @@ import {
   quoteYamlScalar,
   resolveYamlPlainScalar,
 } from "@lando/sdk/yaml";
+import { isWellFormedUtf16, toWellFormedUtf16 } from "../../src/yaml/scalar-codec.ts";
 
 test.each([
   ['"a\\x41\\""', 'aA"'],
@@ -127,4 +128,20 @@ test("keeps legal structural-looking plain scalars", () => {
 test("quotes raw characters forbidden by YAML", () => {
   const value = "\u007f\u0080\u009f\ufffe\uffff";
   expect(quoteYamlScalar(value)).toBe('"\\u007f\\u0080\\u009f\\ufffe\\uffff"');
+});
+
+test("detects and replaces unpaired UTF-16 surrogates", () => {
+  for (const text of ["", "plain", "😀", "a\uD83D\uDE00b"]) {
+    expect(isWellFormedUtf16(text)).toBe(true);
+    expect(toWellFormedUtf16(text)).toBe(text);
+  }
+  for (const [text, replaced] of [
+    ["\uD800", "\uFFFD"],
+    ["a\uDC00", "a\uFFFD"],
+    ["\uDC00\uD800", "\uFFFD\uFFFD"],
+    ["x\uD83Dy", "x\uFFFDy"],
+  ] as const) {
+    expect(isWellFormedUtf16(text)).toBe(false);
+    expect(toWellFormedUtf16(text)).toBe(replaced);
+  }
 });
