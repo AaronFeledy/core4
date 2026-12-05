@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { bindToolingInput } from "@lando/landofile/tooling-input";
 import { normalizeToolingInput } from "@lando/landofile/tooling-input-normalize";
 import { NotImplementedError } from "@lando/sdk/errors";
 import type { ToolingInputDeclaration } from "@lando/sdk/schema";
 import { Result } from "effect";
 import { type OwnerPolicy, splitCommandTokens } from "../../src/cli/command-tokens.ts";
-import { specOwnerPolicy, toolingFlagClaims } from "../../src/cli/flag-claims.ts";
+import { toolingPolicy as declaredToolingPolicy, specOwnerPolicy } from "../../src/cli/flag-claims.ts";
 import { extractFormatFlags, resolveJsonControl, resolveResultFormat } from "../../src/cli/format-flags.ts";
 import { resolveInvocationHead, splitInvocation } from "../../src/cli/invocation.ts";
 import { resolveLogLevel } from "../../src/cli/log-level-selection.ts";
@@ -41,11 +42,8 @@ const toolingDeclaration = (specs: ReadonlyArray<ToolingFlagSpec>): ToolingInput
     (error) => error,
   );
 
-const toolingPolicy = (specs: ReadonlyArray<ToolingFlagSpec> = []): OwnerPolicy => ({
-  tail: "none",
-  claims: toolingFlagClaims(toolingDeclaration(specs)),
-  reservedOutput: [],
-});
+const toolingPolicy = (specs: ReadonlyArray<ToolingFlagSpec> = []): OwnerPolicy =>
+  declaredToolingPolicy(toolingDeclaration(specs));
 
 const execFlags = {
   service: { type: "option", char: "s" },
@@ -53,6 +51,75 @@ const execFlags = {
   cwd: { type: "option" },
   interactive: { type: "boolean", char: "i" },
 };
+
+test.each([
+  { flags: [{ name: "follow", alias: "f", boolean: true }], argv: "-fv", values: undefined },
+  {
+    flags: [
+      { name: "follow", alias: "f", boolean: true },
+      { name: "verbose", alias: "v", boolean: true },
+    ],
+    argv: "-fv",
+    values: { follow: true, verbose: true },
+  },
+  { flags: [{ name: "file", alias: "f" }], argv: "-fv", values: { file: "v" } },
+  { flags: [{ name: "whole", alias: "fv", boolean: true }], argv: "-fv", values: { whole: true } },
+  { flags: [{ name: "whole", alias: "fv", boolean: true }], argv: "-fv=false", values: { whole: false } },
+  {
+    flags: [{ name: "follow", alias: "f", boolean: true }],
+    argv: "-fj",
+    values: { follow: true },
+    globals: ["-j"],
+  },
+  { flags: [{ name: "follow", alias: "f", boolean: true }], argv: "-fjv", values: undefined },
+  {
+    flags: [
+      { name: "follow", alias: "f", boolean: true },
+      { name: "help", boolean: true },
+    ],
+    argv: "-fh",
+    values: undefined,
+  },
+  {
+    flags: [
+      { name: "follow", alias: "f", boolean: true },
+      { name: "help", alias: "h", boolean: true },
+    ],
+    argv: "-fh",
+    values: { follow: true, help: true },
+  },
+] as const)(
+  "binds declared tooling short options atomically: $argv $flags",
+  ({ flags, argv, values, ...row }) => {
+    const declaration = toolingDeclaration(flags);
+    const result = splitCommandTokens([argv], declaredToolingPolicy(declaration));
+    const bound = bindToolingInput({ name: "test" }, declaration, {
+      _tag: "RawArgv",
+      argv: result.command.argv,
+    });
+    expect(result.globals).toEqual("globals" in row ? row.globals : []);
+    expect(result.controls).toEqual([]);
+    if (values === undefined) {
+      expect(Result.isFailure(bound) && bound.failure).toMatchObject({
+        _tag: "ToolingInputError",
+        message: "Unknown tooling flag.",
+      });
+    } else {
+      expect(Result.getOrThrow(bound).flags).toEqual(values);
+    }
+  },
+);
+
+test("an undeclared task or wrapper forwards short bundles literally", () => {
+  for (const policy of [
+    declaredToolingPolicy(toolingDeclaration([])),
+    declaredToolingPolicy(toolingDeclaration([{ name: "follow", alias: "f", boolean: true }]), {
+      wrapper: true,
+    }),
+  ]) {
+    expect(splitCommandTokens(["-fv"], policy).command.argv).toEqual(["-fv"]);
+  }
+});
 
 describe("dispatcher table", () => {
   const accepted: ReadonlyArray<ReadonlyArray<string>> = [

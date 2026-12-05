@@ -25,6 +25,18 @@ const splitFlags = (argv: ReadonlyArray<string>) =>
   splitCommandTokens(argv, specOwnerPolicy({ id: "app:logs" }, flags)).command;
 
 describe("CLI flag-value validation", () => {
+  test.each(["-fv", "-fh", "-fjv"])("rejects a bundled dispatcher control in %s", (bundle) => {
+    const result = splitCommandTokens([bundle], specOwnerPolicy({ id: "app:logs" }, flags));
+    expect(result.controls).toEqual([]);
+    expect(result.globals).toEqual([]);
+    expect(
+      validateCommandCliFlags({ tokens: result.command, definitions: flags, allowUnknownFlags: false }),
+    ).toMatchObject({
+      _tag: "UnknownCliFlagError",
+      flag: bundle === "-fh" ? "-h" : "-v",
+      remediation: expect.stringContaining("stand alone"),
+    });
+  });
   test.each([
     ["option at end", ["--provider"], "missing"],
     ["option before a recognized flag", ["--provider", "--yes"], "missing"],

@@ -27,7 +27,7 @@ When more than one of these is present, an explicit `--format` decides the forma
 
 A call Lando refuses before the command runs, such as one with an unknown flag, is reported in the format that same order picks. A `--format` value Lando doesn't accept is skipped when it picks: `lando --format=json --format=invalid version` reports the bad value as JSON.
 
-`-j` can share a token with a command's other short flags, as in `lando exec -ij -- cat`. If any letter in the token isn't a flag the command knows, Lando rejects the whole token, so the `-j` in it selects nothing. [Run a command in a service](./cli/exec.mdx) shows the rule.
+`-j` can share a token with a command's other short flags, as in `lando exec -ij -- cat`. Lando's help (`-h`) and version (`-v`, `-V`) controls must stand alone. If any letter in the token isn't a flag the command knows, Lando rejects the whole token, so the `-j` in it selects nothing. [Run a command in a service](./cli/exec.mdx) shows the rule.
 
 These flags, like Lando's other own flags (`--renderer`, `--verbose`, `--debug`,
 `--log-level`, `--trace`), always work before the command name, as in

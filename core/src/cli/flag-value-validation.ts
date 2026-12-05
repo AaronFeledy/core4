@@ -1,7 +1,7 @@
 import { MalformedCliFlagValueError, UnknownCliFlagError } from "@lando/sdk/errors";
 import type { CommandTokens } from "./command-tokens";
 import { type FlagDefinition, flagDefinitionsByToken } from "./flag-tokens";
-import { matchLandoFlag } from "./lando-flags";
+import { landoControlRole, matchLandoFlag } from "./lando-flags";
 
 type FlagValueIssue = MalformedCliFlagValueError["issue"];
 
@@ -13,7 +13,10 @@ const flagToken = (arg: string): string => {
 export const validateUnknownCliFlags = (
   argv: ReadonlyArray<string>,
   definitions: Readonly<Record<string, unknown>>,
-  unknownShortOptions?: CommandTokens["unknownShortOptions"],
+  options?: {
+    readonly unknownShortOptions: CommandTokens["unknownShortOptions"];
+    readonly commandTail: { readonly commandName: string } | undefined;
+  },
 ): UnknownCliFlagError | undefined => {
   const byToken = flagDefinitionsByToken(definitions);
   for (let index = 0; index < argv.length; index += 1) {
@@ -28,11 +31,20 @@ export const validateUnknownCliFlags = (
       continue;
     }
     const reportedToken =
-      unknownShortOptions?.get(index) ?? (token.startsWith("--") ? token : token.slice(0, 2));
+      options?.unknownShortOptions?.get(index) ?? (token.startsWith("--") ? token : token.slice(0, 2));
+    const standalone =
+      options?.unknownShortOptions?.has(index) && landoControlRole(reportedToken) !== undefined
+        ? "Lando's help and version flags must stand alone. "
+        : "";
+    const tail = options?.commandTail;
     return new UnknownCliFlagError({
       message: `Nonexistent flag: ${reportedToken}`,
       flag: reportedToken,
-      remediation: "Remove the unknown flag or run the command with --help to inspect supported flags.",
+      remediation:
+        standalone +
+        (tail === undefined
+          ? "Remove the unknown flag or run the command with --help to inspect supported flags."
+          : `Put the command after \`--\`: \`lando ${tail.commandName} -- <command>\`. Run \`lando ${tail.commandName} --help\` for its flags.`),
     });
   }
   return undefined;
@@ -130,15 +142,11 @@ export const validateCommandCliFlags = (input: {
   const lead = input.tokens.argv.slice(0, input.tokens.tailStart);
   const unknown =
     commandTail !== undefined || !input.allowUnknownFlags
-      ? validateUnknownCliFlags(lead, input.definitions, input.tokens.unknownShortOptions)
+      ? validateUnknownCliFlags(lead, input.definitions, {
+          unknownShortOptions: input.tokens.unknownShortOptions,
+          commandTail,
+        })
       : undefined;
-  if (unknown !== undefined) {
-    if (commandTail === undefined) return unknown;
-    return new UnknownCliFlagError({
-      message: unknown.message,
-      flag: unknown.flag,
-      remediation: `Put the command after \`--\`: \`lando ${commandTail.commandName} -- <command>\`. Run \`lando ${commandTail.commandName} --help\` for its flags.`,
-    });
-  }
+  if (unknown !== undefined) return unknown;
   return validateCliFlagValues(lead, input.definitions);
 };

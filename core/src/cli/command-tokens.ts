@@ -3,6 +3,8 @@ import { type LandoFlagSpelling, landoControlRole, matchLandoFlag } from "./land
 export interface CommandClaim {
   /** Whether the flag takes the adjacent token as its value. */
   readonly takesNext: boolean;
+  /** A control spelling reserved as a whole token, not a declared short option. */
+  readonly standaloneOnly?: true;
 }
 
 /** How one owner reads the tokens after its command name. */
@@ -64,16 +66,18 @@ export const splitCommandTokens = (
   }
 
   const reservedOutput = new Set(policy.reservedOutput);
-  const classify = (token: string, next: string | undefined): Selection | undefined => {
+  const classify = (token: string, next: string | undefined, bundled = false): Selection | undefined => {
     const match = lando === "none" ? undefined : matchLandoFlag(token, next);
     const scopedMatch = lando === "all" || match?.flag.output === true ? match : undefined;
     if (scopedMatch !== undefined && reservedOutput.has(scopedMatch.flag.spelling)) {
       return { owner: "global", consumed: scopedMatch.consumed };
     }
     const claim = policy.claims(token, next);
-    if (claim !== undefined) return { owner: "command", consumed: claim.takesNext ? 1 : 0 };
+    if (claim !== undefined && (!bundled || !claim.standaloneOnly))
+      return { owner: "command", consumed: claim.takesNext ? 1 : 0 };
     if (scopedMatch === undefined) return undefined;
     const role = scopedMatch.flag.role;
+    if (bundled && (role === "help" || role === "version")) return undefined;
     return {
       owner: role === "help" || role === "version" ? "control" : "global",
       consumed: scopedMatch.consumed,
@@ -151,7 +155,7 @@ export const splitCommandTokens = (
 const classifyShortOptions = (
   bundle: string,
   next: string | undefined,
-  classify: (token: string, next: string | undefined) => Selection | undefined,
+  classify: (token: string, next: string | undefined, bundled: boolean) => Selection | undefined,
 ):
   | { readonly kind: "options"; readonly options: ReadonlyArray<ClassifiedOption> }
   | { readonly kind: "unknown"; readonly option: string } => {
@@ -163,6 +167,7 @@ const classifyShortOptions = (
     const selection = classify(
       suffix.startsWith("=") ? spelling + suffix : spelling,
       suffix === "" ? next : undefined,
+      true,
     );
     if (selection === undefined) return { kind: "unknown", option: spelling };
     if (suffix.startsWith("=") || (suffix !== "" && selection.consumed === 1)) {
