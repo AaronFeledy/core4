@@ -3,6 +3,7 @@ import { normalizeToolingInput } from "@lando/landofile/tooling-input-normalize"
 import { NotImplementedError } from "@lando/sdk/errors";
 import type { ToolingInputDeclaration } from "@lando/sdk/schema";
 import { Result } from "effect";
+import { resolveColorMode } from "../../src/cli/color-selection.ts";
 import { specOwnerPolicy, toolingFlagClaims } from "../../src/cli/flag-claims.ts";
 import { extractFormatFlags, resolveJsonControl, resolveResultFormat } from "../../src/cli/format-flags.ts";
 import {
@@ -69,6 +70,8 @@ describe("dispatcher table", () => {
     ["--log-level", "debug"],
     ["--renderer=plain"],
     ["--renderer", "plain"],
+    ["--color=never"],
+    ["--color", "never"],
     ["--format=json"],
     ["--format", "json"],
     ["--jq=.app"],
@@ -390,25 +393,29 @@ describe("selection chain over the split", () => {
     const trace = resolveTrace({ argv: globals, env: {} });
     const logLevel = resolveLogLevel({ argv: trace.remainingArgv, env: {} });
     const renderer = resolveRendererMode({ argv: logLevel.remainingArgv, env: {} });
-    const extracted = extractFormatFlags(renderer.remainingArgv);
-    const format = resolveResultFormat({ argv: renderer.remainingArgv, rendererMode: renderer.mode });
+    const color = resolveColorMode({ argv: renderer.remainingArgv, env: {} });
+    const extracted = extractFormatFlags(color.remainingArgv);
+    const format = resolveResultFormat({ argv: color.remainingArgv, rendererMode: renderer.mode });
     return {
       globals,
       trace,
       logLevel,
       renderer,
+      color,
       extracted,
       format,
       json: resolveJsonControl(extracted, format.format),
     };
   };
 
-  test("selects trace, log level, renderer, format, and jq", () => {
+  test("selects trace, log level, renderer, color, format, and jq", () => {
     const result = chain([
       "start",
       "--trace",
       "--debug",
       "--renderer=plain",
+      "--color",
+      "always",
       "--format=yaml",
       "--jq",
       ".app",
@@ -416,6 +423,7 @@ describe("selection chain over the split", () => {
     expect(result.trace.display).toBe(true);
     expect(result.logLevel.level).toBe("debug");
     expect(result.renderer.mode).toBe("plain");
+    expect(result.color.mode).toBe("always");
     expect(result.format.format).toBe("yaml");
     expect(result.extracted.jq).toBe(".app");
   });

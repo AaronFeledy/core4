@@ -9,6 +9,7 @@ import { rejectCommandCliArgValues } from "./arg-value-validation";
 import { notImplementedErrorForCommand, resolveBuiltInCommand } from "./built-in-command-registry";
 import { runMetaVersion } from "./cli-adapters/meta-plugin";
 import { isHelpTopic } from "./cold-path-output";
+import { resolveColorMode } from "./color-selection";
 import { flagDefinitionsForCommand } from "./compiled-argv";
 import { COMPILED_DECODER_ASTS } from "./compiled-decoder-targets";
 import { printToolingHelp } from "./compiled-help";
@@ -58,7 +59,7 @@ import { runNativeOnlyBuiltIn } from "./native-only-built-in-adapters";
 import { type PluginCommandCatalog, createPluginCommandCatalog } from "./plugin-command-catalog";
 import { tryPluginCommandHelp } from "./plugin-command-help";
 import { readConfigCliGlobals } from "./renderer-mode-resolution";
-import { setActiveLogLevel } from "./renderer-mode-state";
+import { activeColorMode, setActiveColorMode, setActiveLogLevel } from "./renderer-mode-state";
 import { rejectUnsupportedResultFormat } from "./result-format-guard";
 import { runBuiltInCommand } from "./run-built-in-command";
 import {
@@ -573,6 +574,17 @@ const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
     );
     if (logLevel._tag === "Success" && logLevel.success.source !== "default") {
       setActiveLogLevel(logLevel.success.level);
+    }
+    if (activeColorMode() === undefined) {
+      const color = Effect.runSync(
+        Effect.result(
+          Effect.try({
+            try: () => resolveColorMode({ argv: landoArgv, env: context.env }),
+            catch: (selectionError) => selectionError,
+          }),
+        ),
+      );
+      if (color._tag === "Success") setActiveColorMode(color.success.mode);
     }
     const output = preCommandOutputMode({ argv: landoArgv, env: context.env });
     setActiveRendererMode(output.rendererMode);

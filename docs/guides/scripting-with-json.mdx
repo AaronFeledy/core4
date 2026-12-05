@@ -23,8 +23,8 @@ in one result frame carrying that envelope (see below). `--format=json` is equiv
 shorthand for that full envelope. Bare `--json` lists keys. `--json=key`
 projects that key inside `result`. `--jq` prints a raw jq selection.
 
-These flags, like Lando's other own flags (`--renderer`, `--verbose`, `--debug`,
-`--log-level`, `--trace`), always work before the command name, as in
+These flags, like Lando's other own flags (`--renderer`, `--color`, `--verbose`,
+`--debug`, `--log-level`, `--trace`), always work before the command name, as in
 `lando --format=json version`. After the name they work too, unless the command
 owns the words after its name: a `wrapper: true` task, any command that
 declares a flag with the same name (a task, a script, a plugin command, or a
