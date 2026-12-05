@@ -494,6 +494,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/cli/command-specs/app/config/lint.ts"],
   },
   {
+    feature: "secret-literal-lint",
+    guide: "docs/guides/config/secret-stores.mdx",
+    sources: ["landofile/src/lint-secret-literals.ts"],
+  },
+  {
     feature: "landofile-duplicate-keys",
     guide: "docs/guides/landofile/your-landofile.mdx",
     sources: ["sdk/src/landofile/mapping-entry.ts", "sdk/src/landofile/parse-diagnostic.ts"],

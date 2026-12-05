@@ -92,7 +92,7 @@ To find every broken script at once, with the file, line, and column, run lint f
 lando app:config:lint
 ```
 
-Each script problem is a `script.front-matter` finding named by the script's path relative to the app, such as `.lando/scripts/bad.bun.sh: error [script.front-matter] ... is missing the front-matter block.`, with the YAML location or the offending key in the `at` line. Lint reports these even when the Landofile itself fails to load. Fix the script and run your command again. See [Read script findings](../landofile/config-lint.mdx#read-script-findings) for the full list and the JSON shape.
+Each script problem is a `script.front-matter` finding named by the script's path relative to the app, such as `error [script.front-matter] at .lando/scripts/bad.bun.sh: ... is missing the front-matter block.`, with the YAML location or the offending key in the `at` line. Lint reports these even when the Landofile itself fails to load. Fix the script and run your command again. See [Read script findings](../landofile/config-lint.mdx#read-script-findings) for the full list and the JSON shape.
 
 ## Declare flags and read inputs by name
 
@@ -640,7 +640,7 @@ lando stamp abc1234
       <UseFixture name="missing-front-matter" />
       <Run command="lando app:config:lint --format=json" expectExit={1} />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"script\\.front-matter\"[\\s\\S]*\"layer\":\\s*\"script\",\\s*\"file\":\\s*\"[^\"]*hello\\.bun\\.sh\"" } }} />
-      <Verify command="lando app:config:lint" expectExit={1} expect={{ stdout: { regex: "\\.lando/scripts/hello\\.bun\\.sh: error \\[script\\.front-matter\\]" } }} />
+      <Verify command="lando app:config:lint" expectExit={1} expect={{ stdout: { regex: "error \\[script\\.front-matter\\] at \\.lando/scripts/hello\\.bun\\.sh:" } }} />
     </Step>
     <Step name="refresh-missing-front-matter">
       <Run command="lando app:cache:refresh --format=json" />

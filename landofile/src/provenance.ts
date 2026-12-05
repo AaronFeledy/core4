@@ -19,6 +19,8 @@ export interface SourceDocument {
   readonly document: unknown;
   readonly content: string;
   readonly digest: string;
+  /** Remote or cached include snapshot the author cannot edit. */
+  readonly origin?: "remote";
 }
 
 export interface LandofileIncludeSource {

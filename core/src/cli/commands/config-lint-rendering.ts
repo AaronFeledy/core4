@@ -18,7 +18,7 @@ const renderViolation = (violation: ConfigLintViolation, landofilePath?: string)
         )
       : formatPath(violation.path);
   const lines = [
-    `  ${where}: ${violation.severity} [${escapeDiagnosticText(violation.rule)}] ${escapeDiagnosticText(violation.message)}`,
+    `  ${violation.severity} [${escapeDiagnosticText(violation.rule)}] at ${where}: ${escapeDiagnosticText(violation.message)}`,
   ];
   const scopeText = violation.scopes?.join(" and ") ?? "";
   const { source } = violation;

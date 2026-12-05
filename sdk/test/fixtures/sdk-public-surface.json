@@ -78,6 +78,7 @@
     "MINIO_DEFAULT_PASSWORD",
     "MSSQL_DEFAULT_PASSWORD",
     "PUBLIC_DEFAULT_CREDENTIALS",
+    "collectPublicCredentialValues",
     "isPublicDefaultCredential"
   ],
   "rendererNarrationIOMembers": [
@@ -2336,12 +2337,14 @@
       "PUBLIC_DEFAULT_CREDENTIALS",
       "REDACTED",
       "REDACTION_PROFILES",
+      "collectPublicCredentialValues",
       "continueSecretValue",
       "createPayloadRedactor",
       "createRedactor",
       "createSecretRedactor",
       "encodeUriComponent",
       "findOpenSecretConstruct",
+      "hasPublicNameSegment",
       "isPublicDefaultCredential",
       "isRedactionTokenBoundaryUnit",
       "isSecretEnvName",

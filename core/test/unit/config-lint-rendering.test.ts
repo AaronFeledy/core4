@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { ConfigLintResult, type ConfigLintViolation } from "@lando/sdk/schema";
+import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Layer } from "effect";
 import { renderConfigLintResult } from "../../src/cli/commands/app-config-lint.ts";
 import { renderConfigLintViolations } from "../../src/cli/commands/config-lint-rendering.ts";
@@ -45,9 +46,9 @@ test("script findings use the script path relative to the Landofile directory", 
       },
     ],
   });
-  expect(text).toContain("  .lando/scripts/ops/deploy.bun.sh: error [script.front-matter]");
+  expect(text).toContain("  error [script.front-matter] at .lando/scripts/ops/deploy.bun.sh:");
   expect(text).toContain("at /app/.lando/scripts/ops/deploy.bun.sh:2:3, authored as wrapper (script layer)");
-  expect(text).toContain("  .lando/scripts/body.bun.sh: error [script.host-shell]");
+  expect(text).toContain("  error [script.host-shell] at .lando/scripts/body.bun.sh:");
   expect(text).not.toContain("(root)");
 });
 
@@ -208,7 +209,7 @@ describe("config lint text findings", () => {
     expect(text).toBe(
       [
         "/app/.lando.local.yml: 1 config lint finding.",
-        "  services.web.imagee: error [landofile.validation] Expected no excess property",
+        "  error [landofile.validation] at services.web.imagee: Expected no excess property",
         "    at /app/.lando.local.yml:3:5 (local layer; fragment and effective)",
         '    fix: Did you mean "image"?',
       ].join("\n"),
@@ -266,7 +267,7 @@ describe("config lint text findings", () => {
     // Then
     expect(finding).toBe(
       [
-        "  services.web.environment.REGION: error [landofile.validation] Expected string",
+        "  error [landofile.validation] at services.web.environment.REGION: Expected string",
         "    at /app/.lando.yml:7:5, authored as services.web.environment[0] (canonical layer; effective)",
       ].join("\n"),
     );
@@ -287,7 +288,7 @@ describe("config lint text findings", () => {
 
     // Then
     expect(finding).toBe(
-      ["  (root): error [landofile.discovery] Failed to discover Landofile.", "    scopes: fragment"].join(
+      ["  error [landofile.discovery] at (root): Failed to discover Landofile.", "    scopes: fragment"].join(
         "\n",
       ),
     );
@@ -302,5 +303,21 @@ describe("config lint text findings", () => {
 
     // Then
     expect(finding).toContain("    at /app/.lando.local.yml (local layer; effective)");
+  });
+
+  test("a finding at a secret-named path stays readable after secrets redaction", () => {
+    const [finding] = renderConfigLintViolations([
+      {
+        rule: "landofile.validation",
+        severity: "error",
+        path: ["services", "web", "environment", "API_TOKEN"],
+        message: "Expected string",
+      },
+    ]);
+    const redacted = createRedactor("secrets").redactString(finding ?? "");
+    expect(redacted).toContain("landofile.validation");
+    expect(redacted).toContain("API_TOKEN");
+    expect(redacted).toContain("Expected string");
+    expect(redacted).not.toMatch(/API_TOKEN: \[redacted\]/);
   });
 });

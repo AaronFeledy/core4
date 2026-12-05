@@ -143,11 +143,11 @@ This shape is frozen by the schema artifact-set gate. `--format` defaults to `te
 
 ## Read schema violations
 
-Text output prints each finding's path, severity, rule, and message, then where it came from: the file, line, and column, the layer, and the scope. A typo in `.lando.local.yml` reads like this:
+Text output prints each finding's severity, rule, path, and message, then where it came from: the file, line, and column, the layer, and the scope. A typo in `.lando.local.yml` reads like this:
 
 ```
 /tmp/demo-app/.lando.local.yml: 1 config lint finding.
-  services.web.imagee: error [landofile.validation] Expected no excess property
+  error [landofile.validation] at services.web.imagee: Expected no excess property
     at /tmp/demo-app/.lando.local.yml:3:5 (local layer; fragment and effective)
     fix: Did you mean "image"?
 ```
@@ -274,13 +274,13 @@ With a script that has no front matter, one that sets `wrapper: true`, and one w
 
 ```
 /tmp/lint-scripts-demo/.lando.yml: 3 config lint findings.
-  .lando/scripts/bad.bun.sh: error [script.front-matter] .bun.sh script at /tmp/lint-scripts-demo/.lando/scripts/bad.bun.sh is missing the front-matter block.
+  error [script.front-matter] at .lando/scripts/bad.bun.sh: .bun.sh script at /tmp/lint-scripts-demo/.lando/scripts/bad.bun.sh is missing the front-matter block.
     at /tmp/lint-scripts-demo/.lando/scripts/bad.bun.sh (script layer)
     fix: Wrap the front-matter in `# ---` markers, prefix every line with `# `, and use only service, desc, description, summary, flags, args, arguments, env, disabled.
-  .lando/scripts/wrapped.bun.sh: error [script.front-matter] Expected no excess property
+  error [script.front-matter] at .lando/scripts/wrapped.bun.sh: Expected no excess property
     at /tmp/lint-scripts-demo/.lando/scripts/wrapped.bun.sh:3:3, authored as wrapper (script layer)
     fix: Wrap the front-matter in `# ---` markers, prefix every line with `# `, and use only service, desc, description, summary, flags, args, arguments, env, disabled.
-  .lando/scripts/greet.bun.sh: error [script.host-shell] Bun Shell does not expand ${HOME}.
+  error [script.host-shell] at .lando/scripts/greet.bun.sh: Bun Shell does not expand ${HOME}.
     at /tmp/lint-scripts-demo/.lando/scripts/greet.bun.sh:5:6 (script layer)
     fix: Write $HOME, or "$HOME" when a letter, digit, or underscore follows it.
 ```
@@ -303,7 +303,7 @@ One run lists every affected task, not only the first. Fix them in any order.
 Each finding has a `reason` that names the rule, such as `alias-collision`, `default-outside-choices`, `argument-order-duplicate`, `wrapper-command-count`, `reserved-env`, or `service-flag`, and a `suggestion` written for that rule. Two flags sharing `-n` read like this:
 
 ```
-  tooling.broken.flags.note.alias: error [landofile.tooling] Flag alias collides with another flag name or alias.
+  error [landofile.tooling] at tooling.broken.flags.note.alias: Flag alias collides with another flag name or alias.
     at /tmp/malformed-task/.lando.yml:14:9 (canonical layer; effective)
     fix: Choose an alias that is not used by another flag name or alias.
 ```
@@ -319,7 +319,7 @@ These findings are lint-only. A malformed task doesn't stop unrelated tasks or `
 A task var written as `{ sh: <command> }` is computed when the task runs. Two positions cannot read such a value: another var's definition and the task-level `service`, `user`, and `dir`. Lint reports a read from one of those positions as a `landofile.tooling` finding at the var or field that reads it, with the same message `lando <task>` fails with (`ToolingCompileError`):
 
 ```
-  tooling.badref.vars.LABEL: error [landofile.tooling] Dynamic tooling vars cannot be read by var definitions or task-level service, user, or dir.
+  error [landofile.tooling] at tooling.badref.vars.LABEL: Dynamic tooling vars cannot be read by var definitions or task-level service, user, or dir.
     at /tmp/lint-dynamic-vars-demo/.lando.yml:9:7 (canonical layer; effective)
     fix: Use a literal or invocation input in this field; read shell-computed vars in commands or step overrides.
 ```
@@ -334,7 +334,7 @@ Unlike a malformed declaration, a refused key or scope still fails the load. `la
 
 ## Run it from doctor
 
-`lando doctor --app` runs the same lint, including the local-isolable load path and final planning after a clean earlier pass, as part of the combined doctor report under the `app-config-lint` check name. Both commands call the same pass, so they never disagree about which events exist, which load findings appear next to independent service findings, or which final-planning findings appear.
+`lando doctor --app` runs the same lint, including the local-isolable load path and final planning after a clean earlier pass, as part of the combined doctor report under the `app-config-lint` check name. Both commands call the same pass, so they never disagree about which events exist, which load findings appear next to independent service findings, or which final-planning findings appear. Doctor JSON puts each lint message in `context.message`. Doctor text shows the rule and path as a warn or fail row; it does not reprint the lint message.
 
 A passing app-config check doesn't mean every check ran. Look for `app-config` entries in the doctor report's `skipped` list to see which checks weren't run.
 
@@ -588,7 +588,7 @@ Your editor can catch the structural problems (unknown keys, wrong literal types
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"script\\.front-matter\"[\\s\\S]*\"source\":\\s*\\{\"layer\":\"script\",\"file\":\"[^\"]*bad\\.bun\\.sh\",\"path\":\\[\\]\\}" } }} />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\"wrapper\"\\][^}]*\"line\":\\s*3,\\s*\"column\":\\s*3" } }} />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"script\\.host-shell\"[\\s\\S]*?\"line\":\\s*5,\\s*\"column\":\\s*6" } }} />
-      <Verify command="lando app:config:lint" expectExit={1} expect={{ stdout: { regex: "\\.lando/scripts/greet\\.bun\\.sh: error \\[script\\.host-shell\\]" } }} />
+      <Verify command="lando app:config:lint" expectExit={1} expect={{ stdout: { regex: "error \\[script\\.host-shell\\] at \\.lando/scripts/greet\\.bun\\.sh:" } }} />
     </Step>
     <Step name="cleanup-scripts"><Cleanup /></Step>
   </Scenario>
