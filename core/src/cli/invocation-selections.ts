@@ -63,9 +63,10 @@ const jsonControlConflict = (): JsonJqConflictError | JsonProjectionError | unde
   return undefined;
 };
 
-type PayloadStdoutIntent = boolean | (() => Promise<boolean>);
+/** A known answer from a command declaration, or a lazy inference for owners without one. */
+export type PayloadStdoutIntent = boolean | (() => Promise<boolean>);
 
-const failurePayloadStdout = async (
+export const failurePayloadStdout = async (
   rendererMode: "plain" | "json",
   intent: PayloadStdoutIntent | undefined,
 ): Promise<boolean> =>

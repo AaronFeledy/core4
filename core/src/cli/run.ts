@@ -190,6 +190,8 @@ const runCompiledCli = async (
       : owner.kind === "built-in"
         ? commandRequestsPayloadStdout(owner.entry.spec, tokens, flagDefinitionsForCommand(owner.entry.spec))
         : undefined;
+  // Owners without a declaration-based answer route machine failures by inference.
+  const payloadStdoutIntent = payloadStdout ?? inferStdout;
   const failureOutput = {
     globals: refusedTooling === undefined ? split.globals : head.headGlobals,
     outputArgv: failureGlobals,
@@ -230,7 +232,7 @@ const runCompiledCli = async (
     await applyInvocationSelections(split.globals, context, configGlobals, {
       protocolStdout: owner.kind === "built-in" && owner.entry.spec.id === "meta:mcp",
       commandAbsent,
-      ...(payloadStdout === undefined ? {} : { payloadStdout }),
+      payloadStdout: payloadStdoutIntent,
       ...(toolingOwnership === undefined ? {} : { ownership: toolingOwnership }),
     })
   )
@@ -279,10 +281,7 @@ const runCompiledCli = async (
     return;
   }
 
-  if (
-    await rejectJsonControlConflicts(context, owner.kind === "plugin-unloaded" ? inferStdout : payloadStdout)
-  )
-    return;
+  if (await rejectJsonControlConflicts(context, payloadStdoutIntent)) return;
 
   if (hostProxy === undefined && split.help && head.commandId !== undefined && isHelpTopic(head.commandId)) {
     await dispatchHelpTarget(head.commandId, catalog, signal);
