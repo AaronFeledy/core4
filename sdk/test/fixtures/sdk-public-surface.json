@@ -2581,6 +2581,7 @@
       "numberText",
       "plainYamlScalarProblem",
       "quoteYamlScalar",
+      "resolveYamlPlainKey",
       "resolveYamlPlainScalar",
       "stripYamlLineComment",
       "yamlMappingKeyText",
